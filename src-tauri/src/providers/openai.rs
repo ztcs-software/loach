@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::select;
 
-use super::{resolve_qualified, ChatRequest, ModelInfo};
+use super::{ChatRequest, ModelInfo};
 use crate::db::Database;
 use crate::mcp::McpToolDef;
 use crate::secrets;
@@ -222,7 +222,10 @@ struct AccumTool {
     arguments: String,
 }
 
-fn build_messages(req: &ChatRequest) -> Vec<Value> {
+/// The conversation as `/chat/completions` takes it. `structured`: the
+/// request offers tools, so an earlier reply's calls go back as tool turns
+/// rather than text (`agent::history`).
+fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     if let Some(sys) = req.system_prompt.as_deref() {
         if !sys.is_empty() {
@@ -237,32 +240,47 @@ fn build_messages(req: &ChatRequest) -> Vec<Value> {
     // reply, a Stop before the first token an empty one — and then every
     // later send in the chat failed. So empty assistant turns are dropped
     // and a run of turns in one role becomes one turn. (Ollama's own API
-    // takes either shape; this is only the OpenAI-compatible path.)
-    let mut turns: Vec<(&str, String, Vec<&str>)> = Vec::new();
+    // takes either shape; this is only the OpenAI-compatible path.) An
+    // earlier reply's tool turns sit between, as they are.
+    enum Turn<'a> {
+        Plain(&'a str, String, Vec<&'a str>),
+        Tool(Value),
+    }
+    let mut turns: Vec<Turn> = Vec::new();
     for m in &req.messages {
         let role = match m.role.as_str() {
             "assistant" => "assistant",
             "system" => "system",
             _ => "user",
         };
-        if role == "assistant" && m.content.trim().is_empty() && m.images.is_empty() {
+        let replayed = crate::agent::replay(&OpenAiShape, m, structured);
+        turns.extend(replayed.turns.into_iter().map(Turn::Tool));
+        let content = replayed.text;
+        if role == "assistant" && content.trim().is_empty() && m.images.is_empty() {
             continue;
         }
         let images = m.images.iter().map(String::as_str);
         match turns.last_mut() {
-            Some((last, text, imgs)) if *last == role && role != "system" => {
-                if !m.content.is_empty() {
+            Some(Turn::Plain(last, text, imgs)) if *last == role && role != "system" => {
+                if !content.is_empty() {
                     if !text.is_empty() {
                         text.push_str("\n\n");
                     }
-                    text.push_str(&m.content);
+                    text.push_str(&content);
                 }
                 imgs.extend(images);
             }
-            _ => turns.push((role, m.content.clone(), images.collect())),
+            _ => turns.push(Turn::Plain(role, content, images.collect())),
         }
     }
-    for (role, text, images) in turns {
+    for turn in turns {
+        let (role, text, images) = match turn {
+            Turn::Tool(v) => {
+                out.push(v);
+                continue;
+            }
+            Turn::Plain(role, text, images) => (role, text, images),
+        };
         let content: Value = if images.is_empty() {
             Value::String(text)
         } else {
@@ -334,8 +352,6 @@ pub async fn chat_stream(
         }
     }
 
-    let mut messages = build_messages(&req);
-
     let tools_json: Option<Value> = if req.tools.is_empty() {
         None
     } else {
@@ -359,30 +375,74 @@ pub async fn chat_stream(
             .ok()
             .flatten();
 
-    let start = Instant::now();
-    let mut total_tokens: u32 = 0;
-    // Authoritative token count from `usage.completion_tokens` if the
-    // server volunteered it. Kept across turns so the final metrics
-    // emit sees the last reported number (the chunk-counter is the
-    // fallback when usage never arrives — e.g. older Ollama compat
-    // shims that ignore `stream_options.include_usage`).
-    let mut reported_tokens: Option<u32> = None;
-    // Request fields the server refused earlier in this stream (see
-    // `refused_field`), re-applied to every later tool turn's body so each
-    // turn doesn't pay the same rejected round-trip.
-    let mut refused: Vec<String> = Vec::new();
+    let messages = build_messages(&req, tools_json.is_some());
+    let budget = crate::agent::Budget::new(
+        req.params.num_ctx,
+        req.params.max_tokens,
+        tools_json.as_ref().map_or(0, |t| t.to_string().chars().count()),
+    );
+    let mut wire = OpenAiWire {
+        app: &app,
+        http: &http,
+        req: &req,
+        channel: &channel,
+        cancel: &cancel,
+        registry: &registry,
+        api_key,
+        tools_json,
+        refused: Vec::new(),
+        total_tokens: 0,
+        reported_tokens: None,
+        turn: 0,
+    };
+    crate::agent::run(
+        &mut wire,
+        messages,
+        crate::agent::Run {
+            app: &app,
+            channel: &channel,
+            registry: &registry,
+            cancel: &cancel,
+            stream_id: &req.stream_id,
+            tools: &req.tools,
+            tool_ctx: &tool_ctx,
+            max_rounds: req.max_tool_rounds,
+            budget,
+        },
+    )
+    .await
+}
 
-    // The chat's agent's round limit, else the default (see
-    // `ChatRequest::max_tool_rounds`).
-    let max_rounds = req.max_tool_rounds.max(1);
-    for turn in 0..max_rounds {
-        // Keep the running history under the soft cap. The first turn is
-        // typically a single user message and short; later turns
-        // accumulate assistant + tool-result frames that grow fast.
-        super::bound_messages_payload(&mut messages);
+/// One reply's connection to `/chat/completions`, round after round.
+struct OpenAiWire<'a> {
+    app: &'a AppHandle,
+    http: &'a Client,
+    req: &'a ChatRequest,
+    channel: &'a str,
+    cancel: &'a Arc<tokio::sync::Notify>,
+    registry: &'a StreamRegistry,
+    api_key: Option<String>,
+    tools_json: Option<Value>,
+    /// Request fields the server refused earlier in this stream (see
+    /// `refused_field`), re-applied to every later round's body so each
+    /// round doesn't pay the same rejected round-trip.
+    refused: Vec<String>,
+    /// Content chunks streamed, the fallback token count.
+    total_tokens: u32,
+    /// Authoritative token count from `usage.completion_tokens` if the
+    /// server volunteered it, kept across rounds (the chunk count is the
+    /// fallback when usage never arrives — e.g. older Ollama compat shims
+    /// that ignore `stream_options.include_usage`).
+    reported_tokens: Option<u32>,
+    /// Rounds run so far, for the ids of calls that came without one.
+    turn: u32,
+}
 
+impl crate::agent::Wire for OpenAiWire<'_> {
+    async fn round(&mut self, messages: &[Value], last: bool) -> Result<Option<crate::agent::Round>> {
+        let p = &self.req.params;
         let mut body = json!({
-            "model": req.model,
+            "model": self.req.model,
             "messages": messages,
             "stream": true,
             // Opt into the `usage` frame in streaming responses. Servers
@@ -391,196 +451,135 @@ pub async fn chat_stream(
             // trailing choices-empty chunk with completion_tokens.
             "stream_options": { "include_usage": true },
         });
-        if let Some(v) = req.params.temperature {
+        if let Some(v) = p.temperature {
             body["temperature"] = json!(v);
         }
-        if let Some(v) = req.params.top_p {
+        if let Some(v) = p.top_p {
             body["top_p"] = json!(v);
         }
-        if let Some(v) = req.params.max_tokens {
+        if let Some(v) = p.max_tokens {
             body["max_tokens"] = json!(v);
         }
-        if let Some(v) = req.params.frequency_penalty {
+        if let Some(v) = p.frequency_penalty {
             body["frequency_penalty"] = json!(v);
         }
-        if let Some(v) = req.params.presence_penalty {
+        if let Some(v) = p.presence_penalty {
             body["presence_penalty"] = json!(v);
         }
-        if let Some(v) = req.params.seed {
+        if let Some(v) = p.seed {
             body["seed"] = json!(v);
         }
-        if let Some(tools) = tools_json.as_ref() {
+        if let Some(tools) = self.tools_json.as_ref() {
             body["tools"] = tools.clone();
             // The last round may not call them, so a model still reaching
             // for tools answers with what it has — rather than asking for
             // calls that would run (and be approved) with nothing left to
             // read them. The tools stay declared: strict servers reject
             // tool-call history without them.
-            if turn + 1 == max_rounds {
+            if last {
                 body["tool_choice"] = json!("none");
             }
         }
-        for field in &refused {
+        for field in &self.refused {
             apply_refusal(&mut body, field);
         }
 
-        // What the model says this turn, kept for the history should the
-        // turn end in tool calls.
-        let mut turn_text = String::new();
-        // Whether this turn stopped at a length limit, and which.
+        let mut text = String::new();
         let mut cut_off: Option<CutOff> = None;
-        let outcome = match run_one_turn(
-            &app,
-            &http,
-            &req.base_url,
-            &channel,
-            &cancel,
-            api_key.as_deref(),
+        let outcome = run_one_turn(
+            self.app,
+            self.http,
+            &self.req.base_url,
+            self.channel,
+            self.cancel,
+            self.api_key.as_deref(),
             body,
-            &mut refused,
-            &mut total_tokens,
-            &mut reported_tokens,
-            &mut turn_text,
+            &mut self.refused,
+            &mut self.total_tokens,
+            &mut self.reported_tokens,
+            &mut text,
             &mut cut_off,
-            &req.stream_id,
-            &registry,
+            &self.req.stream_id,
+            self.registry,
         )
-        .await?
-        {
-            Some(o) => o,
-            None => return Ok(()),
-        };
-
-        match outcome {
-            TurnOutcome::Done => {
-                // Prefer the provider's authoritative count when it
-                // sent one; fall back to our chunk-counter approximation
-                // for compat shims that don't honour `include_usage`.
-                let tokens_for_metrics = reported_tokens.unwrap_or(total_tokens);
-                emit_metrics(&app, &channel, tokens_for_metrics, start, tool_ctx.approval_wait());
-                let _ = app.emit(&channel, StreamEvent::Done { cut_off, tools: !req.tools.is_empty() });
-                registry.finish_own(&req.stream_id, &cancel);
-                return Ok(());
-            }
-            // Asked for tools on the last round anyway (a server that
-            // ignores `tool_choice`): nothing would read their results, so
-            // don't run them.
-            TurnOutcome::Tools(_) if turn + 1 == max_rounds => break,
-            TurnOutcome::Tools(calls) => {
-                // Assistant turn carrying the tool calls. OpenAI requires
-                // the tool_calls array (with `id` and the `function` object)
-                // and a `content` field: whatever the model said before
-                // reaching for the tools — left out, the model saw no trace
-                // of it and said it all again — or null when it said nothing.
-                let oa_calls: Vec<Value> = calls
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, c)| {
-                        json!({
-                            "id": wire_call_id(c.id.as_deref(), turn, idx),
-                            "type": "function",
-                            "function": {
-                                "name": c.name,
-                                "arguments": c.arguments,
-                            }
+        .await?;
+        let turn = self.turn;
+        self.turn += 1;
+        Ok(outcome.map(|outcome| {
+            let end = match outcome {
+                TurnOutcome::Done => crate::agent::RoundEnd::Done(cut_off),
+                TurnOutcome::Tools(calls) => crate::agent::RoundEnd::Tools(
+                    calls
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, c)| crate::agent::ToolRequest {
+                            arguments: parse_args(&c.arguments),
+                            wire_id: wire_call_id(c.id.as_deref(), turn, idx),
+                            wire_arguments: Value::String(c.arguments),
+                            name: c.name,
                         })
-                    })
-                    .collect();
-                messages.push(json!({
-                    "role": "assistant",
-                    // Spec says `content` may be null when the assistant
-                    // turn is purely tool calls. Strict gateways (Azure,
-                    // some local OpenAI-compat proxies) 400 on empty
-                    // strings here, so we use Null explicitly.
-                    "content": if turn_text.is_empty() { Value::Null } else { json!(turn_text) },
-                    "tool_calls": oa_calls,
-                }));
-
-                for (idx, call) in calls.iter().enumerate() {
-                    // Two ids. The provider's goes back to the provider as
-                    // `tool_call_id`; the UI and the approval prompt get
-                    // Loach's own, unique within the stream — some servers
-                    // send an empty id or reuse one across turns, and a
-                    // repeat made an approval card impossible to answer.
-                    let call_id = wire_call_id(call.id.as_deref(), turn, idx);
-                    let event_id = format!("call_{turn}_{idx}");
-                    let (tool_def, tool_name) = match resolve_qualified(&req.tools, &call.name) {
-                        Some(pair) => pair,
-                        None => {
-                            let msg = format!(
-                                "unknown tool `{}` — server may have been disabled",
-                                call.name
-                            );
-                            super::emit_unknown_tool_call(
-                                &app,
-                                &channel,
-                                &event_id,
-                                &call.name,
-                                parse_args(&call.arguments),
-                            );
-                            let _ = app.emit(
-                                &channel,
-                                StreamEvent::ToolResult {
-                                    id: event_id,
-                                    content: msg.clone(),
-                                    is_error: true,
-                                    attachments: Vec::new(),
-                                    denied: false,
-                                    timed_out: false,
-                                },
-                            );
-                            messages.push(json!({
-                                "role": "tool",
-                                "tool_call_id": call_id,
-                                "content": msg,
-                            }));
-                            continue;
-                        }
-                    };
-
-                    let args = parse_args(&call.arguments);
-
-                    // Emits ToolCall, asks the user first when the server
-                    // requires it, dispatches (honouring Stop throughout),
-                    // emits ToolResult. `None` = cancelled mid-way.
-                    let Some(outcome) = super::execute_tool_call(
-                        &tool_ctx,
-                        &event_id,
-                        tool_def,
-                        &tool_name,
-                        &args,
-                    )
-                    .await
-                    else {
-                        let _ = app.emit(&channel, StreamEvent::Cancelled);
-                        registry.finish_own(&req.stream_id, &cancel);
-                        return Ok(());
-                    };
-
-                    messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": call_id,
-                        "content": outcome.for_model,
-                    }));
-                }
-                // Loop — give the model the tool results and let it
-                // continue.
-            }
-        }
+                        .collect(),
+                ),
+            };
+            crate::agent::Round { text, end }
+        }))
     }
 
-    let _ = app.emit(
-        &channel,
-        StreamEvent::Error {
-            message: format!(
-                "Stopped after {max_rounds} tool-use turns — the model kept asking \
-                 for tools. Either it's stuck or the task needs more turns than this chat \
-                 allows (an agent's round limit can raise it)."
-            ),
-        },
-    );
-    registry.finish_own(&req.stream_id, &cancel);
-    Ok(())
+    fn emit_metrics(&self, app: &AppHandle, channel: &str, start: Instant, waited: Duration) {
+        // Prefer the provider's authoritative count when it sent one; fall
+        // back to the chunk count for compat shims that don't honour
+        // `include_usage`.
+        emit_metrics(app, channel, self.reported_tokens.unwrap_or(self.total_tokens), start, waited);
+    }
+}
+
+impl crate::agent::Shape for OpenAiWire<'_> {
+    fn assistant_turn(&self, text: &str, calls: &[crate::agent::ToolRequest]) -> Value {
+        OpenAiShape.assistant_turn(text, calls)
+    }
+
+    fn tool_turn(&self, call: &crate::agent::ToolRequest, content: &str) -> Value {
+        OpenAiShape.tool_turn(call, content)
+    }
+
+    fn wire_arguments(&self, arguments: &Value) -> Value {
+        OpenAiShape.wire_arguments(arguments)
+    }
+}
+
+/// How `/chat/completions` takes tool calls and their results in the
+/// history.
+struct OpenAiShape;
+
+impl crate::agent::Shape for OpenAiShape {
+    /// OpenAI requires the `tool_calls` array (with `id` and the `function`
+    /// object) and a `content` field: whatever the model said before
+    /// reaching for the tools, or `null` when it said nothing — strict
+    /// gateways (Azure, some local OpenAI-compat proxies) 400 on an empty
+    /// string there.
+    fn assistant_turn(&self, text: &str, calls: &[crate::agent::ToolRequest]) -> Value {
+        json!({
+            "role": "assistant",
+            "content": if text.is_empty() { Value::Null } else { json!(text) },
+            "tool_calls": calls
+                .iter()
+                .map(|c| json!({
+                    "id": c.wire_id,
+                    "type": "function",
+                    "function": { "name": c.name, "arguments": c.wire_arguments },
+                }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    fn tool_turn(&self, call: &crate::agent::ToolRequest, content: &str) -> Value {
+        json!({ "role": "tool", "tool_call_id": call.wire_id, "content": content })
+    }
+
+    /// The protocol sends arguments as a JSON string.
+    fn wire_arguments(&self, arguments: &Value) -> Value {
+        Value::String(if arguments.is_null() { "{}".to_string() } else { arguments.to_string() })
+    }
 }
 
 /// Request fields a 400 may name that are safe to adjust and resend: ones
@@ -1348,7 +1347,7 @@ mod tests {
             ],
         }))
         .unwrap();
-        let msgs = build_messages(&req);
+        let msgs = build_messages(&req, false);
         let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["system", "user", "assistant", "user"]);
         let parts = msgs[1]["content"].as_array().expect("text and the image in one turn");
@@ -1356,6 +1355,37 @@ mod tests {
         assert_eq!(parts[1]["type"], "image_url");
         assert_eq!(msgs[2]["content"], "an answer");
         assert_eq!(msgs[3]["content"], "next");
+    }
+
+    /// An earlier reply's tool calls go back between the turns, with ids the
+    /// results pair to — and don't merge into the turns around them.
+    #[test]
+    fn an_earlier_replys_tool_calls_go_back_as_tool_turns() {
+        let req: ChatRequest = serde_json::from_value(json!({
+            "stream_id": "s", "provider": "openai", "model": "m", "base_url": "http://x",
+            "params": {},
+            "messages": [
+                { "role": "user", "content": "what's 2+2?" },
+                { "role": "assistant", "content": "4.", "tool_calls": [
+                    { "id": "h1_0", "name": "calculate", "arguments": { "expr": "2+2" }, "result": "4" },
+                ]},
+                { "role": "user", "content": "and doubled?" },
+            ],
+        }))
+        .unwrap();
+        let msgs = build_messages(&req, true);
+        let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "assistant", "user"]);
+        assert_eq!(msgs[1]["tool_calls"][0]["id"], "h1_0");
+        assert_eq!(msgs[1]["tool_calls"][0]["function"]["arguments"], r#"{"expr":"2+2"}"#);
+        assert_eq!(msgs[2], json!({ "role": "tool", "tool_call_id": "h1_0", "content": "4" }));
+        assert_eq!(msgs[3]["content"], "4.");
+
+        // Without tools on offer, as text in the reply.
+        let flat = build_messages(&req, false);
+        let roles: Vec<&str> = flat.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "user"]);
+        assert!(flat[1]["content"].as_str().unwrap().contains("calculate({\"expr\":\"2+2\"}) returned:\n4"));
     }
 
     #[test]

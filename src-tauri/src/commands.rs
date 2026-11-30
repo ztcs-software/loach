@@ -49,7 +49,7 @@ pub async fn create_session(
     args: CreateSessionArgs,
 ) -> Result<Session, String> {
     validate_provider(&args.provider)?;
-    crate::agents::check_ref(&state.db, args.agent_id.as_deref())?;
+    crate::agent::check_ref(&state.db, args.agent_id.as_deref())?;
     let title = args.title.unwrap_or_else(|| "New chat".to_string());
     let mut session = state
         .db
@@ -78,7 +78,7 @@ pub async fn set_session_agent(
     id: String,
     agent_id: Option<String>,
 ) -> Result<(), String> {
-    crate::agents::check_ref(&state.db, agent_id.as_deref())?;
+    crate::agent::check_ref(&state.db, agent_id.as_deref())?;
     state.db.set_session_agent(&id, agent_id.as_deref()).map_err(err)
 }
 
@@ -474,7 +474,7 @@ pub async fn chat_tools_size(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<ChatToolsSize, String> {
-    let policy = crate::agents::Policy::for_session(&state.db, &session_id);
+    let policy = crate::agent::Policy::for_session(&state.db, &session_id);
     let mut tools = if policy.allows_mcp() {
         mcp::cached_tools(&state.mcp_tools_cache).await.unwrap_or_default()
     } else {
@@ -508,6 +508,7 @@ pub async fn chat_tools_size(
     tools.extend(local_tool_defs(&state.db, has_workspace, false));
     policy.retain(&mut tools);
     tools.extend(skills.tools);
+    crate::tools::plan::offer(&state.db, &mut tools, |t| policy.allows(t));
     Ok(ChatToolsSize {
         skills_chars: skills.prompt.map_or(0, |p| p.chars().count()),
         ..tools_size(&tools)
@@ -533,7 +534,7 @@ pub async fn list_agents(state: State<'_, AppState>) -> Result<Vec<Agent>, Strin
 
 #[tauri::command]
 pub async fn create_agent(state: State<'_, AppState>, fields: AgentFields) -> Result<Agent, String> {
-    let fields = crate::agents::check_fields(fields)?;
+    let fields = crate::agent::check_fields(fields)?;
     state.db.create_agent(&fields).map_err(err)
 }
 
@@ -543,7 +544,7 @@ pub async fn update_agent(
     id: String,
     fields: AgentFields,
 ) -> Result<(), String> {
-    let fields = crate::agents::check_fields(fields)?;
+    let fields = crate::agent::check_fields(fields)?;
     if state.db.update_agent(&id, &fields).map_err(err)? {
         Ok(())
     } else {
@@ -564,7 +565,7 @@ pub async fn set_space_default_agent(
     id: String,
     agent_id: Option<String>,
 ) -> Result<(), String> {
-    crate::agents::check_ref(&state.db, agent_id.as_deref())?;
+    crate::agent::check_ref(&state.db, agent_id.as_deref())?;
     state.db.set_space_default_agent(&id, agent_id.as_deref()).map_err(err)
 }
 
@@ -576,14 +577,15 @@ pub struct BuiltinToolInfo {
     pub setting_key: &'static str,
 }
 
-/// Every built-in tool, `run_script` included, in catalogue order.
+/// Every built-in tool, `run_script` and `update_plan` included, in
+/// catalogue order.
 #[tauri::command]
 pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
     crate::tools::builtin::names_and_settings()
-        .chain(std::iter::once((
-            crate::tools::run_script::TOOL_NAME,
-            crate::tools::run_script::SETTING_KEY,
-        )))
+        .chain([
+            (crate::tools::run_script::TOOL_NAME, crate::tools::run_script::SETTING_KEY),
+            (crate::tools::plan::TOOL_NAME, crate::tools::plan::SETTING_KEY),
+        ])
         .map(|(name, setting_key)| BuiltinToolInfo { name, setting_key })
         .collect()
 }
@@ -1104,6 +1106,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "skills_enabled",
     "skill_scripts_enabled",
     "run_script_enabled",
+    "plan_checklist_enabled",
 ];
 
 /// Whether `key` is a setting the app is allowed to write. Built-in tool
@@ -3049,7 +3052,7 @@ pub async fn chat_stream(
             .session_id
             .as_deref()
             .filter(|_| !request.private && !request.no_tools)
-            .map(|sid| crate::agents::Policy::for_session(&db, sid))
+            .map(|sid| crate::agent::Policy::for_session(&db, sid))
             .unwrap_or_default();
         request.max_tool_rounds = policy.max_rounds;
 
@@ -3303,6 +3306,8 @@ pub async fn chat_stream(
         // called either. The skill tools were narrowed by `prepare_turn`.
         policy.retain(&mut request.tools);
         request.tools.extend(skill_tools);
+        // The plan checklist, beside any other tools (`tools::plan`).
+        crate::tools::plan::offer(&db, &mut request.tools, |t| policy.allows(t));
 
         // A panic in a provider (a tool dispatch, an MCP client path) ended
         // the task with no terminal frame: the reply spun on, and the stream

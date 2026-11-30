@@ -48,6 +48,7 @@ import { chatRetrievalMode } from "@/lib/sources";
 import { AgentChip, ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
 import { AgentMenu, AgentPalette } from "./AgentPicker";
 import { WorkspaceNotice } from "./WorkspaceNotice";
+import { PlanChecklist } from "./PlanChecklist";
 import { LibraryPicker, type LibrarySelection } from "./library/LibraryPicker";
 import {
   ChatSourceChips,
@@ -1194,6 +1195,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
     >
       <div className="relative mx-auto w-full max-w-3xl">
         <ModelDownloadBanner />
+        {composerSessionId && <PlanChecklist sessionId={composerSessionId} />}
         {commandResult && commandResult.kind === "list" && (
           <CommandResultPanel
             result={commandResult}

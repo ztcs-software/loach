@@ -53,6 +53,7 @@ import {
 } from "@/components/settings/shared";
 import {
   InstructionsFallbackToggle,
+  PLAN_TOGGLE,
   RUN_SCRIPT_TOGGLE,
   TOOL_TOGGLES,
   ToolToggleRow,
@@ -521,6 +522,7 @@ export function SettingsDialog() {
                   </ToolToggleRow>
                 ))}
                 <ToolToggleRow tool={RUN_SCRIPT_TOGGLE} />
+                <ToolToggleRow tool={PLAN_TOGGLE} />
               </TabsContent>
 
               <TabsContent value="library" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">

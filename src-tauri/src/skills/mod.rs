@@ -753,7 +753,7 @@ fn err(text: impl Into<String>) -> McpCallResult {
 /// list, or no chat, leaves it alone.
 fn narrow_to_agent(catalog: &mut Catalog, db: &Database, session_id: Option<&str>) {
     let Some(sid) = session_id else { return };
-    let Some(allowed) = crate::agents::Policy::for_session(db, sid).skills() else {
+    let Some(allowed) = crate::agent::Policy::for_session(db, sid).skills() else {
         return;
     };
     let loaded = db.session_skills(sid).unwrap_or_else(|e| {

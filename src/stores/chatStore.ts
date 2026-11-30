@@ -64,6 +64,7 @@ import {
 } from "@/lib/contextUsage";
 import {
   CUT_OFF_NOTE,
+  ROUNDS_NOTE,
   contextFullNote,
   formatProviderError,
   replayableReply,
@@ -107,7 +108,9 @@ import { useLibraryStore } from "./libraryStore";
 import { useModelsStore } from "./modelsStore";
 import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
-import { noticeRecord } from "@/lib/notices";
+import { noticeRecord, pausedRecord } from "@/lib/notices";
+import { withPlan } from "@/lib/plan";
+import { replayToolCalls, shorten, STORED_RESULT_CHARS } from "@/lib/toolReplay";
 
 interface ActiveStream {
   /** Backend stream id — the key `tool_approval_respond` needs. */
@@ -323,6 +326,10 @@ interface ChatState {
    *  regenerated reply uses today's settings, not the settings active
    *  when the original was produced. */
   regenerateLast: (sessionId: string) => Promise<void>;
+  /** Carry on a reply that paused at the chat's round limit: send a short
+   *  "continue" message, which takes the paused reply's tool calls and
+   *  results back to the model with it. Only for the open chat. */
+  continueReply: (sessionId: string) => Promise<void>;
   /** Interrupts whatever is happening for `sessionId`:
    *   - If that session is the currently running one → stops the stream,
    *     persists the partial reply, promotes the next waiter.
@@ -783,6 +790,9 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   await ollamaPreloadModel(baseUrl, session.model, num_ctx, num_gpu).catch(() => {});
 }
 
+/** What Continue sends after a reply paused at the round limit. */
+export const CONTINUE_PROMPT = "Continue where you left off.";
+
 function chatHistory(messages: Message[], userText: string, images: string[]): ChatMessageIn[] {
   // Compacted messages stay visible to the user but must NOT reach the
   // model — the running auto-summary (in `session.system_prompt`) is the
@@ -791,15 +801,22 @@ function chatHistory(messages: Message[], userText: string, images: string[]): C
   // because they're sent via the dedicated `system_prompt` field, not as
   // chat turns. A reply goes back without the notes Loach added for the
   // user (an error, an interruption), and one with nothing else in it — a
-  // failed turn, a Stop before the first token — doesn't go at all.
-  const history: ChatMessageIn[] = messages
-    .filter((m) => m.role !== "system" && m.compacted_at == null)
-    .map((m) => ({
-      role: m.role,
-      content: m.role === "assistant" ? replayableReply(m.content) : m.content,
-      images: [],
-    }))
-    .filter((m) => m.role !== "assistant" || m.content !== "");
+  // failed turn, a Stop before the first token — doesn't go at all. It goes
+  // back with the tool calls it made and what they returned, shortened
+  // (`lib/toolReplay.ts`), so the model remembers them.
+  const sent = messages.filter((m) => m.role !== "system" && m.compacted_at == null);
+  const replayed = replayToolCalls(sent);
+  const history: ChatMessageIn[] = sent
+    .map((m) => {
+      const calls = replayed.get(m.id);
+      return {
+        role: m.role,
+        content: m.role === "assistant" ? replayableReply(m.content) : m.content,
+        images: [],
+        ...(calls ? { tool_calls: calls } : {}),
+      };
+    })
+    .filter((m) => m.role !== "assistant" || m.content !== "" || !!m.tool_calls);
   history.push({ role: "user", content: userText, images });
   return history;
 }
@@ -1766,6 +1783,14 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           buf.toolCalls.push(noticeRecord(ev.text));
           pendingDirty.toolCalls = true;
           scheduleFlush(get, set);
+        } else if (ev.kind === "plan") {
+          // Kept on the reply, replacing its last plan: the checklist above
+          // the message box reads it from there, live and after a restart.
+          buf.toolCalls = withPlan(buf.toolCalls, ev.steps);
+          pendingDirty.toolCalls = true;
+          scheduleFlush(get, set);
+          interimDirty.toolCalls = true;
+          saveReplySoFar(get);
         } else if (ev.kind === "metrics") {
           buf.metrics = {
             tokens: ev.tokens,
@@ -1796,8 +1821,11 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           if (ev.approval_required) announceApprovalElsewhere(task.sessionId, get);
         } else if (ev.kind === "tool_result") {
           const existing = buf.toolCalls.find((c) => c.id === ev.id);
+          // Capped as stored: the model saw no more than this of it, and
+          // the whole of it would go through every later send.
+          const result = shorten(ev.content, STORED_RESULT_CHARS);
           if (existing) {
-            existing.result = ev.content;
+            existing.result = result;
             existing.is_error = ev.is_error;
             // A result — including a denial — ends the wait either way.
             delete existing.awaiting_approval;
@@ -1822,7 +1850,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
               server_name: "",
               tool: "(unknown)",
               arguments: {},
-              result: ev.content,
+              result,
               is_error: ev.is_error,
             });
           }
@@ -1867,9 +1895,16 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             const note =
               ev.cut_off === "context"
                 ? contextFullNote({ provider: task.request.provider, tools: !!ev.tools })
-                : CUT_OFF_NOTE;
+                : ev.cut_off === "rounds"
+                  ? ROUNDS_NOTE
+                  : CUT_OFF_NOTE;
             buf.content += `\n\n${note}`;
             pendingDirty.content = true;
+            // Paused at the round limit: the reply offers Continue.
+            if (ev.cut_off === "rounds") {
+              buf.toolCalls.push(pausedRecord());
+              pendingDirty.toolCalls = true;
+            }
             flushPendingFrame(get, set);
           }
           finishRunning(get, set, ev.cut_off ? "cut_off" : "done", task.id);
@@ -3063,6 +3098,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // reservation nor the queue accounts for this session.
       sendingSessions.delete(sessionId);
     }
+  },
+
+  continueReply: async (sessionId) => {
+    if (get().activeSessionId !== sessionId) return;
+    await get().sendUserMessage(CONTINUE_PROMPT, []);
   },
 
   regenerateLast: async (sessionId) => {

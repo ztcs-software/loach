@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 use tokio::select;
 use tokio::sync::Notify;
@@ -19,7 +19,7 @@ use crate::stream::{ApprovalDecision, ApprovalRegistry, StreamEvent};
 ///
 /// Pure lookup with no transport flavour, so both providers share it rather
 /// than keeping byte-identical copies that could drift apart.
-pub(super) fn resolve_qualified<'a>(
+pub(crate) fn resolve_qualified<'a>(
     tools: &'a [McpToolDef],
     qualified: &str,
 ) -> Option<(&'a McpToolDef, String)> {
@@ -71,7 +71,7 @@ const UNANSWERED_NOTE: &str =
 
 /// Everything the per-call helper needs from the provider loop, bundled so
 /// both providers pass one struct instead of six references.
-pub(super) struct ToolCallCtx<'a> {
+pub(crate) struct ToolCallCtx<'a> {
     pub app: &'a AppHandle,
     pub channel: &'a str,
     pub db: &'a Database,
@@ -102,9 +102,12 @@ impl ToolCallCtx<'_> {
 }
 
 /// Result of one tool call, ready to append as the `tool` turn.
-pub(super) struct ToolOutcome {
+pub(crate) struct ToolOutcome {
     /// The (possibly capped) text the model gets back.
     pub for_model: String,
+    /// The call failed, or was refused: `update_plan` only shows a plan it
+    /// accepted.
+    pub is_error: bool,
 }
 
 /// Run one model-requested tool call end to end: emit `ToolCall`, ask the
@@ -119,7 +122,7 @@ pub(super) struct ToolOutcome {
 /// The one exception is a workspace tool that changes files: once
 /// dispatched it runs to the end whatever Stop does, so its `ToolResult`
 /// goes out first and the change is on record.
-pub(super) async fn execute_tool_call(
+pub(crate) async fn execute_tool_call(
     ctx: &ToolCallCtx<'_>,
     call_id: &str,
     tool_def: &McpToolDef,
@@ -253,6 +256,7 @@ pub(super) async fn execute_tool_call(
                 );
                 return Some(ToolOutcome {
                     for_model: note.to_string(),
+                    is_error: true,
                 });
             }
             ApprovalDecision::AllowAlways if builtin => {
@@ -296,6 +300,8 @@ pub(super) async fn execute_tool_call(
             Ok(crate::skills::dispatch(ctx.app, ctx.session_id, ctx.workspace_root, tool_name, args).await)
         } else if builtin && tool_name == crate::tools::run_script::TOOL_NAME {
             Ok(crate::tools::run_script::dispatch(ctx.db, ctx.workspace_root, args).await)
+        } else if builtin && tool_name == crate::tools::plan::TOOL_NAME {
+            Ok(crate::tools::plan::dispatch(args))
         } else {
             crate::mcp::dispatch_tool_call(
                 ctx.db,
@@ -364,7 +370,7 @@ pub(super) async fn execute_tool_call(
     if mutates && ctx.cancel.notified().now_or_never().is_some() {
         return None;
     }
-    Some(ToolOutcome { for_model })
+    Some(ToolOutcome { for_model, is_error })
 }
 
 /// Truncate a tool result to `max_bytes` on a UTF-8 boundary and append a
@@ -375,7 +381,7 @@ pub(super) async fn execute_tool_call(
 /// Shared between providers so a tweak to truncation phrasing (or the
 /// "Ask the tool again with narrower arguments" hint, which the model
 /// reads as guidance) lands in both transports at once.
-pub(super) fn cap_tool_text(s: &str, max_bytes: usize) -> String {
+pub(crate) fn cap_tool_text(s: &str, max_bytes: usize) -> String {
     if s.len() <= max_bytes {
         return s.to_string();
     }
@@ -433,7 +439,7 @@ pub(super) async fn screen_host(base_url: &str, cancel: &Notify) -> Option<Resul
 /// named but the catalogue lacks (its server switched off since, say), so
 /// the card shows the name and arguments it sent — the frontend otherwise
 /// drew a placeholder "(unknown)" with no arguments.
-pub(super) fn emit_unknown_tool_call(app: &AppHandle, channel: &str, id: &str, name: &str, arguments: Value) {
+pub(crate) fn emit_unknown_tool_call(app: &AppHandle, channel: &str, id: &str, name: &str, arguments: Value) {
     let _ = app.emit(
         channel,
         StreamEvent::ToolCall {
@@ -475,116 +481,6 @@ fn clip_error_body(raw: &[u8]) -> String {
         format!("{}…", text.trim_end_matches('\u{FFFD}').trim())
     } else {
         text.trim().to_string()
-    }
-}
-
-/// Soft ceiling on the serialized `messages` array we'll ship to the
-/// provider. After a few tool turns with multi-KB results, the running
-/// history grows fast — every subsequent call has to re-send the whole
-/// transcript, so the payload scales quadratically with turn count.
-///
-/// Two MiB is generous (most chat sessions stay sub-100 KiB) but small
-/// enough that we don't burn token budgets, hit per-request payload
-/// limits, or stall on slow uploads when the user is stuck behind a thin
-/// link. When we cross it we replace the oldest tool result with a stub —
-/// the model still sees the assistant turn that requested the tool, just
-/// not the (now redundant, possibly huge) reply.
-pub(super) const SOFT_MESSAGES_CAP_BYTES: usize = 2 * 1024 * 1024;
-
-/// Crude byte-size estimate for a JSON-encoded `messages` array. Uses
-/// `serde_json::to_vec` so the number matches what reqwest will actually
-/// upload — anything more clever risks drifting from the wire shape.
-fn messages_payload_size(messages: &[Value]) -> usize {
-    serde_json::to_vec(messages).map(|v| v.len()).unwrap_or(0)
-}
-
-/// Replace the oldest substantive tool-role messages with a short stub
-/// until the payload fits under `SOFT_MESSAGES_CAP_BYTES`, or until no
-/// substantive tool messages remain (at which point the model context is
-/// unrescuable from our side — let the provider decide whether to accept
-/// it). Idempotent across calls so providers can invoke it between every
-/// turn.
-///
-/// We deliberately *don't* drop user / assistant / system messages — that
-/// would break the chat semantics and confuse the model about what it
-/// had said. The stub keeps the tool call's place in the transcript so
-/// the model still sees the call→reply rhythm.
-///
-/// Nor the results of the turn that just ran — the tool messages after the
-/// last other one, which the model is about to read. Images and inlined
-/// files count toward the cap too, and once they alone filled it, every
-/// result was stubbed, the newest included: the model never saw what it
-/// asked for, asked again, and ran into the turn cap.
-///
-/// One pass, oldest first, each slot visited once: the stub text itself
-/// is >64 bytes and still satisfies `is_substantive_tool_msg`, so
-/// re-searching from the start would find the same slot forever when one
-/// stub alone isn't enough (e.g. three multi-MB tool results in a row). The
-/// size is serialised once and then adjusted per stub, not re-serialised
-/// each time.
-pub(super) fn bound_messages_payload(messages: &mut [Value]) {
-    let mut size = messages_payload_size(messages);
-    if size <= SOFT_MESSAGES_CAP_BYTES {
-        return;
-    }
-    let current_turn = messages
-        .iter()
-        .rposition(|m| m.get("role").and_then(Value::as_str) != Some("tool"))
-        .map_or(0, |i| i + 1);
-    for m in &mut messages[..current_turn] {
-        if size <= SOFT_MESSAGES_CAP_BYTES {
-            return;
-        }
-        if is_substantive_tool_msg(m) {
-            let before = content_size(m);
-            stub_tool_message(m);
-            size = size - before + content_size(m);
-        }
-    }
-    if size > SOFT_MESSAGES_CAP_BYTES {
-        // Nothing left to drop — the system / user / assistant turns and
-        // this turn's results alone exceed the cap, or every earlier tool
-        // message is already either short or stubbed. Let the provider's
-        // own context-length error surface to the user if it doesn't fit.
-        tracing::warn!(
-            "messages payload {size} bytes exceeds cap of {} bytes after \
-             dropping every earlier tool result — sending as-is",
-            SOFT_MESSAGES_CAP_BYTES
-        );
-    }
-}
-
-/// Serialised size of a message's `content`, the only part a stub changes.
-/// Compact JSON writes a value the same way wherever it sits, so the
-/// difference before and after is exactly what the whole array changes by.
-fn content_size(m: &Value) -> usize {
-    m.get("content")
-        .and_then(|c| serde_json::to_vec(c).ok())
-        .map_or(0, |v| v.len())
-}
-
-fn is_substantive_tool_msg(m: &Value) -> bool {
-    if m.get("role").and_then(|r| r.as_str()) != Some("tool") {
-        return false;
-    }
-    let content = m.get("content");
-    // Skip messages whose content is already short (already stubbed, or
-    // genuinely empty) so we don't pointlessly re-stub on every loop.
-    match content {
-        Some(Value::String(s)) => s.len() > 64,
-        Some(Value::Array(parts)) => {
-            serde_json::to_vec(parts).map(|v| v.len()).unwrap_or(0) > 64
-        }
-        _ => false,
-    }
-}
-
-fn stub_tool_message(m: &mut Value) {
-    if let Some(obj) = m.as_object_mut() {
-        obj.insert(
-            "content".into(),
-            json!("[earlier tool result dropped to keep the conversation within the size budget]"),
-        );
     }
 }
 
@@ -707,84 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn bound_messages_payload_is_noop_under_cap() {
-        let mut msgs = vec![
-            json!({ "role": "user", "content": "hello" }),
-            json!({ "role": "assistant", "content": "hi" }),
-        ];
-        let before = msgs.clone();
-        bound_messages_payload(&mut msgs);
-        assert_eq!(msgs, before);
-    }
-
-    #[test]
-    fn bound_messages_payload_stubs_oldest_tool_result_first() {
-        // Build a transcript where the first tool message is large enough
-        // to push us over the cap and the second is small. The trimmer
-        // should replace the first and leave the second intact.
-        let big = "x".repeat(SOFT_MESSAGES_CAP_BYTES + 1024);
-        let mut msgs = vec![
-            json!({ "role": "system", "content": "you are a helper" }),
-            json!({ "role": "user", "content": "go" }),
-            json!({ "role": "assistant", "content": "calling tool" }),
-            json!({ "role": "tool", "tool_call_id": "1", "content": big.clone() }),
-            json!({ "role": "assistant", "content": "calling again" }),
-            json!({ "role": "tool", "tool_call_id": "2", "content": "small result" }),
-        ];
-        bound_messages_payload(&mut msgs);
-        // First tool message stubbed.
-        assert!(
-            msgs[3]["content"]
-                .as_str()
-                .unwrap()
-                .contains("dropped to keep the conversation"),
-            "first tool message should be stubbed, got: {:?}",
-            msgs[3]
-        );
-        // Second tool message untouched.
-        assert_eq!(msgs[5]["content"], "small result");
-        // System / user / assistant messages must be left alone.
-        assert_eq!(msgs[0]["role"], "system");
-        assert_eq!(msgs[1]["content"], "go");
-        assert_eq!(msgs[2]["content"], "calling tool");
-    }
-
-    #[test]
-    fn bound_messages_payload_handles_multiple_huge_tool_messages() {
-        // Three tool messages each large enough that stubbing one isn't
-        // enough to clear the cap. Regression for an earlier impl that
-        // used `iter_mut().find(...)` and re-found the same just-stubbed
-        // slot on every iteration — spinning forever because the stub
-        // text itself is >64 bytes and `is_substantive_tool_msg` still
-        // matched it. With a single forward pass, each slot is visited at
-        // most once and the loop terminates.
-        let big = "y".repeat(SOFT_MESSAGES_CAP_BYTES / 2);
-        let mut msgs = vec![
-            json!({ "role": "user", "content": "go" }),
-            json!({ "role": "tool", "tool_call_id": "1", "content": big.clone() }),
-            json!({ "role": "assistant", "content": "next" }),
-            json!({ "role": "tool", "tool_call_id": "2", "content": big.clone() }),
-            json!({ "role": "assistant", "content": "another" }),
-            json!({ "role": "tool", "tool_call_id": "3", "content": big.clone() }),
-        ];
-        // Must terminate, not hang. The test runner enforces a timeout
-        // implicitly via the cargo test harness, so a hang fails the
-        // suite even without an explicit panic.
-        bound_messages_payload(&mut msgs);
-        // After: payload must be under cap.
-        assert!(
-            messages_payload_size(&msgs) <= SOFT_MESSAGES_CAP_BYTES,
-            "size {} still over cap {}",
-            messages_payload_size(&msgs),
-            SOFT_MESSAGES_CAP_BYTES
-        );
-        // At least one tool message stubbed; non-tool messages untouched.
-        assert_eq!(msgs[0]["content"], "go");
-        assert_eq!(msgs[2]["content"], "next");
-        assert_eq!(msgs[4]["content"], "another");
-    }
-
-    #[test]
     fn cap_tool_text_passes_short_results_through_untouched() {
         assert_eq!(cap_tool_text("short result", 1024), "short result");
         // Exactly at the cap is still untouched (the guard is `<=`).
@@ -856,45 +674,6 @@ mod tests {
         assert!(body.ends_with('…'));
         assert!(body.len() <= MAX_ERROR_BODY_BYTES + '…'.len_utf8());
     }
-
-    #[test]
-    fn bound_messages_payload_leaves_short_tool_messages_alone() {
-        // Even when the array is over the cap, short tool messages stay —
-        // dropping a 30-byte content for a 30-byte stub buys nothing and
-        // would loop forever otherwise.
-        let short_tool = json!({ "role": "tool", "content": "ok" });
-        let mut msgs = vec![
-            json!({ "role": "user", "content": "x".repeat(SOFT_MESSAGES_CAP_BYTES) }),
-            short_tool.clone(),
-        ];
-        bound_messages_payload(&mut msgs);
-        assert_eq!(msgs[1], short_tool);
-    }
-
-    #[test]
-    fn bound_messages_payload_never_stubs_the_results_the_model_is_about_to_read() {
-        // An attached image alone fills the cap. Earlier results go, but the
-        // ones this turn produced stay: stubbing them too had the model ask
-        // for the same thing again until it hit the turn cap.
-        let image = "i".repeat(SOFT_MESSAGES_CAP_BYTES);
-        let result = "r".repeat(1024);
-        let mut msgs = vec![
-            json!({ "role": "user", "content": image }),
-            json!({ "role": "assistant", "content": null, "tool_calls": [] }),
-            json!({ "role": "tool", "tool_call_id": "1", "content": result.clone() }),
-            json!({ "role": "assistant", "content": null, "tool_calls": [] }),
-            json!({ "role": "tool", "tool_call_id": "2", "content": result.clone() }),
-            json!({ "role": "tool", "tool_call_id": "3", "content": result.clone() }),
-        ];
-        bound_messages_payload(&mut msgs);
-        assert!(
-            msgs[2]["content"].as_str().unwrap().contains("dropped to keep the conversation"),
-            "an earlier turn's result is stubbed: {:?}",
-            msgs[2]
-        );
-        assert_eq!(msgs[4]["content"], result.as_str());
-        assert_eq!(msgs[5]["content"], result.as_str());
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -955,6 +734,26 @@ pub struct ChatMessageIn {
     /// Base64 image data (no data-URI prefix) for multimodal models.
     #[serde(default)]
     pub images: Vec<String>,
+    /// On an earlier reply: the tool calls it made and what they returned,
+    /// so the model remembers them on the next message instead of only its
+    /// own words about them. The frontend picks and shortens them
+    /// (`src/lib/toolReplay.ts`); `agent::history` sends them on.
+    #[serde(default)]
+    pub tool_calls: Vec<HistoryToolCall>,
+}
+
+/// A tool call an earlier reply made, as [`ChatMessageIn::tool_calls`]
+/// carries it back.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct HistoryToolCall {
+    /// Unique within the request — the provider pairs call and result by it.
+    pub id: String,
+    /// The name the model called it by.
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Value,
+    #[serde(default)]
+    pub result: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

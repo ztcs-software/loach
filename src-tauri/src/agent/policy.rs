@@ -104,11 +104,17 @@ impl Policy {
         }
     }
 
+    /// Whether the agent allows `def`. Not for the skill tools, which
+    /// [`Self::skills`] governs.
+    pub fn allows(&self, def: &McpToolDef) -> bool {
+        self.tools.as_ref().is_none_or(|allowed| allowed.contains(&tool_id(def)))
+    }
+
     /// Drop the tools the agent doesn't allow. Not for the skill tools,
     /// which [`Self::skills`] governs.
     pub fn retain(&self, tools: &mut Vec<McpToolDef>) {
-        if let Some(allowed) = &self.tools {
-            tools.retain(|t| allowed.contains(&tool_id(t)));
+        if self.tools.is_some() {
+            tools.retain(|t| self.allows(t));
         }
     }
 

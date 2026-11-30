@@ -15,6 +15,7 @@ import {
   MoreHorizontal,
   Pin,
   PinOff,
+  Play,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -53,7 +54,8 @@ import { useToastStore } from "@/stores/toastStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { speechAvailable, useSpeechStore } from "@/stores/speechStore";
 import { SOURCES_TOOL } from "@/lib/sources";
-import { NOTICE_TOOL } from "@/lib/notices";
+import { NOTICE_TOOL, PAUSED_TOOL } from "@/lib/notices";
+import { PLAN_TOOL, UPDATE_PLAN_TOOL } from "@/lib/plan";
 import { SourcesUsedChip } from "./library/SourcesUsedChip";
 
 interface MessageProps {
@@ -548,6 +550,7 @@ function ThinkingBlock({ text, isStreaming }: { text: string; isStreaming?: bool
 
 function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: MessageProps) {
   const regenerateLast = useChatStore((s) => s.regenerateLast);
+  const continueReply = useChatStore((s) => s.continueReply);
   const forkChat = useChatStore((s) => s.fork);
   const pinMessage = useChatStore((s) => s.pinMessage);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -716,11 +719,23 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
     [isUser, message.tool_calls_json],
   );
   // The Library sources record and any notices render as their own chips,
-  // not as tool calls.
+  // not as tool calls. The plan shows as the checklist above the message
+  // box, so neither its record nor a plan update the model got through
+  // shows here (a refused one does, so its error is seen); the pause marker
+  // shows as Continue.
   const sourcesRecord = allToolCalls.find((c) => c.tool === SOURCES_TOOL) ?? null;
   const notices = useMemo(() => allToolCalls.filter((c) => c.tool === NOTICE_TOOL), [allToolCalls]);
+  const paused = allToolCalls.some((c) => c.tool === PAUSED_TOOL);
   const toolCalls = useMemo(
-    () => allToolCalls.filter((c) => c.tool !== SOURCES_TOOL && c.tool !== NOTICE_TOOL),
+    () =>
+      allToolCalls.filter(
+        (c) =>
+          c.tool !== SOURCES_TOOL &&
+          c.tool !== NOTICE_TOOL &&
+          c.tool !== PLAN_TOOL &&
+          c.tool !== PAUSED_TOOL &&
+          !(c.tool === UPDATE_PLAN_TOOL && !c.is_error),
+      ),
     [allToolCalls],
   );
   const saveToLibrary = useLibraryStore((s) => s.saveToLibrary);
@@ -1039,6 +1054,21 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
               </AttachmentActions>
             ))}
           </div>
+        )}
+        {/* Paused at the round limit, and still the chat's last reply: carry
+            it on. `canRegenerate` says it's the last one and nothing is
+            running in the chat. */}
+        {!isUser && paused && canRegenerate && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void continueReply(message.session_id)}
+            className="mt-3 h-8 gap-1.5 rounded-lg px-3 text-xs"
+            title="Let the model carry on — its tool calls and results so far go back with the message"
+          >
+            <Play className="h-3 w-3 fill-current" />
+            Continue
+          </Button>
         )}
         {!isUser && files.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">

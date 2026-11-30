@@ -18,3 +18,19 @@ export function noticeRecord(text: string): ToolCallRecord {
     is_error: true,
   };
 }
+
+/** A reply that paused at the chat's round limit carries this record, so
+ *  the chat offers Continue on it — after a restart too. */
+export const PAUSED_TOOL = "loach_paused";
+
+export function pausedRecord(): ToolCallRecord {
+  return {
+    id: `paused_${Date.now()}`,
+    server_id: "__builtin__",
+    server_name: "Loach",
+    tool: PAUSED_TOOL,
+    arguments: {},
+    result: null,
+    is_error: false,
+  };
+}

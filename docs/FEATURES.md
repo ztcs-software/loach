@@ -1055,14 +1055,46 @@ Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
 model — or its agent's round limit (§7.1): tools can run in every round
-but the last, which goes out
-without tools, so a model still reaching for one answers with what it has; if it asks for tools anyway,
-they aren't run and the reply ends with "Stopped after 10 tool-use turns"
-(the chat's limit in place of 10). An agent can also narrow which tools a
-chat is offered (§7.1).
+but the last, which goes out without tools, so a model still reaching for
+one answers with what it has. A reply that used up its rounds that way
+**pauses** rather than failing: it ends with *Paused at this chat's limit
+of tool rounds*, keeps everything it did, and shows a **Continue** button
+while it's the chat's last reply. Continue sends "Continue where you left
+off." — with the paused reply's tool calls and results — so the model
+picks up where it stopped. An agent can also narrow which tools a chat is
+offered (§7.1).
+
 Each tool result the model gets back is capped at 32 KB, with a note
-saying so — the chat shows the whole result (up to 256 KB for an MCP
-tool).
+saying so, and the chat keeps the same 32 KB of it.
+
+**Tool results are remembered.** A reply's tool calls and what they
+returned go back to the model with the later messages, so a follow-up
+doesn't run the same tools again or guess at what they said: the latest
+reply that used tools sends back up to 8,000 characters of each result,
+the three before it 600, older ones none, and long strings in a call's
+arguments (a whole file being written) are cut short. They go as real
+tool calls when the next message offers tools, and as text in the reply
+when it doesn't.
+
+**Within the context window.** Each round re-sends the conversation with
+every tool result so far. Before one goes out, Loach estimates its size in
+tokens against the model's context length — less room for the reply (Max
+Tokens, at most half the window) and the tool definitions — and when it
+doesn't fit, shortens the oldest tool results to their first 1,500
+characters, then drops them, until it does. It never touches what you or
+the model wrote, nor the results the model is about to read. An
+OpenAI-compatible model is measured against the context length set for
+the chat (32k unless you set one), since those servers don't report
+theirs.
+
+**Plan checklist.** For a task of several steps the model can keep a
+checklist with the built-in `update_plan` tool; it's pinned above the
+message box — each step pending, in progress or done — and updates as the
+reply goes. It stays up across a Continue, can be collapsed or closed, and
+goes once every step is done. On by default in **Settings → Tools → Plan
+checklist**, but only offered in a chat that already has other tools (so
+a model that can't take tools never gets sent one); an agent's tool list
+can leave it out.
 
 ### 9.1 Web fetch
 
@@ -1263,6 +1295,11 @@ Chat (§2.8).
   lands in the chat as a previewable, savable attachment. The bundled font
   covers Latin-script text only: Cyrillic, Greek, CJK and emoji print as
   `?`, and the tool tells the model how many characters that hit.
+
+**update_plan** (Plan checklist, §9) is the exception to "off by
+default": it's on, but only offered beside other tools. Its calls don't
+show as tool chips — the checklist above the message box is the view of
+them — unless one fails.
 
 Calls render in the collapsible tool-call block described in §2.1.
 

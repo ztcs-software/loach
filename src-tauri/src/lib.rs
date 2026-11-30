@@ -1,4 +1,4 @@
-mod agents;
+mod agent;
 mod commands;
 mod db;
 mod gpu;

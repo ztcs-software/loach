@@ -612,20 +612,22 @@ it in **Settings → MCP** and turn off **Ask before
 each tool call**; to re-enable prompts for tools you answered "Always
 allow" for, use **Ask again for all** in the same editor and save.
 
-### "Stopped after 10 tool-use turns"
+### "Paused at this chat's limit of tool rounds"
 
-**Problem.** A reply ends with this error while the model is still calling
-tools.
+**Problem.** A reply ends with this note and a **Continue** button while
+the task isn't finished.
 
 **Solution.** Each reply gets at most 10 rounds with the model, so a
 model stuck in a loop can't run forever: tools can run in the first nine,
-and the tenth is sent without tools so the model can wrap up; this error
-means it asked for them anyway, and those calls weren't run. Either it was stuck, or the task
-needs more steps than that. Send a follow-up ("continue") to give it
-another 10 rounds, or break the task into smaller requests. A chat that
-runs as an agent gets the agent's round limit instead of 10 (the number
-in the message says which), and you can raise it to as many as 50 in the
-agent's editor (**Agents & Skills → Agents**). With the
+and the tenth is sent without tools so the model can wrap up with what it
+has. The reply keeps everything it did. Press **Continue** to let it carry
+on — the reply's tool calls and results go back with that message, so it
+doesn't start over — or break the task into smaller requests. If it
+pauses again on the same step, it's probably stuck: ask it what's going
+wrong instead. A chat that runs as an agent gets the agent's round limit
+instead of 10, and you can raise it to as many as 50 in the agent's
+editor (**Agents & Skills → Agents**). (Loach 1.7 and earlier ended such a
+reply with *Stopped after 10 tool-use turns* instead.) With the
 workspace tools, pointing it at the right files up front (or putting that
 in the folder's `LOACHFILE.md`, or the `CLAUDE.md` or `AGENTS.md` Loach
 falls back to) saves rounds spent searching.

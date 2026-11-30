@@ -135,7 +135,7 @@ pub struct Agent {
     /// leaves the chat's own.
     #[serde(default)]
     pub params_json: Option<String>,
-    /// JSON array of tool ids (see `agents::tool_id`) — the only tools the
+    /// JSON array of tool ids (see `agent::tool_id`) — the only tools the
     /// agent may use — or null for every tool the chat would otherwise get.
     #[serde(default)]
     pub tools_json: Option<String>,
@@ -3727,7 +3727,7 @@ impl Database {
 
         // Screened like the commands screen them: a model only with a known
         // provider, and a round limit in range. A `tools_json` that doesn't
-        // parse reads as "no tools" (see `agents::Policy`), never as all.
+        // parse reads as "no tools" (see `agent::Policy`), never as all.
         for a in &d.agents {
             let model = a
                 .model
@@ -3746,7 +3746,7 @@ impl Database {
                     model,
                     a.params_json,
                     a.tools_json,
-                    a.max_rounds.clamp(1, crate::agents::MAX_ROUNDS_LIMIT),
+                    a.max_rounds.clamp(1, crate::agent::MAX_ROUNDS_LIMIT),
                     a.created_at,
                     a.updated_at,
                 ],
@@ -5249,7 +5249,7 @@ mod tests {
         assert_eq!(stats.agents, 1);
         let restored = db2.get_agent(&kept.id).unwrap().expect("agent restored");
         assert_eq!(restored.tools_json, kept.tools_json);
-        assert_eq!(restored.max_rounds, crate::agents::MAX_ROUNDS_LIMIT);
+        assert_eq!(restored.max_rounds, crate::agent::MAX_ROUNDS_LIMIT);
         let agent_of = |id: &str| db2.get_session(id).unwrap().unwrap().agent_id;
         assert_eq!(agent_of(&a.id).as_deref(), Some(kept.id.as_str()));
         assert_eq!(agent_of(&fork.id).as_deref(), Some(kept.id.as_str()));

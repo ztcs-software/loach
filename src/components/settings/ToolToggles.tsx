@@ -6,7 +6,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/types";
-import { ArrowDownAZ, Binary, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, Network, Ruler, Terminal } from "lucide-react";
+import { ArrowDownAZ, Binary, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, ListChecks, Network, Ruler, Terminal } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -228,6 +228,24 @@ export const RUN_SCRIPT_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
       the command. A script runs as you, so it can reach any file and the
       network. Runs stop after 5 minutes. Not in Private Chat. Skill scripts
       have their own switch in Agents & Skills → Skills.
+    </>
+  ),
+};
+
+/** Settings → Tools → Plan checklist. Not in `TOOL_TOGGLES` either: it's on
+ *  by default and only ever offered beside other tools, so onboarding's
+ *  presets have nothing to say about it. */
+export const PLAN_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
+  key: "plan_checklist_enabled",
+  icon: ListChecks,
+  title: "Plan checklist",
+  blurb: "The model keeps a checklist of a multi-step task",
+  description: (
+    <>
+      For a task that takes several steps, the model writes down a short
+      checklist and ticks it off as it goes; it shows above the message box.
+      Helps smaller models stay on task. Only offered in chats that have
+      other tools, and not in Private Chat.
     </>
   ),
 };

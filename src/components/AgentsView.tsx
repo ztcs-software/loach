@@ -34,7 +34,7 @@ import {
 import { useConfirm } from "@/components/ConfirmDialog";
 import { DefaultModelPicker } from "@/components/DefaultModelPicker";
 import { SkillsTab } from "@/components/settings/SkillsTab";
-import { RUN_SCRIPT_TOGGLE, TOOL_TOGGLES } from "@/components/settings/ToolToggles";
+import { PLAN_TOGGLE, RUN_SCRIPT_TOGGLE, TOOL_TOGGLES } from "@/components/settings/ToolToggles";
 import {
   AGENT_ICONS,
   DEFAULT_AGENT_ICON,
@@ -821,7 +821,7 @@ function ToolPicker({ value, onChange }: { value: string[] | null; onChange: (v:
   const switchOn = (key: string) =>
     (useSettingsStore.getState() as unknown as Record<string, unknown>)[key] === true;
   const toggleTitle = (key: string) =>
-    [...TOOL_TOGGLES, RUN_SCRIPT_TOGGLE].find((t) => t.key === key)?.title ?? key;
+    [...TOOL_TOGGLES, RUN_SCRIPT_TOGGLE, PLAN_TOGGLE].find((t) => t.key === key)?.title ?? key;
 
   return (
     <div className="space-y-2.5">

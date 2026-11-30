@@ -33,6 +33,7 @@ pub mod hash;
 pub mod ip_tool;
 pub mod json_tool;
 pub mod pdf;
+pub mod plan;
 pub mod run_script;
 pub mod sort_tool;
 pub mod unit_convert;

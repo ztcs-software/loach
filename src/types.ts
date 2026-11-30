@@ -473,6 +473,28 @@ export interface ChatMessageIn {
   role: "user" | "assistant" | "system";
   content: string;
   images: string[]; // base64
+  /** On an earlier reply: the tool calls it made and what they returned, so
+   *  the model remembers them on the next message. Picked and shortened by
+   *  `lib/toolReplay.ts`. */
+  tool_calls?: HistoryToolCall[];
+}
+
+/** A tool call an earlier reply made, sent back with it. Mirrors
+ *  `src-tauri/src/providers/mod.rs::HistoryToolCall`. */
+export interface HistoryToolCall {
+  /** Unique within the request — the provider pairs call and result by it. */
+  id: string;
+  /** The name the model called it by. */
+  name: string;
+  arguments: unknown;
+  result: string;
+}
+
+/** One step of the model's plan (`update_plan`). Mirrors
+ *  `src-tauri/src/tools/plan.rs::PlanStep`. */
+export interface PlanStep {
+  step: string;
+  status: "pending" | "in_progress" | "completed";
 }
 
 export interface ChatRequest {
@@ -508,10 +530,14 @@ export type StreamEvent =
   | { kind: "thinking"; delta: string }
   /** Stream ended naturally — provider emitted its EOF / `[DONE]` marker.
    *  `cut_off`: it stopped at a limit rather than at the end of the answer
-   *  — Max Tokens, or the context window filling first. Mirrors
+   *  — Max Tokens, the context window filling first, or the chat's tool
+   *  rounds running out (`rounds`: the chat offers Continue). Mirrors
    *  `src-tauri/src/stream.rs::CutOff`. `tools`: the request carried tool
    *  definitions. */
-  | { kind: "done"; cut_off?: "max_tokens" | "context"; tools?: boolean }
+  | { kind: "done"; cut_off?: "max_tokens" | "context" | "rounds"; tools?: boolean }
+  /** The model's plan for the task (`update_plan`): the whole list, each
+   *  time it changes. Pinned above the message box. */
+  | { kind: "plan"; steps: PlanStep[] }
   /** Stream was cancelled mid-flight. Distinct from `done` so callers
    *  can avoid the "real completion" side-effects (memory extraction,
    *  unread dot) on an interrupted reply. Mirrors
@@ -686,6 +712,10 @@ export interface Settings {
    *  run code the model writes or a script in the chat's workspace. Every
    *  run still asks. */
   run_script_enabled: boolean;
+  /** Settings → Tools → Plan checklist: whether `update_plan` is offered,
+   *  beside other tools only, for the model to keep a checklist of a
+   *  multi-step task. On by default. */
+  plan_checklist_enabled: boolean;
   /** How long Ollama keeps the resolved model resident in VRAM after each
    *  request (the `keep_alive` field). The default `"5m"` matches Ollama's
    *  own idle-unload timeout; longer values (or `"-1"` = until unloaded)
@@ -785,6 +815,7 @@ export const DEFAULT_SETTINGS: Settings = {
   skills_enabled: false,
   skill_scripts_enabled: false,
   run_script_enabled: false,
+  plan_checklist_enabled: true,
   ollama_keep_alive: "5m",
   default_num_ctx: 16384,
   thinking_default: true,

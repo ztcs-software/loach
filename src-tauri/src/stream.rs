@@ -99,7 +99,9 @@ pub enum StreamEvent {
     /// `cut_off`: the model stopped at a length limit (Ollama's
     /// `done_reason: "length"`, OpenAI's `finish_reason: "length"`), not
     /// because it was done — the UI says so, and which limit, where the cut
-    /// used to pass for a finished reply. Left out of the event when `None`.
+    /// used to pass for a finished reply — or paused at the chat's round
+    /// limit (`Rounds`), when the UI offers Continue. Left out of the event
+    /// when `None`.
     ///
     /// `tools`: the request carried tool definitions — for the note on a
     /// full window, which suggests switching unused ones off only then. Left
@@ -110,6 +112,9 @@ pub enum StreamEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tools: bool,
     },
+    /// The model's plan for the task (`update_plan`), the whole list, each
+    /// time it changes. The chat pins it above the message box.
+    Plan { steps: Vec<crate::tools::plan::PlanStep> },
     /// Stream was cancelled by the user (or by another command stopping
     /// the runner). Distinct from `Done` so the frontend can avoid
     /// pretending an interrupted generation finished naturally — useful
@@ -196,6 +201,10 @@ pub enum CutOff {
     MaxTokens,
     /// The prompt and the reply together filled the context window first.
     Context,
+    /// The reply used up the chat's tool rounds: the last one went out
+    /// without tools, so the model may have stopped short of the task. Its
+    /// work is kept, and the chat offers Continue.
+    Rounds,
 }
 
 impl CutOff {
