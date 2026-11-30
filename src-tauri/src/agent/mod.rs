@@ -158,6 +158,33 @@ fn paused_at(turn: u32, limit: u32, has_tools: bool) -> bool {
     has_tools && limit > 1 && turn + 1 == limit
 }
 
+/// Whether a round is the last of a run that had tools — the one sent
+/// without them, which [`last_round_note`] explains to the model. A limit of
+/// one round never offers tools, so there's nothing to explain.
+fn notes_last_round(last: bool, has_tools: bool, limit: u32) -> bool {
+    last && has_tools && limit > 1
+}
+
+/// What the model is told on that round: no more tools, answer with what it
+/// has. In the user's turn, as the one place every chat template takes a
+/// late message — but marked as Loach's. A sub-agent answers the reply that
+/// delegated to it; the reply answers the user, who can press Continue.
+fn last_round_note(sub_agent: bool) -> Value {
+    let whom = if sub_agent {
+        "Answer now with what you have: what you found or did, and what's still left to do."
+    } else {
+        "Answer the user now with what you have: what you found or did, and what's still left \
+         to do. They can press Continue to let you carry on."
+    };
+    json!({
+        "role": "user",
+        "content": format!(
+            "[Note from Loach, not from the user: this reply has reached its limit of tool \
+             rounds, so no more tool calls are possible — don't try one. {whom}]"
+        ),
+    })
+}
+
 /// Run a reply to the end: until the model answers, Stop, an error, or the
 /// round limit. Always finishes the stream.
 pub(crate) async fn run<W: Wire>(wire: &mut W, messages: Vec<Value>, r: Run<'_>) -> Result<()> {
@@ -198,7 +225,19 @@ fn drive<'a, W: Wire>(
             // Later rounds carry every tool result so far; keep the history
             // inside the model's window before each one.
             context::fit(&mut messages, r.budget);
-            let Some(round) = wire.round(&messages, last).await? else {
+            // The last round goes without tools, and a model not told so kept
+            // planning its next call — in its thinking — and ended without a
+            // word for the user. Said for this round only: the note isn't
+            // the user's, and never joins the history.
+            let noted = notes_last_round(last, has_tools, limit);
+            if noted {
+                messages.push(last_round_note(r.tool_ctx.via.is_some()));
+            }
+            let round = wire.round(&messages, last).await;
+            if noted {
+                messages.pop();
+            }
+            let Some(round) = round? else {
                 return Ok(Outcome::Stopped { told: true });
             };
             let calls = match round.end {
@@ -422,6 +461,22 @@ mod tests {
         assert!(!paused_at(9, 10, false));
         // A one-round limit never offers tools, so it never pauses.
         assert!(!paused_at(0, 1, true));
+    }
+
+    #[test]
+    fn the_last_round_is_explained_when_tools_were_on_offer() {
+        assert!(notes_last_round(true, true, 10));
+        assert!(!notes_last_round(false, true, 10), "not before the last round");
+        assert!(!notes_last_round(true, false, 10), "no tools to take away");
+        assert!(!notes_last_round(true, true, 1), "a one-round limit never offers tools");
+
+        let reply = last_round_note(false);
+        assert_eq!(reply["role"], "user");
+        let text = reply["content"].as_str().unwrap();
+        assert!(text.starts_with("[Note from Loach, not from the user"));
+        assert!(text.contains("press Continue"));
+        let sub = last_round_note(true);
+        assert!(!sub["content"].as_str().unwrap().contains("Continue"), "a sub-agent has no Continue");
     }
 
     #[test]

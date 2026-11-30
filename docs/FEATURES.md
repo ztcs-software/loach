@@ -1058,8 +1058,8 @@ Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
 model — or its agent's round limit (§7.1): tools can run in every round
-but the last, which goes out without tools, so a model still reaching for
-one answers with what it has. A reply that used up its rounds that way
+but the last, which goes out without tools — with a note telling the model so,
+so it says what it found, did and has left. A reply that used up its rounds that way
 **pauses** rather than failing: it ends with *Paused at this chat's limit
 of tool rounds*, keeps everything it did, and shows a **Continue** button
 while it's the chat's last reply. Continue sends "Continue where you left

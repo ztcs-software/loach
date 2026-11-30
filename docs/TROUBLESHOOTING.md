@@ -619,7 +619,7 @@ the task isn't finished.
 
 **Solution.** Each reply gets at most 10 rounds with the model, so a
 model stuck in a loop can't run forever: tools can run in the first nine,
-and the tenth is sent without tools so the model can wrap up with what it
+and the tenth is sent without tools, with a note asking the model to say what it found, did and has left, so it wraps up with what it
 has. The reply keeps everything it did. Press **Continue** to let it carry
 on — the reply's tool calls and results go back with that message, so it
 doesn't start over — or break the task into smaller requests. If it
