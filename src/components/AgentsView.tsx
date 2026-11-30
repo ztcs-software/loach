@@ -1,0 +1,930 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Bot,
+  Cpu,
+  Loader2,
+  MessageSquarePlus,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Repeat,
+  Trash2,
+  Wrench,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { Field } from "@/components/ui/field";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { DefaultModelPicker } from "@/components/DefaultModelPicker";
+import { SkillsTab } from "@/components/settings/SkillsTab";
+import { RUN_SCRIPT_TOGGLE, TOOL_TOGGLES } from "@/components/settings/ToolToggles";
+import {
+  AGENT_ICONS,
+  DEFAULT_AGENT_ICON,
+  DEFAULT_MAX_ROUNDS,
+  MAX_ROUNDS_LIMIT,
+  agentIcon,
+  agentToolIds,
+  allAgents,
+  type AgentView,
+} from "@/lib/agents";
+import { mcpTools } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+import { useAgentStore } from "@/stores/agentStore";
+import { useChatStore } from "@/stores/chatStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { useSkillStore } from "@/stores/skillStore";
+import { useSpaceStore } from "@/stores/spaceStore";
+import { useToastStore } from "@/stores/toastStore";
+import { useUIStore } from "@/stores/uiStore";
+import type { AgentFields, McpToolsOverview, ProviderId, SkillCatalog } from "@/types";
+
+type AgentsTab = "agents" | "skills";
+
+function toastError(title: string, e: unknown) {
+  useToastStore.getState().push({
+    kind: "error",
+    title,
+    body: e instanceof Error ? e.message : String(e),
+  });
+}
+
+/** Start a fresh chat as `agentId`. */
+async function startChatWith(agentId: string) {
+  useSpaceStore.getState().setViewingSpace(null);
+  useUIStore.getState().setSidebarTab("chats");
+  useUIStore.getState().setPendingAgent({ id: agentId });
+  try {
+    await useChatStore.getState().newSession({ spaceId: null });
+  } catch (e) {
+    toastError("Couldn't start the chat", e);
+  }
+}
+
+/**
+ * Agents & Skills — the sidebar tab. A switch at the top flips between the
+ * agents (built-in and the user's own) and the installed Agent Skills,
+ * which used to live under Settings.
+ */
+export function AgentsView() {
+  const [tab, setTab] = useState<AgentsTab>("agents");
+  const openEditor = useAgentStore((s) => s.openEditor);
+  return (
+    <main className="flex min-w-0 flex-1 flex-col">
+      <ScrollArea className="flex-1">
+        <div className="mx-auto w-full max-w-6xl px-8 py-8">
+          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight text-foreground">
+                <Bot className="h-6 w-6 text-foreground/60" />
+                Agents &amp; Skills
+              </h1>
+              <p className="mt-2 max-w-xl text-sm text-foreground/55">
+                {tab === "agents"
+                  ? "An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use and how many tool rounds a reply can take. Pick one for a chat with the agent button or by typing @."
+                  : "Skills teach the model a kind of task. Agents can narrow which ones their chats are offered."}
+              </p>
+            </div>
+            {tab === "agents" && (
+              <Button onClick={() => openEditor(null)} className="gap-1.5 rounded-xl">
+                <Plus className="h-4 w-4" />
+                New agent
+              </Button>
+            )}
+          </header>
+
+          <Tabs value={tab} onValueChange={(v) => setTab(v as AgentsTab)}>
+            <TabsList>
+              <TabsTrigger value="agents">Agents</TabsTrigger>
+              <TabsTrigger value="skills">Skills</TabsTrigger>
+            </TabsList>
+            <TabsContent value="agents" className="mt-6">
+              <AgentsGrid />
+            </TabsContent>
+            <TabsContent value="skills" className="mt-6">
+              <div className="max-w-3xl space-y-6">
+                <SkillsTab />
+              </div>
+            </TabsContent>
+          </Tabs>
+        </div>
+      </ScrollArea>
+      <AgentEditorDialog />
+    </main>
+  );
+}
+
+function AgentsGrid() {
+  const { confirm } = useConfirm();
+  const saved = useAgentStore((s) => s.agents);
+  const hydrated = useAgentStore((s) => s.hydrated);
+  const loadError = useAgentStore((s) => s.error);
+  const hydrate = useAgentStore((s) => s.hydrate);
+  const remove = useAgentStore((s) => s.remove);
+  const openEditor = useAgentStore((s) => s.openEditor);
+  const agents = useMemo(() => allAgents(saved), [saved]);
+  const mine = agents.filter((a) => !a.builtIn);
+  const builtIn = agents.filter((a) => a.builtIn);
+
+  const handleDelete = async (agent: AgentView) => {
+    const ok = await confirm({
+      title: `Delete “${agent.name}”?`,
+      body: "The agent is removed permanently. Chats and Spaces using it carry on without an agent.",
+      confirmLabel: "Delete agent",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await remove(agent.id);
+    } catch (e) {
+      toastError("Couldn't delete the agent", e);
+    }
+  };
+
+  const card = (agent: AgentView) => (
+    <AgentCard
+      key={agent.id}
+      agent={agent}
+      onOpen={() => openEditor(agent)}
+      onChat={() => void startChatWith(agent.id)}
+      onDelete={agent.builtIn ? undefined : () => void handleDelete(agent)}
+    />
+  );
+
+  return (
+    <div className="space-y-8">
+      <section>
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/55">
+          Your agents
+        </h2>
+        {!hydrated ? (
+          <div className="flex items-center gap-2 py-6 text-sm text-foreground/50">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading agents…
+          </div>
+        ) : loadError ? (
+          <div className="rounded-2xl border border-destructive/30 px-4 py-4 text-sm text-foreground/70">
+            Couldn't load your agents: {loadError}{" "}
+            <button type="button" className="underline underline-offset-2" onClick={() => void hydrate()}>
+              Try again
+            </button>
+          </div>
+        ) : mine.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-foreground/15 px-6 py-8 text-center">
+            <p className="text-sm text-foreground/60">
+              No agents of your own yet. Make one for a job you do often — a read-only code
+              reviewer, a researcher with web tools, a writer on a bigger model.
+            </p>
+            <Button onClick={() => openEditor(null)} variant="outline" className="mt-4 gap-1.5 rounded-xl">
+              <Plus className="h-4 w-4" />
+              Create your first agent
+            </Button>
+          </div>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{mine.map(card)}</div>
+        )}
+      </section>
+      <section>
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/55">
+          Built-in
+        </h2>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{builtIn.map(card)}</div>
+      </section>
+    </div>
+  );
+}
+
+function MetaChip({ icon, children, title }: { icon: React.ReactNode; children: React.ReactNode; title?: string }) {
+  return (
+    <span
+      className="inline-flex max-w-[18ch] items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2 py-0.5 text-foreground/65"
+      title={title}
+    >
+      {icon}
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
+function toolsLabel(agent: AgentView): string {
+  const ids = agentToolIds(agent);
+  if (ids === null) return "All tools";
+  if (ids.length === 0) return "No tools";
+  return `${ids.length} tool${ids.length === 1 ? "" : "s"}`;
+}
+
+function AgentCard({
+  agent,
+  onOpen,
+  onChat,
+  onDelete,
+}: {
+  agent: AgentView;
+  onOpen: () => void;
+  onChat: () => void;
+  onDelete?: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const Icon = agentIcon(agent.icon);
+  return (
+    <article className="group relative flex h-full flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-5 transition-colors hover:border-foreground/20 hover:bg-foreground/[0.04]">
+      {/* Opening the agent is a button stretched over the card, under its
+          Chat and ⋯ buttons, as on a snippet's card. */}
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={agent.builtIn ? `View agent: ${agent.name}` : `Edit agent: ${agent.name}`}
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      />
+      <header className="flex items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="line-clamp-1 text-[15px] font-semibold text-foreground/90">{agent.name}</h3>
+          {agent.builtIn && <p className="text-[11px] text-foreground/45">Built-in</p>}
+        </div>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Agent actions"
+              className={cn(
+                "relative -m-1 rounded-md p-1 text-foreground/45 transition-opacity hover:bg-foreground/10 hover:text-foreground",
+                menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+              )}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={onChat}>
+              <MessageSquarePlus className="h-4 w-4" /> New chat
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onOpen}>
+              <Pencil className="h-4 w-4" /> {agent.builtIn ? "View" : "Edit"}
+            </DropdownMenuItem>
+            {onDelete && (
+              <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
+                <Trash2 className="h-4 w-4" /> Delete
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
+
+      <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-[12.5px] leading-relaxed text-foreground/60">
+        {agent.description ?? (agent.instructions.trim() || "No instructions.")}
+      </p>
+
+      <div className="flex-1" />
+
+      <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10.5px]">
+          <MetaChip icon={<Cpu className="h-2.5 w-2.5 shrink-0" />} title={agent.model ? `${agent.provider} · ${agent.model}` : undefined}>
+            {agent.model ?? "Chat's model"}
+          </MetaChip>
+          <MetaChip icon={<Wrench className="h-2.5 w-2.5 shrink-0" />}>{toolsLabel(agent)}</MetaChip>
+          <MetaChip icon={<Repeat className="h-2.5 w-2.5 shrink-0" />} title="Tool rounds per reply">
+            {agent.max_rounds} rounds
+          </MetaChip>
+        </div>
+        <Button size="sm" variant="outline" onClick={onChat} className="relative h-8 shrink-0 gap-1 rounded-lg px-3 text-xs">
+          <MessageSquarePlus className="h-3 w-3" />
+          Chat
+        </Button>
+      </footer>
+    </article>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Editor
+// ---------------------------------------------------------------------------
+
+/** The model settings the editor offers, as typed. Empty = not set. */
+interface ParamDraft {
+  temperature: string;
+  top_p: string;
+  num_ctx: string;
+  max_tokens: string;
+  think: "" | "on" | "off";
+}
+
+const EMPTY_PARAMS: ParamDraft = { temperature: "", top_p: "", num_ctx: "", max_tokens: "", think: "" };
+
+function parseParamsJson(json: string | null): Record<string, unknown> {
+  if (!json) return {};
+  try {
+    const v: unknown = JSON.parse(json);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function draftOf(json: string | null): ParamDraft {
+  const p = parseParamsJson(json);
+  const str = (v: unknown) => (typeof v === "number" ? String(v) : "");
+  return {
+    temperature: str(p.temperature),
+    top_p: str(p.top_p),
+    num_ctx: str(p.num_ctx),
+    max_tokens: str(p.max_tokens),
+    think: p.think === true ? "on" : p.think === false ? "off" : "",
+  };
+}
+
+/** The settings JSON to save, keeping keys the editor doesn't show; or an
+ *  error to show. */
+function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null } | { error: string } {
+  const out = parseParamsJson(base);
+  const num = (
+    key: keyof Omit<ParamDraft, "think">,
+    label: string,
+    min: number,
+    max: number,
+    integer: boolean,
+  ): string | null => {
+    const raw = d[key].trim();
+    if (!raw) {
+      delete out[key];
+      return null;
+    }
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < min || v > max || (integer && !Number.isInteger(v))) {
+      return `${label} must be ${integer ? "a whole number " : ""}between ${min} and ${max}.`;
+    }
+    out[key] = v;
+    return null;
+  };
+  const error =
+    num("temperature", "Temperature", 0, 2, false) ??
+    num("top_p", "Top P", 0, 1, false) ??
+    num("num_ctx", "Context length", 256, 1_048_576, true) ??
+    num("max_tokens", "Max tokens", 1, 1_048_576, true);
+  if (error) return { error };
+  if (d.think) out.think = d.think === "on";
+  else delete out.think;
+  return { json: Object.keys(out).length > 0 ? JSON.stringify(out) : null };
+}
+
+function AgentEditorDialog() {
+  const { confirm } = useConfirm();
+  const editor = useAgentStore((s) => s.editor);
+  const close = useAgentStore((s) => s.closeEditor);
+  const create = useAgentStore((s) => s.create);
+  const update = useAgentStore((s) => s.update);
+  const editing = editor?.agent ?? null;
+  const readOnly = !!editing?.builtIn;
+
+  const [name, setName] = useState("");
+  const [icon, setIcon] = useState(DEFAULT_AGENT_ICON);
+  const [instructions, setInstructions] = useState("");
+  const [provider, setProvider] = useState<ProviderId | null>(null);
+  const [model, setModel] = useState<string | null>(null);
+  const [params, setParams] = useState<ParamDraft>(EMPTY_PARAMS);
+  const [tools, setTools] = useState<string[] | null>(null);
+  const [rounds, setRounds] = useState(String(DEFAULT_MAX_ROUNDS));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Seed the fields when a different agent (or a new one) opens.
+  useEffect(() => {
+    if (!editor) return;
+    const a = editor.agent;
+    setName(a?.name ?? "");
+    setIcon(a?.icon ?? DEFAULT_AGENT_ICON);
+    setInstructions(a?.instructions ?? "");
+    setProvider(a?.provider ?? null);
+    setModel(a?.model ?? null);
+    setParams(draftOf(a?.params_json ?? null));
+    setTools(a ? agentToolIds(a) : null);
+    setRounds(String(a?.max_rounds ?? DEFAULT_MAX_ROUNDS));
+    setError(null);
+  }, [editor]);
+
+  const fields = (): AgentFields | string => {
+    const n = name.trim();
+    if (!n) return "Give the agent a name.";
+    const r = Number(rounds);
+    if (!Number.isInteger(r) || r < 1 || r > MAX_ROUNDS_LIMIT) {
+      return `The round limit must be a whole number between 1 and ${MAX_ROUNDS_LIMIT}.`;
+    }
+    const p = paramsJsonOf(editing?.params_json ?? null, params);
+    if ("error" in p) return p.error;
+    return {
+      name: n,
+      icon,
+      instructions,
+      provider: model ? provider : null,
+      model: provider ? model : null,
+      params_json: p.json,
+      tools_json: tools === null ? null : JSON.stringify(tools),
+      max_rounds: r,
+    };
+  };
+
+  const baseline = JSON.stringify({
+    name: editing?.name ?? "",
+    icon: editing?.icon ?? DEFAULT_AGENT_ICON,
+    instructions: editing?.instructions ?? "",
+    provider: editing?.provider ?? null,
+    model: editing?.model ?? null,
+    params: draftOf(editing?.params_json ?? null),
+    tools: editing ? agentToolIds(editing) : null,
+    rounds: String(editing?.max_rounds ?? DEFAULT_MAX_ROUNDS),
+  });
+  const dirty =
+    !readOnly &&
+    JSON.stringify({ name, icon, instructions, provider, model, params, tools, rounds }) !== baseline;
+
+  // Escape, the backdrop, ✕ and Cancel all come through here.
+  const requestClose = async () => {
+    if (
+      dirty &&
+      !(await confirm({
+        title: "Discard unsaved changes?",
+        body: editing ? "Your edits to this agent haven't been saved." : "This agent hasn't been saved yet.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    close();
+  };
+
+  const handleSave = async () => {
+    const f = fields();
+    if (typeof f === "string") {
+      setError(f);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      if (editing) await update(editing.id, f);
+      else await create(f);
+      close();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={!!editor} onOpenChange={(o) => !o && void requestClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{readOnly ? editing!.name : editing ? "Edit agent" : "New agent"}</DialogTitle>
+          <DialogDescription>
+            {readOnly
+              ? "A built-in agent: it uses the chat's model and every tool, and can't be edited."
+              : "Instructions, a model, the tools it may use and how many tool rounds a reply can take. Picked for a chat, it switches the chat to its model and settings; the chat can still change them."}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="-mr-2 mt-2 max-h-[62vh] space-y-4 overflow-y-auto pr-2">
+          <Field label="Name">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Read-only reviewer"
+              maxLength={80}
+              disabled={readOnly}
+              autoFocus={!readOnly}
+            />
+          </Field>
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-medium text-foreground/65">Icon</span>
+            <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1.5">
+              {Object.entries(AGENT_ICONS).map(([key, Icon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={icon === key}
+                  aria-label={key.replace(/-/g, " ")}
+                  title={key.replace(/-/g, " ")}
+                  disabled={readOnly}
+                  onClick={() => setIcon(key)}
+                  className={cn(
+                    "grid h-8 w-8 place-items-center rounded-lg border transition-colors disabled:cursor-default",
+                    icon === key
+                      ? "border-primary/50 bg-primary/10 text-primary"
+                      : "border-foreground/10 bg-foreground/[0.03] text-foreground/60 enabled:hover:bg-foreground/[0.08]",
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <Field label="Instructions">
+            <Textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              readOnly={readOnly}
+              placeholder="What the agent is for and how it should work. Goes ahead of the chat's own instructions on every message."
+              className="min-h-[140px] rounded-2xl border-foreground/10 bg-foreground/[0.05]"
+            />
+          </Field>
+
+          {!readOnly && (
+            <>
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-foreground/65">
+                  Model <span className="font-normal text-foreground/45">(optional — leave it on Default model to keep the chat's)</span>
+                </span>
+                <DefaultModelPicker
+                  provider={provider}
+                  model={model}
+                  onChange={(p, m) => {
+                    setProvider(p);
+                    setModel(m);
+                  }}
+                />
+              </div>
+
+              <ParamsEditor value={params} onChange={setParams} />
+
+              <ToolPicker value={tools} onChange={setTools} />
+
+              <Field label="Round limit">
+                <div className="flex items-center gap-3">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={MAX_ROUNDS_LIMIT}
+                    step={1}
+                    value={rounds}
+                    onChange={(e) => setRounds(e.target.value)}
+                    className="w-24"
+                  />
+                  <span className="text-[11px] text-foreground/50">
+                    How many times one reply may go back to the model (1–{MAX_ROUNDS_LIMIT}, default{" "}
+                    {DEFAULT_MAX_ROUNDS}). It can use tools in every round but the last.
+                  </span>
+                </div>
+              </Field>
+            </>
+          )}
+          {error && <p className="text-xs text-destructive">{error}</p>}
+        </div>
+
+        <div className="mt-3 flex items-center justify-end gap-2">
+          {readOnly ? (
+            <>
+              <Button variant="outline" onClick={close} className="rounded-lg">
+                Close
+              </Button>
+              <Button
+                onClick={() => {
+                  close();
+                  void startChatWith(editing!.id);
+                }}
+                className="gap-1.5 rounded-lg"
+              >
+                <MessageSquarePlus className="h-4 w-4" />
+                New chat
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => void requestClose()} className="rounded-lg">
+                Cancel
+              </Button>
+              <Button onClick={() => void handleSave()} disabled={saving || !name.trim()} className="rounded-lg">
+                {editing ? (saving ? "Saving…" : "Save") : saving ? "Creating…" : "Create"}
+              </Button>
+            </>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ParamsEditor({ value, onChange }: { value: ParamDraft; onChange: (v: ParamDraft) => void }) {
+  const set = (patch: Partial<ParamDraft>) => onChange({ ...value, ...patch });
+  const numField = (key: keyof Omit<ParamDraft, "think">, label: string, step: string) => (
+    <label className="block space-y-1">
+      <span className="text-[11px] text-foreground/55">{label}</span>
+      <Input
+        type="number"
+        step={step}
+        value={value[key]}
+        onChange={(e) => set({ [key]: e.target.value })}
+        placeholder="Default"
+        className="h-9"
+      />
+    </label>
+  );
+  return (
+    <div className="space-y-1.5">
+      <span className="text-[11px] font-medium text-foreground/65">
+        Model settings <span className="font-normal text-foreground/45">(optional — empty ones stay as the chat has them)</span>
+      </span>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {numField("temperature", "Temperature", "0.05")}
+        {numField("top_p", "Top P", "0.05")}
+        {numField("num_ctx", "Context length", "1024")}
+        {numField("max_tokens", "Max tokens", "256")}
+      </div>
+      <div className="flex items-center gap-3 pt-1">
+        <span className="text-[11px] text-foreground/55">Thinking</span>
+        <div role="radiogroup" aria-label="Thinking" className="inline-flex rounded-lg border border-foreground/10 p-0.5">
+          {(
+            [
+              ["", "Model default"],
+              ["on", "On"],
+              ["off", "Off"],
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={value.think === v}
+              onClick={() => set({ think: v })}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-[11px] transition-colors",
+                value.think === v ? "bg-foreground/[0.10] text-foreground" : "text-foreground/60 hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One selectable tool, skill or MCP tool. */
+function ToolToggle({
+  id,
+  label,
+  hint,
+  selected,
+  onToggle,
+}: {
+  id: string;
+  label: string;
+  hint?: string;
+  selected: boolean;
+  onToggle: (id: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={() => onToggle(id)}
+      title={hint}
+      className={cn(
+        "inline-flex max-w-full items-center rounded-full border px-2 py-1 font-mono text-[11px] transition-colors",
+        selected
+          ? "border-primary/50 bg-primary/10 text-foreground"
+          : "border-foreground/10 bg-foreground/[0.03] text-foreground/65 hover:border-foreground/25 hover:text-foreground",
+      )}
+    >
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+function ToolGroup({
+  title,
+  note,
+  ids,
+  selected,
+  onSetMany,
+  children,
+}: {
+  title: string;
+  note?: string;
+  ids: string[];
+  selected: Set<string>;
+  onSetMany: (ids: string[], on: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const allOn = ids.length > 0 && ids.every((id) => selected.has(id));
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11.5px] font-medium text-foreground/75">
+          {title}
+          {note && <span className="ml-1.5 font-normal text-foreground/45">{note}</span>}
+        </span>
+        {ids.length > 1 && (
+          <button
+            type="button"
+            onClick={() => onSetMany(ids, !allOn)}
+            className="text-[11px] text-foreground/50 underline-offset-2 hover:text-foreground hover:underline"
+          >
+            {allOn ? "None" : "All"}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * The agent's tools: every tool the chat would get (`null`), or a list.
+ * The list only narrows — a tool switched off in Settings, an MCP server
+ * that's disabled, or a skill that's off stays off whatever is ticked here.
+ */
+function ToolPicker({ value, onChange }: { value: string[] | null; onChange: (v: string[] | null) => void }) {
+  const loadBuiltinTools = useAgentStore((s) => s.loadBuiltinTools);
+  const builtins = useAgentStore((s) => s.builtinTools);
+  const loadCatalog = useSkillStore((s) => s.loadCatalog);
+  const skillsOn = useSettingsStore((s) => s.skills_enabled);
+  const [mcp, setMcp] = useState<McpToolsOverview | null>(null);
+  const [skills, setSkills] = useState<SkillCatalog | null>(null);
+  const restricted = value !== null;
+
+  useEffect(() => {
+    if (!restricted) return;
+    void loadBuiltinTools().catch((e) => toastError("Couldn't list the built-in tools", e));
+    void loadCatalog()
+      .then(setSkills)
+      .catch(() => setSkills({ skills: [], problems: [] }));
+    // Lists every enabled MCP server's tools — starting the stdio ones, as
+    // typing in the composer does.
+    void mcpTools()
+      .then(setMcp)
+      .catch(() => setMcp({ tools: [], errors: [] }));
+  }, [restricted, loadBuiltinTools, loadCatalog]);
+
+  const selected = useMemo(() => new Set(value ?? []), [value]);
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onChange([...next]);
+  };
+  const setMany = (ids: string[], on: boolean) => {
+    const next = new Set(selected);
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    onChange([...next]);
+  };
+
+  const builtinGroups = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const t of builtins ?? []) groups.set(t.setting_key, [...(groups.get(t.setting_key) ?? []), t.name]);
+    return [...groups.entries()];
+  }, [builtins]);
+  const mcpGroups = useMemo(() => {
+    const groups = new Map<string, { name: string; tools: string[] }>();
+    for (const t of mcp?.tools ?? []) {
+      const g = groups.get(t.server_id) ?? { name: t.server_name, tools: [] };
+      g.tools.push(t.name);
+      groups.set(t.server_id, g);
+    }
+    return [...groups.entries()];
+  }, [mcp]);
+
+  const listed = new Set<string>([
+    ...(builtins ?? []).map((t) => `builtin:${t.name}`),
+    ...(mcp?.tools ?? []).map((t) => `mcp:${t.server_id}:${t.name}`),
+    ...(skills?.skills ?? []).map((s) => `skill:${s.name}`),
+  ]);
+  const unlisted = builtins && mcp && skills ? [...selected].filter((id) => !listed.has(id)).length : 0;
+  // Read once per render rather than subscribed: nothing in the dialog
+  // changes these switches.
+  const switchOn = (key: string) =>
+    (useSettingsStore.getState() as unknown as Record<string, unknown>)[key] === true;
+  const toggleTitle = (key: string) =>
+    [...TOOL_TOGGLES, RUN_SCRIPT_TOGGLE].find((t) => t.key === key)?.title ?? key;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <span className="text-[11px] font-medium text-foreground/65">Tools</span>
+          <p className="mt-0.5 text-[11px] text-foreground/50">
+            {restricted
+              ? "Only the ones picked here. A tool switched off in Settings stays off."
+              : "Every tool the chat would get: built-ins, MCP servers and skills as Settings has them."}
+          </p>
+        </div>
+        <label className="flex shrink-0 items-center gap-2 text-[11px] text-foreground/65">
+          All tools
+          <Switch checked={!restricted} onCheckedChange={(all) => onChange(all ? null : [])} aria-label="All tools" />
+        </label>
+      </div>
+
+      {restricted && (
+        <div className="space-y-4 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-3.5">
+          {builtins === null ? (
+            <p className="flex items-center gap-2 text-[11px] text-foreground/50">
+              <Loader2 className="h-3 w-3 animate-spin" /> Listing tools…
+            </p>
+          ) : (
+            builtinGroups.map(([key, names]) => (
+              <ToolGroup
+                key={key}
+                title={toggleTitle(key)}
+                note={switchOn(key) ? undefined : "off in Settings → Tools"}
+                ids={names.map((n) => `builtin:${n}`)}
+                selected={selected}
+                onSetMany={setMany}
+              >
+                {names.map((n) => (
+                  <ToolToggle key={n} id={`builtin:${n}`} label={n} selected={selected.has(`builtin:${n}`)} onToggle={toggle} />
+                ))}
+              </ToolGroup>
+            ))
+          )}
+
+          {mcp === null ? (
+            <p className="flex items-center gap-2 text-[11px] text-foreground/50">
+              <Loader2 className="h-3 w-3 animate-spin" /> Listing MCP tools…
+            </p>
+          ) : (
+            <>
+              {mcpGroups.map(([serverId, g]) => (
+                <ToolGroup
+                  key={serverId}
+                  title={`MCP · ${g.name}`}
+                  ids={g.tools.map((n) => `mcp:${serverId}:${n}`)}
+                  selected={selected}
+                  onSetMany={setMany}
+                >
+                  {g.tools.map((n) => (
+                    <ToolToggle
+                      key={n}
+                      id={`mcp:${serverId}:${n}`}
+                      label={n}
+                      selected={selected.has(`mcp:${serverId}:${n}`)}
+                      onToggle={toggle}
+                    />
+                  ))}
+                </ToolGroup>
+              ))}
+              {mcp.errors.map((e) => (
+                <p key={e.server_id} className="text-[11px] text-foreground/50">
+                  MCP · {e.name}: couldn't list its tools ({e.error})
+                </p>
+              ))}
+            </>
+          )}
+
+          {skills && skills.skills.length > 0 && (
+            <ToolGroup
+              title="Skills"
+              note={skillsOn ? undefined : "skills are off"}
+              ids={skills.skills.map((s) => `skill:${s.name}`)}
+              selected={selected}
+              onSetMany={setMany}
+            >
+              {skills.skills.map((s) => (
+                <ToolToggle
+                  key={s.name}
+                  id={`skill:${s.name}`}
+                  label={s.name}
+                  hint={s.enabled ? s.description : `${s.description} (switched off)`}
+                  selected={selected.has(`skill:${s.name}`)}
+                  onToggle={toggle}
+                />
+              ))}
+            </ToolGroup>
+          )}
+
+          {unlisted > 0 && (
+            <p className="text-[11px] text-foreground/50">
+              {unlisted} more on the list {unlisted === 1 ? "isn't" : "aren't"} available right now (an MCP server
+              that's off or a skill that's gone) — kept, in case {unlisted === 1 ? "it comes" : "they come"} back.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

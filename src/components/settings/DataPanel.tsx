@@ -241,7 +241,7 @@ export function DataPanel() {
         <DataRow
           icon={<Download className="h-4 w-4" />}
           title="Export data"
-          description="Save a full database dump (including chats, spaces, your Library, memories, snippets and settings) to a JSON file. The file isn't encrypted: anyone with it can read your chats, even with the app lock on."
+          description="Save a full database dump (including chats, spaces, your Library, memories, snippets, agents and settings) to a JSON file. The file isn't encrypted: anyone with it can read your chats, even with the app lock on."
           action={
             <Button
               variant="outline"
@@ -426,6 +426,7 @@ function formatImportSummary(s: ImportStats): string {
   if (s.messages) parts.push(`${s.messages} message${s.messages === 1 ? "" : "s"}`);
   if (s.spaces) parts.push(`${s.spaces} space${s.spaces === 1 ? "" : "s"}`);
   if (s.snippets) parts.push(`${s.snippets} snippet${s.snippets === 1 ? "" : "s"}`);
+  if (s.agents) parts.push(`${s.agents} agent${s.agents === 1 ? "" : "s"}`);
   if (s.library_items)
     parts.push(`${s.library_items} Library item${s.library_items === 1 ? "" : "s"}`);
   if (s.library_datasets)
@@ -515,7 +516,7 @@ function EraseDialog({
     try {
       if (mode === "user-data") {
         await wipeUserData(auth);
-        onDone("All chats, Spaces, Library items, memories, snippets, and MCP servers deleted. Reloading…");
+        onDone("All chats, Spaces, Library items, memories, snippets, agents, and MCP servers deleted. Reloading…");
       } else {
         await factoryReset(auth);
         // This device's own state too — per-model Thinking defaults, layout,
@@ -557,8 +558,8 @@ function EraseDialog({
               <>
                 Delete all <strong>chats</strong>, <strong>spaces</strong>, your{" "}
                 <strong>Library</strong> (texts, files, links and datasets),{" "}
-                <strong>global memories</strong>, <strong>snippets</strong>, and{" "}
-                <strong>MCP servers</strong>.
+                <strong>global memories</strong>, <strong>snippets</strong>,{" "}
+                <strong>agents</strong>, and <strong>MCP servers</strong>.
                 Keeps your settings (theme, provider URLs, system prompt) and
                 your stored OpenAI API key.
               </>
@@ -834,8 +835,8 @@ function ImportConfirm({
           </DialogTitle>
           <DialogDescription className="mt-1.5 text-[13px] text-foreground/60">
             Importing will replace ALL chats, Spaces, your Library (texts,
-            files, links and datasets), memories, snippets, MCP servers, and
-            settings with the contents of the file you select next — a backup
+            files, links and datasets), memories, snippets, agents, MCP
+            servers, and settings with the contents of the file you select next — a backup
             made before the Library existed leaves it empty. Your stored
             OpenAI API key is not touched. MCP servers come back without
             their sign-in headers and environment variables, which a backup

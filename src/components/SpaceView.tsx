@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Archive,
+  Bot,
   Brain,
   ChevronRight,
   Cpu,
@@ -35,6 +36,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { AgentSelect } from "@/components/AgentPicker";
 import { ChatInput } from "@/components/ChatInput";
 import { ChatLabelDot, ChatLabelSubmenu } from "@/components/ChatLabelMenu";
 import { ChatSpaceSubmenu } from "@/components/ChatSpaceMenu";
@@ -85,6 +87,7 @@ export function SpaceView() {
   const doRemoveFile = useSpaceStore((s) => s.removeFile);
   const setRetrievalMode = useSpaceStore((s) => s.setRetrievalMode);
   const setImageScaling = useSpaceStore((s) => s.setImageScaling);
+  const setDefaultAgent = useSpaceStore((s) => s.setDefaultAgent);
   const storedFiles = useSpaceStore((s) =>
     viewingSpaceId ? s.spaceFiles[viewingSpaceId] : undefined,
   );
@@ -502,6 +505,7 @@ export function SpaceView() {
                   }
                   onSetMode={(mode) => void setRetrievalMode(space.id, mode)}
                   onSetImageScaling={(scaling) => void setImageScaling(space.id, scaling)}
+                  onSetAgent={(agentId) => void setDefaultAgent(space.id, agentId)}
                 />
               </TabsContent>
             </Tabs>
@@ -1008,6 +1012,7 @@ function SettingsTab({
   onSave,
   onSetMode,
   onSetImageScaling,
+  onSetAgent,
 }: {
   space: {
     default_provider: ProviderId | null;
@@ -1015,10 +1020,12 @@ function SettingsTab({
     memory_enabled: boolean;
     retrieval_mode: RetrievalMode;
     image_scaling_json: string | null;
+    default_agent_id: string | null;
   };
   onSave: (patch: SettingsPatch) => Promise<unknown>;
   onSetMode: (mode: RetrievalMode) => void;
   onSetImageScaling: (scaling: ImageScaling | null) => void;
+  onSetAgent: (agentId: string | null) => void;
 }) {
   const appImageScaling = useSettingsStore((s) => s.image_scaling);
   return (
@@ -1033,6 +1040,14 @@ function SettingsTab({
           model={space.default_model}
           onChange={(provider, model) => void onSave({ default_provider: provider, default_model: model })}
         />
+      </SettingCard>
+
+      <SettingCard
+        icon={<Bot className="h-4 w-4 text-foreground/55" />}
+        title="Default agent"
+        description="New chats in this Space start as this agent — its instructions, tools and round limit, and its model if it has one, which wins over the default model above. A chat can pick another agent, or none."
+      >
+        <AgentSelect value={space.default_agent_id} onChange={onSetAgent} />
       </SettingCard>
 
       <SettingCard

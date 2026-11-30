@@ -8,7 +8,6 @@ import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useToastStore } from "@/stores/toastStore";
-import { SectionTitle } from "./shared";
 
 function toastError(title: string, e: unknown) {
   useToastStore.getState().push({
@@ -19,7 +18,7 @@ function toastError(title: string, e: unknown) {
 }
 
 /**
- * Settings → Skills: Agent Skills (agentskills.io) — folders with a
+ * Agents & Skills → Skills: Agent Skills (agentskills.io) — folders with a
  * `SKILL.md` that teach the model a kind of task. The switches here decide
  * whether models are offered them at all, whether their scripts may run
  * (each run still asks), and which installed skills are offered.
@@ -76,7 +75,6 @@ export function SkillsTab() {
 
   return (
     <>
-      <SectionTitle>Skills</SectionTitle>
       <p className="text-[13px] text-foreground/55">
         A skill is a folder with a <span className="font-mono">SKILL.md</span> that teaches the model
         how to do a particular task, sometimes with extra files and scripts. Loach uses the open

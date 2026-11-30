@@ -615,7 +615,8 @@ pub fn prepare_turn(roots: &Roots, db: &Database, session_id: &str) -> Turn {
         return Turn::default();
     }
     let scripts = setting_on(db, SCRIPTS_SETTING_KEY);
-    let catalog = discover(roots, &disabled(db));
+    let mut catalog = discover(roots, &disabled(db));
+    narrow_to_agent(&mut catalog, db, Some(session_id));
     let enabled: Vec<&Skill> = catalog.skills.iter().filter(|s| s.enabled).collect();
     if enabled.is_empty() {
         return Turn::default();
@@ -746,6 +747,24 @@ fn err(text: impl Into<String>) -> McpCallResult {
     }
 }
 
+/// Leave in `catalog` only the skills the chat's agent may use: those on its
+/// tool list, and those already loaded in the chat — loaded with `/skill`,
+/// or by an earlier agent, they're the chat's now. An agent without a tool
+/// list, or no chat, leaves it alone.
+fn narrow_to_agent(catalog: &mut Catalog, db: &Database, session_id: Option<&str>) {
+    let Some(sid) = session_id else { return };
+    let Some(allowed) = crate::agents::Policy::for_session(db, sid).skills() else {
+        return;
+    };
+    let loaded = db.session_skills(sid).unwrap_or_else(|e| {
+        tracing::warn!("couldn't read the chat's skills: {e:#}");
+        Vec::new()
+    });
+    catalog
+        .skills
+        .retain(|s| allowed.contains(&s.name) || loaded.contains(&s.name));
+}
+
 /// The enabled skill a call names, under `key`.
 fn find_skill<'a>(catalog: &'a Catalog, args: &Value, key: &str) -> Result<&'a Skill, String> {
     let Some(wanted) = args.get(key).and_then(Value::as_str) else {
@@ -775,7 +794,10 @@ pub async fn dispatch(
     let (session_id, root) = (session_id.map(str::to_owned), workspace_root.map(Path::to_path_buf));
     let (name, args) = (name.to_string(), args.clone());
     if name == RUN_SKILL_SCRIPT {
-        let plan = tokio::task::spawn_blocking(move || plan_script(&roots, &db, root.as_deref(), &args)).await;
+        let plan = tokio::task::spawn_blocking(move || {
+            plan_script(&roots, &db, session_id.as_deref(), root.as_deref(), &args)
+        })
+        .await;
         return match plan {
             Ok(Ok(plan)) => script::run(plan).await,
             Ok(Err(e)) => err(e),
@@ -797,7 +819,8 @@ fn dispatch_blocking(
     if !setting_on(db, SETTING_KEY) {
         return err("Skills are switched off in Loach's settings.");
     }
-    let catalog = discover(roots, &disabled(db));
+    let mut catalog = discover(roots, &disabled(db));
+    narrow_to_agent(&mut catalog, db, session_id);
     match name {
         ACTIVATE_SKILL => match find_skill(&catalog, args, "name") {
             Ok(skill) => activate(db, session_id, skill),
@@ -849,13 +872,15 @@ fn activate(db: &Database, session_id: Option<&str>, skill: &Skill) -> McpCallRe
 fn plan_script(
     roots: &Roots,
     db: &Database,
+    session_id: Option<&str>,
     workspace_root: Option<&Path>,
     args: &Value,
 ) -> Result<script::Plan, String> {
     if !setting_on(db, SETTING_KEY) || !setting_on(db, SCRIPTS_SETTING_KEY) {
         return Err("Running skill scripts is switched off in Loach's settings.".into());
     }
-    let catalog = discover(roots, &disabled(db));
+    let mut catalog = discover(roots, &disabled(db));
+    narrow_to_agent(&mut catalog, db, session_id);
     let skill = find_skill(&catalog, args, "skill")?;
     script::plan(&skill.dir, args, workspace_root)
 }
@@ -864,12 +889,13 @@ fn plan_script(
 /// or `None` when the call can't run — it then fails without one.
 pub fn script_preview(
     app: &tauri::AppHandle,
+    session_id: Option<&str>,
     workspace_root: Option<&Path>,
     args: &Value,
 ) -> Option<script::Preview> {
     use tauri::Manager as _;
     let state = app.try_state::<crate::AppState>()?;
-    plan_script(&state.skill_roots, &state.db, workspace_root, args)
+    plan_script(&state.skill_roots, &state.db, session_id, workspace_root, args)
         .ok()
         .map(|p| p.preview())
 }
@@ -1233,5 +1259,46 @@ mod tests {
         for bad in ["рdf", "pdfé", "Pdf", "con", "nul", "aux", "com1", "lpt9", "", "a b"] {
             assert!(!is_valid_name(bad), "{bad}");
         }
+    }
+
+    /// An agent with a tool list reaches the skills on it, and the ones
+    /// already loaded in its chat; the rest can't be loaded by name either.
+    #[test]
+    fn an_agent_narrows_the_skills_to_its_list_and_the_chats_loaded_ones() {
+        let tmp = TempDir::new().unwrap();
+        let db = Database::open(&tmp.path().join("loach.db")).unwrap();
+        db.migrate().unwrap();
+        db.set_setting(SETTING_KEY, "true").unwrap();
+        let roots = Roots::new(tmp.path(), None);
+        for name in ["pdf", "docx", "xlsx"] {
+            write_skill(roots.loach_dir(), name, &md(name, "Does a thing"));
+        }
+        let session = db.create_session("t", "ollama", "m", None, None).unwrap();
+        db.add_session_skill(&session.id, "xlsx").unwrap();
+        let names = |db: &Database| {
+            let mut catalog = discover(&roots, &disabled(db));
+            narrow_to_agent(&mut catalog, db, Some(&session.id));
+            catalog.skills.into_iter().map(|s| s.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&db).len(), 3, "no agent: every skill");
+
+        let agent = db
+            .create_agent(&crate::db::AgentFields {
+                name: "PDF".into(),
+                icon: "bot".into(),
+                instructions: String::new(),
+                provider: None,
+                model: None,
+                params_json: None,
+                tools_json: Some(r#"["skill:pdf"]"#.into()),
+                max_rounds: 10,
+            })
+            .unwrap();
+        db.set_session_agent(&session.id, Some(&agent.id)).unwrap();
+        let mut kept = names(&db);
+        kept.sort();
+        assert_eq!(kept, ["pdf", "xlsx"]);
+        let refused = dispatch_blocking(&roots, &db, Some(&session.id), ACTIVATE_SKILL, &serde_json::json!({ "name": "docx" }));
+        assert!(refused.is_error, "{}", refused.content_text);
     }
 }

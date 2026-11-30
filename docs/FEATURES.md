@@ -201,12 +201,17 @@ The input box at the bottom of every chat.
 - **Suggestion chips** — on the welcome hero screen of an empty chat,
   shortcuts seed the composer with starter prompts ("Explain a concept",
   "Write code", "Summarize a file", "Brainstorm").
-- **Chip row** — the active persona and tone, the skills loaded in the chat
+- **Agent button** — the robot next to **+** picks the agent the chat
+  runs as (§7.1), or the one a new chat starts as on the welcome screen
+  and a Space's page. Typing `@` in the message box offers the same list:
+  arrow to one and press Enter or Tab, and the `@name` is taken out of the
+  message.
+- **Chip row** — the active agent and tone, the skills loaded in the chat
   (§9.5) and its linked Library sources (§4.3) show as chips above the
   input, sharing the row with the attachment chips. These stick across
   sends; file chips are neutral and leave on send, with a divider between
-  the two groups. Click a chip's ✕ to clear it (swap persona or tone from
-  the parameters panel). Clearing a tone clears
+  the two groups. Click a chip's ✕ to clear it (swap the agent from the
+  agent button, the tone from the parameters panel). Clearing a tone clears
   it for *this* chat only — it's
   written as a per-chat override rather than an unset, which would fall
   straight back through to the **Settings → General** default and put the
@@ -460,17 +465,18 @@ Commands are grouped the way `/help` lists them:
   send still being prepared), `/copy [N]` (copy the last or Nth-latest
   assistant reply), `/find [text]` (open the in-chat finder), `/export`,
   `/import`, `/stats`, `/compact`, `/private`.
-- **Model & persona** — `/model [name]`, `/persona [name]`,
+- **Model & agent** — `/model [name]`, `/agent [name|none]`,
   `/tone [name]` (matched by full or partial name; several matches are
-  listed so you can retype a more specific name). Bare `/model` opens the
-  model picker; bare
-  `/persona` and `/tone` say which one is in effect. Where Ollama and the
+  listed so you can retype a more specific name — `/agent` also takes a
+  built-in agent's old persona id, such as `code-reviewer`). Bare `/model`
+  opens the model picker; bare
+  `/agent` and `/tone` say which one is in effect. Where Ollama and the
   OpenAI-compatible endpoint serve the same model id, `/model ollama/<id>`
   or `/model openai/<id>` picks one. `/set <param> <value>` sets a
   generation parameter (§8) within the panel's own ranges, `/set reset`
   drops the chat's overrides, and `/unload` unloads the chat's Ollama
   model from memory.
-- **Listings** — `/list models | personas | spaces | snippets | mcp |
+- **Listings** — `/list models | agents | spaces | snippets | mcp |
   providers | memories`.
 - **Prompts** — `/instructions [text|clear]` (set or clear the per-chat
   system prompt; on its own it shows the current one), `/snippet <name>`
@@ -922,29 +928,60 @@ block-end).
 
 ---
 
-## 7. Personas and tones
+## 7. Agents and tones
 
-Two style layers that compose with the chat's system prompt at send time:
+Two layers that compose with the chat's system prompt at send time.
 
-### 7.1 Personas (role)
+### 7.1 Agents
 
-Pick from a curated list of preset roles that pre-pend a system prompt:
+An agent is a saved setup for a kind of work: a **name** and an **icon**,
+**instructions**, optionally a **model** and its **settings**
+(temperature, top P, context length, max tokens, Thinking), the **tools**
+it may use, and a **round limit**. Make and edit them in **Agents &
+Skills → Agents** (the robot in the sidebar); a switch at the top of that
+page flips to **Skills** (§9.5).
 
-- **None** — no persona, uses the user's instructions only.
-- **Code Reviewer** — bug hunts, security checks, blunt PR feedback.
-- **Writing Editor** — tighten prose without flattening voice.
-- **Brainstorm Partner** — diverge first, converge later, pushes back.
-- **Explain Like I'm 5** — plain language and concrete analogies.
-- **Translator** — accurate translation that preserves tone and idiom.
+- **Picking one.** The agent button next to the composer's **+**, `@` in
+  the message box, `/agent <name>`, or **Chat** on an agent's card (a new
+  chat as that agent). On the welcome screen or a Space's page the pick
+  waits for the chat the first message starts. A chat can switch agents
+  at any time, or go back to none; the agent is saved with the chat, so it
+  survives a restart, and a fork keeps it.
+- **Instructions** head the system prompt, ahead of the chat's own
+  instructions and the tone.
+- **Model and settings.** Picking an agent that has a model switches the
+  chat to it, and one with settings replaces the chat's — the chat can
+  still change either afterwards. An agent's model doesn't become the one
+  new chats default to. Without a model the chat keeps its own.
+- **Tools.** **All tools** gives the agent whatever the chat would get
+  anyway. Turned off, the agent gets only the built-in tools, MCP tools
+  and skills ticked in its editor. The list only narrows: a tool switched
+  off in **Settings → Tools**, a disabled MCP server or a skill that's off
+  stays off whatever is ticked. An agent with none of the workspace file
+  tools leaves the chat's folder out of its turns, and one with no MCP
+  tools doesn't start or list MCP servers. Skills loaded in the chat stay
+  loaded (§9.5).
+- **Round limit** — how many times one reply may go back to the model,
+  1–50 (10 by default, as without an agent); tools can run in every round
+  but the last (§9).
+- **A Space's default agent** (its **Settings** tab) is the one new chats
+  there start as, unless you pick another — or **No agent** — first. An
+  agent's model wins over the Space's default model.
+- **Built-in agents** — the former personas, which can't be edited or
+  deleted. They use the chat's model and every tool:
+  - **Code Reviewer** — bug hunts, security checks, blunt PR feedback.
+  - **Writing Editor** — tighten prose without flattening voice.
+  - **Brainstorm Partner** — diverge first, converge later, pushes back.
+  - **Explain Like I'm 5** — plain language and concrete analogies.
+  - **Translator** — accurate translation that preserves tone and idiom.
 
-Picked from the parameters sidebar or with `/persona`. Per-chat, and not
-persisted across launches by design: the persona text is layered into the
-system prompt at send time and never written to the chat, so after a
-restart you pick it again.
+Deleting an agent sends its chats and Spaces back to no agent. Agents
+aren't available in Private Chat (§2.8), which keeps the five built-in
+texts as persona pills.
 
 ### 7.2 Tones (style)
 
-Style modifier appended *after* the persona / instructions:
+Style modifier appended *after* the agent / instructions:
 
 - **Default** — model's natural voice (no override).
 - **Direct** — leads with the point; drops hedges and preamble. Replaces
@@ -961,8 +998,8 @@ Style modifier appended *after* the persona / instructions:
 
 Set per chat from the parameters sidebar or with `/tone`, and clear it
 from its chip (§2.2), or pick a default tone in **Settings → General**.
-Like a persona, a chat's own tone isn't kept across launches: after a
-restart the chat follows the default tone again. The General tab has an
+A chat's own tone isn't kept across launches: after a restart the chat
+follows the default tone again. The General tab has an
 expandable **"What each tone does"** drawer that shows the one-line
 summary for every tone, so the default-tone picker doubles as a reference.
 
@@ -972,7 +1009,7 @@ summary for every tone, so the default-tone picker doubles as a reference.
 
 Every chat has a slide-out **parameters panel** on the right. Two modes:
 
-- **Simple** — context length, Thinking toggle, persona, tone, the
+- **Simple** — context length, Thinking toggle, tone, the
   per-chat **Additional instructions** textarea, and **Images** (this
   chat's image scaling — §2.3). The view stays terse on purpose so the
   common knobs are reachable without scrolling.
@@ -1014,12 +1051,15 @@ Models editor (§6.2), else **Settings → Features → Thinking**.
 ## 9. Tools
 
 Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
-(MCP servers in **Settings → MCP**, skills in **Settings → Skills**).
+(MCP servers in **Settings → MCP**, skills in **Agents & Skills → Skills**).
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
-model: tools can run in the first nine, and the last round goes out
+model — or its agent's round limit (§7.1): tools can run in every round
+but the last, which goes out
 without tools, so a model still reaching for one answers with what it has; if it asks for tools anyway,
-they aren't run and the reply ends with "Stopped after 10 tool-use turns".
+they aren't run and the reply ends with "Stopped after 10 tool-use turns"
+(the chat's limit in place of 10). An agent can also narrow which tools a
+chat is offered (§7.1).
 Each tool result the model gets back is capped at 32 KB, with a note
 saying so — the chat shows the whole result (up to 256 KB for an MCP
 tool).
@@ -1389,10 +1429,10 @@ Skills are folders that teach the model a kind of task: a `SKILL.md` with a
 reference files, templates and scripts those instructions point to. They
 follow the open [Agent Skills](https://agentskills.io) format, so a skill
 written for another agent works in Loach unchanged. Off until you turn on
-**Use skills** in **Settings → Skills**.
+**Use skills** in **Agents & Skills → Skills**.
 
 **Where skills come from.** Loach reads two folders: its own skills folder
-(**Open folder** in Settings → Skills shows it) and `~/.agents/skills`, the
+(**Open folder** in Agents & Skills → Skills shows it) and `~/.agents/skills`, the
 folder other agents share. **Import folder…** copies a skill's folder into
 Loach's own, named after the skill. When both folders have a skill of the
 same name, Loach's is used and the other is listed under **Not loaded**,
@@ -1417,6 +1457,11 @@ remove the chip. Forking a chat keeps its skills, and backups carry them
 reaches nothing outside that skill's folder. Skills need a model that can
 call tools to load themselves; `/skill` works with any model. Private Chat
 has no skills.
+
+**With an agent.** An agent with its own tool list (§7.1) narrows the
+skills the model sees and may load, read or run to the ones ticked on it.
+Skills already loaded in the chat — with `/skill`, or under an earlier
+agent — stay loaded, and stay usable.
 
 A skill's instructions are text from a folder, not from you. They go in
 fenced, ahead of your own instructions, and the model is told they can't
@@ -1706,8 +1751,9 @@ Below it sit the actions:
 - **Export data** — produces a single JSON blob with every chat, message,
   folder, Space, source, memory, Library item and dataset (and which chats
   and Spaces use them), snippet, snippet variable and saved fill-in, MCP
-  server, and setting, plus which skills each chat has loaded and which
-  skills you've switched off in **Settings → Skills**. The skills
+  server, agent (and which chats and Spaces use them), and setting, plus
+  which skills each chat has loaded and which
+  skills you've switched off in **Agents & Skills → Skills**. The skills
   themselves are folders on disk (§9.5) and aren't included.
   The Library's search index is left out; Loach rebuilds it after a restore.
   MCP headers and environment variables are scrubbed, and so are
@@ -1736,7 +1782,7 @@ Below it sit the actions:
 - **Erase & Reset → Remove my data** — drops chats, folders, Spaces (with
   their sources and memories), the whole Library (texts, files, links and
   datasets), global memories, snippets, snippet variables and saved
-  fill-ins, MCP servers and the skills loaded in each chat, but keeps app
+  fill-ins, agents, MCP servers and the skills loaded in each chat, but keeps app
   settings and the stored OpenAI key. Gated on the app-lock credentials,
   and on typing `YES`.
 - **Erase & Reset → Factory reset** — the same wipe + clear all settings +
@@ -1745,7 +1791,7 @@ Below it sit the actions:
   Irreversible.
 
 Neither erase touches the skill folders (§9.5): imported skills stay in
-Loach's skills folder — delete them from **Settings → Skills → Open
+Loach's skills folder — delete them from **Agents & Skills → Skills → Open
 folder**.
 
 Both erases, and an import, stop any reply or memory extraction still

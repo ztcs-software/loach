@@ -27,6 +27,18 @@ pub(super) fn resolve_qualified<'a>(
     Some((def, def.name.clone()))
 }
 
+/// Tool rounds one reply may take when the chat's agent doesn't set its own
+/// (`ChatRequest::max_tool_rounds`). The first round is the user's prompt →
+/// model reply; each later one is a "model called tools → we executed →
+/// model continues" round trip. 10 is enough for any plausible chain
+/// (browse-then-summarise, multi-step repo investigation) and short enough
+/// that a confused model can't loop forever calling the same tool.
+pub const DEFAULT_TOOL_ROUNDS: u32 = 10;
+
+fn default_tool_rounds() -> u32 {
+    DEFAULT_TOOL_ROUNDS
+}
+
 /// Per-tool-result ceiling fed back into the next chat turn. MCP responses
 /// can legitimately be tens of kilobytes (a `list_issues` page, a file
 /// read, …) but the client-side cap on the raw HTTP body is 4 MiB. Push
@@ -154,10 +166,10 @@ pub(super) async fn execute_tool_call(
         && matches!(tool_name, crate::skills::RUN_SKILL_SCRIPT | crate::tools::run_script::TOOL_NAME);
     let script_run = if every_time {
         let (app, root, args) = (ctx.app.clone(), ctx.workspace_root.map(|p| p.to_path_buf()), args.clone());
-        let tool = tool_name.to_string();
+        let (tool, sid) = (tool_name.to_string(), ctx.session_id.map(str::to_owned));
         let probe = tokio::task::spawn_blocking(move || {
             if tool == crate::skills::RUN_SKILL_SCRIPT {
-                crate::skills::script_preview(&app, root.as_deref(), &args)
+                crate::skills::script_preview(&app, sid.as_deref(), root.as_deref(), &args)
             } else {
                 crate::tools::run_script::preview(root.as_deref(), &args)
             }
@@ -989,4 +1001,13 @@ pub struct ChatRequest {
     /// the native folder dialog.
     #[serde(default, skip_deserializing)]
     pub workspace_root: Option<std::path::PathBuf>,
+    /// Hard ceiling on tool rounds in this request: the chat's agent's
+    /// round limit, set by `chat_stream` from the session row, else
+    /// [`DEFAULT_TOOL_ROUNDS`]. The last round goes out without tools, so a
+    /// model still reaching for them answers with what it has.
+    ///
+    /// `skip_deserializing` like `tools`: the renderer doesn't get to raise
+    /// how long a reply may keep calling tools.
+    #[serde(skip_deserializing, default = "default_tool_rounds")]
+    pub max_tool_rounds: u32,
 }

@@ -1,0 +1,354 @@
+//! Agents: saved bundles of instructions, an icon, a model and its settings,
+//! the tools they may use and a round limit. Rows live in `db.rs`; the
+//! built-in agents (the former personas) live in the frontend and restrict
+//! nothing. This module checks an agent's fields before they're stored, and
+//! turns a chat's agent into what one of its turns may use ([`Policy`]).
+//!
+//! The instructions and the model never pass through here: the frontend
+//! layers the instructions into the system prompt, as it did a persona's, and
+//! switches the chat's model when the agent is picked.
+
+use std::collections::HashSet;
+
+use crate::db::{Agent, AgentFields, Database};
+use crate::mcp::McpToolDef;
+use crate::providers::DEFAULT_TOOL_ROUNDS;
+use crate::tools::builtin::BUILTIN_SERVER_ID;
+
+/// Highest round limit an agent may set.
+pub const MAX_ROUNDS_LIMIT: u32 = 50;
+
+/// Prefix of a built-in agent's id. Those have no row.
+pub const BUILTIN_PREFIX: &str = "builtin:";
+
+const MAX_NAME_CHARS: usize = 80;
+const MAX_INSTRUCTIONS_CHARS: usize = 50_000;
+const MAX_PARAMS_BYTES: usize = 4 * 1024;
+const MAX_TOOL_IDS: usize = 2_000;
+const MAX_TOOL_ID_CHARS: usize = 400;
+const MAX_KEY_CHARS: usize = 40;
+
+/// The id an agent's tool list names a tool by: a built-in (`run_script`
+/// included) by its name, an MCP tool by its server's id and its name, so
+/// renaming the server keeps it on the list.
+pub fn tool_id(def: &McpToolDef) -> String {
+    if def.server_id == BUILTIN_SERVER_ID {
+        format!("builtin:{}", def.name)
+    } else {
+        format!("mcp:{}:{}", def.server_id, def.name)
+    }
+}
+
+/// What a chat's agent lets one of its turns use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    /// Ids of the tools and skills (`skill:<name>`) the agent may use, or
+    /// `None` when it doesn't restrict them.
+    pub tools: Option<HashSet<String>>,
+    pub max_rounds: u32,
+}
+
+impl Default for Policy {
+    /// No agent, or a built-in one: every tool, the default round limit.
+    fn default() -> Self {
+        Self { tools: None, max_rounds: DEFAULT_TOOL_ROUNDS }
+    }
+}
+
+impl Policy {
+    /// When the agent can't be read: no tools rather than all of them, so a
+    /// read-only agent doesn't get the write tools over a hiccup.
+    fn closed() -> Self {
+        Self { tools: Some(HashSet::new()), max_rounds: DEFAULT_TOOL_ROUNDS }
+    }
+
+    pub fn of(agent: &Agent) -> Self {
+        let tools = agent.tools_json.as_deref().map(|json| {
+            serde_json::from_str::<Vec<String>>(json)
+                .unwrap_or_else(|e| {
+                    tracing::warn!("agent `{}` has an unreadable tool list ({e}); it gets no tools", agent.id);
+                    Vec::new()
+                })
+                .into_iter()
+                .collect()
+        });
+        Self { tools, max_rounds: agent.max_rounds.clamp(1, MAX_ROUNDS_LIMIT) }
+    }
+
+    /// The policy of the agent named `agent_id` (none, a built-in, or a row).
+    pub fn for_agent(db: &Database, agent_id: Option<&str>) -> Self {
+        let Some(id) = agent_id.filter(|id| !id.starts_with(BUILTIN_PREFIX)) else {
+            return Self::default();
+        };
+        match db.get_agent(id) {
+            Ok(Some(agent)) => Self::of(&agent),
+            // Deleting an agent clears the chats naming it, so this is a
+            // chat restored or edited by hand: it runs as no agent, as the
+            // frontend shows it.
+            Ok(None) => Self::default(),
+            Err(e) => {
+                tracing::warn!("couldn't read agent `{id}`: {e:#}");
+                Self::closed()
+            }
+        }
+    }
+
+    /// The policy of the agent chat `session_id` runs as.
+    pub fn for_session(db: &Database, session_id: &str) -> Self {
+        match db.get_session(session_id) {
+            Ok(session) => Self::for_agent(db, session.and_then(|s| s.agent_id).as_deref()),
+            Err(e) => {
+                tracing::warn!("couldn't read chat `{session_id}` for its agent: {e:#}");
+                Self::closed()
+            }
+        }
+    }
+
+    /// Drop the tools the agent doesn't allow. Not for the skill tools,
+    /// which [`Self::skills`] governs.
+    pub fn retain(&self, tools: &mut Vec<McpToolDef>) {
+        if let Some(allowed) = &self.tools {
+            tools.retain(|t| allowed.contains(&tool_id(t)));
+        }
+    }
+
+    /// Whether the agent may use any MCP tool. When it may not, a turn skips
+    /// listing the servers — and starting the stdio ones — altogether.
+    pub fn allows_mcp(&self) -> bool {
+        self.tools.as_ref().is_none_or(|ids| ids.iter().any(|id| id.starts_with("mcp:")))
+    }
+
+    /// Names of the skills the agent may use, or `None` for every one.
+    pub fn skills(&self) -> Option<HashSet<String>> {
+        self.tools.as_ref().map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.strip_prefix("skill:"))
+                .map(str::to_owned)
+                .collect()
+        })
+    }
+
+    /// Whether the agent may use any of the workspace file tools. When it
+    /// may not, the chat's folder is left out of the turn altogether — its
+    /// note and project instructions would describe tools the model hasn't
+    /// got.
+    pub fn allows_workspace(&self) -> bool {
+        match &self.tools {
+            None => true,
+            Some(ids) => crate::tools::builtin::workspace_tool_names()
+                .any(|name| ids.contains(&format!("builtin:{name}"))),
+        }
+    }
+}
+
+/// An icon key or built-in agent id's tail: lowercase ASCII, digits and
+/// hyphens.
+fn is_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_KEY_CHARS
+        && s.chars().all(|c| c == '-' || c.is_ascii_lowercase() || c.is_ascii_digit())
+}
+
+/// Check and tidy an agent's fields before they're stored.
+pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
+    a.name = a.name.trim().to_string();
+    if a.name.is_empty() {
+        return Err("An agent needs a name.".into());
+    }
+    if a.name.chars().count() > MAX_NAME_CHARS {
+        return Err(format!("An agent's name can be at most {MAX_NAME_CHARS} characters."));
+    }
+    if !is_key(&a.icon) {
+        return Err(format!("invalid agent icon `{}`", a.icon));
+    }
+    if a.instructions.chars().count() > MAX_INSTRUCTIONS_CHARS {
+        return Err(format!(
+            "An agent's instructions can be at most {MAX_INSTRUCTIONS_CHARS} characters."
+        ));
+    }
+    a.model = a.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    match (a.provider.as_deref(), a.model.as_deref()) {
+        (None, None) => {}
+        (Some(p), Some(_)) if crate::db::is_provider(p) => {}
+        (Some(p), Some(_)) => return Err(format!("unknown provider `{p}` (expected ollama or openai)")),
+        _ => return Err("An agent's model needs both a provider and a model, or neither.".into()),
+    }
+    if let Some(json) = a.params_json.as_deref() {
+        if json.len() > MAX_PARAMS_BYTES {
+            return Err("An agent's model settings are too large.".into());
+        }
+        serde_json::from_str::<crate::providers::GenerationParams>(json)
+            .map_err(|e| format!("invalid model settings: {e}"))?;
+    }
+    if let Some(json) = a.tools_json.take() {
+        let ids: Vec<String> =
+            serde_json::from_str(&json).map_err(|e| format!("invalid tool list: {e}"))?;
+        if ids.len() > MAX_TOOL_IDS {
+            return Err(format!("An agent can list at most {MAX_TOOL_IDS} tools."));
+        }
+        let mut seen = HashSet::new();
+        let mut kept = Vec::with_capacity(ids.len());
+        for id in ids {
+            let known = ["builtin:", "mcp:", "skill:"].iter().any(|p| id.starts_with(p));
+            if !known || id.chars().count() > MAX_TOOL_ID_CHARS {
+                return Err(format!("invalid tool `{id}`"));
+            }
+            if seen.insert(id.clone()) {
+                kept.push(id);
+            }
+        }
+        a.tools_json = Some(serde_json::to_string(&kept).map_err(|e| e.to_string())?);
+    }
+    if !(1..=MAX_ROUNDS_LIMIT).contains(&a.max_rounds) {
+        return Err(format!("The round limit must be between 1 and {MAX_ROUNDS_LIMIT}."));
+    }
+    Ok(a)
+}
+
+/// Whether `id` may be stored as a chat's or a Space's agent: none, a
+/// well-formed built-in id (the frontend knows which exist, and treats one
+/// it doesn't as none), or a saved agent.
+pub fn check_ref(db: &Database, id: Option<&str>) -> Result<(), String> {
+    let Some(id) = id else { return Ok(()) };
+    if let Some(key) = id.strip_prefix(BUILTIN_PREFIX) {
+        return if is_key(key) { Ok(()) } else { Err(format!("invalid agent `{id}`")) };
+    }
+    match db.get_agent(id) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err("That agent no longer exists.".into()),
+        Err(e) => Err(format!("{e:#}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    fn fresh_db() -> (Database, TempDir) {
+        let dir = TempDir::new().expect("tempdir");
+        let db = Database::open(&dir.path().join("loach.db")).expect("open");
+        db.migrate().expect("migrate");
+        (db, dir)
+    }
+
+    fn fields(tools: Option<&str>, max_rounds: u32) -> AgentFields {
+        AgentFields {
+            name: "Reviewer".into(),
+            icon: "code".into(),
+            instructions: "Review code.".into(),
+            provider: None,
+            model: None,
+            params_json: None,
+            tools_json: tools.map(str::to_owned),
+            max_rounds,
+        }
+    }
+
+    fn def(server_id: &str, name: &str) -> McpToolDef {
+        McpToolDef {
+            server_id: server_id.into(),
+            server_name: "s".into(),
+            name: name.into(),
+            qualified_name: name.into(),
+            description: None,
+            input_schema: json!({}),
+        }
+    }
+
+    #[test]
+    fn tool_ids_name_builtins_by_name_and_mcp_tools_by_server_id() {
+        assert_eq!(tool_id(&def(BUILTIN_SERVER_ID, "read_file")), "builtin:read_file");
+        assert_eq!(tool_id(&def("srv-1", "search")), "mcp:srv-1:search");
+    }
+
+    #[test]
+    fn a_tool_list_keeps_only_its_tools_and_names_its_skills() {
+        let (db, _dir) = fresh_db();
+        let agent = db
+            .create_agent(&fields(Some(r#"["builtin:read_file","mcp:srv-1:search","skill:pdf"]"#), 4))
+            .unwrap();
+        let policy = Policy::of(&agent);
+        let mut tools = vec![
+            def(BUILTIN_SERVER_ID, "read_file"),
+            def(BUILTIN_SERVER_ID, "write_file"),
+            def("srv-1", "search"),
+            def("srv-2", "search"),
+        ];
+        policy.retain(&mut tools);
+        let kept: Vec<String> = tools.iter().map(tool_id).collect();
+        assert_eq!(kept, ["builtin:read_file", "mcp:srv-1:search"]);
+        assert_eq!(policy.skills(), Some(HashSet::from(["pdf".to_string()])));
+        assert!(policy.allows_workspace());
+        assert_eq!(policy.max_rounds, 4);
+    }
+
+    #[test]
+    fn no_tool_list_restricts_nothing_and_a_broken_one_allows_nothing() {
+        let (db, _dir) = fresh_db();
+        let open = Policy::of(&db.create_agent(&fields(None, 10)).unwrap());
+        assert_eq!(open.tools, None);
+        assert_eq!(open.skills(), None);
+        let mut broken = db.create_agent(&fields(None, 10)).unwrap();
+        broken.tools_json = Some("not json".into());
+        let closed = Policy::of(&broken);
+        assert_eq!(closed.tools, Some(HashSet::new()));
+        assert!(!closed.allows_workspace());
+    }
+
+    #[test]
+    fn a_chat_runs_as_its_agent_and_as_none_once_the_agent_is_deleted() {
+        let (db, _dir) = fresh_db();
+        let agent = db.create_agent(&fields(Some("[]"), 3)).unwrap();
+        let session = db.create_session("t", "ollama", "m", None, None).unwrap();
+        assert_eq!(Policy::for_session(&db, &session.id), Policy::default());
+
+        db.set_session_agent(&session.id, Some(&agent.id)).unwrap();
+        let policy = Policy::for_session(&db, &session.id);
+        assert_eq!((policy.tools.map(|t| t.len()), policy.max_rounds), (Some(0), 3));
+
+        db.delete_agent(&agent.id).unwrap();
+        assert_eq!(db.get_session(&session.id).unwrap().unwrap().agent_id, None);
+        assert_eq!(Policy::for_session(&db, &session.id), Policy::default());
+    }
+
+    #[test]
+    fn a_built_in_agent_restricts_nothing() {
+        let (db, _dir) = fresh_db();
+        assert_eq!(Policy::for_agent(&db, Some("builtin:code-reviewer")), Policy::default());
+        assert!(check_ref(&db, Some("builtin:code-reviewer")).is_ok());
+        assert!(check_ref(&db, Some("builtin:Not A Key")).is_err());
+        assert!(check_ref(&db, Some("no-such-row")).is_err());
+        assert!(check_ref(&db, None).is_ok());
+    }
+
+    #[test]
+    fn fields_are_checked_and_tidied() {
+        let ok = check_fields(AgentFields {
+            name: "  Reviewer ".into(),
+            provider: Some("ollama".into()),
+            model: Some(" qwen3:8b ".into()),
+            params_json: Some(r#"{"temperature":0.2}"#.into()),
+            ..fields(Some(r#"["builtin:calculate","builtin:calculate"]"#), 12)
+        })
+        .unwrap();
+        assert_eq!(ok.name, "Reviewer");
+        assert_eq!(ok.model.as_deref(), Some("qwen3:8b"));
+        assert_eq!(ok.tools_json.as_deref(), Some(r#"["builtin:calculate"]"#));
+
+        let bad = [
+            AgentFields { name: " ".into(), ..fields(None, 10) },
+            AgentFields { icon: "Bad Icon".into(), ..fields(None, 10) },
+            AgentFields { provider: Some("ollama".into()), ..fields(None, 10) },
+            AgentFields { provider: Some("x".into()), model: Some("m".into()), ..fields(None, 10) },
+            AgentFields { params_json: Some(r#"{"temperature":"hot"}"#.into()), ..fields(None, 10) },
+            fields(Some(r#"["calculate"]"#), 10),
+            fields(None, 0),
+            fields(None, MAX_ROUNDS_LIMIT + 1),
+        ];
+        for f in bad {
+            assert!(check_fields(f.clone()).is_err(), "{f:?}");
+        }
+    }
+}

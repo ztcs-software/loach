@@ -17,12 +17,6 @@ import { useUIStore } from "@/stores/uiStore";
 import { parseImageScaling, resolveImageScaling } from "@/lib/imageScaling";
 import { isU32 } from "@/lib/modelParams";
 import { setSessionImageScaling } from "@/lib/tauri";
-import {
-  DEFAULT_PERSONA_ID,
-  PERSONAS,
-  getPersona,
-  type Persona,
-} from "@/lib/personas";
 import { canonicalToneId, DEFAULT_TONE_ID, type Tone, TONES } from "@/lib/tones";
 import { cn } from "@/lib/utils";
 import { type GenerationParams, type ImageScaling, type Session } from "@/types";
@@ -51,16 +45,6 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   const setSessionParams = useChatStore((s) => s.setSessionParams);
   const setSessionSystemPrompt = useChatStore((s) => s.setSessionSystemPrompt);
   const loadModelDefaults = useModelsStore((s) => s.loadModelDefaults);
-  // Persona id for the active chat. The picker writes the seed text into the
-  // session's `system_prompt` AND stamps the id here so the active pill stays
-  // visible on subsequent panel opens. If the user then manually edits the
-  // textarea below, the id clears (handled in the textarea onBlur) so the
-  // pill row never shows a stale "Active" badge for a prompt that no longer
-  // matches.
-  const activePersonaId = useUIStore((s) =>
-    session ? s.personaIdBySession[session.id] : undefined,
-  );
-  const setSessionPersona = useUIStore((s) => s.setSessionPersona);
   // Tone — per-chat override; falls back to settings.default_tone_id when
   // the user hasn't picked one for this chat. The pill row reflects the
   // *effective* tone so the user always sees what the next send will use.
@@ -257,19 +241,14 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
     setSessionParams(session.id, next);
   };
 
-  // Quick-pick handlers — both just record the picked id. Their text is
-  // layered into the system prompt at send time (chatStore), so the textarea
-  // below stays purely user-authored. Switching personas or tones never
-  // touches the textarea, and editing the textarea never drifts the pickers.
+  // The tone quick-pick just records the picked id. Its text is layered into
+  // the system prompt at send time (chatStore), so the textarea below stays
+  // purely user-authored. Switching tones never touches the textarea, and
+  // editing the textarea never drifts the picker. (The agent — once the
+  // persona — is picked in the composer.)
   const pickTone = (toneId: string) => {
     if (!session) return;
     setSessionTone(session.id, toneId);
-  };
-
-  const pickPersona = (personaId: string) => {
-    if (!session) return;
-    if (!getPersona(personaId)) return;
-    setSessionPersona(session.id, personaId);
   };
 
   // Reset clears the override entirely so the session falls back to (space
@@ -573,29 +552,6 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
             </Section>
 
             <div>
-              <Label id="params-persona-label" className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70">
-                Persona
-              </Label>
-              <div role="group" aria-labelledby="params-persona-label" className="mt-2 flex flex-wrap gap-1.5">
-                {PERSONAS.map((p) => (
-                  <PersonaPill
-                    key={p.id}
-                    persona={p}
-                    active={
-                      activePersonaId
-                        ? activePersonaId === p.id
-                        : p.id === DEFAULT_PERSONA_ID
-                    }
-                    onClick={() => pickPersona(p.id)}
-                  />
-                ))}
-              </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/50">
-                Defines the assistant's role. Layered into the system prompt at send time.
-              </p>
-            </div>
-
-            <div>
               <Label id="params-tone-label" className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70">
                 Tone
               </Label>
@@ -624,7 +580,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
               <Textarea
                 id="session-system-prompt"
                 rows={5}
-                placeholder="Extra instructions for this chat — sit between the persona and the tone…"
+                placeholder="Extra instructions for this chat — sit between the agent and the tone…"
                 className="mt-2 resize-none border-foreground/10 bg-foreground/[0.04] text-sm focus-visible:border-foreground/25"
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
@@ -639,7 +595,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 }}
               />
               <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/50">
-                Free-form per-chat instructions. Layered between persona and tone — leave empty to fall back to the global custom instructions.
+                Free-form per-chat instructions. Layered between the agent's instructions and the tone — leave empty to fall back to the global custom instructions.
               </p>
             </div>
           </div>
@@ -649,42 +605,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   );
 }
 
-// Compact persona quick-pick pill. The active state carries the same
-// `--primary` tint as the composer's PersonaChip so the two surfaces agree —
-// a user who picks "Code Reviewer" here and then glances at the composer
-// sees the same accent on the chip above the textarea.
-function PersonaPill({
-  persona,
-  active,
-  onClick,
-}: {
-  persona: Persona;
-  active: boolean;
-  onClick: () => void;
-}) {
-  const Icon = persona.icon;
-  return (
-    <button
-      type="button"
-      // The active one was only a tint: the next send's persona, unsaid.
-      aria-pressed={active}
-      onClick={onClick}
-      title={persona.description}
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition-colors",
-        active
-          ? "border-primary/50 bg-primary/10 font-semibold text-foreground"
-          : "border-foreground/10 bg-foreground/[0.04] font-medium text-foreground/75 hover:border-foreground/25 hover:bg-foreground/[0.08] hover:text-foreground",
-      )}
-    >
-      <Icon className="h-3 w-3" />
-      {persona.label}
-    </button>
-  );
-}
-
-// Tone reuses the persona pill shape and accent so the two sections feel
-// part of the same picker family — same shape, same active tint.
+// Compact tone quick-pick pill. The active state carries the same
+// `--primary` tint as the composer's config chips so the two surfaces agree.
 function TonePill({
   tone,
   active,

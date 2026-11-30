@@ -13,7 +13,8 @@ import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { CHAT_LABELS } from "@/lib/labels";
 import { logger } from "@/lib/logger";
-import { DEFAULT_PERSONA_ID, PERSONAS, getPersona } from "@/lib/personas";
+import { allAgents, BUILT_IN_PREFIX, findAgent, type AgentView } from "@/lib/agents";
+import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
 import {
@@ -210,8 +211,8 @@ async function run(
       return runExport();
     case "model":
       return runModel(rest);
-    case "persona":
-      return runPersona(rest);
+    case "agent":
+      return runAgent(rest);
     case "list":
       return runList(rest);
     case "instructions":
@@ -455,48 +456,63 @@ async function runModel(rest: string): Promise<CommandResult> {
   return ok("Switched model", `${picked.id} (${provider})`);
 }
 
-async function runPersona(rest: string): Promise<CommandResult> {
+/** A built-in agent's id without its prefix (`code-reviewer`), which
+ *  `/agent` takes as well as the name — the ids `/persona` used to take. */
+function builtInKey(agent: AgentView): string | null {
+  return agent.builtIn ? agent.id.slice(BUILT_IN_PREFIX.length) : null;
+}
+
+function agentItem(agent: AgentView): CommandResultItem {
+  return {
+    label: agent.name,
+    detail: agent.builtIn ? "built-in" : (agent.model ?? undefined),
+    hint: agent.description ?? undefined,
+  };
+}
+
+/** Bare `/agent` reports the chat's agent; `/agent <name>` runs the chat as
+ *  the agent with that name — exactly, else the one name containing it —
+ *  and `/agent none` as no agent. */
+async function runAgent(rest: string): Promise<CommandResult> {
   const query = rest.trim();
   const session = requireSession();
+  const saved = await useAgentStore.getState().ensureLoaded();
   if (!query) {
-    // Bare `/persona` reports the current one, like bare `/instructions`.
-    const current = getPersona(useUIStore.getState().personaIdBySession[session.id]);
-    if (!current || current.id === DEFAULT_PERSONA_ID) {
-      return ok("No persona set", "Apply one with /persona <name>.");
-    }
-    return ok("Current persona", current.label);
+    // Bare `/agent` reports the current one, like bare `/instructions`.
+    const current = findAgent(session.agent_id, saved);
+    if (!current) return ok("No agent", "Pick one with /agent <name>, or type @ in the message box.");
+    return ok("Current agent", current.name);
   }
   const lower = query.toLowerCase();
-  const exact = PERSONAS.find(
-    (p) => p.id.toLowerCase() === lower || p.label.toLowerCase() === lower,
-  );
-  const matches = exact
-    ? [exact]
-    : PERSONAS.filter(
-        (p) =>
-          p.id.toLowerCase().includes(lower) ||
-          p.label.toLowerCase().includes(lower),
-      );
+  if (lower === "none") {
+    await useChatStore.getState().setSessionAgent(session.id, null);
+    if (!sessionHas(session.id, (s) => s.agent_id === null)) return { kind: "noop" };
+    return ok("Cleared agent", "This chat runs without an agent now.");
+  }
+  const agents = allAgents(saved);
+  const exact = agents.filter((a) => a.name.toLowerCase() === lower || builtInKey(a) === lower);
+  const matches =
+    exact.length > 0
+      ? exact
+      : agents.filter(
+          (a) => a.name.toLowerCase().includes(lower) || (builtInKey(a)?.includes(lower) ?? false),
+        );
   if (matches.length === 0) {
-    throw new Error(`No persona matches "${query}". Try /list personas.`);
+    throw new Error(`No agent matches "${query}". Try /list agents.`);
   }
   if (matches.length > 1) {
-    return listItems(
-      `Multiple personas match "${query}"`,
-      matches.map((p) => ({ label: p.label, detail: p.id, hint: p.description })),
-    );
+    return listItems(`Multiple agents match "${query}"`, matches.map(agentItem));
   }
-  const persona = matches[0]!;
-  useUIStore.getState().setSessionPersona(session.id, persona.id);
-  return ok(
-    persona.id === DEFAULT_PERSONA_ID ? "Cleared persona" : "Applied persona",
-    persona.label,
-  );
+  const agent = matches[0]!;
+  await useChatStore.getState().setSessionAgent(session.id, agent.id);
+  // `setSessionAgent` toasts its own failure and leaves the chat as it was.
+  if (!sessionHas(session.id, (s) => s.agent_id === agent.id)) return { kind: "noop" };
+  return ok("Switched agent", agent.name);
 }
 
 async function runList(rest: string): Promise<CommandResult> {
   const target = rest.trim().toLowerCase();
-  if (!target) throw new Error("Usage: /list <models|personas|spaces|snippets|mcp|providers|memories>");
+  if (!target) throw new Error("Usage: /list <models|agents|spaces|snippets|mcp|providers|memories>");
   switch (target) {
     case "models": {
       const models = useModelsStore.getState().models;
@@ -512,11 +528,8 @@ async function runList(rest: string): Promise<CommandResult> {
         })),
       );
     }
-    case "personas":
-      return listItems(
-        "Personas",
-        PERSONAS.map((p) => ({ label: p.label, detail: p.id, hint: p.description })),
-      );
+    case "agents":
+      return listItems("Agents", allAgents(await useAgentStore.getState().ensureLoaded()).map(agentItem));
     case "spaces": {
       const { spaces, activeSpaceId: activeId } = useSpaceStore.getState();
       if (spaces.length === 0) return ok("No Spaces yet");
@@ -806,14 +819,14 @@ async function runFetch(rest: string): Promise<CommandResult> {
  *  substring is enough. */
 async function runSkill(rest: string): Promise<CommandResult> {
   if (!useSettingsStore.getState().skills_enabled) {
-    throw new Error("Skills are off. Turn them on in Settings → Skills.");
+    throw new Error("Skills are off. Turn them on in Agents & Skills → Skills.");
   }
   const skills = useSkillStore.getState();
   const enabled = (await skills.loadCatalog()).skills.filter((s) => s.enabled);
   const query = rest.trim().toLowerCase();
   if (!query) {
     if (enabled.length === 0) {
-      return ok("No skills enabled", "Add or enable one in Settings → Skills.");
+      return ok("No skills enabled", "Add or enable one in Agents & Skills → Skills.");
     }
     const sid = composerSessionId();
     const loaded = sid ? await skills.loadSession(sid) : [];
@@ -918,7 +931,6 @@ const SETTINGS_TAB_SET: Record<SettingsTab, true> = {
   providers: true,
   features: true,
   tools: true,
-  skills: true,
   library: true,
   appearance: true,
   mcp: true,

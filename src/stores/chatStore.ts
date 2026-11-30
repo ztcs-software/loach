@@ -33,6 +33,7 @@ import {
   toolApprovalRespond,
   updateMessage,
   updateSessionLabel,
+  setSessionAgent as persistSessionAgent,
   updateSessionModel as persistSessionModel,
   updateSessionParams as persistSessionParams,
   updateSessionSystemPrompt as persistSessionSystemPrompt,
@@ -69,7 +70,7 @@ import {
 } from "@/lib/providerErrors";
 import { defaultNumCtx, isU32 } from "@/lib/modelParams";
 import { decodeModelChoice, fullOllamaTag } from "@/lib/modelChoice";
-import { getPersona } from "@/lib/personas";
+import { findAgent, type AgentView } from "@/lib/agents";
 import { getTone } from "@/lib/tones";
 import { applyTemporalAwareness } from "@/lib/temporal";
 import { chatImageScaling, cutText, resolveSources } from "@/lib/sources";
@@ -98,6 +99,7 @@ import {
   type ToolCallRecord,
   type WorkspaceInstructions,
 } from "@/types";
+import { useAgentStore } from "./agentStore";
 import { useSettingsStore } from "./settingsStore";
 import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
@@ -268,7 +270,20 @@ interface ChatState {
    *  session is added to the store, its messages are loaded, and it is
    *  selected as the active chat. Returns the new session. */
   fork: (sourceId: string, upToMessageId?: string) => Promise<Session>;
-  setSessionModel: (id: string, provider: ProviderId, model: string) => Promise<void>;
+  /** Switch the chat's model. `remember: false` keeps it from becoming the
+   *  model new chats default to — for a model an agent brings, which is the
+   *  agent's, as a Space's pin is the Space's. */
+  setSessionModel: (
+    id: string,
+    provider: ProviderId,
+    model: string,
+    opts?: { remember?: boolean },
+  ) => Promise<void>;
+  /** Run the chat as `agentId`, or as no agent with `null`. An agent with a
+   *  model switches the chat to it, and one with settings replaces the
+   *  chat's; the chat can still change either afterwards. Toasts its own
+   *  failure. */
+  setSessionAgent: (id: string, agentId: string | null) => Promise<void>;
   setSessionSystemPrompt: (id: string, prompt: string) => Promise<void>;
   /** Set per-session generation parameters. Pass `null` to remove the
    *  override entirely so the session falls back to (model defaults +
@@ -304,7 +319,7 @@ interface ChatState {
    *  fresh reply from the same preceding user turn. No-op if the chat is
    *  already busy (running or queued), if the last message isn't an
    *  assistant turn, or if there's no preceding user turn to regenerate
-   *  from. The current persona / tone / temporal settings apply — a
+   *  from. The current agent / tone / temporal settings apply — a
    *  regenerated reply uses today's settings, not the settings active
    *  when the original was produced. */
   regenerateLast: (sessionId: string) => Promise<void>;
@@ -982,11 +997,25 @@ ${transcript}
   return cleanSummary;
 }
 
+/** The generation settings an agent sets on a chat, or null when it sets
+ *  none (or they don't parse — the backend checked them on save). */
+function agentParamsOf(agent: AgentView | null): GenerationParams | null {
+  if (!agent?.params_json) return null;
+  try {
+    const parsed: unknown = JSON.parse(agent.params_json);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as GenerationParams)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Build the provider-bound `ChatRequest` shape for a session, given the
  * trailing user turn that triggers it. Resolves the effective system
  * prompt (Space instructions + memory + files, fallback chain, USER_NAME
- * substitution, temporal preamble, persona prefix, tone suffix) and folds
+ * substitution, temporal preamble, agent prefix, tone suffix) and folds
  * Space-level image attachments into the trailing user turn.
  *
  * Used by both `sendUserMessage` (with a freshly-persisted user turn) and
@@ -1135,12 +1164,15 @@ async function buildTaskRequest(
       .filter(Boolean)
       .join("\n\n") || null;
 
-  const personaId = useUIStore.getState().personaIdBySession[sessionId];
-  const persona = getPersona(personaId);
-  if (persona && persona.systemPrompt.length > 0) {
+  // The chat's agent's instructions head the prompt, where a persona's did.
+  // Its tools and round limit are the backend's to apply (it reads the
+  // agent from the chat's row); its model is already the chat's.
+  const agent = findAgent(session.agent_id, await useAgentStore.getState().ensureLoaded());
+  const agentInstructions = agent?.instructions.trim() ?? "";
+  if (agentInstructions) {
     effectiveSystemPrompt = effectiveSystemPrompt
-      ? `${persona.systemPrompt}\n\n${effectiveSystemPrompt}`
-      : persona.systemPrompt;
+      ? `${agentInstructions}\n\n${effectiveSystemPrompt}`
+      : agentInstructions;
   }
 
   const toneId =
@@ -2261,7 +2293,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       space?.default_provider && space?.default_model
         ? { provider: space.default_provider, model: space.default_model }
         : null;
+    // The agent the chat starts as: the one picked on the welcome screen or
+    // a Space's page (even "No agent"), else the Space's default. Its model,
+    // if it has one, wins over the Space's — a model the caller names (a
+    // snippet's, the Models page's) still wins over both.
+    const pendingAgent = useUIStore.getState().consumePendingAgent();
+    const agentId = pendingAgent ? pendingAgent.id : (space?.default_agent_id ?? null);
+    const agent = agentId
+      ? findAgent(agentId, await useAgentStore.getState().ensureLoaded())
+      : null;
+    const fromAgent =
+      agent?.provider && agent.model ? { provider: agent.provider, model: agent.model } : null;
     const resolved =
+      fromAgent ??
       fromSpace ??
       resolveDefaultModelChoice(
         settings.default_model_choice,
@@ -2272,26 +2316,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
       );
     const p: ProviderId = opts?.provider ?? resolved.provider;
     const m = canonicalModel(p, opts?.model ?? resolved.model);
-    // If the user picked a persona on the welcome screen (where no session
-    // existed yet), `pendingPersonaId` carries the id across — but persona
-    // text is now layered in at send time, not seeded into `system_prompt`.
-    // The session's `system_prompt` stays for free-form per-chat instructions
-    // the user types into the parameters panel.
-    const pendingPersonaId = useUIStore.getState().consumePendingPersona();
+    // The agent's text is layered in at send time, not seeded into
+    // `system_prompt`, which stays for the chat's own instructions.
     const session = await createSession({
       provider: p,
       model: m,
       system_prompt: settings.global_system_prompt || null,
       space_id: spaceId,
+      agent_id: agent?.id ?? null,
     });
     set((s) => ({
       sessions: [session, ...s.sessions],
       activeSessionId: session.id,
       messages: { ...s.messages, [session.id]: [] },
     }));
-    if (pendingPersonaId) {
-      useUIStore.getState().setSessionPersona(session.id, pendingPersonaId);
-    }
+    const agentParams = agentParamsOf(agent);
+    if (agentParams) await get().setSessionParams(session.id, agentParams);
     // A model picked for this chat (the Models page, a snippet, a search
     // result) is the most recent one, as a header switch is: only those used
     // to count, so "Use most recent" kept opening chats — and preloading — a
@@ -2589,7 +2629,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return n;
   },
 
-  setSessionModel: async (id, provider, picked) => {
+  setSessionModel: async (id, provider, picked, opts) => {
     const prev = get().sessions.find((x) => x.id === id);
     if (!prev) return;
     const model = canonicalModel(provider, picked);
@@ -2617,10 +2657,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     // Remember the last-used provider/model so future "New chat" sessions
     // default to it.
-    useSettingsStore
-      .getState()
-      .setProviderDefault(provider, model)
-      .catch(() => {});
+    if (opts?.remember !== false) {
+      useSettingsStore
+        .getState()
+        .setProviderDefault(provider, model)
+        .catch(() => {});
+    }
 
     // Unload the previous Ollama model from VRAM to free resources.
     // Not while a reply — running or waiting, in any chat — is on it: Ollama
@@ -2644,6 +2686,39 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (provider === "ollama" && model) {
       void useModelsStore.getState().loadModelDefaults(model);
     }
+  },
+
+  setSessionAgent: async (id, agentId) => {
+    const prev = get().sessions.find((x) => x.id === id);
+    if (!prev) return;
+    const agent = agentId
+      ? findAgent(agentId, await useAgentStore.getState().ensureLoaded())
+      : null;
+    const toastError = (body: string) =>
+      useToastStore.getState().push({ kind: "error", title: "Couldn't change agent", body });
+    if (agentId && !agent) {
+      toastError("That agent no longer exists.");
+      return;
+    }
+    try {
+      await persistSessionAgent(id, agent?.id ?? null);
+    } catch (e) {
+      toastError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    set((s) => ({
+      sessions: s.sessions.map((x) => (x.id === id ? { ...x, agent_id: agent?.id ?? null } : x)),
+    }));
+    if (
+      agent?.provider &&
+      agent.model &&
+      (agent.provider !== prev.provider ||
+        canonicalModel(agent.provider, agent.model) !== canonicalModel(prev.provider, prev.model))
+    ) {
+      await get().setSessionModel(id, agent.provider, agent.model, { remember: false });
+    }
+    const params = agentParamsOf(agent);
+    if (params) await get().setSessionParams(id, params);
   },
 
   setSessionSystemPrompt: async (id, prompt) => {

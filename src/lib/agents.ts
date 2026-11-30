@@ -1,0 +1,158 @@
+import type { LucideIcon } from "lucide-react";
+import {
+  BookOpen,
+  Bot,
+  Brain,
+  Bug,
+  Code,
+  FlaskConical,
+  Globe,
+  GraduationCap,
+  Languages,
+  Lightbulb,
+  ListChecks,
+  Microscope,
+  Palette,
+  PenLine,
+  Rocket,
+  Scale,
+  Search,
+  Shield,
+  Sparkles,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import { DEFAULT_PERSONA_ID, PERSONAS } from "@/lib/personas";
+import type { Agent } from "@/types";
+
+/** Icons an agent can wear, by the key stored on it. Keys are lowercase,
+ *  digits and hyphens — the backend refuses anything else. */
+export const AGENT_ICONS: Record<string, LucideIcon> = {
+  bot: Bot,
+  code: Code,
+  "pen-line": PenLine,
+  lightbulb: Lightbulb,
+  sparkles: Sparkles,
+  languages: Languages,
+  search: Search,
+  bug: Bug,
+  terminal: Terminal,
+  wrench: Wrench,
+  brain: Brain,
+  "book-open": BookOpen,
+  "graduation-cap": GraduationCap,
+  microscope: Microscope,
+  "flask-conical": FlaskConical,
+  globe: Globe,
+  "list-checks": ListChecks,
+  palette: Palette,
+  rocket: Rocket,
+  scale: Scale,
+  shield: Shield,
+};
+
+export const DEFAULT_AGENT_ICON = "bot";
+
+/** The icon for `key`, or the default for one this build doesn't know. */
+export function agentIcon(key: string): LucideIcon {
+  return AGENT_ICONS[key] ?? Bot;
+}
+
+/** Round limit a new agent starts with — the providers' default. */
+export const DEFAULT_MAX_ROUNDS = 10;
+/** Highest round limit the backend accepts. */
+export const MAX_ROUNDS_LIMIT = 50;
+
+export const BUILT_IN_PREFIX = "builtin:";
+
+/** An agent as the pickers and the Agents page show it. Built-in ones are
+ *  fixed: they can't be edited or deleted, use the chat's model and every
+ *  tool, and carry a one-line description. */
+export interface AgentView extends Agent {
+  builtIn: boolean;
+  description: string | null;
+}
+
+function iconKeyOf(icon: LucideIcon): string {
+  return Object.entries(AGENT_ICONS).find(([, i]) => i === icon)?.[0] ?? DEFAULT_AGENT_ICON;
+}
+
+/** Today's personas, as built-in agents. Private Chat still offers the same
+ *  texts as persona pills — agents aren't available there. */
+export const BUILT_IN_AGENTS: AgentView[] = PERSONAS.filter((p) => p.id !== DEFAULT_PERSONA_ID).map(
+  (p) => ({
+    id: `${BUILT_IN_PREFIX}${p.id}`,
+    name: p.label,
+    icon: iconKeyOf(p.icon),
+    instructions: p.systemPrompt,
+    provider: null,
+    model: null,
+    params_json: null,
+    tools_json: null,
+    max_rounds: DEFAULT_MAX_ROUNDS,
+    created_at: 0,
+    updated_at: 0,
+    builtIn: true,
+    description: p.description,
+  }),
+);
+
+export function savedAgentView(agent: Agent): AgentView {
+  return { ...agent, builtIn: false, description: null };
+}
+
+/** Every agent the pickers offer: built-ins first, then saved ones in the
+ *  order given (the backend lists them by name). */
+export function allAgents(saved: readonly Agent[]): AgentView[] {
+  return [...BUILT_IN_AGENTS, ...saved.map(savedAgentView)];
+}
+
+/** The agent `id` names, or null for none — or for an id naming an agent
+ *  that no longer exists, which the chat then runs without, as the backend
+ *  does. */
+export function findAgent(id: string | null | undefined, saved: readonly Agent[]): AgentView | null {
+  if (!id) return null;
+  if (id.startsWith(BUILT_IN_PREFIX)) return BUILT_IN_AGENTS.find((a) => a.id === id) ?? null;
+  const agent = saved.find((a) => a.id === id);
+  return agent ? savedAgentView(agent) : null;
+}
+
+/** The `@query` token right before the caret, if the caret sits in one. An
+ *  `@` only counts at the start or after whitespace, so an email address
+ *  doesn't open the list. */
+export function agentMentionAt(text: string, caret: number): { start: number; query: string } | null {
+  const m = /(^|\s)@([^\s@]{0,40})$/.exec(text.slice(0, caret));
+  if (!m) return null;
+  return { start: caret - m[2].length - 1, query: m[2] };
+}
+
+/** Agents matching an `@` query: name prefix first, then a word in the name
+ *  starting with it, then the name containing it — each in the given order.
+ *  A query with spaces typed as hyphens or underscores matches too. */
+export function matchAgents(query: string, agents: readonly AgentView[], limit = 8): AgentView[] {
+  const q = query.toLowerCase().replace(/[-_]+/g, " ");
+  const rank = (a: AgentView) => {
+    const name = a.name.toLowerCase();
+    if (!q || name.startsWith(q)) return 0;
+    if (name.split(/[\s\-_.]+/).some((w) => w.startsWith(q))) return 1;
+    if (name.includes(q)) return 2;
+    return -1;
+  };
+  return agents
+    .map((a, i) => ({ a, i, r: rank(a) }))
+    .filter(({ r }) => r >= 0)
+    .sort((x, y) => x.r - y.r || x.i - y.i)
+    .slice(0, limit)
+    .map(({ a }) => a);
+}
+
+/** The agent's tool list, or null when it allows every tool. */
+export function agentToolIds(agent: Pick<Agent, "tools_json">): string[] | null {
+  if (agent.tools_json === null) return null;
+  try {
+    const ids: unknown = JSON.parse(agent.tools_json);
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}

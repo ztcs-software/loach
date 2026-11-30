@@ -1,5 +1,4 @@
 import { CHAT_LABELS } from "@/lib/labels";
-import { PERSONAS } from "@/lib/personas";
 import { TONES } from "@/lib/tones";
 import type { CommandSpec } from "./types";
 
@@ -109,26 +108,27 @@ export const COMMANDS: readonly CommandSpec[] = [
     group: "Chat",
   },
 
-  // ----- model & persona -----
+  // ----- model & agent -----
   {
     name: "model",
     description: "Switch model for this chat",
     usage: "[name]",
-    group: "Model & persona",
+    group: "Model & agent",
   },
   {
-    name: "persona",
-    description: "Apply a persona to this chat",
+    // Agent names come from the composer's `ArgSources`.
+    name: "agent",
+    description: "Run this chat as an agent",
     usage: "[name]",
-    subcommands: PERSONAS.map((p) => p.id),
-    group: "Model & persona",
+    subcommands: ["none"],
+    group: "Model & agent",
   },
   {
     name: "tone",
     description: "Set the response tone for this chat",
     usage: "[name]",
     subcommands: TONES.map((t) => t.id),
-    group: "Model & persona",
+    group: "Model & agent",
   },
   {
     name: "set",
@@ -148,21 +148,21 @@ export const COMMANDS: readonly CommandSpec[] = [
       "seed",
       "reset",
     ],
-    group: "Model & persona",
+    group: "Model & agent",
   },
   {
     name: "unload",
     description: "Unload this chat's Ollama model from memory",
-    group: "Model & persona",
+    group: "Model & agent",
   },
 
   // ----- listings -----
   {
     name: "list",
-    description: "List models, personas, Spaces, snippets, MCP servers…",
+    description: "List models, agents, Spaces, snippets, MCP servers…",
     subcommands: [
       "models",
-      "personas",
+      "agents",
       "spaces",
       "snippets",
       "mcp",

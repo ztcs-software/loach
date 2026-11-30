@@ -13,6 +13,7 @@ import {
   removeSpaceFile,
   removeSpaceMemories,
   removeSpaceMemory,
+  setSpaceDefaultAgent,
   setSpaceFileEnabled,
   setSpaceImageScaling,
   setSpaceRetrievalMode,
@@ -99,6 +100,8 @@ interface SpaceState {
   setRetrievalMode: (spaceId: string, mode: RetrievalMode) => Promise<void>;
   /** How images are scaled for the Space's chats; `null` inherits the app's. */
   setImageScaling: (spaceId: string, scaling: ImageScaling | null) => Promise<void>;
+  /** The agent new chats in the Space start as; `null` for none. */
+  setDefaultAgent: (spaceId: string, agentId: string | null) => Promise<void>;
 
   loadSpaceMemories: (spaceId: string) => Promise<SpaceMemory[]>;
   /** The context a send in the Space reads — instructions, sources and
@@ -431,6 +434,23 @@ export const useSpaceStore = create<SpaceState>((set, get) => ({
     patchSpaceContext(spaceId, (c) => ({ ...c, space: { ...c.space, image_scaling_json: json } }));
     set((s) => ({
       spaces: s.spaces.map((sp) => (sp.id === spaceId ? { ...sp, image_scaling_json: json } : sp)),
+    }));
+  },
+
+  setDefaultAgent: async (spaceId, agentId) => {
+    try {
+      await setSpaceDefaultAgent(spaceId, agentId);
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't change the default agent",
+        body: e instanceof Error ? e.message : String(e),
+      });
+      return;
+    }
+    patchSpaceContext(spaceId, (c) => ({ ...c, space: { ...c.space, default_agent_id: agentId } }));
+    set((s) => ({
+      spaces: s.spaces.map((sp) => (sp.id === spaceId ? { ...sp, default_agent_id: agentId } : sp)),
     }));
   },
 

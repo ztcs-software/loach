@@ -622,7 +622,10 @@ model stuck in a loop can't run forever: tools can run in the first nine,
 and the tenth is sent without tools so the model can wrap up; this error
 means it asked for them anyway, and those calls weren't run. Either it was stuck, or the task
 needs more steps than that. Send a follow-up ("continue") to give it
-another 10 rounds, or break the task into smaller requests. With the
+another 10 rounds, or break the task into smaller requests. A chat that
+runs as an agent gets the agent's round limit instead of 10 (the number
+in the message says which), and you can raise it to as many as 50 in the
+agent's editor (**Agents & Skills → Agents**). With the
 workspace tools, pointing it at the right files up front (or putting that
 in the folder's `LOACHFILE.md`, or the `CLAUDE.md` or `AGENTS.md` Loach
 falls back to) saves rounds spent searching.
@@ -665,7 +668,7 @@ of the script's output.
 - *Running scripts is switched off in Loach's settings.* — turn on **Run
   scripts** in **Settings → Tools**. For scripts that come with a skill the
   message is *Running skill scripts is switched off…*; turn on **Let skills
-  run scripts** in **Settings → Skills**.
+  run scripts** in **Agents & Skills → Skills**.
 - *This chat has no workspace folder, so there's no script file to run.* —
   a script file can only come from the chat's folder, and only while
   **Workspace files** is on. Choose **Add directory** in the composer's
@@ -682,9 +685,9 @@ with an error.
 
 **Solution.**
 
-- Turn on **Use skills** in **Settings → Skills**, and the skill's own
+- Turn on **Use skills** in **Agents & Skills → Skills**, and the skill's own
   switch in the list. `/skill` says *Skills are off. Turn them on in
-  Settings → Skills.* while the first is off, and *No enabled skill matches
+  Agents & Skills → Skills.* while the first is off, and *No enabled skill matches
   "…". Type /skill to list them.* when no enabled skill has that name.
 - A skill missing from the list may be in the **Not loaded** box below it,
   with the reason — for example *Skipped: SKILL.md has no `description`, so
@@ -1118,12 +1121,12 @@ older backups.
 **Solution.** By design. **Remove my data** (under **Settings → Data →
 Erase & Reset**) removes chats (with the skills loaded in them), folders,
 Spaces (with their sources and memories), your Library, global memories,
-snippets, snippet variables and MCP servers, but keeps app settings and
+snippets, snippet variables, agents and MCP servers, but keeps app settings and
 your stored API key. To clear settings, the key and the app lock as well,
 use **Factory reset** instead.
 
 Neither removes skill folders, which live on disk outside the database
-(delete Loach's own from **Open folder** in **Settings → Skills**), nor the
+(delete Loach's own from **Open folder** in **Agents & Skills → Skills**), nor the
 copies of canvas code **Open in VS Code** wrote to the `canvas` folder in
 Loach's cache directory.
 

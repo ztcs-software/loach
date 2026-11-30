@@ -3,7 +3,7 @@ import type { Attachment } from "@/types";
 
 /** Which section of the sidebar's right column is visible. Swapped by the
  *  narrow icon rail on the far left. */
-export type SidebarTab = "chats" | "spaces" | "library" | "snippets" | "models";
+export type SidebarTab = "chats" | "spaces" | "library" | "snippets" | "agents" | "models";
 
 /** Deep-link target when opening the Settings dialog. "archive" is the new
  *  home for the chat archive (previously a dedicated full-page view). */
@@ -12,7 +12,6 @@ export type SettingsTab =
   | "providers"
   | "features"
   | "tools"
-  | "skills"
   | "library"
   | "appearance"
   | "mcp"
@@ -53,22 +52,16 @@ interface UIState {
    *  only need text) don't have to touch attachments. */
   composerAttachments: Attachment[];
   composerInsertSeq: number;
-  /** Persona ID applied to a given chat session. Selected from the parameters
-   *  panel or `/persona`; the persona text is layered into the system prompt
-   *  at send time (see chatStore) and never written to the session. Not
-   *  persisted across launches by design — a reload drops the persona and the
-   *  user picks it again from the panel. */
-  personaIdBySession: Record<string, string>;
-  /** Persona to apply to the next session created (welcome-screen flow, where
-   *  no session exists yet when the user opens the menu). Consumed by
-   *  chatStore.newSession on session creation. */
-  pendingPersonaId: string | null;
+  /** Agent picked for the next chat created (the welcome screen and a
+   *  Space's page, where no chat exists yet when the user picks one).
+   *  `null` = not picked, so the chat takes its Space's default agent;
+   *  `{ id: null }` = picked "No agent". Consumed by chatStore.newSession. */
+  pendingAgent: { id: string | null } | null;
   /** Per-chat tone override. When unset, the chat falls back to
    *  `settings.default_tone_id`. The tone fragment is composed into the
    *  effective system prompt at send time (chatStore), not stored on the
    *  session itself — that way the System-prompt textarea only ever shows the
-   *  persona / user-authored prompt and tones don't compete with manual
-   *  edits. */
+   *  user-authored prompt and tones don't compete with manual edits. */
   toneIdBySession: Record<string, string>;
   /** One-shot flag: when true, the ChatHeader's model dropdown auto-opens on
    *  its next render with a session available, then clears itself. Used by
@@ -105,9 +98,8 @@ interface UIState {
   /** One-shot: seed both text and attachments into the composer. Used by
    *  Snippets' "Run" action. */
   primeComposer: (text: string, attachments: Attachment[]) => void;
-  setSessionPersona: (sessionId: string, personaId: string) => void;
-  setPendingPersona: (personaId: string | null) => void;
-  consumePendingPersona: () => string | null;
+  setPendingAgent: (pending: { id: string | null } | null) => void;
+  consumePendingAgent: () => { id: string | null } | null;
   setSessionTone: (sessionId: string, toneId: string) => void;
   setPendingOpenModelPicker: (v: boolean) => void;
   consumePendingOpenModelPicker: () => boolean;
@@ -131,8 +123,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   composerDraft: "",
   composerAttachments: [],
   composerInsertSeq: 0,
-  personaIdBySession: {},
-  pendingPersonaId: null,
+  pendingAgent: null,
   pendingJumpMessageId: null,
   toneIdBySession: {},
   pendingOpenModelPicker: false,
@@ -172,15 +163,11 @@ export const useUIStore = create<UIState>((set, get) => ({
       composerAttachments: attachments,
       composerInsertSeq: s.composerInsertSeq + 1,
     })),
-  setSessionPersona: (sessionId, personaId) =>
-    set((s) => ({
-      personaIdBySession: { ...s.personaIdBySession, [sessionId]: personaId },
-    })),
-  setPendingPersona: (pendingPersonaId) => set({ pendingPersonaId }),
-  consumePendingPersona: (): string | null => {
-    const id = get().pendingPersonaId;
-    if (id) set({ pendingPersonaId: null });
-    return id;
+  setPendingAgent: (pendingAgent) => set({ pendingAgent }),
+  consumePendingAgent: () => {
+    const pending = get().pendingAgent;
+    if (pending) set({ pendingAgent: null });
+    return pending;
   },
   setSessionTone: (sessionId, toneId) =>
     set((s) => ({

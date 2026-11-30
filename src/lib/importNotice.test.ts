@@ -20,6 +20,7 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
   settings: 5,
   library_items: 0,
   library_datasets: 0,
+  agents: 0,
   mcp_disabled: [],
   mcp_renamed: [],
   openai_base_url_kept: false,

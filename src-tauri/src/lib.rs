@@ -1,3 +1,4 @@
+mod agents;
 mod commands;
 mod db;
 mod gpu;
@@ -531,6 +532,13 @@ pub fn run() {
             commands::update_global_memory,
             commands::remove_global_memory,
             commands::remove_global_memories,
+            commands::list_agents,
+            commands::create_agent,
+            commands::update_agent,
+            commands::delete_agent,
+            commands::set_session_agent,
+            commands::set_space_default_agent,
+            commands::agent_builtin_tools,
             commands::list_snippets,
             commands::create_snippet,
             commands::update_snippet,

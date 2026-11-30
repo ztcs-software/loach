@@ -101,8 +101,92 @@ pub struct Session {
     /// Space's, else the app's. See `src/lib/imageScaling.ts`.
     #[serde(default)]
     pub image_scaling_json: Option<String>,
+    /// The agent this chat runs as: an [`Agent`] row's id, a built-in
+    /// agent's `builtin:` id (those live in the frontend), or null for none.
+    /// Plain text rather than a foreign key, since built-ins have no row;
+    /// `delete_agent` and a restore's `clear_dangling_refs` clear ids that
+    /// stop naming one. Read by `chat_stream` every turn for the agent's tool
+    /// list and round limit.
+    #[serde(default)]
+    pub agent_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// A saved agent: instructions, an icon, optionally a model and its
+/// generation settings, the tools it may use and how many tool rounds one
+/// reply may take. Built-in agents (the former personas) aren't rows — they
+/// are fixed and live in `src/lib/agents.ts`.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    /// Icon key from the frontend's agent icon set.
+    pub icon: String,
+    #[serde(default)]
+    pub instructions: String,
+    /// Model the agent switches a chat to when picked. Both set or both
+    /// null (the chat keeps its model).
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// JSON `GenerationParams` the agent sets on a chat when picked. Null
+    /// leaves the chat's own.
+    #[serde(default)]
+    pub params_json: Option<String>,
+    /// JSON array of tool ids (see `agents::tool_id`) — the only tools the
+    /// agent may use — or null for every tool the chat would otherwise get.
+    #[serde(default)]
+    pub tools_json: Option<String>,
+    /// Tool rounds one reply may take, in place of the providers' default.
+    #[serde(default = "default_max_rounds")]
+    pub max_rounds: u32,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn default_max_rounds() -> u32 {
+    crate::providers::DEFAULT_TOOL_ROUNDS
+}
+
+/// An agent's editable fields, as `create_agent` / `update_agent` store them
+/// once `commands` has checked them.
+#[derive(Debug, Deserialize, Clone)]
+pub struct AgentFields {
+    pub name: String,
+    pub icon: String,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub params_json: Option<String>,
+    #[serde(default)]
+    pub tools_json: Option<String>,
+    pub max_rounds: u32,
+}
+
+const AGENT_SELECT: &str = "SELECT id, name, icon, instructions, provider, model, params_json, tools_json,
+            max_rounds, created_at, updated_at
+     FROM agents";
+
+fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
+    Ok(Agent {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        icon: r.get(2)?,
+        instructions: r.get(3)?,
+        provider: r.get(4)?,
+        model: r.get(5)?,
+        params_json: r.get(6)?,
+        tools_json: r.get(7)?,
+        max_rounds: r.get(8)?,
+        created_at: r.get(9)?,
+        updated_at: r.get(10)?,
+    })
 }
 
 /// A user-named bucket of chats, created by dragging one sidebar chat onto
@@ -154,6 +238,10 @@ pub struct Space {
     /// [`normalize_image_scaling`] accepts. Null means "inherit the app's".
     #[serde(default)]
     pub image_scaling_json: Option<String>,
+    /// Agent new chats in this Space start with (an agent id, as on
+    /// `Session::agent_id`), or null for none.
+    #[serde(default)]
+    pub default_agent_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -174,6 +262,11 @@ fn pre_library_retrieval_mode() -> String {
 /// labels up by the value, so anything else breaks it.
 pub fn is_retrieval_mode(mode: &str) -> bool {
     matches!(mode, "auto" | "full" | "retrieval")
+}
+
+/// A provider a chat or agent can name.
+pub fn is_provider(provider: &str) -> bool {
+    matches!(provider, "ollama" | "openai")
 }
 
 /// An image-scaling override (`src/lib/imageScaling.ts`) re-encoded, or
@@ -1233,6 +1326,33 @@ impl Database {
              );",
         )?;
 
+        // Agents (v1.8). `tools_json` NULL = every tool the chat would get
+        // anyway. A chat's and a Space's agent are plain ids, not foreign
+        // keys: built-in agents have no row (see `Session::agent_id`).
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS agents (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                icon TEXT NOT NULL,
+                instructions TEXT NOT NULL DEFAULT '',
+                provider TEXT,
+                model TEXT,
+                params_json TEXT,
+                tools_json TEXT,
+                max_rounds INTEGER NOT NULL DEFAULT 10,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            "#,
+        )?;
+        if !has_column(&conn, "sessions", "agent_id")? {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN agent_id TEXT;")?;
+        }
+        if !has_column(&conn, "spaces", "default_agent_id")? {
+            conn.execute_batch("ALTER TABLE spaces ADD COLUMN default_agent_id TEXT;")?;
+        }
+
         Ok(())
     }
 
@@ -1241,7 +1361,7 @@ impl Database {
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         self.with_read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json
+                "SELECT id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json, agent_id
                  FROM sessions ORDER BY updated_at DESC",
             )?;
             let rows = stmt
@@ -1262,6 +1382,7 @@ impl Database {
                         workspace_root: r.get(12)?,
                         retrieval_mode: r.get(15)?,
                         image_scaling_json: r.get(16)?,
+                        agent_id: r.get(17)?,
                         created_at: r.get(13)?,
                         updated_at: r.get(14)?,
                     })
@@ -1303,6 +1424,7 @@ impl Database {
             workspace_root: None,
             retrieval_mode: None,
             image_scaling_json: None,
+            agent_id: None,
             created_at: now,
             updated_at: now,
         })
@@ -1375,8 +1497,8 @@ impl Database {
             "INSERT INTO sessions (id, title, provider, model, system_prompt, params_json,
                                    space_id, pinned_at, archived_at, forked_from_session_id,
                                    folder_id, workspace_root, retrieval_mode, image_scaling_json,
-                                   created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                                   agent_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, ?11, ?12, ?14, ?13, ?13)",
             params![
                 new_id,
                 source.title,
@@ -1391,6 +1513,7 @@ impl Database {
                 source.retrieval_mode,
                 source.image_scaling_json,
                 now,
+                source.agent_id,
             ],
         )?;
         // The chat's Library sources come along too: a branch continues the
@@ -1464,6 +1587,8 @@ impl Database {
             workspace_root: source.workspace_root,
             retrieval_mode: source.retrieval_mode,
             image_scaling_json: source.image_scaling_json,
+            // The branch carries on with the same agent, like the model.
+            agent_id: source.agent_id,
             created_at: now,
             updated_at: now,
         })
@@ -1604,6 +1729,18 @@ impl Database {
         Ok(())
     }
 
+    /// Run the chat as `agent_id`, or as no agent with `None`. Leaves
+    /// `updated_at` alone, like `set_session_space`. The caller checks the
+    /// id names an agent (`commands::check_agent_ref`).
+    pub fn set_session_agent(&self, id: &str, agent_id: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE sessions SET agent_id = ?1 WHERE id = ?2",
+            params![agent_id, id],
+        )?;
+        Ok(())
+    }
+
     pub fn archive_session(&self, id: &str, archived: bool) -> Result<()> {
         let conn = self.conn.lock();
         let now = Utc::now().timestamp_millis();
@@ -1680,7 +1817,7 @@ impl Database {
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         self.with_read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json
+                "SELECT id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json, agent_id
                  FROM sessions WHERE id = ?1",
             )?;
             let mut rows = stmt.query(params![id])?;
@@ -1701,6 +1838,7 @@ impl Database {
                     workspace_root: r.get(12)?,
                     retrieval_mode: r.get(15)?,
                     image_scaling_json: r.get(16)?,
+                    agent_id: r.get(17)?,
                     created_at: r.get(13)?,
                     updated_at: r.get(14)?,
                 }))
@@ -2309,7 +2447,8 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT id, name, description, instructions,
                         default_provider, default_model, default_params_json,
-                        memory_enabled, created_at, updated_at, retrieval_mode, image_scaling_json
+                        memory_enabled, created_at, updated_at, retrieval_mode, image_scaling_json,
+                        default_agent_id
                  FROM spaces ORDER BY updated_at DESC",
             )?;
             let rows = stmt
@@ -2325,6 +2464,7 @@ impl Database {
                         memory_enabled: r.get::<_, i64>(7)? != 0,
                         retrieval_mode: r.get(10)?,
                         image_scaling_json: r.get(11)?,
+                        default_agent_id: r.get(12)?,
                         created_at: r.get(8)?,
                         updated_at: r.get(9)?,
                     })
@@ -2339,7 +2479,8 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT id, name, description, instructions,
                         default_provider, default_model, default_params_json,
-                        memory_enabled, created_at, updated_at, retrieval_mode, image_scaling_json
+                        memory_enabled, created_at, updated_at, retrieval_mode, image_scaling_json,
+                        default_agent_id
                  FROM spaces WHERE id = ?1",
             )?;
             let mut rows = stmt.query(params![id])?;
@@ -2355,6 +2496,7 @@ impl Database {
                     memory_enabled: r.get::<_, i64>(7)? != 0,
                     retrieval_mode: r.get(10)?,
                     image_scaling_json: r.get(11)?,
+                    default_agent_id: r.get(12)?,
                     created_at: r.get(8)?,
                     updated_at: r.get(9)?,
                 }))
@@ -2389,6 +2531,7 @@ impl Database {
             memory_enabled: true,
             retrieval_mode: default_retrieval_mode(),
             image_scaling_json: None,
+            default_agent_id: None,
             created_at: now,
             updated_at: now,
         })
@@ -2440,6 +2583,110 @@ impl Database {
     pub fn delete_space(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM spaces WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Start new chats in the Space as `agent_id`, or as no agent with
+    /// `None`. The caller checks the id names an agent.
+    pub fn set_space_default_agent(&self, id: &str, agent_id: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE spaces SET default_agent_id = ?1 WHERE id = ?2",
+            params![agent_id, id],
+        )?;
+        Ok(())
+    }
+
+    // ------------ agents ------------
+
+    /// Every saved agent, by name.
+    pub fn list_agents(&self) -> Result<Vec<Agent>> {
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(&format!("{AGENT_SELECT} ORDER BY name COLLATE NOCASE, created_at"))?;
+            let rows = stmt.query_map([], agent_from_row)?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn get_agent(&self, id: &str) -> Result<Option<Agent>> {
+        self.with_read(|conn| {
+            Ok(conn
+                .query_row(&format!("{AGENT_SELECT} WHERE id = ?1"), params![id], agent_from_row)
+                .optional()?)
+        })
+    }
+
+    /// Save a new agent from `a`; its id and timestamps are made here.
+    pub fn create_agent(&self, a: &AgentFields) -> Result<Agent> {
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().timestamp_millis();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
+                                 tools_json, max_rounds, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+            params![
+                id,
+                a.name,
+                a.icon,
+                a.instructions,
+                a.provider,
+                a.model,
+                a.params_json,
+                a.tools_json,
+                a.max_rounds,
+                now
+            ],
+        )?;
+        Ok(Agent {
+            id,
+            name: a.name.clone(),
+            icon: a.icon.clone(),
+            instructions: a.instructions.clone(),
+            provider: a.provider.clone(),
+            model: a.model.clone(),
+            params_json: a.params_json.clone(),
+            tools_json: a.tools_json.clone(),
+            max_rounds: a.max_rounds,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    /// Replace agent `id`'s fields with `a`. `false` when there's no such
+    /// agent.
+    pub fn update_agent(&self, id: &str, a: &AgentFields) -> Result<bool> {
+        let now = Utc::now().timestamp_millis();
+        let conn = self.conn.lock();
+        let changed = conn.execute(
+            "UPDATE agents SET name = ?1, icon = ?2, instructions = ?3, provider = ?4, model = ?5,
+                               params_json = ?6, tools_json = ?7, max_rounds = ?8, updated_at = ?9
+             WHERE id = ?10",
+            params![
+                a.name,
+                a.icon,
+                a.instructions,
+                a.provider,
+                a.model,
+                a.params_json,
+                a.tools_json,
+                a.max_rounds,
+                now,
+                id
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Delete agent `id`. The chats and Spaces that named it go back to no
+    /// agent, as a foreign key's `ON DELETE SET NULL` would have done.
+    pub fn delete_agent(&self, id: &str) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE sessions SET agent_id = NULL WHERE agent_id = ?1", params![id])?;
+        tx.execute("UPDATE spaces SET default_agent_id = NULL WHERE default_agent_id = ?1", params![id])?;
+        tx.execute("DELETE FROM agents WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -3282,6 +3529,7 @@ impl Database {
                 space_library_sources: self.all_library_sources(library::SourceOwner::Space)?,
                 session_library_sources: self.all_library_sources(library::SourceOwner::Session)?,
                 session_skills: self.all_session_skills()?,
+                agents: self.list_agents()?,
             },
         };
         serde_json::to_writer_pretty(out, &doc)?;
@@ -3330,6 +3578,7 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM agents;
             DELETE FROM session_skills;
             DELETE FROM session_library_sources;
             DELETE FROM space_library_sources;
@@ -3382,8 +3631,8 @@ impl Database {
                 "INSERT INTO sessions (id, title, provider, model, system_prompt, params_json,
                                        space_id, pinned_at, archived_at, forked_from_session_id,
                                        label, folder_id, created_at, updated_at, retrieval_mode,
-                                       image_scaling_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                                       image_scaling_json, agent_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     s.id,
                     s.title,
@@ -3401,6 +3650,7 @@ impl Database {
                     s.updated_at,
                     s.retrieval_mode.as_deref().filter(|m| is_retrieval_mode(m)),
                     s.image_scaling_json.as_deref().and_then(normalize_image_scaling),
+                    s.agent_id,
                 ],
             )?;
         }
@@ -3450,8 +3700,9 @@ impl Database {
                 "INSERT INTO spaces (id, name, description, instructions,
                                      default_provider, default_model,
                                      default_params_json, memory_enabled,
-                                     created_at, updated_at, retrieval_mode, image_scaling_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                     created_at, updated_at, retrieval_mode, image_scaling_json,
+                                     default_agent_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     sp.id,
                     sp.name,
@@ -3469,6 +3720,35 @@ impl Database {
                         default_retrieval_mode()
                     },
                     sp.image_scaling_json.as_deref().and_then(normalize_image_scaling),
+                    sp.default_agent_id,
+                ],
+            )?;
+        }
+
+        // Screened like the commands screen them: a model only with a known
+        // provider, and a round limit in range. A `tools_json` that doesn't
+        // parse reads as "no tools" (see `agents::Policy`), never as all.
+        for a in &d.agents {
+            let model = a
+                .model
+                .as_deref()
+                .filter(|m| !m.trim().is_empty() && a.provider.as_deref().is_some_and(is_provider));
+            tx.execute(
+                "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
+                                     tools_json, max_rounds, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    a.id,
+                    a.name,
+                    a.icon,
+                    a.instructions,
+                    model.and(a.provider.as_deref()),
+                    model,
+                    a.params_json,
+                    a.tools_json,
+                    a.max_rounds.clamp(1, crate::agents::MAX_ROUNDS_LIMIT),
+                    a.created_at,
+                    a.updated_at,
                 ],
             )?;
         }
@@ -3631,6 +3911,7 @@ impl Database {
             settings: d.settings.len(),
             library_items: d.library_items.len(),
             library_datasets: d.library_datasets.len(),
+            agents: d.agents.len(),
             mcp_disabled: Vec::new(),
             mcp_renamed: Vec::new(),
             openai_base_url_kept: false,
@@ -3694,6 +3975,7 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM agents;
             DELETE FROM session_skills;
             DELETE FROM session_library_sources;
             DELETE FROM space_library_sources;
@@ -3764,6 +4046,7 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM agents;
             DELETE FROM session_skills;
             DELETE FROM session_library_sources;
             DELETE FROM space_library_sources;
@@ -3806,7 +4089,13 @@ fn clear_dangling_refs(tx: &Connection) -> Result<usize> {
           WHERE folder_id IS NOT NULL AND folder_id NOT IN (SELECT id FROM folders);
          UPDATE sessions SET forked_from_session_id = NULL
           WHERE forked_from_session_id IS NOT NULL
-            AND forked_from_session_id NOT IN (SELECT id FROM sessions);",
+            AND forked_from_session_id NOT IN (SELECT id FROM sessions);
+         UPDATE sessions SET agent_id = NULL
+          WHERE agent_id IS NOT NULL AND agent_id NOT LIKE 'builtin:%'
+            AND agent_id NOT IN (SELECT id FROM agents);
+         UPDATE spaces SET default_agent_id = NULL
+          WHERE default_agent_id IS NOT NULL AND default_agent_id NOT LIKE 'builtin:%'
+            AND default_agent_id NOT IN (SELECT id FROM agents);",
     )?;
     // What's left are the children of a missing required parent. No table
     // here is WITHOUT ROWID, so every violation names its row. A row with two
@@ -3920,6 +4209,7 @@ struct SnapshotDataOut {
     space_library_sources: Vec<library::LibrarySource>,
     session_library_sources: Vec<library::LibrarySource>,
     session_skills: Vec<SessionSkill>,
+    agents: Vec<Agent>,
 }
 
 const ALL_MESSAGES_SQL: &str = "SELECT id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at
@@ -4017,6 +4307,10 @@ pub struct SnapshotData {
     /// skills. Older builds ignore the field, so it needs no schema bump.
     #[serde(default)]
     pub session_skills: Vec<SessionSkill>,
+    /// Saved agents. Empty on exports that predate them; older builds ignore
+    /// the field, like `session_skills`.
+    #[serde(default)]
+    pub agents: Vec<Agent>,
 }
 
 /// Row-count breakdown returned after a successful import.
@@ -4036,6 +4330,7 @@ pub struct ImportStats {
     pub settings: usize,
     pub library_items: usize,
     pub library_datasets: usize,
+    pub agents: usize,
     /// MCP servers brought back switched off (stdio awaiting consent, hosts
     /// that couldn't be screened). Filled by `import_data_with_dialog`.
     pub mcp_disabled: Vec<String>,
@@ -4914,6 +5209,59 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
             .unwrap();
         assert_eq!(violations, 0);
+    }
+
+    /// Agents come back with the chats and Spaces naming them; a name the
+    /// snapshot doesn't carry goes back to no agent, a built-in one stays,
+    /// and a round limit out of range is pulled back into it.
+    #[test]
+    fn restore_carries_agents_and_clears_the_ones_it_does_not() {
+        let (db, _dir) = fresh_db();
+        let fields = |name: &str| AgentFields {
+            name: name.into(),
+            icon: "bot".into(),
+            instructions: "Be brief.".into(),
+            provider: Some("ollama".into()),
+            model: Some("llama3".into()),
+            params_json: None,
+            tools_json: Some(r#"["builtin:calculate"]"#.into()),
+            max_rounds: 5,
+        };
+        let kept = db.create_agent(&fields("Kept")).unwrap();
+        let dropped = db.create_agent(&fields("Dropped")).unwrap();
+        let sp = db.create_space("Work", "", "").unwrap();
+        db.set_space_default_agent(&sp.id, Some(&kept.id)).unwrap();
+        let a = db.create_session("a", "ollama", "llama3", None, None).unwrap();
+        let b = db.create_session("b", "ollama", "llama3", None, None).unwrap();
+        let c = db.create_session("c", "ollama", "llama3", None, None).unwrap();
+        db.set_session_agent(&a.id, Some(&kept.id)).unwrap();
+        db.set_session_agent(&b.id, Some(&dropped.id)).unwrap();
+        db.set_session_agent(&c.id, Some("builtin:translator")).unwrap();
+        let fork = db.fork_session(&a.id, None).unwrap();
+        assert_eq!(fork.agent_id.as_deref(), Some(kept.id.as_str()));
+
+        let mut snap = db.snapshot().unwrap();
+        snap.data.agents.retain(|x| x.id != dropped.id);
+        snap.data.agents[0].max_rounds = 500;
+
+        let (db2, _dir2) = fresh_db();
+        let stats = db2.restore_snapshot(&snap).expect("restore");
+        assert_eq!(stats.agents, 1);
+        let restored = db2.get_agent(&kept.id).unwrap().expect("agent restored");
+        assert_eq!(restored.tools_json, kept.tools_json);
+        assert_eq!(restored.max_rounds, crate::agents::MAX_ROUNDS_LIMIT);
+        let agent_of = |id: &str| db2.get_session(id).unwrap().unwrap().agent_id;
+        assert_eq!(agent_of(&a.id).as_deref(), Some(kept.id.as_str()));
+        assert_eq!(agent_of(&fork.id).as_deref(), Some(kept.id.as_str()));
+        assert_eq!(agent_of(&b.id), None);
+        assert_eq!(agent_of(&c.id).as_deref(), Some("builtin:translator"));
+        assert_eq!(
+            db2.get_space(&sp.id).unwrap().unwrap().default_agent_id.as_deref(),
+            Some(kept.id.as_str())
+        );
+
+        db2.wipe_user_data().unwrap();
+        assert!(db2.list_agents().unwrap().is_empty());
     }
 
     /// The setters refuse an unknown `retrieval_mode`, but a snapshot never

@@ -35,14 +35,6 @@ const ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// answer for UX purposes is "no, treat it as down".
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Hard ceiling on tool-use turns in a single chat request. The first turn
-/// is the user's prompt → model reply; each subsequent turn is one
-/// "model called tools → we executed → model continues" round trip. 10
-/// is enough for any plausible chain (browse-then-summarise, multi-step
-/// repo investigation) and short enough that a confused model can't loop
-/// forever calling the same tool.
-const MAX_TOOL_TURNS: u32 = 10;
-
 /// Hard ceiling on tool calls accumulated in a single turn. Mirrors the
 /// OpenAI path's cap, for the same reason: the model server is untrusted.
 const MAX_TOOL_CALLS: usize = 256;
@@ -827,7 +819,10 @@ pub async fn chat_stream(
     // reported_tokens to compute an accurate generation rate at the end.
     let mut reported_eval_ns: Option<u64> = None;
 
-    for turn in 0..MAX_TOOL_TURNS {
+    // The chat's agent's round limit, else the default (see
+    // `ChatRequest::max_tool_rounds`).
+    let max_rounds = req.max_tool_rounds.max(1);
+    for turn in 0..max_rounds {
         // Keep the running history under the soft cap before each turn.
         super::bound_messages_payload(&mut messages);
 
@@ -848,7 +843,7 @@ pub async fn chat_stream(
         // The last round goes out without tools, so a model still reaching
         // for them answers with what it has — rather than asking for calls
         // that would run (and be approved) with nothing left to read them.
-        if let Some(tools) = tools_json.as_ref().filter(|_| turn + 1 < MAX_TOOL_TURNS) {
+        if let Some(tools) = tools_json.as_ref().filter(|_| turn + 1 < max_rounds) {
             body["tools"] = tools.clone();
         }
 
@@ -897,7 +892,7 @@ pub async fn chat_stream(
             }
             // Asked for tools on the last round anyway: nothing would read
             // their results, so don't run them.
-            TurnOutcome::Tools(_) if turn + 1 == MAX_TOOL_TURNS => break,
+            TurnOutcome::Tools(_) if turn + 1 == max_rounds => break,
             TurnOutcome::Tools(calls) => {
                 // Append the assistant turn including the tool_calls block,
                 // so subsequent /api/chat calls see the full conversation —
@@ -1006,8 +1001,9 @@ pub async fn chat_stream(
         &channel,
         StreamEvent::Error {
             message: format!(
-                "Stopped after {MAX_TOOL_TURNS} tool-use turns — the model kept asking \
-                 for tools. Either it's stuck or the task needs more turns than Loach permits."
+                "Stopped after {max_rounds} tool-use turns — the model kept asking \
+                 for tools. Either it's stuck or the task needs more turns than this chat \
+                 allows (an agent's round limit can raise it)."
             ),
         },
     );

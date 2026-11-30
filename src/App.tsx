@@ -31,6 +31,9 @@ import { SnippetVariableFillDialog } from "@/components/SnippetVariableFillDialo
 const SnippetsLibrary = lazy(() =>
   import("@/components/SnippetsLibrary").then((m) => ({ default: m.SnippetsLibrary })),
 );
+const AgentsView = lazy(() =>
+  import("@/components/AgentsView").then((m) => ({ default: m.AgentsView })),
+);
 const ModelsView = lazy(() =>
   import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })),
 );
@@ -58,6 +61,7 @@ function warmLazyChunks() {
   void import("@/components/SpacesLibrary");
   void import("@/components/library/LibraryView");
   void import("@/components/SnippetsLibrary");
+  void import("@/components/AgentsView");
   void import("@/components/ModelsView");
   void import("@/components/ModelsLibrary");
   void import("@/components/Onboarding");
@@ -80,6 +84,7 @@ import { chatCancelAll, ollamaPreloadModel, ollamaStart } from "@/lib/tauri";
 import { logger } from "@/lib/logger";
 import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
+import { useAgentStore } from "@/stores/agentStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -100,6 +105,7 @@ export default function App() {
   const hydrateChats = useChatStore((s) => s.hydrate);
   const hydrateSpaces = useSpaceStore((s) => s.hydrate);
   const hydrateSnippets = useSnippetStore((s) => s.hydrate);
+  const hydrateAgents = useAgentStore((s) => s.hydrate);
   const hydrateLibrary = useLibraryStore((s) => s.hydrate);
   const hydrateSnippetVars = useSnippetVarStore((s) => s.hydrate);
   const hydrateModels = useModelsStore((s) => s.hydrate);
@@ -255,6 +261,9 @@ export default function App() {
     const chatsP = hydrateChats();
     const spacesP = hydrateSpaces();
     void hydrateSnippets();
+    // The composer's agent chip and `@` list read these; a send waits for
+    // them itself (`ensureLoaded`), so nothing needs to hold on this.
+    void hydrateAgents();
     void hydrateSnippetVars();
     void hydrateLibrary();
     // `/tools` and `/list mcp` read the server list from this store, which
@@ -349,6 +358,7 @@ export default function App() {
     hydrateOpenAIKey,
     hydrateSpaces,
     hydrateSnippets,
+    hydrateAgents,
     hydrateSnippetVars,
     hydrateLibrary,
     hydrateChats,
@@ -474,6 +484,12 @@ export default function App() {
             <ErrorBoundary key="snippets" name="Snippets library">
               <Suspense fallback={<ViewLoading />}>
                 <SnippetsLibrary />
+              </Suspense>
+            </ErrorBoundary>
+          ) : sidebarTab === "agents" ? (
+            <ErrorBoundary key="agents" name="Agents & Skills">
+              <Suspense fallback={<ViewLoading />}>
+                <AgentsView />
               </Suspense>
             </ErrorBoundary>
           ) : sidebarTab === "models" ? (

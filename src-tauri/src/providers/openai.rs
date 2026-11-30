@@ -28,10 +28,6 @@ const MAX_FRAME_BYTES: usize = 1024 * 1024;
 /// healthy /models response.
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Same rationale as `providers::ollama::MAX_TOOL_TURNS` — cap multi-turn
-/// tool use so a confused model can't pin the chat in an infinite loop.
-const MAX_TOOL_TURNS: u32 = 10;
-
 /// Ceiling on the number of parallel tool-call slots a single streamed turn
 /// may allocate. The OpenAI wire protocol indexes parallel calls from 0; a
 /// real turn issues a handful. The `index` is taken verbatim from the
@@ -376,7 +372,10 @@ pub async fn chat_stream(
     // turn doesn't pay the same rejected round-trip.
     let mut refused: Vec<String> = Vec::new();
 
-    for turn in 0..MAX_TOOL_TURNS {
+    // The chat's agent's round limit, else the default (see
+    // `ChatRequest::max_tool_rounds`).
+    let max_rounds = req.max_tool_rounds.max(1);
+    for turn in 0..max_rounds {
         // Keep the running history under the soft cap. The first turn is
         // typically a single user message and short; later turns
         // accumulate assistant + tool-result frames that grow fast.
@@ -417,7 +416,7 @@ pub async fn chat_stream(
             // calls that would run (and be approved) with nothing left to
             // read them. The tools stay declared: strict servers reject
             // tool-call history without them.
-            if turn + 1 == MAX_TOOL_TURNS {
+            if turn + 1 == max_rounds {
                 body["tool_choice"] = json!("none");
             }
         }
@@ -466,7 +465,7 @@ pub async fn chat_stream(
             // Asked for tools on the last round anyway (a server that
             // ignores `tool_choice`): nothing would read their results, so
             // don't run them.
-            TurnOutcome::Tools(_) if turn + 1 == MAX_TOOL_TURNS => break,
+            TurnOutcome::Tools(_) if turn + 1 == max_rounds => break,
             TurnOutcome::Tools(calls) => {
                 // Assistant turn carrying the tool calls. OpenAI requires
                 // the tool_calls array (with `id` and the `function` object)
@@ -574,8 +573,9 @@ pub async fn chat_stream(
         &channel,
         StreamEvent::Error {
             message: format!(
-                "Stopped after {MAX_TOOL_TURNS} tool-use turns — the model kept asking \
-                 for tools. Either it's stuck or the task needs more turns than Loach permits."
+                "Stopped after {max_rounds} tool-use turns — the model kept asking \
+                 for tools. Either it's stuck or the task needs more turns than this chat \
+                 allows (an agent's round limit can raise it)."
             ),
         },
     );

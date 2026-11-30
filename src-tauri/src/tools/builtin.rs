@@ -344,6 +344,20 @@ pub async fn dispatch_builtin_guarded(
     }
 }
 
+/// Names of the workspace filesystem tools.
+pub fn workspace_tool_names() -> impl Iterator<Item = &'static str> {
+    BUILTINS
+        .iter()
+        .filter(|b| matches!(b.dispatch, Dispatch::Workspace(_)))
+        .map(|b| b.name)
+}
+
+/// Every built-in's name and the setting that switches it, in catalogue
+/// order: what an agent's tool list picks from.
+pub fn names_and_settings() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BUILTINS.iter().map(|b| (b.name, b.setting_key))
+}
+
 /// Every settings key managed by this module. `commands::set_setting`
 /// uses this to whitelist writes without listing the keys by hand.
 ///

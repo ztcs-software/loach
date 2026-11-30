@@ -1,10 +1,11 @@
-// Bare `/model`, `/persona` and `/tone`: the first opens the model picker,
+// Bare `/model`, `/agent` and `/tone`: the first opens the model picker,
 // the other two report what the chat currently uses instead of failing with
 // a usage error.
 
 import { beforeEach, describe, it, expect } from "vitest";
 import type { Session } from "@/types";
 import { dispatch } from "./dispatch";
+import { useAgentStore } from "@/stores/agentStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -14,12 +15,12 @@ const deps = { confirm: async () => true };
 describe("bare invocations", () => {
   beforeEach(() => {
     useChatStore.setState({
-      sessions: [{ id: "chat-1", space_id: null } as Session],
+      sessions: [{ id: "chat-1", space_id: null, agent_id: null } as Session],
       activeSessionId: "chat-1",
     });
+    useAgentStore.setState({ agents: [], hydrated: true, error: null });
     useUIStore.setState({
       pendingOpenModelPicker: false,
-      personaIdBySession: {},
       toneIdBySession: {},
     });
     useSettingsStore.setState({ default_tone_id: "default" });
@@ -30,14 +31,22 @@ describe("bare invocations", () => {
     expect(useUIStore.getState().pendingOpenModelPicker).toBe(true);
   });
 
-  it("/persona reports the chat's persona", async () => {
-    expect(await dispatch("/persona", deps)).toMatchObject({
-      result: { kind: "toast", title: "No persona set" },
+  it("/agent reports the chat's agent, and switches it by name or built-in id", async () => {
+    expect(await dispatch("/agent", deps)).toMatchObject({
+      result: { kind: "toast", title: "No agent" },
     });
-    useUIStore.getState().setSessionPersona("chat-1", "code-reviewer");
-    expect(await dispatch("/persona", deps)).toMatchObject({
-      result: { kind: "toast", title: "Current persona", body: "Code Reviewer" },
+    // The ids `/persona` took still pick the built-in agent.
+    expect(await dispatch("/agent code-reviewer", deps)).toMatchObject({
+      result: { kind: "toast", title: "Switched agent", body: "Code Reviewer" },
     });
+    expect(useChatStore.getState().sessions[0]!.agent_id).toBe("builtin:code-reviewer");
+    expect(await dispatch("/agent", deps)).toMatchObject({
+      result: { kind: "toast", title: "Current agent", body: "Code Reviewer" },
+    });
+    expect(await dispatch("/agent none", deps)).toMatchObject({
+      result: { kind: "toast", title: "Cleared agent" },
+    });
+    expect(useChatStore.getState().sessions[0]!.agent_id).toBeNull();
   });
 
   it("/tone reports the effective tone and where it comes from", async () => {

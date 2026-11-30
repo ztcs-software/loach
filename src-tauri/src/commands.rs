@@ -8,7 +8,7 @@ use crate::db::library::{
     SourceOwner,
 };
 use crate::db::{
-    DatabaseSnapshot, Folder, GlobalMemory, ImportStats, McpServer, Message, MessageHit, Session,
+    Agent, AgentFields, DatabaseSnapshot, Folder, GlobalMemory, ImportStats, McpServer, Message, MessageHit, Session,
     Snippet, SnippetFillValue, SnippetVariable, Space, SpaceFile, SpaceMemory, StorageStats,
 };
 use crate::rag::{self, indexer::IndexStatus};
@@ -38,6 +38,9 @@ pub struct CreateSessionArgs {
     pub model: String,
     pub system_prompt: Option<String>,
     pub space_id: Option<String>,
+    /// Agent the chat starts as (see `set_session_agent`).
+    #[serde(default)]
+    pub agent_id: Option<String>,
 }
 
 #[tauri::command]
@@ -46,8 +49,9 @@ pub async fn create_session(
     args: CreateSessionArgs,
 ) -> Result<Session, String> {
     validate_provider(&args.provider)?;
+    crate::agents::check_ref(&state.db, args.agent_id.as_deref())?;
     let title = args.title.unwrap_or_else(|| "New chat".to_string());
-    state
+    let mut session = state
         .db
         .create_session(
             &title,
@@ -56,7 +60,26 @@ pub async fn create_session(
             args.system_prompt.as_deref(),
             args.space_id.as_deref(),
         )
-        .map_err(err)
+        .map_err(err)?;
+    if let Some(agent_id) = args.agent_id {
+        state.db.set_session_agent(&session.id, Some(&agent_id)).map_err(err)?;
+        session.agent_id = Some(agent_id);
+    }
+    Ok(session)
+}
+
+/// Run the chat as `agent_id`, or as no agent with `None`. Only the id is
+/// stored: the frontend switches the chat's model and settings to the
+/// agent's itself, and `chat_stream` reads its tools and round limit from
+/// the agent every turn.
+#[tauri::command]
+pub async fn set_session_agent(
+    state: State<'_, AppState>,
+    id: String,
+    agent_id: Option<String>,
+) -> Result<(), String> {
+    crate::agents::check_ref(&state.db, agent_id.as_deref())?;
+    state.db.set_session_agent(&id, agent_id.as_deref()).map_err(err)
 }
 
 #[tauri::command]
@@ -451,10 +474,17 @@ pub async fn chat_tools_size(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<ChatToolsSize, String> {
-    let mut tools = mcp::cached_tools(&state.mcp_tools_cache).await.unwrap_or_default();
+    let policy = crate::agents::Policy::for_session(&state.db, &session_id);
+    let mut tools = if policy.allows_mcp() {
+        mcp::cached_tools(&state.mcp_tools_cache).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     // As the send reads it: the folder counts only while Workspace files is
-    // on and it still resolves to a directory.
-    let workspace_tools_on = state
+    // on, the chat's agent has a file tool, and it still resolves to a
+    // directory.
+    let workspace_tools_on = policy.allows_workspace()
+        && state
         .db
         .get_setting(crate::tools::fs::SETTING_KEY)
         .ok()
@@ -476,6 +506,7 @@ pub async fn chat_tools_size(
     .await
     .map_err(|e| format!("tools size task panicked: {e}"))?;
     tools.extend(local_tool_defs(&state.db, has_workspace, false));
+    policy.retain(&mut tools);
     tools.extend(skills.tools);
     Ok(ChatToolsSize {
         skills_chars: skills.prompt.map_or(0, |p| p.chars().count()),
@@ -491,6 +522,70 @@ fn instructions_fallback_on(db: &crate::db::Database) -> bool {
         .flatten()
         .as_deref()
         != Some("false")
+}
+
+// ---------- agents ----------
+
+#[tauri::command]
+pub async fn list_agents(state: State<'_, AppState>) -> Result<Vec<Agent>, String> {
+    state.db.list_agents().map_err(err)
+}
+
+#[tauri::command]
+pub async fn create_agent(state: State<'_, AppState>, fields: AgentFields) -> Result<Agent, String> {
+    let fields = crate::agents::check_fields(fields)?;
+    state.db.create_agent(&fields).map_err(err)
+}
+
+#[tauri::command]
+pub async fn update_agent(
+    state: State<'_, AppState>,
+    id: String,
+    fields: AgentFields,
+) -> Result<(), String> {
+    let fields = crate::agents::check_fields(fields)?;
+    if state.db.update_agent(&id, &fields).map_err(err)? {
+        Ok(())
+    } else {
+        Err("That agent no longer exists.".into())
+    }
+}
+
+/// Delete an agent. Its chats and Spaces go back to no agent.
+#[tauri::command]
+pub async fn delete_agent(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_agent(&id).map_err(err)
+}
+
+/// Start new chats in the Space as `agent_id`, or as no agent with `None`.
+#[tauri::command]
+pub async fn set_space_default_agent(
+    state: State<'_, AppState>,
+    id: String,
+    agent_id: Option<String>,
+) -> Result<(), String> {
+    crate::agents::check_ref(&state.db, agent_id.as_deref())?;
+    state.db.set_space_default_agent(&id, agent_id.as_deref()).map_err(err)
+}
+
+/// A built-in tool an agent's tool list can name.
+#[derive(Debug, Serialize)]
+pub struct BuiltinToolInfo {
+    pub name: &'static str,
+    /// The Settings → Tools switch it's under — the editor groups by it.
+    pub setting_key: &'static str,
+}
+
+/// Every built-in tool, `run_script` included, in catalogue order.
+#[tauri::command]
+pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
+    crate::tools::builtin::names_and_settings()
+        .chain(std::iter::once((
+            crate::tools::run_script::TOOL_NAME,
+            crate::tools::run_script::SETTING_KEY,
+        )))
+        .map(|(name, setting_key)| BuiltinToolInfo { name, setting_key })
+        .collect()
 }
 
 // ---------- skills ----------
@@ -2946,6 +3041,18 @@ pub async fn chat_stream(
     tauri::async_runtime::spawn(async move {
         let channel = crate::stream::event_channel(&request.stream_id);
 
+        // What the chat's agent lets this turn use, and how many tool rounds
+        // it gets. Read from the chat's row, like the workspace below: the
+        // renderer names the chat, never the agent. Private Chat and
+        // background tasks have no agent and no tools.
+        let policy = request
+            .session_id
+            .as_deref()
+            .filter(|_| !request.private && !request.no_tools)
+            .map(|sid| crate::agents::Policy::for_session(&db, sid))
+            .unwrap_or_default();
+        request.max_tool_rounds = policy.max_rounds;
+
         // Cancel-aware MCP aggregation. A slow / wedged server can keep
         // tools/list busy for the full 30 s timeout; the user must be
         // able to stop us during that wait.
@@ -2956,7 +3063,7 @@ pub async fn chat_stream(
         // the overlay makes. Empty `tools` short-circuits the catalogue so
         // the model never sees a function it could call. Background tasks
         // (`no_tools`) skip it for the reason given on the field.
-        let (tools, errors) = if request.private || request.no_tools {
+        let (tools, errors) = if request.private || request.no_tools || !policy.allows_mcp() {
             (Vec::new(), Vec::new())
         } else {
             let agg_fut = crate::mcp::aggregate_tools_cached(&db, &mcp_cache);
@@ -3070,10 +3177,11 @@ pub async fn chat_stream(
             .flatten()
             .as_deref()
             == Some("true");
+        // An agent without any of the file tools leaves the folder out too.
         let stored_root = request
             .session_id
             .as_deref()
-            .filter(|_| !request.private && workspace_tools_on)
+            .filter(|_| !request.private && workspace_tools_on && policy.allows_workspace())
             .and_then(|sid| db.get_session(sid).ok().flatten())
             .and_then(|s| s.workspace_root);
         // The disk work — resolving the root, reading its instructions —
@@ -3190,6 +3298,10 @@ pub async fn chat_stream(
                 request.private,
             ));
         }
+        // The agent's tool list, over MCP and built-ins alike. Tool calls
+        // resolve against `request.tools`, so a tool dropped here can't be
+        // called either. The skill tools were narrowed by `prepare_turn`.
+        policy.retain(&mut request.tools);
         request.tools.extend(skill_tools);
 
         // A panic in a provider (a tool dispatch, an MCP client path) ended

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
+  Bot,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -153,6 +154,12 @@ function CollapsedRail() {
           active={sidebarTab === "snippets"}
         />
         <RailIcon
+          icon={<Bot className="h-4 w-4" />}
+          label="Agents & Skills"
+          onClick={() => goToTab("agents")}
+          active={sidebarTab === "agents"}
+        />
+        <RailIcon
           icon={<Cpu className="h-4 w-4" />}
           label="Models"
           onClick={() => goToTab("models")}
@@ -270,6 +277,12 @@ function Quicklinks() {
         label="Snippets"
         onClick={() => goToTab("snippets")}
         active={tabActive("snippets")}
+      />
+      <Quicklink
+        icon={<Bot className="h-4 w-4" />}
+        label="Agents & Skills"
+        onClick={() => goToTab("agents")}
+        active={tabActive("agents")}
       />
       <Quicklink
         icon={<Cpu className="h-4 w-4" />}

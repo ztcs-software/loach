@@ -45,7 +45,8 @@ import { logger } from "@/lib/logger";
 import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
 import { openSessionWorkspace } from "@/lib/tauri";
 import { chatRetrievalMode } from "@/lib/sources";
-import { ChipDivider, PersonaChip, SkillChip, ToneChip } from "./ComposerChip";
+import { AgentChip, ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
+import { AgentMenu, AgentPalette } from "./AgentPicker";
 import { WorkspaceNotice } from "./WorkspaceNotice";
 import { LibraryPicker, type LibrarySelection } from "./library/LibraryPicker";
 import {
@@ -60,9 +61,13 @@ import {
 } from "./library/ChatSources";
 import { useLibraryStore } from "@/stores/libraryStore";
 import {
-  DEFAULT_PERSONA_ID,
-  getPersona,
-} from "@/lib/personas";
+  agentMentionAt,
+  allAgents,
+  findAgent,
+  matchAgents,
+  type AgentView,
+} from "@/lib/agents";
+import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, getTone } from "@/lib/tones";
 import { dispatch as dispatchCommand } from "@/lib/commands/dispatch";
 import {
@@ -89,10 +94,11 @@ interface ChatInputProps {
  *  one chat with the next chat's message. Kept out here, in memory only. */
 const drafts = new Map<string, { text: string; attachments: Attachment[] }>();
 
-/** The slash-command and `#` palettes' listbox ids (see the textarea's
+/** The slash-command, `#` and `@` palettes' listbox ids (see the textarea's
  *  `aria-activedescendant`). One composer is mounted at a time. */
 const COMMAND_LIST_ID = "composer-commands";
 const MENTION_LIST_ID = "composer-mentions";
+const AGENT_LIST_ID = "composer-agents";
 
 /** The `composerInsertSeq` last applied. One composer is mounted at a time,
  *  so a newer one at mount is a primer (a snippet's Run, a failed send put
@@ -171,10 +177,10 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const composerDraft = useUIStore((s) => s.composerDraft);
   const composerAttachments = useUIStore((s) => s.composerAttachments);
   const composerInsertSeq = useUIStore((s) => s.composerInsertSeq);
-  const personaIdBySession = useUIStore((s) => s.personaIdBySession);
-  const pendingPersonaId = useUIStore((s) => s.pendingPersonaId);
-  const setSessionPersona = useUIStore((s) => s.setSessionPersona);
-  const setPendingPersona = useUIStore((s) => s.setPendingPersona);
+  const pendingAgent = useUIStore((s) => s.pendingAgent);
+  const setPendingAgent = useUIStore((s) => s.setPendingAgent);
+  const savedAgents = useAgentStore((s) => s.agents);
+  const setSessionAgent = useChatStore((s) => s.setSessionAgent);
   const toneIdBySession = useUIStore((s) => s.toneIdBySession);
   const setSessionTone = useUIStore((s) => s.setSessionTone);
   const defaultToneId = useSettingsStore((s) => s.default_tone_id);
@@ -185,25 +191,35 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   // the resolver into dispatch().
   const { confirm } = useConfirm();
 
-  // Active persona resolves to whichever scope owns the picker right now:
-  // an open chat reads from `personaIdBySession`; the welcome screen (no
-  // session yet) falls back to `pendingPersonaId`, which chatStore.newSession
-  // consumes when it materialises the session.
-  const activePersonaId = composerSessionId
-    ? personaIdBySession[composerSessionId]
-    : pendingPersonaId;
-  // The chip only renders for a *real* persona — "default" (None) is the
-  // absence of a persona, not a thing to advertise above the composer.
-  const activePersona =
-    activePersonaId && activePersonaId !== DEFAULT_PERSONA_ID
-      ? getPersona(activePersonaId)
-      : null;
+  // The agent resolves to whichever scope owns the picker right now: an open
+  // chat's own; before a chat exists (the welcome screen, a Space's page),
+  // the one picked here, else the Space's default — what
+  // chatStore.newSession will start the chat as.
+  const sessionAgentId = useChatStore((s) =>
+    composerSessionId
+      ? (s.sessions.find((x) => x.id === composerSessionId)?.agent_id ?? null)
+      : null,
+  );
+  const newChatSpace = useSpaceStore((s) => {
+    const id = s.viewingSpaceId ?? s.activeSpaceId;
+    return id ? s.spaces.find((x) => x.id === id) : undefined;
+  });
+  const agentFromSpace =
+    !composerSessionId && !pendingAgent && !!newChatSpace?.default_agent_id;
+  const activeAgent = findAgent(
+    composerSessionId
+      ? sessionAgentId
+      : pendingAgent
+        ? pendingAgent.id
+        : (newChatSpace?.default_agent_id ?? null),
+    savedAgents,
+  );
 
-  // Tone chip. Unlike persona, a tone can arrive from two places — a per-chat
+  // Tone chip. A tone can arrive from two places — a per-chat
   // override or the global `default_tone_id` — and the global case is the one
   // that used to run invisibly, so the chip keys off the *effective* tone and
   // says which scope it came from. Scoped to a real session: the welcome
-  // composer has no chat to override yet (persona parks in `pendingPersonaId`;
+  // composer has no chat to override yet (the agent parks in `pendingAgent`;
   // tone has no such slot), so the chip appears from the first send onward.
   const sessionToneId = composerSessionId
     ? toneIdBySession[composerSessionId]
@@ -284,6 +300,10 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   // isn't swallowed by a Library match. Tab always picks.
   const [mentionNavigated, setMentionNavigated] = useState(false);
   const [mentionDismissedAt, setMentionDismissedAt] = useState<number | null>(null);
+  // The `@` agent list: the same rules as the `#` one above.
+  const [agentIndex, setAgentIndex] = useState(0);
+  const [agentNavigated, setAgentNavigated] = useState(false);
+  const [agentDismissedAt, setAgentDismissedAt] = useState<number | null>(null);
   const activeSession = useChatStore((s) =>
     s.activeSessionId ? s.sessions.find((x) => x.id === s.activeSessionId) : undefined,
   );
@@ -338,7 +358,8 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const libraryDatasets = useLibraryStore((s) => s.datasets);
   const addLibrarySources = useLibraryStore((s) => s.addSources);
   const addPendingSources = useLibraryStore((s) => s.addPending);
-  // Names the palette completes after `/model `, `/space ` and `/snippet `.
+  // Names the palette completes after `/model `, `/agent `, `/space ` and
+  // `/snippet `.
   // They live in stores, which the commands layer doesn't import.
   const models = useModelsStore((s) => s.models);
   const spaces = useSpaceStore((s) => s.spaces);
@@ -346,10 +367,11 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const argSources: ArgSources = useMemo(
     () => ({
       model: modelArgValues(models),
+      agent: allAgents(savedAgents).map((a) => a.name),
       space: spaces.map((s) => s.name),
       snippet: snippets.map((s) => s.title),
     }),
-    [models, spaces, snippets],
+    [models, savedAgents, spaces, snippets],
   );
   // Recency is applied HERE rather than inside the palette: `paletteIndex`
   // indexes into this array, and both the keyboard handler and the palette
@@ -391,6 +413,20 @@ export function ChatInput({ centered = false }: ChatInputProps) {
     setMentionNavigated(false);
   }, [mention?.query, mention?.start]);
 
+  const agentMention = paletteOpen || mentionOpen ? null : agentMentionAt(text, caret);
+  const agentQuery = agentMention?.query;
+  const agentEntries: AgentView[] = useMemo(
+    () => (agentQuery === undefined ? [] : matchAgents(agentQuery, allAgents(savedAgents))),
+    [agentQuery, savedAgents],
+  );
+  const agentOpen =
+    !!agentMention && agentEntries.length > 0 && agentDismissedAt !== agentMention.start;
+
+  useEffect(() => {
+    setAgentIndex(0);
+    setAgentNavigated(false);
+  }, [agentMention?.query, agentMention?.start]);
+
   /** Link Library items / datasets to this chat — or park them until the
    *  chat exists, when sending from the welcome screen. */
   const attachFromLibrary = async (sel: LibrarySelection) => {
@@ -410,6 +446,22 @@ export function ChatInput({ centered = false }: ChatInputProps) {
         ? { itemIds: [], datasetIds: [entry.id] }
         : { itemIds: [entry.id], datasetIds: [] },
     ).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+      setCaret(before.length);
+    });
+  };
+
+  const acceptAgent = (agent: AgentView) => {
+    if (!agentMention) return;
+    // Drop the `@query` token itself; the chip above says which agent it is.
+    const before = text.slice(0, agentMention.start);
+    const after = text.slice(caret).replace(/^ /, "");
+    setText(before + after);
+    applyAgent(agent.id);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
@@ -629,22 +681,15 @@ export function ChatInput({ centered = false }: ChatInputProps) {
     if (next.length) setAttachments((a) => [...a, ...next]);
   };
 
-  // Apply a persona by id. The persona's text is layered into the system
-  // prompt at send time (chatStore), so applying just records the picked id.
-  // The textarea below the pickers stays untouched — it's the user's own
-  // additional instructions, not the persona's. With a session, the id lives
-  // on `personaIdBySession`; on the welcome screen it parks in
-  // `pendingPersonaId` until newSession adopts it.
-  const applyPersona = (personaId: string) => {
-    if (!getPersona(personaId)) return;
-    if (composerSessionId) {
-      setSessionPersona(composerSessionId, personaId);
-    } else {
-      setPendingPersona(personaId === DEFAULT_PERSONA_ID ? null : personaId);
-    }
-  };
-
-  const clearPersona = () => applyPersona(DEFAULT_PERSONA_ID);
+  // Pick the agent (or none). Its instructions are layered into the system
+  // prompt at send time (chatStore). With a chat, the id is stored on it and
+  // the agent's model and settings applied (`setSessionAgent`); before one
+  // exists it parks in `pendingAgent` until newSession adopts it — "No
+  // agent" too, so it can override the Space's default.
+  function applyAgent(agentId: string | null) {
+    if (composerSessionId) void setSessionAgent(composerSessionId, agentId);
+    else setPendingAgent({ id: agentId });
+  }
 
   // Clearing writes "default" as a per-chat override rather than unsetting
   // the session entry — unsetting would fall straight back through to the
@@ -1155,13 +1200,17 @@ export function ChatInput({ centered = false }: ChatInputProps) {
             onDismiss={() => setCommandResult(null)}
           />
         )}
-        {(attachments.length > 0 || activePersona || activeTone || hasChatSources || chatSkills.length > 0) && (
+        {(attachments.length > 0 || activeAgent || activeTone || hasChatSources || chatSkills.length > 0) && (
           // Config chips first, then payload. The divider marks the lifetime
           // boundary — everything left of it survives the send, everything
           // right of it goes with the message.
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {activePersona && (
-              <PersonaChip persona={activePersona} onRemove={clearPersona} />
+            {activeAgent && (
+              <AgentChip
+                agent={activeAgent}
+                fromSpace={agentFromSpace}
+                onRemove={() => applyAgent(null)}
+              />
             )}
             {activeTone && (
               <ToneChip
@@ -1174,7 +1223,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               <SkillChip key={name} name={name} onRemove={() => removeSkill(name)} />
             ))}
             <ChatSourceChips sessionId={composerSessionId} spaceId={sourcesSpaceId} />
-            {(activePersona || activeTone || hasChatSources || chatSkills.length > 0) &&
+            {(activeAgent || activeTone || hasChatSources || chatSkills.length > 0) &&
               attachments.length > 0 && <ChipDivider />}
             {attachments.map((a, i) => (
               <FileChip
@@ -1184,6 +1233,15 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               />
             ))}
           </div>
+        )}
+        {agentOpen && (
+          <AgentPalette
+            entries={agentEntries}
+            highlightIndex={agentIndex}
+            onHighlightChange={setAgentIndex}
+            onSelect={acceptAgent}
+            listId={AGENT_LIST_ID}
+          />
         )}
         {mentionOpen && (
           <MentionPalette
@@ -1300,6 +1358,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <AgentMenu activeId={activeAgent?.id ?? null} onPick={applyAgent} />
             <input
               ref={fileInputRef}
               type="file"
@@ -1322,14 +1381,24 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               // The open palette and its highlighted entry, for screen
               // readers: arrowing through it said nothing. The caret stays
               // here, so the entry is named through the textbox.
-              aria-autocomplete={paletteOpen || mentionOpen ? "list" : undefined}
-              aria-controls={paletteOpen ? COMMAND_LIST_ID : mentionOpen ? MENTION_LIST_ID : undefined}
+              aria-autocomplete={paletteOpen || mentionOpen || agentOpen ? "list" : undefined}
+              aria-controls={
+                paletteOpen
+                  ? COMMAND_LIST_ID
+                  : mentionOpen
+                    ? MENTION_LIST_ID
+                    : agentOpen
+                      ? AGENT_LIST_ID
+                      : undefined
+              }
               aria-activedescendant={
                 paletteOpen
                   ? `${COMMAND_LIST_ID}-${paletteIndex}`
                   : mentionOpen
                     ? `${MENTION_LIST_ID}-${mentionIndex}`
-                    : undefined
+                    : agentOpen
+                      ? `${AGENT_LIST_ID}-${agentIndex}`
+                      : undefined
               }
               value={text}
               onChange={(e) => {
@@ -1366,6 +1435,33 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                   if (e.key === "Escape") {
                     e.preventDefault();
                     setMentionDismissedAt(mention.start);
+                    return;
+                  }
+                }
+                // The `@` list, by the `#` list's rules: Enter picks only once
+                // the arrows have moved, so a message ending in `@name` sends.
+                if (agentOpen && agentMention) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setAgentIndex((i) => (i + 1) % agentEntries.length);
+                    setAgentNavigated(true);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setAgentIndex((i) => (i - 1 + agentEntries.length) % agentEntries.length);
+                    setAgentNavigated(true);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && agentNavigated)) {
+                    e.preventDefault();
+                    const entry = agentEntries[agentIndex];
+                    if (entry) acceptAgent(entry);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setAgentDismissedAt(agentMention.start);
                     return;
                   }
                 }

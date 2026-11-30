@@ -2,6 +2,9 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AdminEvent,
+  Agent,
+  AgentFields,
+  BuiltinToolInfo,
   ChatLabel,
   ChatRequest,
   ChatToolsSize,
@@ -124,6 +127,8 @@ export function createSession(args: {
   model: string;
   system_prompt?: string | null;
   space_id?: string | null;
+  /** Agent the chat starts as. */
+  agent_id?: string | null;
 }): Promise<Session> {
   if (!isTauri) {
     const now = Date.now();
@@ -143,6 +148,7 @@ export function createSession(args: {
       workspace_root: null,
       retrieval_mode: null,
       image_scaling_json: null,
+      agent_id: args.agent_id ?? null,
       created_at: now,
       updated_at: now,
     });
@@ -176,6 +182,7 @@ export function forkSession(args: {
       workspace_root: null,
       retrieval_mode: null,
       image_scaling_json: null,
+      agent_id: null,
       created_at: now,
       updated_at: now,
     });
@@ -306,6 +313,53 @@ export function readWorkspaceInstructions(
 export function chatToolsSize(sessionId: string): Promise<ChatToolsSize> {
   if (!isTauri) return notInTauri({ count: 0, chars: 0, skills_chars: 0 });
   return invoke("chat_tools_size", { sessionId });
+}
+
+// ------------ agents ------------
+
+/** Every saved agent, by name. Built-in agents aren't listed: they live in
+ *  `src/lib/agents.ts`. */
+export function listAgents(): Promise<Agent[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("list_agents");
+}
+
+export function createAgent(fields: AgentFields): Promise<Agent> {
+  if (!isTauri) {
+    const now = Date.now();
+    return notInTauri<Agent>({ id: mockId("mock-agent"), ...fields, created_at: now, updated_at: now });
+  }
+  return invoke("create_agent", { fields });
+}
+
+export function updateAgent(id: string, fields: AgentFields): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("update_agent", { id, fields });
+}
+
+/** Delete a saved agent. Its chats and Spaces go back to no agent. */
+export function deleteAgent(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("delete_agent", { id });
+}
+
+/** Run a chat as `agentId`, or as no agent with `null`. Stores the id only:
+ *  the caller switches the chat's model and settings. */
+export function setSessionAgent(id: string, agentId: string | null): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("set_session_agent", { id, agentId });
+}
+
+/** Start new chats in a Space as `agentId`, or as no agent with `null`. */
+export function setSpaceDefaultAgent(id: string, agentId: string | null): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("set_space_default_agent", { id, agentId });
+}
+
+/** Every built-in tool an agent's tool list can name. */
+export function agentBuiltinTools(): Promise<BuiltinToolInfo[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("agent_builtin_tools");
 }
 
 // ------------ skills ------------
@@ -853,6 +907,7 @@ export function createSpace(args: {
       memory_enabled: true,
       retrieval_mode: "auto",
       image_scaling_json: null,
+      default_agent_id: null,
       created_at: now,
       updated_at: now,
     });
@@ -933,6 +988,7 @@ export function getSpaceContext(spaceId: string): Promise<SpaceContext> {
         memory_enabled: true,
         retrieval_mode: "auto",
         image_scaling_json: null,
+        default_agent_id: null,
         created_at: 0,
         updated_at: 0,
       },

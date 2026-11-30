@@ -227,7 +227,7 @@ export const RUN_SCRIPT_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
       from the chat's folder. Every run asks you first and shows the code and
       the command. A script runs as you, so it can reach any file and the
       network. Runs stop after 5 minutes. Not in Private Chat. Skill scripts
-      have their own switch in Settings → Skills.
+      have their own switch in Agents & Skills → Skills.
     </>
   ),
 };

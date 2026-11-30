@@ -47,8 +47,47 @@ export interface Session {
    *  `ImageScaling` JSON. Null = inherit (the Space's, else the app's). See
    *  `src/lib/imageScaling.ts`. */
   image_scaling_json: string | null;
+  /** The agent this chat runs as: a saved agent's id, a built-in agent's
+   *  `builtin:` id, or null for none. Its instructions are layered into the
+   *  system prompt at send time; the backend reads its tool list and round
+   *  limit from here every turn. See `src/lib/agents.ts`. */
+  agent_id: string | null;
   created_at: number;
   updated_at: number;
+}
+
+/** A saved agent (Agents & Skills → Agents). Built-in agents aren't rows —
+ *  see `BUILT_IN_AGENTS` in `src/lib/agents.ts`. */
+export interface Agent {
+  id: string;
+  name: string;
+  /** Key into `AGENT_ICONS`. */
+  icon: string;
+  instructions: string;
+  /** Model the agent switches a chat to when picked; both set or both null
+   *  (the chat keeps its model). */
+  provider: ProviderId | null;
+  model: string | null;
+  /** `GenerationParams` JSON the agent sets on a chat when picked, or null. */
+  params_json: string | null;
+  /** JSON array of tool ids (`builtin:<name>`, `mcp:<server id>:<name>`,
+   *  `skill:<name>`) — the only tools the agent may use — or null for every
+   *  tool the chat would otherwise get. */
+  tools_json: string | null;
+  /** Tool rounds one reply may take (1–50). */
+  max_rounds: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** An agent's editable fields, as `create_agent` / `update_agent` take them. */
+export type AgentFields = Omit<Agent, "id" | "created_at" | "updated_at">;
+
+/** A built-in tool an agent's tool list can name, from `agent_builtin_tools`. */
+export interface BuiltinToolInfo {
+  name: string;
+  /** The Settings → Tools switch it's under. */
+  setting_key: string;
 }
 
 /** A chat's project instructions as the next turn will see them: the first
@@ -75,7 +114,7 @@ export interface SkillInfo {
   /** The skill's folder. */
   path: string;
   source: "loach" | "agents";
-  /** Off in Settings → Skills: the model isn't offered it. */
+  /** Off in Agents & Skills → Skills: the model isn't offered it. */
   enabled: boolean;
   /** Departures from the spec that didn't stop it loading. */
   warnings: string[];
@@ -157,6 +196,8 @@ export interface Space {
   /** How images are scaled for this Space's chats, as `ImageScaling` JSON.
    *  Null = inherit the app's. */
   image_scaling_json: string | null;
+  /** Agent new chats in this Space start as, or null for none. */
+  default_agent_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -636,7 +677,7 @@ export interface Settings {
    *  its `AGENTS.md`, as project instructions. On by default; read by the
    *  backend on every turn and by `read_workspace_instructions`. */
   workspace_instructions_fallback: boolean;
-  /** Settings → Skills master switch. Off: no skill catalogue, tools or
+  /** Agents & Skills → Skills master switch. Off: no skill catalogue, tools or
    *  instructions reach any model. */
   skills_enabled: boolean;
   /** Whether `run_skill_script` is offered. Every run still asks. */
@@ -977,6 +1018,7 @@ export interface ImportStats {
   settings: number;
   library_items: number;
   library_datasets: number;
+  agents: number;
   /** MCP servers brought back switched off: stdio ones waiting for this
    *  install's consent, and hosts that couldn't be screened. */
   mcp_disabled: string[];

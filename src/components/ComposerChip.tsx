@@ -1,5 +1,6 @@
 import { Puzzle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { agentIcon, type AgentView } from "@/lib/agents";
 import type { Persona } from "@/lib/personas";
 import type { Tone } from "@/lib/tones";
 
@@ -10,7 +11,8 @@ import type { Tone } from "@/lib/tones";
 // radius, padding, type scale, remove target) is identical so the row reads
 // as one family:
 //
-//   - "config"     → persona / tone. Accent-tinted. Sticks across sends.
+//   - "config"     → agent / persona / tone / skill. Accent-tinted. Sticks
+//                    across sends.
 //   - "attachment" → files. Neutral. Leaves the composer on send.
 //
 // That single difference is the only real one: config outlives the message,
@@ -96,6 +98,32 @@ export function PersonaChip({
       <Icon className={composerChipIconClass("config")} />
       <span>{persona.label}</span>
       <ChipRemove label={`Remove ${persona.label} persona`} onClick={onRemove} />
+    </div>
+  );
+}
+
+/** The agent the chat runs as (or, before a chat exists, will start as).
+ *  `fromSpace` says it's the Space's default rather than picked here —
+ *  only the tooltip changes, as with the tone chip. */
+export function AgentChip({
+  agent,
+  fromSpace = false,
+  onRemove,
+}: {
+  agent: AgentView;
+  fromSpace?: boolean;
+  onRemove: () => void;
+}) {
+  const Icon = agentIcon(agent.icon);
+  const about = agent.description ?? (agent.builtIn ? "" : "Your agent");
+  return (
+    <div
+      className={composerChipClass("config")}
+      title={`Agent: ${agent.name}${fromSpace ? " (this Space's default)" : ""}${about ? ` — ${about}` : ""}`}
+    >
+      <Icon className={composerChipIconClass("config")} />
+      <span>{agent.name}</span>
+      <ChipRemove label={`Stop using the ${agent.name} agent`} onClick={onRemove} />
     </div>
   );
 }

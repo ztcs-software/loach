@@ -37,6 +37,7 @@ const space = (id: string, provider: Space["default_provider"], model: string | 
     memory_enabled: true,
     retrieval_mode: "auto",
     image_scaling_json: null,
+    default_agent_id: null,
     created_at: 0,
     updated_at: 0,
   }) satisfies Space;
