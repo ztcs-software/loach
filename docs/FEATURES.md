@@ -979,6 +979,9 @@ Deleting an agent sends its chats and Spaces back to no agent. Agents
 aren't available in Private Chat (§2.8), which keeps the five built-in
 texts as persona pills.
 
+Your agents can also work as **sub-agents**: the model hands one of them a
+task with the `delegate` tool, and only its answer comes back (§9).
+
 ### 7.2 Tones (style)
 
 Style modifier appended *after* the agent / instructions:
@@ -1095,6 +1098,35 @@ goes once every step is done. On by default in **Settings → Tools → Plan
 checklist**, but only offered in a chat that already has other tools (so
 a model that can't take tools never gets sent one); an agent's tool list
 can leave it out.
+
+**Sub-agents.** With the built-in `delegate` tool the model can hand a
+self-contained task — exploring a folder, searching, reading a lot to
+answer one question — to one of your saved agents (§7.1). The agent works
+on it in a fresh conversation: its own instructions, the task, and this
+turn's tools narrowed to the agent's own list (the chat's folder note
+too, when it gets the file tools). Only its final answer comes back, as
+the result of the `delegate` call, so what it read never fills the chat's
+context — which helps small local models most. Limits:
+
+- It runs inside the reply, on the same Stop button. Its tool calls show
+  in the chat marked **via** the agent's name, and the ones that need
+  approval ask as usual — the card names the agent. While it works the
+  tool block reads *Working with …*.
+- One level only: a sub-agent can't delegate. It doesn't get `update_plan`
+  or skills either.
+- Its rounds count toward the reply's round limit, less one kept back for
+  the reply to answer with. When they run out, the sub-agent's answer says
+  it was cut short.
+- It runs on the chat's model and settings, whatever model its agent names:
+  switching mid-reply would have Ollama reload the model, slow on a small
+  graphics card.
+- Built-in agents and the chat's own agent aren't offered. Later messages
+  send back the `delegate` call and its answer, never the sub-agent's own
+  tool calls.
+
+On by default in **Settings → Tools → Sub-agents**, but only offered in a
+chat that has other tools and when you have a saved agent to delegate to;
+an agent's tool list can leave it out.
 
 ### 9.1 Web fetch
 

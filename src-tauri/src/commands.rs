@@ -475,6 +475,7 @@ pub async fn chat_tools_size(
     session_id: String,
 ) -> Result<ChatToolsSize, String> {
     let policy = crate::agent::Policy::for_session(&state.db, &session_id);
+    let chat_agent = state.db.get_session(&session_id).ok().flatten().and_then(|s| s.agent_id);
     let mut tools = if policy.allows_mcp() {
         mcp::cached_tools(&state.mcp_tools_cache).await.unwrap_or_default()
     } else {
@@ -509,6 +510,15 @@ pub async fn chat_tools_size(
     policy.retain(&mut tools);
     tools.extend(skills.tools);
     crate::tools::plan::offer(&state.db, &mut tools, |t| policy.allows(t));
+    // Its definition lists the agents; the sizes don't depend on the rest.
+    crate::agent::delegate::offer(
+        &state.db,
+        &mut tools,
+        chat_agent.as_deref(),
+        &policy,
+        None,
+        &providers::GenerationParams::default(),
+    );
     Ok(ChatToolsSize {
         skills_chars: skills.prompt.map_or(0, |p| p.chars().count()),
         ..tools_size(&tools)
@@ -577,14 +587,15 @@ pub struct BuiltinToolInfo {
     pub setting_key: &'static str,
 }
 
-/// Every built-in tool, `run_script` and `update_plan` included, in
-/// catalogue order.
+/// Every built-in tool, `run_script`, `update_plan` and `delegate`
+/// included, in catalogue order.
 #[tauri::command]
 pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
     crate::tools::builtin::names_and_settings()
         .chain([
             (crate::tools::run_script::TOOL_NAME, crate::tools::run_script::SETTING_KEY),
             (crate::tools::plan::TOOL_NAME, crate::tools::plan::SETTING_KEY),
+            (crate::agent::delegate::TOOL_NAME, crate::agent::delegate::SETTING_KEY),
         ])
         .map(|(name, setting_key)| BuiltinToolInfo { name, setting_key })
         .collect()
@@ -1107,6 +1118,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "skill_scripts_enabled",
     "run_script_enabled",
     "plan_checklist_enabled",
+    "delegate_enabled",
 ];
 
 /// Whether `key` is a setting the app is allowed to write. Built-in tool
@@ -3055,6 +3067,14 @@ pub async fn chat_stream(
             .map(|sid| crate::agent::Policy::for_session(&db, sid))
             .unwrap_or_default();
         request.max_tool_rounds = policy.max_rounds;
+        // The chat's own agent, left out of those `delegate` can hand work to.
+        let chat_agent = request
+            .session_id
+            .as_deref()
+            .and_then(|sid| db.get_session(sid).ok().flatten())
+            .and_then(|s| s.agent_id);
+        // The note about the chat's folder, for a sub-agent with file tools.
+        let mut workspace_note: Option<String> = None;
 
         // Cancel-aware MCP aggregation. A slow / wedged server can keep
         // tools/list busy for the full 30 s timeout; the user must be
@@ -3275,6 +3295,7 @@ pub async fn chat_stream(
                      user asks for that too.{borrowed}\n\n{text}\n{end}"
                 ));
             }
+            workspace_note = Some(note.clone());
             // Ahead of the user's own system prompt, so the user's
             // instructions come last — where a model weighs them most.
             request.system_prompt = Some(match request.system_prompt.take() {
@@ -3308,6 +3329,16 @@ pub async fn chat_stream(
         request.tools.extend(skill_tools);
         // The plan checklist, beside any other tools (`tools::plan`).
         crate::tools::plan::offer(&db, &mut request.tools, |t| policy.allows(t));
+        // Sub-agents, beside other tools too (`agent::delegate`).
+        request.delegation = crate::agent::delegate::offer(
+            &db,
+            &mut request.tools,
+            chat_agent.as_deref(),
+            &policy,
+            workspace_note,
+            &request.params,
+        )
+        .map(std::sync::Arc::new);
 
         // A panic in a provider (a tool dispatch, an MCP client path) ended
         // the task with no terminal frame: the reply spun on, and the stream

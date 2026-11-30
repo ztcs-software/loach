@@ -6,7 +6,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/types";
-import { ArrowDownAZ, Binary, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, ListChecks, Network, Ruler, Terminal } from "lucide-react";
+import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, ListChecks, Network, Ruler, Terminal } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -246,6 +246,27 @@ export const PLAN_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
       checklist and ticks it off as it goes; it shows above the message box.
       Helps smaller models stay on task. Only offered in chats that have
       other tools, and not in Private Chat.
+    </>
+  ),
+};
+
+/** Settings → Tools → Sub-agents. Not in `TOOL_TOGGLES`, like the plan
+ *  checklist: on by default, and only offered beside other tools. */
+export const DELEGATE_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
+  key: "delegate_enabled",
+  icon: Bot,
+  title: "Sub-agents",
+  blurb: "Hand a task to one of your agents and get back only its answer",
+  description: (
+    <>
+      Lets the model hand a self-contained task — exploring a folder,
+      searching, reading a lot to answer one question — to one of your saved
+      agents. The agent works in a fresh conversation with its own
+      instructions and this chat's tools narrowed to its own list, on the
+      same model; only its final answer comes back, so a small context isn't
+      filled with what it read. Its tool calls show in the chat and ask for
+      approval as usual, and its rounds count toward the reply's. Only
+      offered in chats that have other tools, and not in Private Chat.
     </>
   ),
 };

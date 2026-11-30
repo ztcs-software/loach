@@ -35,6 +35,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 
 import { CONTINUE_PROMPT, useChatStore, __testing } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
+import { useToastStore } from "./toastStore";
 import { PAUSED_TOOL } from "@/lib/notices";
 import { PLAN_TOOL, planIn } from "@/lib/plan";
 import { ROUNDS_NOTE } from "@/lib/providerErrors";
@@ -142,6 +143,27 @@ describe("the agent loop on the chat", () => {
     const result = records()[0]!.result!;
     expect(result.length).toBeLessThan(STORED_RESULT_CHARS + 100);
     expect(result).toContain("more characters not kept");
+  });
+
+  it("Continue says why it couldn't send rather than throwing", async () => {
+    useChatStore.setState({ sessions: [{ ...session, model: "" }] } as never);
+    await expect(get().continueReply("sess-A")).resolves.toBeUndefined();
+    expect(useToastStore.getState().toasts.at(-1)).toMatchObject({ title: "Couldn't continue" });
+  });
+
+  it("keeps which sub-agent made a call", async () => {
+    const { stream, done } = await startReply();
+    stream.onEvent({ kind: "tool_call", id: "call_0_0", server_id: "__builtin__", server_name: "Loach", tool: "delegate", arguments: { agent: "Explorer", task: "t" } });
+    stream.onEvent({ kind: "tool_call", id: "call_1_0", server_id: "__builtin__", server_name: "Loach", tool: "read_file", arguments: {}, via: "Explorer" });
+    stream.onEvent({ kind: "tool_result", id: "call_1_0", content: "text", is_error: false });
+    stream.onEvent({ kind: "tool_result", id: "call_0_0", content: "It's in a.rs.", is_error: false });
+    stream.onEvent({ kind: "done", tools: true });
+    await tick();
+    await done;
+    const [delegated, read] = records();
+    expect(delegated).toMatchObject({ tool: "delegate", result: "It's in a.rs." });
+    expect(delegated!.via).toBeUndefined();
+    expect(read).toMatchObject({ tool: "read_file", via: "Explorer" });
   });
 
   it("Continue sends the paused reply's tool calls back with it", async () => {

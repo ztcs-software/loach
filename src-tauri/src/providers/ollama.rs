@@ -749,6 +749,7 @@ pub async fn chat_stream(
         session_id: req.session_id.as_deref(),
         workspace_root: req.workspace_root.as_deref(),
         approval_wait_ms: Default::default(),
+        via: None,
     };
 
     // Defense-in-depth SSRF guard. Identical rationale to the OpenAI
@@ -768,15 +769,7 @@ pub async fn chat_stream(
         }
     }
 
-    let tools_json: Option<Value> = if req.tools.is_empty() {
-        None
-    } else {
-        Some(json!(req
-            .tools
-            .iter()
-            .map(ollama_tool_def)
-            .collect::<Vec<_>>()))
-    };
+    let tools_json = tools_json(&req.tools);
 
     // How long Ollama should keep this model resident after the request.
     // Read once per stream from the global setting and sent on every round
@@ -798,7 +791,8 @@ pub async fn chat_stream(
         app: &app,
         http: &http,
         req: &req,
-        channel: &channel,
+        channel: channel.clone(),
+        stream_id: req.stream_id.clone(),
         cancel: &cancel,
         registry: &registry,
         options: build_options(&req),
@@ -810,6 +804,7 @@ pub async fn chat_stream(
         reported_eval_ns: None,
     };
     let messages = build_messages(&req, wire.tools_json.is_some());
+    let rounds = crate::agent::Rounds::new(req.max_tool_rounds);
     crate::agent::run(
         &mut wire,
         messages,
@@ -821,11 +816,17 @@ pub async fn chat_stream(
             stream_id: &req.stream_id,
             tools: &req.tools,
             tool_ctx: &tool_ctx,
-            max_rounds: req.max_tool_rounds,
+            rounds: &rounds,
             budget,
+            delegation: req.delegation.as_deref(),
         },
     )
     .await
+}
+
+/// The tool definitions as `/api/chat` takes them; `None` for none.
+fn tools_json(tools: &[McpToolDef]) -> Option<Value> {
+    (!tools.is_empty()).then(|| json!(tools.iter().map(ollama_tool_def).collect::<Vec<_>>()))
 }
 
 /// The conversation as `/api/chat` takes it: the system prompt, then each
@@ -857,12 +858,16 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
     messages
 }
 
-/// One reply's connection to `/api/chat`, round after round.
+/// One reply's connection to `/api/chat`, round after round — or a
+/// sub-agent's (`fork`).
 struct OllamaWire<'a> {
     app: &'a AppHandle,
     http: &'a Client,
     req: &'a ChatRequest,
-    channel: &'a str,
+    /// Where its text goes: the chat's channel, or a sub-agent's, which
+    /// nobody listens on.
+    channel: String,
+    stream_id: String,
     cancel: &'a Arc<tokio::sync::Notify>,
     registry: &'a StreamRegistry,
     options: Value,
@@ -910,7 +915,7 @@ impl crate::agent::Wire for OllamaWire<'_> {
             self.app,
             self.http,
             &self.req.base_url,
-            self.channel,
+            &self.channel,
             self.cancel,
             &mut body,
             &mut self.total_tokens,
@@ -919,7 +924,7 @@ impl crate::agent::Wire for OllamaWire<'_> {
             &mut self.think_dropped,
             &mut text,
             &mut cut_off,
-            &self.req.stream_id,
+            &self.stream_id,
             self.registry,
         )
         .await?;
@@ -946,6 +951,27 @@ impl crate::agent::Wire for OllamaWire<'_> {
             start,
             waited,
         );
+    }
+
+    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef]) -> Self {
+        OllamaWire {
+            app: self.app,
+            http: self.http,
+            req: self.req,
+            channel,
+            stream_id,
+            cancel: self.cancel,
+            registry: self.registry,
+            // The same options — `num_ctx` above all: another context length
+            // has Ollama reload the model.
+            options: self.options.clone(),
+            tools_json: tools_json(tools),
+            keep_alive: self.keep_alive.clone(),
+            think_dropped: self.think_dropped,
+            total_tokens: 0,
+            reported_tokens: None,
+            reported_eval_ns: None,
+        }
     }
 }
 

@@ -162,6 +162,11 @@ pub enum StreamEvent {
         // Boxed: a preview is most of this variant's size, and every event
         // was as big as the largest one.
         script_run: Option<Box<crate::skills::script::Preview>>,
+        /// The sub-agent that made the call (`delegate`), by name — its
+        /// card says so, and the call stays out of what later messages
+        /// send back. `None` for the reply's own calls.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
     },
     /// Outcome of a `ToolCall`. `is_error` mirrors the MCP `isError` flag;
     /// `content` is the concatenated text content (or a stringified

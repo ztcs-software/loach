@@ -411,6 +411,10 @@ export interface ToolCallRecord {
    *  arrived. `result` then says whether it could have run — a workspace
    *  write already under way when Stop landed still finishes on disk. */
   interrupted?: boolean;
+  /** The sub-agent that made the call (`delegate`), by name. Its card says
+   *  so, and later messages don't send it back to the model — only the
+   *  sub-agent's answer, the `delegate` call's result, goes back. */
+  via?: string;
 }
 
 /** Answer to a per-call tool approval prompt. `allow_always` also records
@@ -569,6 +573,8 @@ export type StreamEvent =
       /** `run_skill_script` and `run_script` only — see
        *  `ToolCallRecord.script_run`. */
       script_run?: ScriptRunPreview;
+      /** A sub-agent's call — see `ToolCallRecord.via`. */
+      via?: string;
     }
   /** Outcome of a tool call. `id` pairs with the matching `tool_call`. */
   | {
@@ -716,6 +722,10 @@ export interface Settings {
    *  beside other tools only, for the model to keep a checklist of a
    *  multi-step task. On by default. */
   plan_checklist_enabled: boolean;
+  /** Settings → Tools → Sub-agents: whether `delegate` is offered, beside
+   *  other tools and when there's a saved agent to hand work to. On by
+   *  default. */
+  delegate_enabled: boolean;
   /** How long Ollama keeps the resolved model resident in VRAM after each
    *  request (the `keep_alive` field). The default `"5m"` matches Ollama's
    *  own idle-unload timeout; longer values (or `"-1"` = until unloaded)
@@ -816,6 +826,7 @@ export const DEFAULT_SETTINGS: Settings = {
   skill_scripts_enabled: false,
   run_script_enabled: false,
   plan_checklist_enabled: true,
+  delegate_enabled: true,
   ollama_keep_alive: "5m",
   default_num_ctx: 16384,
   thinking_default: true,

@@ -44,9 +44,11 @@ export const NOT_MODEL_CALLS: ReadonlySet<string> = new Set([
   "(unknown)",
 ]);
 
-/** A call the model made, with a result to send back. */
+/** A call the model made, with a result to send back. Not a sub-agent's
+ *  (`via`): keeping its exploring out of the conversation is the point of
+ *  delegating, and its answer goes back as the `delegate` call's result. */
 export function isModelToolCall(c: ToolCallRecord): boolean {
-  return !NOT_MODEL_CALLS.has(c.tool) && typeof c.result === "string";
+  return !NOT_MODEL_CALLS.has(c.tool) && typeof c.result === "string" && !c.via;
 }
 
 /** `text` cut to `max` characters, saying how much was left out. */

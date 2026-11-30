@@ -1,0 +1,353 @@
+//! `delegate`: hand a self-contained task to another agent — a sub-agent —
+//! which works on it in a fresh conversation, with its own instructions and
+//! narrower tools, and sends back only its final answer.
+//!
+//! What it's for: a small local model's context fills fast, and exploring
+//! files or searching fills it with results it needs only long enough to
+//! answer one question. A sub-agent does that reading in a conversation of
+//! its own; this one only gets the answer.
+//!
+//! How it fits: the sub-agent runs inside the current reply (`agent::run`),
+//! on the same stream — the same Stop, the same approval cards — so the
+//! one-reply-at-a-time rule holds. Its limits:
+//!
+//! - **One level.** A sub-agent can't delegate.
+//! - **Shared rounds.** Its rounds come out of the reply's round limit,
+//!   less one kept back for the reply to answer with.
+//! - **Same model and settings.** A sub-agent runs on the chat's model,
+//!   whatever its own agent names: switching mid-reply would have Ollama
+//!   reload — slow on an 8 GB card — and a different context length is a
+//!   reload too.
+//! - **Narrower tools.** This turn's tools, narrowed to the agent's own list
+//!   — never more than the chat has. Not `update_plan` (its plan would
+//!   replace the reply's), nor skills (loading one marks it loaded in the
+//!   chat).
+//!
+//! The targets are the user's saved agents other than the chat's own:
+//! built-in agents allow every tool, so they'd be no narrower than this one.
+//! On unless switched off in Settings → Tools, and offered only beside other
+//! tools and when there is an agent to delegate to.
+
+use serde_json::{json, Value};
+
+use super::Policy;
+use crate::db::{Agent, Database};
+use crate::mcp::McpToolDef;
+use crate::providers::GenerationParams;
+use crate::tools::builtin::{BUILTIN_SERVER_ID, SERVER_NAME};
+
+pub const TOOL_NAME: &str = "delegate";
+/// Settings → Tools → Sub-agents. On by default.
+pub const SETTING_KEY: &str = "delegate_enabled";
+
+/// Characters of an agent's instructions the tool description shows.
+const SUMMARY_CHARS: usize = 160;
+
+/// On unless switched off.
+pub fn enabled(db: &Database) -> bool {
+    db.get_setting(SETTING_KEY).ok().flatten().as_deref() != Some("false")
+}
+
+/// Whether `def` is this tool.
+pub fn is_delegate_tool(def: &McpToolDef) -> bool {
+    def.server_id == BUILTIN_SERVER_ID && def.name == TOOL_NAME
+}
+
+/// An agent the reply may delegate to, under the name the tool gives it.
+#[derive(Debug, Clone)]
+pub(crate) struct Target {
+    pub name: String,
+    pub agent: Agent,
+}
+
+/// What a reply may delegate to, and what a sub-agent is started with.
+#[derive(Debug, Clone)]
+pub(crate) struct Delegation {
+    targets: Vec<Target>,
+    /// The note telling the model about the chat's folder (and its project
+    /// instructions), for a sub-agent that gets the file tools.
+    workspace_note: Option<String>,
+    num_ctx: Option<u32>,
+    max_tokens: Option<u32>,
+}
+
+/// A sub-agent, ready to run.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    pub name: String,
+    pub system_prompt: String,
+    pub tools: Vec<McpToolDef>,
+}
+
+impl Delegation {
+    /// The saved agents other than `current` (the chat's own), named
+    /// uniquely. `None` when there are none.
+    pub fn new(
+        agents: Vec<Agent>,
+        current: Option<&str>,
+        workspace_note: Option<String>,
+        params: &GenerationParams,
+    ) -> Option<Self> {
+        let mut targets: Vec<Target> = Vec::new();
+        for agent in agents.into_iter().filter(|a| Some(a.id.as_str()) != current) {
+            let mut name = agent.name.trim().to_string();
+            let mut n = 2;
+            while targets.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+                name = format!("{} ({n})", agent.name.trim());
+                n += 1;
+            }
+            targets.push(Target { name, agent });
+        }
+        (!targets.is_empty()).then_some(Self {
+            targets,
+            workspace_note,
+            num_ctx: params.num_ctx,
+            max_tokens: params.max_tokens,
+        })
+    }
+
+    pub fn num_ctx(&self) -> Option<u32> {
+        self.num_ctx
+    }
+
+    pub fn max_tokens(&self) -> Option<u32> {
+        self.max_tokens
+    }
+
+    pub fn tool_def(&self) -> McpToolDef {
+        let names: Vec<&str> = self.targets.iter().map(|t| t.name.as_str()).collect();
+        let list: String = self
+            .targets
+            .iter()
+            .map(|t| format!("\n- {}: {}", t.name, summary(&t.agent.instructions)))
+            .collect();
+        McpToolDef {
+            server_id: BUILTIN_SERVER_ID.to_string(),
+            server_name: SERVER_NAME.to_string(),
+            name: TOOL_NAME.to_string(),
+            qualified_name: TOOL_NAME.to_string(),
+            description: Some(format!(
+                "Hand a self-contained task to another agent. It works on it in a fresh \
+                 conversation with its own tools and sends back only its final answer, so the \
+                 files and results it goes through don't fill up this conversation — good for \
+                 exploring, searching or reading a lot to answer one question. It can't see \
+                 this conversation: put everything it needs in `task`. It shares this reply's \
+                 rounds. The agents:{list}"
+            )),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "enum": names },
+                    "task": {
+                        "type": "string",
+                        "description": "The task, complete: what to find out or do, any paths or names it needs, and what to put in its answer."
+                    }
+                },
+                "required": ["agent", "task"]
+            }),
+        }
+    }
+
+    /// The sub-agent a call asks for, with its prompt and tools — this
+    /// turn's `tools` narrowed to its list. An error the model can read when
+    /// the call names no agent or task.
+    pub fn prepare(&self, args: &Value, tools: &[McpToolDef]) -> Result<(Prepared, String), String> {
+        let wanted = args.get("agent").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+        let task = args.get("task").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+        if task.is_empty() {
+            return Err("missing required `task` argument: say what the agent should do".into());
+        }
+        let Some(target) = self.targets.iter().find(|t| t.name.eq_ignore_ascii_case(wanted)) else {
+            let names: Vec<&str> = self.targets.iter().map(|t| t.name.as_str()).collect();
+            return Err(format!("There's no agent named `{wanted}`. The agents: {}.", names.join(", ")));
+        };
+        let policy = Policy::of(&target.agent);
+        let tools: Vec<McpToolDef> = tools
+            .iter()
+            .filter(|t| {
+                // Never its own delegation (one level), the plan (it would
+                // replace the reply's) or skills (loading one marks it
+                // loaded in the chat).
+                let withheld = is_delegate_tool(t)
+                    || crate::tools::plan::is_plan_tool(t)
+                    || (t.server_id == BUILTIN_SERVER_ID && crate::skills::is_skill_tool(&t.name));
+                !withheld && policy.allows(t)
+            })
+            .cloned()
+            .collect();
+        let files = tools.iter().any(|t| {
+            t.server_id == BUILTIN_SERVER_ID
+                && crate::tools::builtin::workspace_tool_names().any(|n| n == t.name)
+        });
+        let mut system_prompt = String::new();
+        let instructions = target.agent.instructions.trim();
+        if !instructions.is_empty() {
+            system_prompt.push_str(instructions);
+            system_prompt.push_str("\n\n");
+        }
+        system_prompt.push_str(
+            "You're working on a task handed to you by another assistant. It sees only your \
+             final reply — not your tool calls or their results — so do the task with the tools \
+             you have, then answer completely and on your own terms: the findings, file paths, \
+             code or figures it needs. Don't ask questions back; if something is missing, say \
+             what, and do what you can without it.",
+        );
+        if let Some(note) = self.workspace_note.as_deref().filter(|_| files) {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(note);
+        }
+        Ok((Prepared { name: target.name.clone(), system_prompt, tools }, task.to_string()))
+    }
+}
+
+/// The first line of an agent's instructions, cut short — what the tool
+/// tells the model the agent is for.
+fn summary(instructions: &str) -> String {
+    let line = instructions.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    if line.is_empty() {
+        return "(no instructions)".into();
+    }
+    let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
+    if line.chars().count() > SUMMARY_CHARS {
+        out.push('…');
+    }
+    out
+}
+
+/// Offer `delegate` in a turn's `tools` when it's switched on, the turn
+/// offers other tools, there's an agent to delegate to, and the chat's agent
+/// (`policy`) allows it. Returns what the loop needs to run a sub-agent.
+pub(crate) fn offer(
+    db: &Database,
+    tools: &mut Vec<McpToolDef>,
+    current_agent: Option<&str>,
+    policy: &Policy,
+    workspace_note: Option<String>,
+    params: &GenerationParams,
+) -> Option<Delegation> {
+    if tools.is_empty() || !enabled(db) {
+        return None;
+    }
+    let agents = db.list_agents().unwrap_or_else(|e| {
+        tracing::warn!("couldn't list agents to delegate to: {e:#}");
+        Vec::new()
+    });
+    let delegation = Delegation::new(agents, current_agent, workspace_note, params)?;
+    let def = delegation.tool_def();
+    if !policy.allows(&def) {
+        return None;
+    }
+    tools.push(def);
+    Some(delegation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::AgentFields;
+
+    fn fresh_db() -> (Database, tempfile::TempDir) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("loach.db")).unwrap();
+        db.migrate().unwrap();
+        (db, dir)
+    }
+
+    fn agent(db: &Database, name: &str, tools: Option<&str>) -> Agent {
+        db.create_agent(&AgentFields {
+            name: name.into(),
+            icon: "bot".into(),
+            instructions: format!("You explore for {name}.\nMore detail."),
+            provider: None,
+            model: None,
+            params_json: None,
+            tools_json: tools.map(str::to_owned),
+            max_rounds: 10,
+        })
+        .unwrap()
+    }
+
+    fn def(server_id: &str, name: &str) -> McpToolDef {
+        McpToolDef {
+            server_id: server_id.into(),
+            server_name: "s".into(),
+            name: name.into(),
+            qualified_name: name.into(),
+            description: None,
+            input_schema: json!({}),
+        }
+    }
+
+    #[test]
+    fn the_targets_are_the_other_saved_agents_named_uniquely() {
+        let (db, _dir) = fresh_db();
+        let me = agent(&db, "Me", None);
+        agent(&db, "Explorer", None);
+        agent(&db, "explorer", None);
+        let d = Delegation::new(db.list_agents().unwrap(), Some(&me.id), None, &GenerationParams::default()).unwrap();
+        let names: Vec<&str> = d.targets.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Explorer", "explorer (2)"]);
+        let schema = d.tool_def().input_schema;
+        assert_eq!(schema["properties"]["agent"]["enum"], json!(["Explorer", "explorer (2)"]));
+        assert!(d.tool_def().description.unwrap().contains("- Explorer: You explore for Explorer."));
+        assert!(Delegation::new(vec![me.clone()], Some(&me.id), None, &GenerationParams::default()).is_none());
+    }
+
+    #[test]
+    fn a_sub_agent_gets_this_turns_tools_narrowed_to_its_own() {
+        let (db, _dir) = fresh_db();
+        agent(&db, "Reader", Some(r#"["builtin:read_file","builtin:update_plan","builtin:delegate","mcp:srv:search"]"#));
+        let d = Delegation::new(db.list_agents().unwrap(), None, Some("WORKSPACE NOTE".into()), &GenerationParams::default())
+            .unwrap();
+        let turn = [
+            def(BUILTIN_SERVER_ID, "read_file"),
+            def(BUILTIN_SERVER_ID, "write_file"),
+            def(BUILTIN_SERVER_ID, "update_plan"),
+            def(BUILTIN_SERVER_ID, "delegate"),
+            def(BUILTIN_SERVER_ID, "activate_skill"),
+        ];
+        let (sub, task) = d.prepare(&json!({ "agent": "reader", "task": " find it " }), &turn).unwrap();
+        assert_eq!(task, "find it");
+        let names: Vec<&str> = sub.tools.iter().map(|t| t.name.as_str()).collect();
+        // Not write_file (not its), nor the MCP tool (not this turn's), nor
+        // the plan, delegation or skill tools.
+        assert_eq!(names, ["read_file"]);
+        assert!(sub.system_prompt.starts_with("You explore for Reader."));
+        assert!(sub.system_prompt.ends_with("WORKSPACE NOTE"), "it has a file tool");
+    }
+
+    #[test]
+    fn a_call_without_a_known_agent_or_a_task_is_refused() {
+        let (db, _dir) = fresh_db();
+        agent(&db, "Reader", None);
+        let d = Delegation::new(db.list_agents().unwrap(), None, Some("NOTE".into()), &GenerationParams::default()).unwrap();
+        assert!(d.prepare(&json!({ "agent": "Reader" }), &[]).unwrap_err().contains("task"));
+        assert!(d.prepare(&json!({ "agent": "Nobody", "task": "x" }), &[]).unwrap_err().contains("Reader"));
+        // No file tools: no folder note.
+        let (sub, _) = d.prepare(&json!({ "agent": "Reader", "task": "x" }), &[]).unwrap();
+        assert!(!sub.system_prompt.contains("NOTE"));
+    }
+
+    #[test]
+    fn it_is_offered_beside_other_tools_when_allowed_and_on() {
+        let (db, _dir) = fresh_db();
+        let params = GenerationParams::default();
+        let open = Policy::default();
+        let mut none = Vec::new();
+        assert!(offer(&db, &mut none, None, &open, None, &params).is_none(), "no agents, no other tools");
+
+        let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
+        assert!(offer(&db, &mut tools, None, &open, None, &params).is_none(), "no agents");
+        agent(&db, "Reader", None);
+        assert!(offer(&db, &mut tools, None, &open, None, &params).is_some());
+        assert!(tools.iter().any(is_delegate_tool));
+
+        let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
+        let closed = Policy::of(&agent(&db, "Locked", Some(r#"["builtin:read_file"]"#)));
+        assert!(offer(&db, &mut tools, None, &closed, None, &params).is_none(), "the chat's agent leaves it out");
+
+        db.set_setting(SETTING_KEY, "false").unwrap();
+        let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
+        assert!(offer(&db, &mut tools, None, &open, None, &params).is_none(), "switched off");
+    }
+}

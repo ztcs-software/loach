@@ -5,30 +5,34 @@
 //! Both providers run their replies through [`run`]. What differs between
 //! them — the request body, the streamed wire format, how a tool call and
 //! its result are written into the history — sits behind [`Wire`]; the round
-//! limit, the plan checklist (`update_plan`) and trimming to the context
-//! window ([`context`]) are written once, here.
+//! limit, the plan checklist (`update_plan`), sub-agents ([`delegate`]) and
+//! trimming to the context window ([`context`]) are written once, here.
 //!
 //! [`policy`] is what a chat's saved agent allows a turn: its tools and its
 //! round limit.
 
 mod context;
+pub(crate) mod delegate;
 mod history;
 mod policy;
 
 use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
 use crate::mcp::McpToolDef;
-use crate::providers::{execute_tool_call, resolve_qualified, ToolCallCtx};
+use crate::providers::{cap_tool_text, execute_tool_call, resolve_qualified, ToolCallCtx, MAX_TOOL_RESULT_BYTES};
 use crate::stream::{CutOff, StreamEvent, StreamRegistry};
 
 pub(crate) use context::Budget;
+pub(crate) use delegate::Delegation;
 pub(crate) use history::replay;
 pub use policy::{check_fields, check_ref, Policy, MAX_ROUNDS_LIMIT};
 
@@ -74,19 +78,48 @@ pub(crate) trait Shape {
 }
 
 /// A provider's side of the loop.
-pub(crate) trait Wire: Shape {
+pub(crate) trait Wire: Shape + Send + Sync + Sized {
     /// Send `messages`, stream the reply to the chat, and say how it ended.
     /// `last`: the final round, which may not call tools, so a model still
     /// reaching for one answers with what it has.
     ///
     /// `Ok(None)` when Stop ended it, and `Err` after an error: either way
-    /// the wire has already told the chat (`Cancelled` / `Error`) and
-    /// finished the stream.
+    /// the wire has already told its channel (`Cancelled` / `Error`) and
+    /// finished its stream.
     fn round(&mut self, messages: &[Value], last: bool) -> impl Future<Output = Result<Option<Round>>> + Send;
 
     /// The reply's token count and rate, once it ends. `waited`: time spent
     /// on approval prompts, left out of the rate.
     fn emit_metrics(&self, app: &AppHandle, channel: &str, start: Instant, waited: Duration);
+
+    /// A fresh wire for a sub-agent: the same model and settings, offering
+    /// `tools`. Its text goes to `channel`, which nobody listens on — only
+    /// the sub-agent's final answer reaches the chat, as the delegation's
+    /// result — under `stream_id`, which isn't registered, so a failed round
+    /// can't finish the reply's own stream.
+    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef]) -> Self;
+}
+
+/// The rounds a reply may take, shared with the sub-agent it delegates to.
+pub(crate) struct Rounds {
+    max: u32,
+    used: AtomicU32,
+}
+
+impl Rounds {
+    pub(crate) fn new(max: u32) -> Self {
+        Self { max: max.max(1), used: AtomicU32::new(0) }
+    }
+
+    fn used(&self) -> u32 {
+        self.used.load(Ordering::Relaxed)
+    }
+
+    /// Start a round; its index, counting every round of the reply and its
+    /// sub-agent — so `call_<round>_<n>` ids never repeat across them.
+    fn take(&self) -> u32 {
+        self.used.fetch_add(1, Ordering::Relaxed)
+    }
 }
 
 /// The stream a reply runs in.
@@ -99,85 +132,253 @@ pub(crate) struct Run<'a> {
     /// The tools this turn offers; a call is only run if it names one.
     pub tools: &'a [McpToolDef],
     pub tool_ctx: &'a ToolCallCtx<'a>,
-    /// The chat's agent's round limit, else the default.
-    pub max_rounds: u32,
+    /// The chat's agent's round limit, else the default — shared with a
+    /// sub-agent.
+    pub rounds: &'a Rounds,
     pub budget: Budget,
+    /// The agents `delegate` may hand work to, when it's offered. `None`
+    /// inside a sub-agent: one level only.
+    pub delegation: Option<&'a Delegation>,
+}
+
+/// How a run of the loop ended.
+enum Outcome {
+    /// The model answered — or paused at the round limit (`cut_off`).
+    Answered { text: String, cut_off: Option<CutOff> },
+    /// Stop. `told`: the reply's own wire has already sent `Cancelled` and
+    /// finished the stream; otherwise the caller does.
+    Stopped { told: bool },
 }
 
 /// Whether a reply that answered in round `turn` (0-based) paused at the
 /// round limit rather than finishing: it ran the last round, the one sent
 /// without tools, while it had tools to use — so it may have stopped short
 /// of the task. A limit of one round never offers tools, so it never pauses.
-fn paused_at(turn: u32, max_rounds: u32, has_tools: bool) -> bool {
-    has_tools && max_rounds > 1 && turn + 1 == max_rounds
+fn paused_at(turn: u32, limit: u32, has_tools: bool) -> bool {
+    has_tools && limit > 1 && turn + 1 == limit
 }
 
 /// Run a reply to the end: until the model answers, Stop, an error, or the
 /// round limit. Always finishes the stream.
-pub(crate) async fn run<W: Wire>(wire: &mut W, mut messages: Vec<Value>, r: Run<'_>) -> Result<()> {
+pub(crate) async fn run<W: Wire>(wire: &mut W, messages: Vec<Value>, r: Run<'_>) -> Result<()> {
     let start = Instant::now();
-    let max_rounds = r.max_rounds.max(1);
-    let has_tools = !r.tools.is_empty();
-    for turn in 0..max_rounds {
-        let last = turn + 1 == max_rounds;
-        // Later rounds carry every tool result so far; keep the history
-        // inside the model's window before each one.
-        context::fit(&mut messages, r.budget);
-        let Some(round) = wire.round(&messages, last).await? else {
-            return Ok(());
-        };
-        let calls = match round.end {
-            RoundEnd::Done(cut_off) => {
-                // A length limit says more than the round limit does.
-                let cut_off = cut_off.or(paused_at(turn, max_rounds, has_tools).then_some(CutOff::Rounds));
-                finish(wire, &r, start, cut_off, has_tools);
-                return Ok(());
-            }
-            // Asked for tools on the last round anyway (a server that
-            // ignores `tool_choice`): nothing would read their results, so
-            // they don't run.
-            RoundEnd::Tools(_) if last => break,
-            RoundEnd::Tools(calls) => calls,
-        };
-
-        // The assistant turn carrying the calls, with whatever the model
-        // said before reaching for them — left out, the model saw no trace
-        // of it and said it all again.
-        messages.push(wire.assistant_turn(&round.text, &calls));
-        for (idx, call) in calls.iter().enumerate() {
-            // Loach's own id for the call, unique within the stream: the
-            // chat pairs call, result and approval answer by it. Some
-            // servers send an empty id or repeat one across rounds.
-            let event_id = format!("call_{turn}_{idx}");
-            let content = match resolve_qualified(r.tools, &call.name) {
-                Some((def, tool_name)) => {
-                    // Emits ToolCall, asks the user first when the tool
-                    // needs it, runs it (honouring Stop), emits ToolResult.
-                    let Some(outcome) =
-                        execute_tool_call(r.tool_ctx, &event_id, def, &tool_name, &call.arguments).await
-                    else {
-                        let _ = r.app.emit(r.channel, StreamEvent::Cancelled);
-                        r.registry.finish_own(r.stream_id, r.cancel);
-                        return Ok(());
-                    };
-                    if !outcome.is_error && crate::tools::plan::is_plan_tool(def) {
-                        if let Ok(steps) = crate::tools::plan::parse(&call.arguments) {
-                            let _ = r.app.emit(r.channel, StreamEvent::Plan { steps });
-                        }
-                    }
-                    outcome.for_model
-                }
-                None => unknown_tool(&r, &event_id, call),
-            };
-            messages.push(wire.tool_turn(call, &content));
+    let outcome = drive(wire, messages, &r, r.rounds.max).await?;
+    match outcome {
+        Outcome::Answered { cut_off, .. } => {
+            wire.emit_metrics(r.app, r.channel, start, r.tool_ctx.approval_wait());
+            let _ = r.app.emit(r.channel, StreamEvent::Done { cut_off, tools: !r.tools.is_empty() });
+            r.registry.finish_own(r.stream_id, r.cancel);
+        }
+        Outcome::Stopped { told: true } => {}
+        Outcome::Stopped { told: false } => {
+            let _ = r.app.emit(r.channel, StreamEvent::Cancelled);
+            r.registry.finish_own(r.stream_id, r.cancel);
         }
     }
-    // The model still wanted tools when the last round ran out. What it did
-    // is kept — the reply ends like any other, marked paused, and the chat
-    // offers Continue, which sends its tool calls and results back with the
-    // next message.
-    finish(wire, &r, start, Some(CutOff::Rounds), has_tools);
     Ok(())
+}
+
+/// The loop itself, for a reply or a sub-agent: rounds until the model
+/// answers or the shared round count reaches `limit`. Tells the chat about
+/// every tool call; says nothing about how the run ended — the caller does.
+///
+/// Boxed: a delegation runs it again, inside itself.
+fn drive<'a, W: Wire>(
+    wire: &'a mut W,
+    mut messages: Vec<Value>,
+    r: &'a Run<'a>,
+    limit: u32,
+) -> Pin<Box<dyn Future<Output = Result<Outcome>> + Send + 'a>> {
+    Box::pin(async move {
+        let has_tools = !r.tools.is_empty();
+        let mut last_text = String::new();
+        while r.rounds.used() < limit {
+            let turn = r.rounds.take();
+            let last = turn + 1 >= limit;
+            // Later rounds carry every tool result so far; keep the history
+            // inside the model's window before each one.
+            context::fit(&mut messages, r.budget);
+            let Some(round) = wire.round(&messages, last).await? else {
+                return Ok(Outcome::Stopped { told: true });
+            };
+            let calls = match round.end {
+                RoundEnd::Done(cut_off) => {
+                    // A length limit says more than the round limit does.
+                    let cut_off = cut_off.or(paused_at(turn, limit, has_tools).then_some(CutOff::Rounds));
+                    return Ok(Outcome::Answered { text: round.text, cut_off });
+                }
+                // Asked for tools on the last round anyway (a server that
+                // ignores `tool_choice`): nothing would read their results,
+                // so they don't run.
+                RoundEnd::Tools(_) if last => {
+                    last_text = round.text;
+                    break;
+                }
+                RoundEnd::Tools(calls) => calls,
+            };
+
+            // The assistant turn carrying the calls, with whatever the model
+            // said before reaching for them — left out, the model saw no
+            // trace of it and said it all again.
+            messages.push(wire.assistant_turn(&round.text, &calls));
+            for (idx, call) in calls.iter().enumerate() {
+                // Loach's own id for the call, unique within the stream: the
+                // chat pairs call, result and approval answer by it. Some
+                // servers send an empty id or repeat one across rounds.
+                let event_id = format!("call_{turn}_{idx}");
+                let content = match resolve_qualified(r.tools, &call.name) {
+                    Some((def, _)) if delegate::is_delegate_tool(def) => match r.delegation {
+                        Some(d) => match delegate(&*wire, r, d, &event_id, call).await {
+                            Some(answer) => answer,
+                            None => return Ok(Outcome::Stopped { told: false }),
+                        },
+                        None => unknown_tool(r, &event_id, call),
+                    },
+                    Some((def, tool_name)) => {
+                        // Emits ToolCall, asks the user first when the tool
+                        // needs it, runs it (honouring Stop), emits
+                        // ToolResult.
+                        let Some(outcome) =
+                            execute_tool_call(r.tool_ctx, &event_id, def, &tool_name, &call.arguments).await
+                        else {
+                            return Ok(Outcome::Stopped { told: false });
+                        };
+                        if !outcome.is_error && crate::tools::plan::is_plan_tool(def) {
+                            if let Ok(steps) = crate::tools::plan::parse(&call.arguments) {
+                                let _ = r.app.emit(r.channel, StreamEvent::Plan { steps });
+                            }
+                        }
+                        outcome.for_model
+                    }
+                    None => unknown_tool(r, &event_id, call),
+                };
+                messages.push(wire.tool_turn(call, &content));
+            }
+        }
+        // The model still wanted tools when the last round ran out. What it
+        // did is kept — a reply ends like any other, marked paused, and the
+        // chat offers Continue, which sends its tool calls and results back
+        // with the next message.
+        Ok(Outcome::Answered { text: last_text, cut_off: Some(CutOff::Rounds) })
+    })
+}
+
+/// Run a `delegate` call: a sub-agent's whole conversation, on the reply's
+/// stream. The chat sees the call, the sub-agent's own tool calls (marked
+/// with its name) and approval cards, and the final answer as the result;
+/// the model sees only the answer. `None` on Stop.
+async fn delegate<W: Wire>(
+    wire: &W,
+    r: &Run<'_>,
+    d: &Delegation,
+    event_id: &str,
+    call: &ToolRequest,
+) -> Option<String> {
+    let _ = r.app.emit(
+        r.channel,
+        StreamEvent::ToolCall {
+            id: event_id.to_string(),
+            server_id: crate::tools::builtin::BUILTIN_SERVER_ID.to_string(),
+            server_name: crate::tools::builtin::SERVER_NAME.to_string(),
+            tool: delegate::TOOL_NAME.to_string(),
+            tool_name: delegate::TOOL_NAME.to_string(),
+            arguments: call.arguments.clone(),
+            approval_required: false,
+            existing_bytes: None,
+            script_run: None,
+            via: None,
+        },
+    );
+    // The reply keeps one round back to answer with once the sub-agent is
+    // done: the sub-agent may count up to the limit less one.
+    let limit = r.rounds.max.saturating_sub(1);
+    let (content, is_error) = match d.prepare(&call.arguments, r.tools) {
+        Err(e) => (e, true),
+        Ok(_) if r.rounds.used() >= limit => (
+            "No rounds are left for a sub-agent in this reply. Answer with what you have, or \
+             tell the user to press Continue."
+                .to_string(),
+            true,
+        ),
+        Ok((sub, task)) => {
+            let ctx = ToolCallCtx {
+                app: r.tool_ctx.app,
+                channel: r.tool_ctx.channel,
+                db: r.tool_ctx.db,
+                cancel: r.tool_ctx.cancel,
+                approvals: r.tool_ctx.approvals,
+                stream_id: r.tool_ctx.stream_id,
+                session_id: r.tool_ctx.session_id,
+                workspace_root: r.tool_ctx.workspace_root,
+                approval_wait_ms: Default::default(),
+                via: Some(&sub.name),
+            };
+            let budget = Budget::new(d.num_ctx(), d.max_tokens(), tools_chars(&sub.tools));
+            let sub_run = Run {
+                app: r.app,
+                channel: r.channel,
+                registry: r.registry,
+                cancel: r.cancel,
+                stream_id: r.stream_id,
+                tools: &sub.tools,
+                tool_ctx: &ctx,
+                rounds: r.rounds,
+                budget,
+                delegation: None,
+            };
+            let quiet = format!("{}:delegate:{event_id}", r.stream_id);
+            let mut sub_wire = wire.fork(crate::stream::event_channel(&quiet), quiet, &sub.tools);
+            let messages = vec![
+                json!({ "role": "system", "content": sub.system_prompt }),
+                json!({ "role": "user", "content": task }),
+            ];
+            let outcome = drive(&mut sub_wire, messages, &sub_run, limit).await;
+            r.tool_ctx
+                .approval_wait_ms
+                .fetch_add(ctx.approval_wait_ms.load(Ordering::Relaxed), Ordering::Relaxed);
+            match outcome {
+                Ok(Outcome::Answered { text, cut_off }) => (answer(&sub.name, text, cut_off), false),
+                Ok(Outcome::Stopped { .. }) => return None,
+                Err(e) => (format!("The {} agent failed: {e:#}", sub.name), true),
+            }
+        }
+    };
+    let _ = r.app.emit(
+        r.channel,
+        StreamEvent::ToolResult {
+            id: event_id.to_string(),
+            content: content.clone(),
+            is_error,
+            attachments: Vec::new(),
+            denied: false,
+            timed_out: false,
+        },
+    );
+    Some(cap_tool_text(&content, MAX_TOOL_RESULT_BYTES))
+}
+
+/// A sub-agent's answer as the model reads it, saying so when a limit cut
+/// it short.
+fn answer(name: &str, text: String, cut_off: Option<CutOff>) -> String {
+    let text = text.trim();
+    let body = if text.is_empty() { format!("(The {name} agent finished without an answer.)") } else { text.to_string() };
+    match cut_off {
+        None => body,
+        Some(CutOff::Rounds) => format!(
+            "{body}\n\n(The {name} agent ran out of rounds before it finished; this is what it had.)"
+        ),
+        Some(CutOff::MaxTokens | CutOff::Context) => {
+            format!("{body}\n\n(The {name} agent's answer was cut off at a length limit.)")
+        }
+    }
+}
+
+/// Characters a sub-agent's tool definitions take, for its token budget.
+fn tools_chars(tools: &[McpToolDef]) -> usize {
+    tools
+        .iter()
+        .map(|t| t.input_schema.to_string().len() + t.description.as_deref().map_or(0, str::len) + t.name.len())
+        .sum()
 }
 
 /// A call naming a tool this turn doesn't offer — its server switched off
@@ -185,7 +386,14 @@ pub(crate) async fn run<W: Wire>(wire: &mut W, mut messages: Vec<Value>, r: Run<
 /// asked for; the model is told it failed.
 fn unknown_tool(r: &Run<'_>, event_id: &str, call: &ToolRequest) -> String {
     let msg = format!("unknown tool `{}` — server may have been disabled", call.name);
-    crate::providers::emit_unknown_tool_call(r.app, r.channel, event_id, &call.name, call.arguments.clone());
+    crate::providers::emit_unknown_tool_call(
+        r.app,
+        r.channel,
+        event_id,
+        &call.name,
+        call.arguments.clone(),
+        r.tool_ctx.via,
+    );
     let _ = r.app.emit(
         r.channel,
         StreamEvent::ToolResult {
@@ -200,15 +408,9 @@ fn unknown_tool(r: &Run<'_>, event_id: &str, call: &ToolRequest) -> String {
     msg
 }
 
-fn finish<W: Wire>(wire: &W, r: &Run<'_>, start: Instant, cut_off: Option<CutOff>, tools: bool) {
-    wire.emit_metrics(r.app, r.channel, start, r.tool_ctx.approval_wait());
-    let _ = r.app.emit(r.channel, StreamEvent::Done { cut_off, tools });
-    r.registry.finish_own(r.stream_id, r.cancel);
-}
-
 #[cfg(test)]
 mod tests {
-    use super::paused_at;
+    use super::*;
 
     #[test]
     fn a_reply_pauses_only_when_it_used_up_the_rounds_with_tools_to_use() {
@@ -220,5 +422,21 @@ mod tests {
         assert!(!paused_at(9, 10, false));
         // A one-round limit never offers tools, so it never pauses.
         assert!(!paused_at(0, 1, true));
+    }
+
+    #[test]
+    fn rounds_are_numbered_across_a_reply_and_its_sub_agent() {
+        let rounds = Rounds::new(10);
+        assert_eq!(rounds.take(), 0);
+        assert_eq!(rounds.take(), 1);
+        assert_eq!(rounds.used(), 2);
+        assert_eq!(Rounds::new(0).max, 1, "at least one round");
+    }
+
+    #[test]
+    fn a_sub_agents_answer_says_when_it_was_cut_short() {
+        assert_eq!(answer("Reader", " It's in a.rs. ".into(), None), "It's in a.rs.");
+        assert!(answer("Reader", "Partial.".into(), Some(CutOff::Rounds)).contains("ran out of rounds"));
+        assert!(answer("Reader", String::new(), None).contains("without an answer"));
     }
 }

@@ -169,6 +169,13 @@ function toolNameOf(call: Pick<ToolCallRecord, "tool" | "tool_name">): string {
   return call.tool.includes("__") ? call.tool.slice(call.tool.indexOf("__") + 2) : call.tool;
 }
 
+/** The agent a `delegate` call hands work to, or null for any other call. */
+function delegatedTo(call: ToolCallRecord): string | null {
+  if (call.server_id !== BUILTIN_SERVER_ID || call.tool !== "delegate") return null;
+  const agent = (call.arguments as { agent?: unknown } | null)?.agent;
+  return typeof agent === "string" && agent ? agent : null;
+}
+
 /**
  * Per-call consent prompt. Rendered above the collapsed tool block (not
  * inside it) while the backend is parked waiting for an answer, so the
@@ -220,11 +227,23 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
             appears — the reply is stalled until it is answered. */}
         <span role="alert" className="min-w-0 [overflow-wrap:anywhere]">
           {preview ? (
-            <>Allow the model to {preview.title}?</>
+            call.via ? (
+              <>
+                Allow the <span className="font-semibold">{call.via}</span> agent to {preview.title}?
+              </>
+            ) : (
+              <>Allow the model to {preview.title}?</>
+            )
           ) : (
             <>
               Allow <span className="font-semibold">{call.server_name}</span> to run{" "}
-              <span className="font-mono">{tool}</span>?
+              <span className="font-mono">{tool}</span>
+              {call.via && (
+                <>
+                  {" "}for the <span className="font-semibold">{call.via}</span> agent
+                </>
+              )}
+              ?
             </>
           )}
         </span>
@@ -320,7 +339,16 @@ function ToolCallItem({ call }: { call: ToolCallRecord }) {
         )}
         <span className="min-w-0 truncate font-mono text-foreground/80">
           {rawTool}
+          {delegatedTo(call) && <span className="font-sans text-foreground/60"> → {delegatedTo(call)}</span>}
         </span>
+        {call.via && (
+          <span
+            className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] text-foreground/55"
+            title={`Called by the ${call.via} agent, working on a task handed to it`}
+          >
+            via {call.via}
+          </span>
+        )}
         {(denied || interrupted) && (
           <span className="ml-auto shrink-0 text-[10.5px] uppercase tracking-wider text-foreground/45">
             {denied ? (call.timed_out ? "No answer" : "Denied") : "Interrupted"}
@@ -398,9 +426,12 @@ function ToolCallsBlock({
   const anyPending = calls.some((c) => c.result === null);
   const anyFailed = calls.some((c) => c.result !== null && c.is_error && !c.denied);
 
+  const working = calls.find((c) => c.result === null && delegatedTo(c));
   let label: string;
   if (awaiting.length > 0) {
     label = "Waiting for your approval…";
+  } else if (working) {
+    label = `Working with ${delegatedTo(working)}…`;
   } else if (anyPending) {
     label =
       calls.length === 1

@@ -1812,6 +1812,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             ...(ev.approval_required ? { awaiting_approval: true } : {}),
             ...(ev.existing_bytes !== undefined ? { existing_bytes: ev.existing_bytes } : {}),
             ...(ev.script_run ? { script_run: ev.script_run } : {}),
+            ...(ev.via ? { via: ev.via } : {}),
           });
           pendingDirty.toolCalls = true;
           scheduleFlush(get, set);
@@ -3102,7 +3103,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   continueReply: async (sessionId) => {
     if (get().activeSessionId !== sessionId) return;
-    await get().sendUserMessage(CONTINUE_PROMPT, []);
+    // The composer shows a send's failure under the message box; Continue
+    // has no box of its own, so it says so in a toast — a refused send (no
+    // model picked, say) was an unhandled rejection.
+    try {
+      await get().sendUserMessage(CONTINUE_PROMPT, []);
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't continue",
+        body: e instanceof Error ? e.message : String(e),
+      });
+    }
   },
 
   regenerateLast: async (sessionId) => {

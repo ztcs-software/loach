@@ -92,6 +92,9 @@ pub(crate) struct ToolCallCtx<'a> {
     /// tokens-per-second figure leaves them out: minutes of the user reading
     /// a card aren't generation time.
     pub approval_wait_ms: std::sync::atomic::AtomicU64,
+    /// The sub-agent making these calls (`agent::delegate`), by name, for
+    /// their cards. `None` for the reply's own.
+    pub via: Option<&'a str>,
 }
 
 impl ToolCallCtx<'_> {
@@ -217,6 +220,7 @@ pub(crate) async fn execute_tool_call(
             approval_required,
             existing_bytes,
             script_run: script_run.map(Box::new),
+            via: ctx.via.map(str::to_owned),
         },
     );
 
@@ -439,7 +443,14 @@ pub(super) async fn screen_host(base_url: &str, cancel: &Notify) -> Option<Resul
 /// named but the catalogue lacks (its server switched off since, say), so
 /// the card shows the name and arguments it sent — the frontend otherwise
 /// drew a placeholder "(unknown)" with no arguments.
-pub(crate) fn emit_unknown_tool_call(app: &AppHandle, channel: &str, id: &str, name: &str, arguments: Value) {
+pub(crate) fn emit_unknown_tool_call(
+    app: &AppHandle,
+    channel: &str,
+    id: &str,
+    name: &str,
+    arguments: Value,
+    via: Option<&str>,
+) {
     let _ = app.emit(
         channel,
         StreamEvent::ToolCall {
@@ -452,6 +463,7 @@ pub(crate) fn emit_unknown_tool_call(app: &AppHandle, channel: &str, id: &str, n
             approval_required: false,
             existing_bytes: None,
             script_run: None,
+            via: via.map(str::to_owned),
         },
     );
 }
@@ -809,4 +821,9 @@ pub struct ChatRequest {
     /// how long a reply may keep calling tools.
     #[serde(skip_deserializing, default = "default_tool_rounds")]
     pub max_tool_rounds: u32,
+    /// The agents this reply may hand work to with `delegate`, when
+    /// `chat_stream` offers it — read from the database, never sent by the
+    /// renderer.
+    #[serde(skip)]
+    pub delegation: Option<std::sync::Arc<crate::agent::Delegation>>,
 }

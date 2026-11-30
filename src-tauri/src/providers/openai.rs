@@ -329,6 +329,7 @@ pub async fn chat_stream(
         session_id: req.session_id.as_deref(),
         workspace_root: req.workspace_root.as_deref(),
         approval_wait_ms: Default::default(),
+        via: None,
     };
 
     // Defense-in-depth SSRF guard. The shared HTTP client is intentionally
@@ -352,15 +353,7 @@ pub async fn chat_stream(
         }
     }
 
-    let tools_json: Option<Value> = if req.tools.is_empty() {
-        None
-    } else {
-        Some(json!(req
-            .tools
-            .iter()
-            .map(openai_tool_def)
-            .collect::<Vec<_>>()))
-    };
+    let tools_json = tools_json(&req.tools);
 
     // Read the OpenAI key ONCE for the whole stream, off the runtime.
     // `get_openai_key` is a blocking OS-keyring call (the commands.rs call
@@ -385,7 +378,8 @@ pub async fn chat_stream(
         app: &app,
         http: &http,
         req: &req,
-        channel: &channel,
+        channel: channel.clone(),
+        stream_id: req.stream_id.clone(),
         cancel: &cancel,
         registry: &registry,
         api_key,
@@ -395,6 +389,7 @@ pub async fn chat_stream(
         reported_tokens: None,
         turn: 0,
     };
+    let rounds = crate::agent::Rounds::new(req.max_tool_rounds);
     crate::agent::run(
         &mut wire,
         messages,
@@ -406,19 +401,29 @@ pub async fn chat_stream(
             stream_id: &req.stream_id,
             tools: &req.tools,
             tool_ctx: &tool_ctx,
-            max_rounds: req.max_tool_rounds,
+            rounds: &rounds,
             budget,
+            delegation: req.delegation.as_deref(),
         },
     )
     .await
 }
 
-/// One reply's connection to `/chat/completions`, round after round.
+/// The tool definitions as `/chat/completions` takes them; `None` for none.
+fn tools_json(tools: &[McpToolDef]) -> Option<Value> {
+    (!tools.is_empty()).then(|| json!(tools.iter().map(openai_tool_def).collect::<Vec<_>>()))
+}
+
+/// One reply's connection to `/chat/completions`, round after round — or a
+/// sub-agent's (`fork`).
 struct OpenAiWire<'a> {
     app: &'a AppHandle,
     http: &'a Client,
     req: &'a ChatRequest,
-    channel: &'a str,
+    /// Where its text goes: the chat's channel, or a sub-agent's, which
+    /// nobody listens on.
+    channel: String,
+    stream_id: String,
     cancel: &'a Arc<tokio::sync::Notify>,
     registry: &'a StreamRegistry,
     api_key: Option<String>,
@@ -490,7 +495,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             self.app,
             self.http,
             &self.req.base_url,
-            self.channel,
+            &self.channel,
             self.cancel,
             self.api_key.as_deref(),
             body,
@@ -499,7 +504,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             &mut self.reported_tokens,
             &mut text,
             &mut cut_off,
-            &self.req.stream_id,
+            &self.stream_id,
             self.registry,
         )
         .await?;
@@ -530,6 +535,26 @@ impl crate::agent::Wire for OpenAiWire<'_> {
         // back to the chunk count for compat shims that don't honour
         // `include_usage`.
         emit_metrics(app, channel, self.reported_tokens.unwrap_or(self.total_tokens), start, waited);
+    }
+
+    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef]) -> Self {
+        OpenAiWire {
+            app: self.app,
+            http: self.http,
+            req: self.req,
+            channel,
+            stream_id,
+            cancel: self.cancel,
+            registry: self.registry,
+            api_key: self.api_key.clone(),
+            tools_json: tools_json(tools),
+            // What the server refused for this reply, it refuses for the
+            // sub-agent too.
+            refused: self.refused.clone(),
+            total_tokens: 0,
+            reported_tokens: None,
+            turn: 0,
+        }
     }
 }
 

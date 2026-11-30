@@ -632,6 +632,28 @@ workspace tools, pointing it at the right files up front (or putting that
 in the folder's `LOACHFILE.md`, or the `CLAUDE.md` or `AGENTS.md` Loach
 falls back to) saves rounds spent searching.
 
+### The model doesn't delegate, or a sub-agent can't do the task
+
+**Problem.** The model never uses `delegate`, or a sub-agent answers that
+it couldn't do something.
+
+**Solution.**
+
+- `delegate` is only offered when **Settings → Tools → Sub-agents** is on,
+  the chat has other tools, and you have a saved agent other than the
+  chat's own (**Agents & Skills → Agents**) — built-in agents aren't
+  offered. If the chat runs as an agent with a tool list, tick
+  **delegate** under Sub-agents in its editor.
+- A sub-agent gets only the tools this chat has *and* its own list
+  allows. A sub-agent meant to read files needs the workspace tools on, a
+  folder added to the chat, and `read_file` (and friends) ticked in its
+  editor.
+- Its rounds come out of the reply's limit. If the answer says it ran out
+  of rounds, raise the round limit of the chat's agent, or press
+  **Continue** when the reply pauses.
+- Small models can be slow to delegate on their own; asking for it
+  ("have the Explorer agent find where X is defined") helps.
+
 ### The model can't use a file or folder name on Windows
 
 **Problem.** A workspace tool refuses a path with "contains `:`", "ends

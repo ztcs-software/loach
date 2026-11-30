@@ -79,6 +79,16 @@ describe("replayToolCalls", () => {
     expect(replayToolCalls(msgs).get(msgs[0]!.id)!.map((c) => c.name)).toEqual(["calculate"]);
   });
 
+  it("sends back a delegation's answer but not the sub-agent's own calls", () => {
+    const msgs = [
+      msg("assistant", [
+        call("delegate", "The parser is in src/parse.rs.", { agent: "Explorer", task: "find the parser" }),
+        { ...call("read_file", "fn parse() {}"), via: "Explorer" },
+      ]),
+    ];
+    expect(replayToolCalls(msgs).get(msgs[0]!.id)!.map((c) => c.name)).toEqual(["delegate"]);
+  });
+
   it("cuts long strings in the arguments, keeping their shape", () => {
     const msgs = [msg("assistant", [call("write_file", "ok", { path: "a.txt", content: "z".repeat(5000) })])];
     const args = replayToolCalls(msgs).get(msgs[0]!.id)![0]!.arguments as { path: string; content: string };
