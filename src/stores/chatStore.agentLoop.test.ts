@@ -117,6 +117,8 @@ describe("the agent loop on the chat", () => {
     await tick();
     await done;
     expect(records().filter((r) => r.tool === PLAN_TOOL)).toHaveLength(1);
+    // Not taken for a call the reply's end cut short.
+    expect(records().find((r) => r.tool === PLAN_TOOL)!.interrupted).toBeUndefined();
     expect(planIn(lastMsg().tool_calls_json)).toEqual([
       { step: "Read", status: "completed" },
       { step: "Fix", status: "in_progress" },
@@ -130,7 +132,10 @@ describe("the agent loop on the chat", () => {
     await tick();
     await done;
     expect(lastMsg().content).toBe(`Read two files so far.\n\n${ROUNDS_NOTE}`);
-    expect(records().some((r) => r.tool === PAUSED_TOOL)).toBe(true);
+    const paused = records().find((r) => r.tool === PAUSED_TOOL);
+    expect(paused).toBeDefined();
+    // Not taken for a call the reply's end cut short.
+    expect(paused!.interrupted).toBeUndefined();
   });
 
   it("stores a tool result capped", async () => {

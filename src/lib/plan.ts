@@ -16,7 +16,9 @@ export function planRecord(steps: PlanStep[]): ToolCallRecord {
     server_name: "Loach",
     tool: PLAN_TOOL,
     arguments: { steps },
-    result: null,
+    // A string, not null: null marks a call still running, and the end of
+    // the reply would "settle" it as interrupted (`settledCall`).
+    result: "",
     is_error: false,
   };
 }

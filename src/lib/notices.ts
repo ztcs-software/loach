@@ -30,7 +30,8 @@ export function pausedRecord(): ToolCallRecord {
     server_name: "Loach",
     tool: PAUSED_TOOL,
     arguments: {},
-    result: null,
+    // Not null, which marks a call still running (`settledCall`).
+    result: "",
     is_error: false,
   };
 }
