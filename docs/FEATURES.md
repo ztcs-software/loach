@@ -466,7 +466,8 @@ Commands are grouped the way `/help` lists them:
   assistant reply), `/find [text]` (open the in-chat finder), `/export`,
   `/import`, `/stats`, `/compact`, `/private`.
 - **Model & agent** — `/model [name]`, `/agent [name|none]`,
-  `/tone [name]` (matched by full or partial name; several matches are
+  `/delegate <agent> <task>` (hand the task to one of your sub-agents,
+  §9), `/tone [name]` (matched by full or partial name; several matches are
   listed so you can retype a more specific name — `/agent` also takes a
   built-in agent's old persona id, such as `code-reviewer`). Bare `/model`
   opens the model picker; bare
@@ -934,10 +935,11 @@ Two layers that compose with the chat's system prompt at send time.
 
 ### 7.1 Agents
 
-An agent is a saved setup for a kind of work: a **name** and an **icon**,
-**instructions**, optionally a **model** and its **settings**
-(temperature, top P, context length, max tokens, Thinking), the **tools**
-it may use, and a **round limit**. Make and edit them in **Agents &
+An agent is a saved setup for a kind of work: a **name**, a one-line
+**description** and an **icon**, **instructions**, optionally a **model**
+and its **settings** (temperature, top P, context length, max tokens,
+Thinking), the **tools** it may use, a **round limit**, and whether it's a
+**sub-agent** other chats can hand tasks to. Make and edit them in **Agents &
 Skills → Agents** (the robot in the sidebar); a switch at the top of that
 page flips to **Skills** (§9.5).
 
@@ -965,7 +967,9 @@ page flips to **Skills** (§9.5).
   stays off whatever is ticked. An agent with none of the workspace file
   tools leaves the chat's folder out of its turns, and one with no MCP
   tools doesn't start or list MCP servers. Skills loaded in the chat stay
-  loaded (§9.5).
+  loaded (§9.5). The list also names the sub-agents it may hand tasks to
+  (**Sub-agents** in its editor, out of the agents marked as sub-agents);
+  **All tools** allows every one.
 - **Round limit** — how many times one reply may go back to the model,
   1–50 (10 by default, as without an agent); tools can run in every round
   but the last (§9).
@@ -984,8 +988,11 @@ Deleting an agent sends its chats and Spaces back to no agent. Agents
 aren't available in Private Chat (§2.8), which keeps the five built-in
 texts as persona pills.
 
-Your agents can also work as **sub-agents**: the model hands one of them a
-task with the `delegate` tool, and only its answer comes back (§9).
+Your agents can also work as **sub-agents**: switch on **Sub-agent** in an
+agent's editor and other chats' models can hand it a task with the
+`delegate` tool, and get back only its answer (§9). Its **description** is
+what they're told it's for — without one, the first line of its
+instructions — and shows on its card.
 
 ### 7.2 Tones (style)
 
@@ -1106,17 +1113,19 @@ can leave it out.
 
 **Sub-agents.** With the built-in `delegate` tool the model can hand a
 self-contained task — exploring a folder, searching, reading a lot to
-answer one question — to one of your saved agents (§7.1). The agent works
+answer one question — to one of your agents marked as a sub-agent (§7.1),
+which it's told about by their descriptions. The agent works
 on it in a fresh conversation: its own instructions, the task, and this
 turn's tools narrowed to the agent's own list (the chat's folder note
 too, when it gets the file tools). Only its final answer comes back, as
 the result of the `delegate` call, so what it read never fills the chat's
 context — which helps small local models most. Limits:
 
-- It runs inside the reply, on the same Stop button. Its tool calls show
-  in the chat marked **via** the agent's name, and the ones that need
-  approval ask as usual — the card names the agent. While it works the
-  tool block reads *Working with …*.
+- It runs inside the reply, on the same Stop button. Its tool calls sit
+  inside the `delegate` call's card, and the ones that need approval ask
+  as usual — the card names the agent. While it works the tool block
+  reads *Working with …*, with the last of what it's writing or thinking
+  under it (the card shows more); that text isn't kept once it answers.
 - One level only: a sub-agent can't delegate. It doesn't get `update_plan`
   or skills either.
 - Its rounds count toward the reply's round limit, less one kept back for
@@ -1130,13 +1139,20 @@ context — which helps small local models most. Limits:
   Thinking do apply: changing those needs no reload. Its instructions are
   templated as the chat's are (§16).
 - What it generates counts in the reply's token count and speed.
-- Built-in agents and the chat's own agent aren't offered. Later messages
-  send back the `delegate` call and its answer, never the sub-agent's own
-  tool calls.
+- Built-in agents and the chat's own agent aren't offered, and a chat
+  that runs as an agent with a tool list offers only the sub-agents ticked
+  there. Later messages send back the `delegate` call and its answer,
+  never the sub-agent's own tool calls.
+
+**`/delegate <agent> <task>`** hands a task to a sub-agent yourself: it's
+sent as your message, the sub-agent works on it first, and the chat's
+model replies with its answer. Regenerating that reply hands it over
+again. It needs the same as the model's own delegating, but not other
+tools in the chat.
 
 On by default in **Settings → Tools → Sub-agents**, but only offered in a
-chat that has other tools and when you have a saved agent to delegate to;
-an agent's tool list can leave it out.
+chat that has other tools and when you have an agent marked as a
+sub-agent the chat may delegate to.
 
 ### 9.1 Web fetch
 

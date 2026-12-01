@@ -23,6 +23,8 @@ const saved = (id: string, name: string, tools_json: string | null = null): Agen
   params_json: null,
   tools_json,
   max_rounds: 10,
+  description: "",
+  delegatable: false,
   created_at: 0,
   updated_at: 0,
 });

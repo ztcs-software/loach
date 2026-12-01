@@ -142,6 +142,14 @@ pub struct Agent {
     /// Tool rounds one reply may take, in place of the providers' default.
     #[serde(default = "default_max_rounds")]
     pub max_rounds: u32,
+    /// What the agent is for, in a line: on its card, and what `delegate`
+    /// tells a model about it. Empty: the first line of the instructions
+    /// stands in.
+    #[serde(default)]
+    pub description: String,
+    /// Offered to other chats' models as a sub-agent (`agent::delegate`).
+    #[serde(default)]
+    pub delegatable: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -167,10 +175,14 @@ pub struct AgentFields {
     #[serde(default)]
     pub tools_json: Option<String>,
     pub max_rounds: u32,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub delegatable: bool,
 }
 
 const AGENT_SELECT: &str = "SELECT id, name, icon, instructions, provider, model, params_json, tools_json,
-            max_rounds, created_at, updated_at
+            max_rounds, created_at, updated_at, description, delegatable
      FROM agents";
 
 fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
@@ -186,6 +198,8 @@ fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
         max_rounds: r.get(8)?,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
+        description: r.get(11)?,
+        delegatable: r.get(12)?,
     })
 }
 
@@ -1351,6 +1365,14 @@ impl Database {
         }
         if !has_column(&conn, "spaces", "default_agent_id")? {
             conn.execute_batch("ALTER TABLE spaces ADD COLUMN default_agent_id TEXT;")?;
+        }
+        // An agent's one-line description, and whether other chats' models
+        // may hand it tasks as a sub-agent — opt-in.
+        if !has_column(&conn, "agents", "description")? {
+            conn.execute_batch("ALTER TABLE agents ADD COLUMN description TEXT NOT NULL DEFAULT '';")?;
+        }
+        if !has_column(&conn, "agents", "delegatable")? {
+            conn.execute_batch("ALTER TABLE agents ADD COLUMN delegatable INTEGER NOT NULL DEFAULT 0;")?;
         }
 
         Ok(())
@@ -2623,8 +2645,9 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
-                                 tools_json, max_rounds, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                                 tools_json, max_rounds, created_at, updated_at, description,
+                                 delegatable)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12)",
             params![
                 id,
                 a.name,
@@ -2635,7 +2658,9 @@ impl Database {
                 a.params_json,
                 a.tools_json,
                 a.max_rounds,
-                now
+                now,
+                a.description,
+                a.delegatable
             ],
         )?;
         Ok(Agent {
@@ -2648,6 +2673,8 @@ impl Database {
             params_json: a.params_json.clone(),
             tools_json: a.tools_json.clone(),
             max_rounds: a.max_rounds,
+            description: a.description.clone(),
+            delegatable: a.delegatable,
             created_at: now,
             updated_at: now,
         })
@@ -2660,7 +2687,8 @@ impl Database {
         let conn = self.conn.lock();
         let changed = conn.execute(
             "UPDATE agents SET name = ?1, icon = ?2, instructions = ?3, provider = ?4, model = ?5,
-                               params_json = ?6, tools_json = ?7, max_rounds = ?8, updated_at = ?9
+                               params_json = ?6, tools_json = ?7, max_rounds = ?8, updated_at = ?9,
+                               description = ?11, delegatable = ?12
              WHERE id = ?10",
             params![
                 a.name,
@@ -2672,20 +2700,43 @@ impl Database {
                 a.tools_json,
                 a.max_rounds,
                 now,
-                id
+                id,
+                a.description,
+                a.delegatable
             ],
         )?;
         Ok(changed > 0)
     }
 
     /// Delete agent `id`. The chats and Spaces that named it go back to no
-    /// agent, as a foreign key's `ON DELETE SET NULL` would have done.
+    /// agent, as a foreign key's `ON DELETE SET NULL` would have done, and
+    /// it leaves the tool lists of the agents that could delegate to it.
     pub fn delete_agent(&self, id: &str) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         tx.execute("UPDATE sessions SET agent_id = NULL WHERE agent_id = ?1", params![id])?;
         tx.execute("UPDATE spaces SET default_agent_id = NULL WHERE default_agent_id = ?1", params![id])?;
         tx.execute("DELETE FROM agents WHERE id = ?1", params![id])?;
+        let entry = format!("agent:{id}");
+        let lists: Vec<(String, String)> = {
+            let mut stmt = tx.prepare("SELECT id, tools_json FROM agents WHERE tools_json IS NOT NULL")?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        for (other, json) in lists {
+            // A list that doesn't parse stays as it is: it already reads as
+            // "no tools" (`agent::Policy`).
+            let Ok(ids) = serde_json::from_str::<Vec<String>>(&json) else { continue };
+            if ids.contains(&entry) {
+                let kept: Vec<&String> = ids.iter().filter(|i| **i != entry).collect();
+                tx.execute(
+                    "UPDATE agents SET tools_json = ?1 WHERE id = ?2",
+                    params![serde_json::to_string(&kept)?, other],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -3735,8 +3786,9 @@ impl Database {
                 .filter(|m| !m.trim().is_empty() && a.provider.as_deref().is_some_and(is_provider));
             tx.execute(
                 "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
-                                     tools_json, max_rounds, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                     tools_json, max_rounds, created_at, updated_at, description,
+                                     delegatable)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     a.id,
                     a.name,
@@ -3749,6 +3801,8 @@ impl Database {
                     a.max_rounds.clamp(1, crate::agent::MAX_ROUNDS_LIMIT),
                     a.created_at,
                     a.updated_at,
+                    a.description,
+                    a.delegatable,
                 ],
             )?;
         }
@@ -5226,6 +5280,8 @@ mod tests {
             params_json: None,
             tools_json: Some(r#"["builtin:calculate"]"#.into()),
             max_rounds: 5,
+            description: "Answers briefly.".into(),
+            delegatable: true,
         };
         let kept = db.create_agent(&fields("Kept")).unwrap();
         let dropped = db.create_agent(&fields("Dropped")).unwrap();
@@ -5250,6 +5306,7 @@ mod tests {
         let restored = db2.get_agent(&kept.id).unwrap().expect("agent restored");
         assert_eq!(restored.tools_json, kept.tools_json);
         assert_eq!(restored.max_rounds, crate::agent::MAX_ROUNDS_LIMIT);
+        assert_eq!((restored.description.as_str(), restored.delegatable), ("Answers briefly.", true));
         let agent_of = |id: &str| db2.get_session(id).unwrap().unwrap().agent_id;
         assert_eq!(agent_of(&a.id).as_deref(), Some(kept.id.as_str()));
         assert_eq!(agent_of(&fork.id).as_deref(), Some(kept.id.as_str()));
@@ -5262,6 +5319,35 @@ mod tests {
 
         db2.wipe_user_data().unwrap();
         assert!(db2.list_agents().unwrap().is_empty());
+    }
+
+    /// A deleted agent leaves the tool lists of the agents that could hand
+    /// it tasks; the rest of each list stays.
+    #[test]
+    fn a_deleted_agent_leaves_the_lists_that_named_it() {
+        let (db, _dir) = fresh_db();
+        let fields = |name: &str, tools: Option<String>| AgentFields {
+            name: name.into(),
+            icon: "bot".into(),
+            instructions: String::new(),
+            provider: None,
+            model: None,
+            params_json: None,
+            tools_json: tools,
+            max_rounds: 10,
+            description: String::new(),
+            delegatable: true,
+        };
+        let sub = db.create_agent(&fields("Sub", None)).unwrap();
+        let other = db.create_agent(&fields("Other", None)).unwrap();
+        let list = format!(r#"["builtin:read_file","agent:{}","agent:{}"]"#, sub.id, other.id);
+        let caller = db.create_agent(&fields("Caller", Some(list))).unwrap();
+        let open = db.create_agent(&fields("Open", None)).unwrap();
+
+        db.delete_agent(&sub.id).unwrap();
+        let tools = db.get_agent(&caller.id).unwrap().unwrap().tools_json.unwrap();
+        assert_eq!(tools, format!(r#"["builtin:read_file","agent:{}"]"#, other.id));
+        assert_eq!(db.get_agent(&open.id).unwrap().unwrap().tools_json, None, "no list stays no list");
     }
 
     /// The setters refuse an unknown `retrieval_mode`, but a snapshot never

@@ -640,10 +640,13 @@ it couldn't do something.
 **Solution.**
 
 - `delegate` is only offered when **Settings → Tools → Sub-agents** is on,
-  the chat has other tools, and you have a saved agent other than the
-  chat's own (**Agents & Skills → Agents**) — built-in agents aren't
-  offered. If the chat runs as an agent with a tool list, tick
-  **delegate** under Sub-agents in its editor.
+  the chat has other tools, and one of your agents other than the chat's
+  own has **Sub-agent** switched on in its editor (**Agents & Skills →
+  Agents**) — built-in agents aren't offered. If the chat runs as an agent
+  with a tool list, tick the sub-agent under **Sub-agents** in that
+  agent's editor. `/delegate <agent> <task>` hands it a task yourself.
+- The model picks a sub-agent by its description: give each a line that
+  says what it's for.
 - A sub-agent gets only the tools this chat has *and* its own list
   allows. A sub-agent meant to read files needs the workspace tools on, a
   folder added to the chat, and `read_file` (and friends) ticked in its

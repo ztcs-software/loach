@@ -55,6 +55,7 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { speechAvailable, useSpeechStore } from "@/stores/speechStore";
 import { SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL, PAUSED_TOOL } from "@/lib/notices";
+import { liveTail, nestCalls } from "@/lib/delegation";
 import { PLAN_TOOL, UPDATE_PLAN_TOOL } from "@/lib/plan";
 import { SourcesUsedChip } from "./library/SourcesUsedChip";
 
@@ -290,7 +291,38 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
   );
 }
 
-function ToolCallItem({ call }: { call: ToolCallRecord }) {
+/** What a sub-agent is writing — or thinking — as it works, on its
+ *  `delegate` card. `folded`: only the last lines, under the tool block's
+ *  header. */
+function LiveText({ live, folded }: { live: NonNullable<ToolCallRecord["live"]>; folded?: boolean }) {
+  const text = folded ? liveTail(live.text) : live.text;
+  if (!text.trim()) return null;
+  return (
+    <p
+      className={cn(
+        "whitespace-pre-wrap text-[11px] leading-snug text-foreground/55 [overflow-wrap:anywhere]",
+        folded && "ml-5 mt-1",
+        !folded && "max-h-40 overflow-auto",
+        live.thinking && "italic",
+      )}
+    >
+      {live.thinking && <span className="not-italic text-foreground/40">Thinking… </span>}
+      {text}
+    </p>
+  );
+}
+
+/** `subCalls`: a `delegate` call's — the calls its sub-agent made, shown
+ *  inside its card. `nested`: one of those. */
+function ToolCallItem({
+  call,
+  subCalls,
+  nested,
+}: {
+  call: ToolCallRecord;
+  subCalls?: ToolCallRecord[];
+  nested?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const pending = call.result === null;
   const denied = !pending && call.denied === true;
@@ -341,7 +373,7 @@ function ToolCallItem({ call }: { call: ToolCallRecord }) {
           {rawTool}
           {delegatedTo(call) && <span className="font-sans text-foreground/60"> → {delegatedTo(call)}</span>}
         </span>
-        {call.via && (
+        {call.via && !nested && (
           <span
             className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] text-foreground/55"
             title={`Called by the ${call.via} agent, working on a task handed to it`}
@@ -377,6 +409,19 @@ function ToolCallItem({ call }: { call: ToolCallRecord }) {
               </pre>
             </div>
           )}
+          {subCalls && subCalls.length > 0 && (
+            <div>
+              <div className="mb-0.5 text-[10.5px] uppercase tracking-wider text-foreground/40">
+                {delegatedTo(call) ? `${delegatedTo(call)}'s tool calls` : "Tool calls"}
+              </div>
+              <div className="space-y-1.5">
+                {subCalls.map((c) => (
+                  <ToolCallItem key={c.id} call={c} nested />
+                ))}
+              </div>
+            </div>
+          )}
+          {pending && call.live && <LiveText live={call.live} />}
           {!pending && (
             <div>
               <div className="mb-0.5 text-[10.5px] uppercase tracking-wider text-foreground/40">
@@ -422,11 +467,14 @@ function ToolCallsBlock({
   const [open, setOpen] = useState(false);
   if (calls.length === 0) return null;
 
+  // Every call can ask for approval, a sub-agent's too; the block counts
+  // the reply's own, with a sub-agent's inside its `delegate` card.
   const awaiting = interactive ? calls.filter((c) => c.result === null && c.awaiting_approval) : [];
-  const anyPending = calls.some((c) => c.result === null);
-  const anyFailed = calls.some((c) => c.result !== null && c.is_error && !c.denied);
+  const { top, children } = nestCalls(calls);
+  const anyPending = top.some((c) => c.result === null);
+  const anyFailed = top.some((c) => c.result !== null && c.is_error && !c.denied);
 
-  const working = calls.find((c) => c.result === null && delegatedTo(c));
+  const working = top.find((c) => c.result === null && delegatedTo(c));
   let label: string;
   if (awaiting.length > 0) {
     label = "Waiting for your approval…";
@@ -434,13 +482,13 @@ function ToolCallsBlock({
     label = `Working with ${delegatedTo(working)}…`;
   } else if (anyPending) {
     label =
-      calls.length === 1
-        ? `Calling ${toolNameOf(calls[0])} tool…`
+      top.length === 1
+        ? `Calling ${toolNameOf(top[0])} tool…`
         : "Calling tools…";
-  } else if (calls.length === 1) {
-    label = `Called ${toolNameOf(calls[0])} tool`;
+  } else if (top.length === 1) {
+    label = `Called ${toolNameOf(top[0])} tool`;
   } else {
-    label = `Called ${calls.length} tools`;
+    label = `Called ${top.length} tools`;
   }
 
   return (
@@ -470,10 +518,11 @@ function ToolCallsBlock({
         )}
         <span>{label}</span>
       </button>
+      {!open && awaiting.length === 0 && working?.live && <LiveText live={working.live} folded />}
       {open && (
         <div className="mt-1.5 ml-5 space-y-1.5">
-          {calls.map((c) => (
-            <ToolCallItem key={c.id} call={c} />
+          {top.map((c) => (
+            <ToolCallItem key={c.id} call={c} subCalls={children.get(c.id)} />
           ))}
         </div>
       )}

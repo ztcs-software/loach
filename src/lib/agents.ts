@@ -67,10 +67,9 @@ export const BUILT_IN_PREFIX = "builtin:";
 
 /** An agent as the pickers and the Agents page show it. Built-in ones are
  *  fixed: they can't be edited or deleted, use the chat's model and every
- *  tool, and carry a one-line description. */
+ *  tool, and are never sub-agents. */
 export interface AgentView extends Agent {
   builtIn: boolean;
-  description: string | null;
 }
 
 function iconKeyOf(icon: LucideIcon): string {
@@ -90,16 +89,20 @@ export const BUILT_IN_AGENTS: AgentView[] = PERSONAS.filter((p) => p.id !== DEFA
     params_json: null,
     tools_json: null,
     max_rounds: DEFAULT_MAX_ROUNDS,
+    description: p.description,
+    delegatable: false,
     created_at: 0,
     updated_at: 0,
     builtIn: true,
-    description: p.description,
   }),
 );
 
 export function savedAgentView(agent: Agent): AgentView {
-  return { ...agent, builtIn: false, description: null };
+  return { ...agent, builtIn: false };
 }
+
+/** Longest description the backend accepts (`MAX_DESCRIPTION_CHARS`). */
+export const MAX_DESCRIPTION_CHARS = 200;
 
 /** Every agent the pickers offer: built-ins first, then saved ones in the
  *  order given (the backend lists them by name). */

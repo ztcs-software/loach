@@ -72,6 +72,7 @@ import {
 import { defaultNumCtx, isU32 } from "@/lib/modelParams";
 import { decodeModelChoice, fullOllamaTag } from "@/lib/modelChoice";
 import { findAgent, type AgentView } from "@/lib/agents";
+import { userDelegationOf, withLive } from "@/lib/delegation";
 import { getTone } from "@/lib/tones";
 import {
   applyTemporalAwareness,
@@ -105,6 +106,7 @@ import {
   type SpaceContext,
   type ToolApprovalDecision,
   type ToolCallRecord,
+  type UserDelegation,
   type WorkspaceInstructions,
 } from "@/types";
 import { useAgentStore } from "./agentStore";
@@ -147,6 +149,8 @@ interface QueueTask {
     messages: ChatMessageIn[];
     params: GenerationParams;
     prompt_template: PromptTemplate;
+    /** A delegation the user asked for (`/delegate`), run first. */
+    delegate_first?: UserDelegation;
   };
   /** Pre-stream tool-call records that should appear on the assistant
    *  bubble alongside any MCP / calculator calls the model itself makes
@@ -325,7 +329,13 @@ interface ChatState {
     pinned: boolean,
   ) => Promise<void>;
 
-  sendUserMessage: (content: string, attachments: Attachment[]) => Promise<void>;
+  /** `opts.delegateTo`: hand the message to that sub-agent, by name, as the
+   *  reply's first tool call (`/delegate`). */
+  sendUserMessage: (
+    content: string,
+    attachments: Attachment[],
+    opts?: { delegateTo?: string },
+  ) => Promise<void>;
   /** Drop the trailing assistant message in `sessionId` and re-stream a
    *  fresh reply from the same preceding user turn. No-op if the chat is
    *  already busy (running or queued), if the last message isn't an
@@ -442,7 +452,8 @@ const pendingDirty = {
  *  reply stopped finishes on disk regardless — and loses its pending prompt,
  *  or the transcript shows a spinner or a consent card nobody can answer. */
 function settledCall(c: ToolCallRecord): ToolCallRecord {
-  const { awaiting_approval, ...rest } = c;
+  // A sub-agent's live text is only for its card while it works.
+  const { awaiting_approval, live: _live, ...rest } = c;
   if (c.result !== null) return rest;
   return {
     ...rest,
@@ -1777,6 +1788,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
         messages: task.request.messages,
         params: task.request.params,
         prompt_template: task.request.prompt_template,
+        ...(task.request.delegate_first ? { delegate_first: task.request.delegate_first } : {}),
         // Lets the backend find this chat's workspace directory. Only the
         // id travels — the path is read from the session row in Rust, so
         // nothing here can widen what the filesystem tools may touch.
@@ -1803,6 +1815,15 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           pendingDirty.content = true;
           scheduleFlush(get, set);
           saveReplySoFar(get, true);
+        } else if (ev.kind === "sub_text") {
+          // Shown on the `delegate` card while its sub-agent works; never
+          // saved (`settledCall`).
+          const call = buf.toolCalls.find((c) => c.id === ev.id);
+          if (call && call.result === null) {
+            call.live = withLive(call.live, ev.delta, ev.thinking);
+            pendingDirty.toolCalls = true;
+            scheduleFlush(get, set);
+          }
         } else if (ev.kind === "notice") {
           buf.toolCalls.push(noticeRecord(ev.text));
           pendingDirty.toolCalls = true;
@@ -1837,7 +1858,13 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             ...(ev.existing_bytes !== undefined ? { existing_bytes: ev.existing_bytes } : {}),
             ...(ev.script_run ? { script_run: ev.script_run } : {}),
             ...(ev.via ? { via: ev.via } : {}),
+            ...(ev.parent ? { parent: ev.parent } : {}),
           });
+          // The sub-agent reached for a tool: what it wrote before is done.
+          if (ev.parent) {
+            const parent = buf.toolCalls.find((c) => c.id === ev.parent);
+            if (parent) delete parent.live;
+          }
           pendingDirty.toolCalls = true;
           scheduleFlush(get, set);
           // On record at once: a pre-approved write runs right after this.
@@ -1854,6 +1881,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             existing.is_error = ev.is_error;
             // A result — including a denial — ends the wait either way.
             delete existing.awaiting_approval;
+            delete existing.live;
             if (ev.denied) existing.denied = true;
             if (ev.timed_out) existing.timed_out = true;
             // The model loaded a skill: the backend recorded it against the
@@ -2888,7 +2916,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
-  sendUserMessage: async (rawContent, attachments) => {
+  sendUserMessage: async (rawContent, attachments, opts) => {
     // Abort any in-flight memory extraction so it stops competing with this
     // turn for the model's generation slot (best-effort; no-op when idle).
     cancelMemoryExtraction();
@@ -3093,6 +3121,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         inlinedContent,
         attachments,
       );
+      if (opts?.delegateTo) request.delegate_first = { agent: opts.delegateTo, task: inlinedContent };
       const preToolCalls = [...fetchToolRecords, ...sourceRecords];
 
       const task: QueueTask = {
@@ -3204,19 +3233,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
         userMsg.content,
         triggerAttachments,
       );
-      // The pages fetched for the first answer are still in the user turn
-      // and reach the model again: the new reply keeps their chips, ahead of
-      // the source records as a send orders them.
-      const fetchRecords = ((): ToolCallRecord[] => {
+      const lastCalls = ((): ToolCallRecord[] => {
         try {
           const v: unknown = JSON.parse(last.tool_calls_json ?? "[]");
-          return Array.isArray(v)
-            ? (v as ToolCallRecord[]).filter((r) => r?.server_id === "__builtin__" && r?.tool === "web_fetch")
-            : [];
+          return Array.isArray(v) ? (v as ToolCallRecord[]).filter((r) => r && typeof r === "object") : [];
         } catch {
           return [];
         }
       })();
+      // The pages fetched for the first answer are still in the user turn
+      // and reach the model again: the new reply keeps their chips, ahead of
+      // the source records as a send orders them.
+      const fetchRecords = lastCalls.filter((r) => r.server_id === "__builtin__" && r.tool === "web_fetch");
+      // A reply the user handed to a sub-agent (`/delegate`) is handed to it
+      // again.
+      const delegated = userDelegationOf(lastCalls);
+      if (delegated) request.delegate_first = delegated;
       const preToolCalls = [...fetchRecords, ...sourceRecords];
 
       const task: QueueTask = {

@@ -1292,6 +1292,8 @@ mod tests {
                 params_json: None,
                 tools_json: Some(r#"["skill:pdf"]"#.into()),
                 max_rounds: 10,
+                description: String::new(),
+                delegatable: false,
             })
             .unwrap();
         db.set_session_agent(&session.id, Some(&agent.id)).unwrap();

@@ -71,11 +71,17 @@ export interface Agent {
   /** `GenerationParams` JSON the agent sets on a chat when picked, or null. */
   params_json: string | null;
   /** JSON array of tool ids (`builtin:<name>`, `mcp:<server id>:<name>`,
-   *  `skill:<name>`) — the only tools the agent may use — or null for every
-   *  tool the chat would otherwise get. */
+   *  `skill:<name>`, and `agent:<id>` for a sub-agent it may hand tasks to)
+   *  — the only ones the agent may use — or null for every tool the chat
+   *  would otherwise get and every sub-agent. */
   tools_json: string | null;
   /** Tool rounds one reply may take (1–50). */
   max_rounds: number;
+  /** What it's for, in a line: on its card, and what `delegate` tells a
+   *  model about it. Empty: the first line of the instructions stands in. */
+  description: string;
+  /** Offered to other chats' models as a sub-agent — opt-in. */
+  delegatable: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -415,6 +421,13 @@ export interface ToolCallRecord {
    *  so, and later messages don't send it back to the model — only the
    *  sub-agent's answer, the `delegate` call's result, goes back. */
   via?: string;
+  /** A sub-agent's call: the `delegate` call it was made under, whose card
+   *  holds this one's. */
+  parent?: string;
+  /** A `delegate` call's, while its sub-agent works: what it's writing — or
+   *  thinking — since its last tool call (the tail of it). Dropped once the
+   *  result arrives. */
+  live?: { text: string; thinking: boolean };
 }
 
 /** Answer to a per-call tool approval prompt. `allow_always` also records
@@ -526,6 +539,16 @@ export interface ChatRequest {
   /** What a sub-agent's instructions are filled in with, as the chat's
    *  own are — the backend builds those. */
   prompt_template?: PromptTemplate;
+  /** A delegation the user asked for (`/delegate`), run as the reply's
+   *  first tool call. The backend refuses one naming an agent the chat
+   *  couldn't delegate to anyway. */
+  delegate_first?: UserDelegation;
+}
+
+/** A task the user hands a sub-agent: the agent by name, and the task. */
+export interface UserDelegation {
+  agent: string;
+  task: string;
 }
 
 /** Template values for a prompt the backend builds (a sub-agent's): each
@@ -544,6 +567,9 @@ export type StreamEvent =
    *  reply — see `lib/notices.ts`. */
   | { kind: "notice"; text: string }
   | { kind: "thinking"; delta: string }
+  /** What a sub-agent writes (or thinks) as it works, for the card of the
+   *  `delegate` call `id` — never part of the reply. */
+  | { kind: "sub_text"; id: string; delta: string; thinking: boolean }
   /** Stream ended naturally — provider emitted its EOF / `[DONE]` marker.
    *  `cut_off`: it stopped at a limit rather than at the end of the answer
    *  — Max Tokens, the context window filling first, or the chat's tool
@@ -587,6 +613,8 @@ export type StreamEvent =
       script_run?: ScriptRunPreview;
       /** A sub-agent's call — see `ToolCallRecord.via`. */
       via?: string;
+      /** See `ToolCallRecord.parent`. */
+      parent?: string;
     }
   /** Outcome of a tool call. `id` pairs with the matching `tool_call`. */
   | {

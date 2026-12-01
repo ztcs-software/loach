@@ -519,6 +519,7 @@ pub async fn chat_tools_size(
         None,
         &providers::GenerationParams::default(),
         &providers::PromptTemplate::default(),
+        false,
     );
     Ok(ChatToolsSize {
         skills_chars: skills.prompt.map_or(0, |p| p.chars().count()),
@@ -588,15 +589,15 @@ pub struct BuiltinToolInfo {
     pub setting_key: &'static str,
 }
 
-/// Every built-in tool, `run_script`, `update_plan` and `delegate`
-/// included, in catalogue order.
+/// Every built-in tool, `run_script` and `update_plan` included, in
+/// catalogue order. Not `delegate`: a tool list names the agents it may hand
+/// tasks to instead (`agent:<id>`).
 #[tauri::command]
 pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
     crate::tools::builtin::names_and_settings()
         .chain([
             (crate::tools::run_script::TOOL_NAME, crate::tools::run_script::SETTING_KEY),
             (crate::tools::plan::TOOL_NAME, crate::tools::plan::SETTING_KEY),
-            (crate::agent::delegate::TOOL_NAME, crate::agent::delegate::SETTING_KEY),
         ])
         .map(|(name, setting_key)| BuiltinToolInfo { name, setting_key })
         .collect()
@@ -3330,7 +3331,9 @@ pub async fn chat_stream(
         request.tools.extend(skill_tools);
         // The plan checklist, beside any other tools (`tools::plan`).
         crate::tools::plan::offer(&db, &mut request.tools, |t| policy.allows(t));
-        // Sub-agents, beside other tools too (`agent::delegate`).
+        // Sub-agents, beside other tools too (`agent::delegate`) — or on
+        // their own, when the user asked for one (`/delegate`).
+        let asked = request.delegate_first.is_some() && !request.private && !request.no_tools;
         request.delegation = crate::agent::delegate::offer(
             &db,
             &mut request.tools,
@@ -3339,8 +3342,17 @@ pub async fn chat_stream(
             workspace_note,
             &request.params,
             &request.prompt_template,
+            asked,
         )
         .map(std::sync::Arc::new);
+        // It can name only an agent the chat could delegate to anyway.
+        if let Some(asked) = request.delegate_first.as_ref() {
+            if let Err(why) = crate::agent::delegate::check_user_delegation(request.delegation.as_deref(), asked) {
+                let _ = app.emit(&channel, crate::stream::StreamEvent::Error { message: why });
+                registry.finish_own(&request.stream_id, &cancel);
+                return;
+            }
+        }
 
         // A panic in a provider (a tool dispatch, an MCP client path) ended
         // the task with no terminal frame: the reply spun on, and the stream

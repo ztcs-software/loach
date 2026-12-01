@@ -13,7 +13,8 @@ import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { CHAT_LABELS } from "@/lib/labels";
 import { logger } from "@/lib/logger";
-import { allAgents, BUILT_IN_PREFIX, findAgent, type AgentView } from "@/lib/agents";
+import { agentToolIds, allAgents, BUILT_IN_PREFIX, findAgent, type AgentView } from "@/lib/agents";
+import { parseDelegation } from "@/lib/delegation";
 import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
@@ -213,6 +214,8 @@ async function run(
       return runModel(rest);
     case "agent":
       return runAgent(rest);
+    case "delegate":
+      return runDelegate(rest);
     case "list":
       return runList(rest);
     case "instructions":
@@ -466,7 +469,7 @@ function agentItem(agent: AgentView): CommandResultItem {
   return {
     label: agent.name,
     detail: agent.builtIn ? "built-in" : (agent.model ?? undefined),
-    hint: agent.description ?? undefined,
+    hint: agent.description || undefined,
   };
 }
 
@@ -508,6 +511,27 @@ async function runAgent(rest: string): Promise<CommandResult> {
   // `setSessionAgent` toasts its own failure and leaves the chat as it was.
   if (!sessionHas(session.id, (s) => s.agent_id === agent.id)) return { kind: "noop" };
   return ok("Switched agent", agent.name);
+}
+
+/** `/delegate <agent> <task>`: send the task as a message, handed first to
+ *  that sub-agent — out of the ones this chat's agent may hand tasks to — so
+ *  the chat's model replies with its answer. The backend checks it again. */
+async function runDelegate(rest: string): Promise<CommandResult> {
+  if (!useSettingsStore.getState().delegate_enabled) {
+    throw new Error("Sub-agents are off. Turn them on in Settings → Tools → Sub-agents.");
+  }
+  const sessionId = composerSessionId();
+  const session = sessionId ? useChatStore.getState().sessions.find((s) => s.id === sessionId) : undefined;
+  const saved = await useAgentStore.getState().ensureLoaded();
+  const chatAgent = session ? findAgent(session.agent_id, saved) : null;
+  const allowed = chatAgent && !chatAgent.builtIn ? agentToolIds(chatAgent) : null;
+  const subAgents = saved.filter(
+    (a) => a.delegatable && a.id !== chatAgent?.id && (allowed === null || allowed.includes(`agent:${a.id}`)),
+  );
+  const parsed = parseDelegation(rest, subAgents);
+  if ("error" in parsed) throw new Error(parsed.error);
+  await useChatStore.getState().sendUserMessage(parsed.task, [], { delegateTo: parsed.agent });
+  return { kind: "noop" };
 }
 
 async function runList(rest: string): Promise<CommandResult> {

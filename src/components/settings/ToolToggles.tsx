@@ -260,8 +260,10 @@ export const DELEGATE_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   description: (
     <>
       Lets the model hand a self-contained task — exploring a folder,
-      searching, reading a lot to answer one question — to one of your saved
-      agents. The agent works in a fresh conversation with its own
+      searching, reading a lot to answer one question — to one of your
+      agents with Sub-agent switched on in its editor, told apart by their
+      descriptions (/delegate hands one a task yourself). The agent works
+      in a fresh conversation with its own
       instructions and this chat's tools narrowed to its own list, on the
       same model; only its final answer comes back, so a small context isn't
       filled with what it read. Its tool calls show in the chat and ask for

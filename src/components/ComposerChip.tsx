@@ -115,7 +115,7 @@ export function AgentChip({
   onRemove: () => void;
 }) {
   const Icon = agentIcon(agent.icon);
-  const about = agent.description ?? (agent.builtIn ? "" : "Your agent");
+  const about = agent.description || (agent.builtIn ? "" : "Your agent");
   return (
     <div
       className={composerChipClass("config")}

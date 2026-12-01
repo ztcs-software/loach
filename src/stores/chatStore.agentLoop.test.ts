@@ -171,6 +171,60 @@ describe("the agent loop on the chat", () => {
     expect(read).toMatchObject({ tool: "read_file", via: "Explorer" });
   });
 
+  it("shows what a sub-agent writes on its card while it works, nests its calls, and never keeps the text", async () => {
+    const { stream, done } = await startReply();
+    const delegateCall = { kind: "tool_call", id: "call_0_0", server_id: "__builtin__", server_name: "Loach", tool: "delegate", arguments: { agent: "Explorer", task: "t" } };
+    stream.onEvent(delegateCall);
+    stream.onEvent({ kind: "sub_text", id: "call_0_0", delta: "Let me ", thinking: false });
+    stream.onEvent({ kind: "sub_text", id: "call_0_0", delta: "look.", thinking: false });
+    await tick();
+    expect(records()[0]!.live).toEqual({ text: "Let me look.", thinking: false });
+    // It reached for a tool: what it wrote before is done.
+    stream.onEvent({ kind: "tool_call", id: "call_1_0", server_id: "__builtin__", server_name: "Loach", tool: "read_file", arguments: {}, via: "Explorer", parent: "call_0_0" });
+    await tick();
+    expect(records()[0]!.live).toBeUndefined();
+    expect(records()[1]).toMatchObject({ via: "Explorer", parent: "call_0_0" });
+    stream.onEvent({ kind: "sub_text", id: "call_0_0", delta: "Found it.", thinking: false });
+    stream.onEvent({ kind: "tool_result", id: "call_0_0", content: "It's in a.rs.", is_error: false });
+    stream.onEvent({ kind: "done", tools: true });
+    await tick();
+    await done;
+    expect(records()[0]!.live).toBeUndefined();
+  });
+
+  it("drops a sub-agent's text when Stop cuts its work short", async () => {
+    const { stream, done } = await startReply();
+    stream.onEvent({ kind: "tool_call", id: "call_0_0", server_id: "__builtin__", server_name: "Loach", tool: "delegate", arguments: { agent: "Explorer", task: "t" } });
+    stream.onEvent({ kind: "sub_text", id: "call_0_0", delta: "Thinking hard", thinking: true });
+    stream.onEvent({ kind: "cancelled" });
+    await tick();
+    await done;
+    expect(records()[0]).toMatchObject({ interrupted: true });
+    expect(records()[0]!.live).toBeUndefined();
+  });
+
+  it("hands a /delegate message to its sub-agent, and again when the reply is regenerated", async () => {
+    const sending = get().sendUserMessage("find the parser", [], { delegateTo: "Reader" });
+    for (let i = 0; i < 20 && mocks.streams.length === 0; i++) await tick();
+    mocks.streams.at(-1)!.resolve();
+    await sending;
+    const sent = mocks.streams.at(-1)!.request as unknown as { delegate_first?: unknown };
+    expect(sent.delegate_first).toEqual({ agent: "Reader", task: "find the parser" });
+    mocks.streams.at(-1)!.onEvent({ kind: "tool_call", id: "call_user", server_id: "__builtin__", server_name: "Loach", tool: "delegate", arguments: { agent: "Reader", task: "find the parser" } });
+    mocks.streams.at(-1)!.onEvent({ kind: "tool_result", id: "call_user", content: "In parse.rs.", is_error: false });
+    mocks.streams.at(-1)!.onEvent({ kind: "token", delta: "It's in parse.rs." });
+    mocks.streams.at(-1)!.onEvent({ kind: "done", tools: true });
+    for (let i = 0; i < 5; i++) await tick();
+
+    const regenerating = get().regenerateLast("sess-A");
+    for (let i = 0; i < 20 && mocks.streams.length < 2; i++) await tick();
+    expect(mocks.streams).toHaveLength(2);
+    mocks.streams.at(-1)!.resolve();
+    await regenerating;
+    const again = mocks.streams.at(-1)!.request as unknown as { delegate_first?: unknown };
+    expect(again.delegate_first).toEqual({ agent: "Reader", task: "find the parser" });
+  });
+
   it("Continue sends the paused reply's tool calls back with it", async () => {
     const paused = {
       id: "a1",

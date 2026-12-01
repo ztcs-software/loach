@@ -95,6 +95,9 @@ pub(crate) struct ToolCallCtx<'a> {
     /// The sub-agent making these calls (`agent::delegate`), by name, for
     /// their cards. `None` for the reply's own.
     pub via: Option<&'a str>,
+    /// The `delegate` call that sub-agent works under, whose card holds
+    /// theirs. `None` for the reply's own.
+    pub parent: Option<&'a str>,
 }
 
 impl ToolCallCtx<'_> {
@@ -221,6 +224,7 @@ pub(crate) async fn execute_tool_call(
             existing_bytes,
             script_run: script_run.map(Box::new),
             via: ctx.via.map(str::to_owned),
+            parent: ctx.parent.map(str::to_owned),
         },
     );
 
@@ -450,6 +454,7 @@ pub(crate) fn emit_unknown_tool_call(
     name: &str,
     arguments: Value,
     via: Option<&str>,
+    parent: Option<&str>,
 ) {
     let _ = app.emit(
         channel,
@@ -464,6 +469,7 @@ pub(crate) fn emit_unknown_tool_call(
             existing_bytes: None,
             script_run: None,
             via: via.map(str::to_owned),
+            parent: parent.map(str::to_owned),
         },
     );
 }
@@ -830,6 +836,11 @@ pub struct ChatRequest {
     /// fills the chat's own.
     #[serde(default)]
     pub prompt_template: PromptTemplate,
+    /// A delegation the user asked for (`/delegate`): run as the reply's
+    /// first tool call. It can only name an agent `delegate` offers this
+    /// turn anyway — `chat_stream` refuses the request otherwise.
+    #[serde(default)]
+    pub delegate_first: Option<crate::agent::delegate::UserDelegation>,
 }
 
 /// Template values for a prompt the backend builds — a sub-agent's — from

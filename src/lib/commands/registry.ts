@@ -124,6 +124,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     group: "Model & agent",
   },
   {
+    name: "delegate",
+    description: "Hand a task to one of your sub-agents; the chat's model replies with its answer",
+    usage: "<agent> <task>",
+    group: "Model & agent",
+  },
+  {
     name: "tone",
     description: "Set the response tone for this chat",
     usage: "[name]",

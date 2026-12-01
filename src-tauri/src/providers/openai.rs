@@ -14,7 +14,7 @@ use crate::db::Database;
 use crate::mcp::McpToolDef;
 use crate::secrets;
 use crate::sse::{find_frame_end, frame_lines};
-use crate::stream::{event_channel, CutOff, StreamEvent, StreamRegistry};
+use crate::stream::{emit_text, event_channel, CutOff, StreamEvent, StreamRegistry, SubTextTo};
 
 /// Per-frame ceiling on the SSE buffer between blank-line delimiters. Mirrors
 /// `providers::ollama::MAX_LINE_BYTES`. A reasonable OpenAI chunk is sub-KB;
@@ -330,6 +330,7 @@ pub async fn chat_stream(
         workspace_root: req.workspace_root.as_deref(),
         approval_wait_ms: Default::default(),
         via: None,
+        parent: None,
     };
 
     // Defense-in-depth SSRF guard. The shared HTTP client is intentionally
@@ -382,6 +383,7 @@ pub async fn chat_stream(
         stream_id: req.stream_id.clone(),
         cancel: &cancel,
         registry: &registry,
+        text_to: None,
         api_key,
         params: req.params.clone(),
         tools_json,
@@ -405,6 +407,7 @@ pub async fn chat_stream(
             rounds: &rounds,
             budget,
             delegation: req.delegation.as_deref(),
+            user_delegation: req.delegate_first.as_ref(),
         },
     )
     .await
@@ -421,12 +424,14 @@ struct OpenAiWire<'a> {
     app: &'a AppHandle,
     http: &'a Client,
     req: &'a ChatRequest,
-    /// Where its text goes: the chat's channel, or a sub-agent's, which
+    /// Where its events go: the chat's channel, or a sub-agent's, which
     /// nobody listens on.
     channel: String,
     stream_id: String,
     cancel: &'a Arc<tokio::sync::Notify>,
     registry: &'a StreamRegistry,
+    /// A sub-agent's: where its text goes instead (`Fork::text_to`).
+    text_to: Option<SubTextTo>,
     api_key: Option<String>,
     /// The settings it sends: the reply's, or a sub-agent's own.
     params: GenerationParams,
@@ -499,6 +504,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             self.http,
             &self.req.base_url,
             &self.channel,
+            self.text_to.as_ref(),
             self.cancel,
             self.api_key.as_deref(),
             body,
@@ -540,18 +546,19 @@ impl crate::agent::Wire for OpenAiWire<'_> {
         emit_metrics(app, channel, self.reported_tokens.unwrap_or(self.total_tokens), start, waited);
     }
 
-    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef], params: GenerationParams) -> Self {
+    fn fork(&self, f: crate::agent::Fork<'_>) -> Self {
         OpenAiWire {
             app: self.app,
             http: self.http,
             req: self.req,
-            channel,
-            stream_id,
+            channel: f.channel,
+            stream_id: f.stream_id,
             cancel: self.cancel,
             registry: self.registry,
+            text_to: Some(f.text_to),
             api_key: self.api_key.clone(),
-            params,
-            tools_json: tools_json(tools),
+            params: f.params,
+            tools_json: tools_json(f.tools),
             // What the server refused for this reply, it refuses for the
             // sub-agent too.
             refused: self.refused.clone(),
@@ -682,6 +689,7 @@ async fn run_one_turn(
     http: &Client,
     base_url: &str,
     channel: &str,
+    text_to: Option<&SubTextTo>,
     cancel: &Arc<tokio::sync::Notify>,
     api_key: Option<&str>,
     mut body: Value,
@@ -1083,16 +1091,10 @@ async fn run_one_turn(
                         // straddles the chunk boundary.
                         scan_offset = buf.len().saturating_sub(4);
                         if !pending_think.is_empty() {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Thinking { delta: pending_think },
-                            );
+                            emit_text(app, channel, text_to, pending_think, true);
                         }
                         if !pending_token.is_empty() {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Token { delta: pending_token },
-                            );
+                            emit_text(app, channel, text_to, pending_token, false);
                         }
                         // The text so far went out above; the reply ends
                         // here as an error, not Done.

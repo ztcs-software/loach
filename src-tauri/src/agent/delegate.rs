@@ -25,10 +25,15 @@
 //!   replace the reply's), nor skills (loading one marks it loaded in the
 //!   chat).
 //!
-//! The targets are the user's saved agents other than the chat's own:
-//! built-in agents allow every tool, so they'd be no narrower than this one.
+//! The targets are the user's saved agents marked as sub-agents
+//! (`Agent::delegatable`, opt-in) other than the chat's own — and, when the
+//! chat's agent has a tool list, only the ones it names (`agent:<id>`).
+//! Built-in agents allow every tool, so they'd be no narrower than this one.
 //! On unless switched off in Settings → Tools, and offered only beside other
 //! tools and when there is an agent to delegate to.
+//!
+//! The user can start one too: a request's [`UserDelegation`] runs as the
+//! reply's first tool call, before the model's first round.
 
 use std::collections::HashMap;
 
@@ -44,8 +49,21 @@ pub const TOOL_NAME: &str = "delegate";
 /// Settings → Tools → Sub-agents. On by default.
 pub const SETTING_KEY: &str = "delegate_enabled";
 
-/// Characters of an agent's instructions the tool description shows.
-const SUMMARY_CHARS: usize = 160;
+/// Characters of an agent's description — or, without one, of its
+/// instructions' first line — the tool description shows.
+const SUMMARY_CHARS: usize = super::policy::MAX_DESCRIPTION_CHARS;
+
+/// The id of a delegation the user started (`UserDelegation`): its card's,
+/// and the call's in the history. Never one of the loop's `call_<round>_<n>`.
+pub const USER_CALL_ID: &str = "call_user";
+
+/// A delegation the user asked for (`/delegate`), sent with the request: the
+/// agent, by the name `delegate` knows it by, and the task.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UserDelegation {
+    pub agent: String,
+    pub task: String,
+}
 
 /// On unless switched off.
 pub fn enabled(db: &Database) -> bool {
@@ -91,17 +109,20 @@ pub(crate) struct Prepared {
 }
 
 impl Delegation {
-    /// The saved agents other than `current` (the chat's own), named
+    /// The saved agents marked as sub-agents, other than `current` (the
+    /// chat's own), that the chat's agent (`policy`) may delegate to, named
     /// uniquely. `None` when there are none.
     pub fn new(
         agents: Vec<Agent>,
         current: Option<&str>,
+        policy: &Policy,
         workspace_note: Option<String>,
         params: &GenerationParams,
         template: &PromptTemplate,
     ) -> Option<Self> {
         let mut targets: Vec<Target> = Vec::new();
-        for agent in agents.into_iter().filter(|a| Some(a.id.as_str()) != current) {
+        let wanted = |a: &Agent| a.delegatable && Some(a.id.as_str()) != current && policy.allows_agent(&a.id);
+        for agent in agents.into_iter().filter(wanted) {
             let mut name = agent.name.trim().to_string();
             let mut n = 2;
             while targets.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
@@ -118,13 +139,15 @@ impl Delegation {
         })
     }
 
+    /// Whether `name` is one of the agents `delegate` offers — as a call
+    /// names it, case aside.
+    pub fn has_target(&self, name: &str) -> bool {
+        self.targets.iter().any(|t| t.name.eq_ignore_ascii_case(name.trim()))
+    }
+
     pub fn tool_def(&self) -> McpToolDef {
         let names: Vec<&str> = self.targets.iter().map(|t| t.name.as_str()).collect();
-        let list: String = self
-            .targets
-            .iter()
-            .map(|t| format!("\n- {}: {}", t.name, summary(&t.agent.instructions)))
-            .collect();
+        let list: String = self.targets.iter().map(|t| format!("\n- {}: {}", t.name, summary(&t.agent))).collect();
         McpToolDef {
             server_id: BUILTIN_SERVER_ID.to_string(),
             server_name: SERVER_NAME.to_string(),
@@ -267,10 +290,15 @@ fn fill(text: &str, vars: &HashMap<String, String>) -> (String, bool) {
     (out, dated)
 }
 
-/// The first line of an agent's instructions, cut short — what the tool
-/// tells the model the agent is for.
-fn summary(instructions: &str) -> String {
-    let line = instructions.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+/// What the tool tells the model an agent is for: its description, else the
+/// first line of its instructions — cut short.
+fn summary(agent: &Agent) -> String {
+    let description = agent.description.trim();
+    let line = if description.is_empty() {
+        agent.instructions.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
+    } else {
+        description
+    };
     if line.is_empty() {
         return "(no instructions)".into();
     }
@@ -282,8 +310,10 @@ fn summary(instructions: &str) -> String {
 }
 
 /// Offer `delegate` in a turn's `tools` when it's switched on, the turn
-/// offers other tools, there's an agent to delegate to, and the chat's agent
-/// (`policy`) allows it. Returns what the loop needs to run a sub-agent.
+/// offers other tools — or the user asked for a delegation (`asked`) — and
+/// there's an agent the chat's agent (`policy`) may delegate to. Returns
+/// what the loop needs to run a sub-agent.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn offer(
     db: &Database,
     tools: &mut Vec<McpToolDef>,
@@ -292,21 +322,36 @@ pub(crate) fn offer(
     workspace_note: Option<String>,
     params: &GenerationParams,
     template: &PromptTemplate,
+    asked: bool,
 ) -> Option<Delegation> {
-    if tools.is_empty() || !enabled(db) {
+    if (tools.is_empty() && !asked) || !enabled(db) {
         return None;
     }
     let agents = db.list_agents().unwrap_or_else(|e| {
         tracing::warn!("couldn't list agents to delegate to: {e:#}");
         Vec::new()
     });
-    let delegation = Delegation::new(agents, current_agent, workspace_note, params, template)?;
-    let def = delegation.tool_def();
-    if !policy.allows(&def) {
-        return None;
-    }
-    tools.push(def);
+    let delegation = Delegation::new(agents, current_agent, policy, workspace_note, params, template)?;
+    tools.push(delegation.tool_def());
     Some(delegation)
+}
+
+/// Whether the delegation the user asked for can run this turn — it has a
+/// task, and names an agent `delegate` offers (`offered`) — else what to
+/// tell them instead.
+pub(crate) fn check_user_delegation(offered: Option<&Delegation>, asked: &UserDelegation) -> Result<(), String> {
+    if asked.task.trim().is_empty() {
+        return Err("Say what the task is: /delegate <agent> <task>".into());
+    }
+    match offered {
+        Some(d) if d.has_target(&asked.agent) => Ok(()),
+        _ => Err(format!(
+            "Couldn't hand this to the {} agent: it needs Sub-agent switched on in its editor, \
+             Settings → Tools → Sub-agents on, and — if this chat runs as an agent with a tool \
+             list — to be ticked under Sub-agents there.",
+            asked.agent.trim()
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -321,6 +366,7 @@ mod tests {
         (db, dir)
     }
 
+    /// A saved agent marked as a sub-agent.
     fn agent(db: &Database, name: &str, tools: Option<&str>) -> Agent {
         db.create_agent(&AgentFields {
             name: name.into(),
@@ -331,6 +377,8 @@ mod tests {
             params_json: None,
             tools_json: tools.map(str::to_owned),
             max_rounds: 10,
+            description: String::new(),
+            delegatable: true,
         })
         .unwrap()
     }
@@ -352,20 +400,65 @@ mod tests {
         let me = agent(&db, "Me", None);
         agent(&db, "Explorer", None);
         agent(&db, "explorer", None);
-        let d = Delegation::new(db.list_agents().unwrap(), Some(&me.id), None, &GenerationParams::default(), &PromptTemplate::default()).unwrap();
+        let d = Delegation::new(db.list_agents().unwrap(), Some(&me.id), &Policy::default(), None, &GenerationParams::default(), &PromptTemplate::default()).unwrap();
         let names: Vec<&str> = d.targets.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Explorer", "explorer (2)"]);
         let schema = d.tool_def().input_schema;
         assert_eq!(schema["properties"]["agent"]["enum"], json!(["Explorer", "explorer (2)"]));
         assert!(d.tool_def().description.unwrap().contains("- Explorer: You explore for Explorer."));
-        assert!(Delegation::new(vec![me.clone()], Some(&me.id), None, &GenerationParams::default(), &PromptTemplate::default()).is_none());
+        assert!(Delegation::new(vec![me.clone()], Some(&me.id), &Policy::default(), None, &GenerationParams::default(), &PromptTemplate::default()).is_none());
+        assert!(d.has_target(" EXPLORER "));
+        assert!(!d.has_target("Me"));
+
+        // The user can start one only for an agent on offer, with a task.
+        let asked = |agent: &str, task: &str| UserDelegation { agent: agent.into(), task: task.into() };
+        assert!(check_user_delegation(Some(&d), &asked("explorer", "find it")).is_ok());
+        assert!(check_user_delegation(Some(&d), &asked("Me", "find it")).unwrap_err().contains("Me agent"));
+        assert!(check_user_delegation(Some(&d), &asked("Explorer", " ")).unwrap_err().contains("task"));
+        assert!(check_user_delegation(None, &asked("Explorer", "find it")).is_err());
+    }
+
+    #[test]
+    fn only_agents_marked_as_sub_agents_and_on_the_chat_agents_list_are_targets() {
+        let (db, _dir) = fresh_db();
+        let listed = agent(&db, "Listed", None);
+        agent(&db, "Unlisted", None);
+        let quiet = agent(&db, "Quiet", None);
+        let mut agents = db.list_agents().unwrap();
+        agents.iter_mut().filter(|a| a.id == quiet.id).for_each(|a| a.delegatable = false);
+        let names = |d: Option<Delegation>| -> Vec<String> {
+            d.map(|d| d.targets.into_iter().map(|t| t.name).collect()).unwrap_or_default()
+        };
+        let none = PromptTemplate::default();
+        let params = GenerationParams::default();
+        // No agent, or one without a tool list: every one marked.
+        let all = Delegation::new(agents.clone(), None, &Policy::default(), None, &params, &none);
+        assert_eq!(names(all), ["Listed", "Unlisted"]);
+        // An agent's tool list names the ones it may hand tasks to.
+        let list = format!(r#"["builtin:read_file","agent:{}"]"#, listed.id);
+        let caller = Policy::of(&agent(&db, "Caller", Some(&list)));
+        assert_eq!(names(Delegation::new(agents.clone(), None, &caller, None, &params, &none)), ["Listed"]);
+        let fussy = Policy { tools: Some(Default::default()), ..Default::default() };
+        assert!(Delegation::new(agents, None, &fussy, None, &params, &none).is_none());
+    }
+
+    #[test]
+    fn the_tool_tells_the_model_an_agent_is_for_by_its_description() {
+        let (db, _dir) = fresh_db();
+        let mut described = agent(&db, "Reader", None);
+        described.description = "Reads a folder and says where things are.".into();
+        let d = Delegation::new(vec![described], None, &Policy::default(), None, &GenerationParams::default(), &PromptTemplate::default())
+            .unwrap();
+        let text = d.tool_def().description.unwrap();
+        assert!(text.contains("- Reader: Reads a folder and says where things are."), "{text}");
+        assert!(!text.contains("You explore"));
     }
 
     #[test]
     fn a_sub_agent_gets_this_turns_tools_narrowed_to_its_own() {
         let (db, _dir) = fresh_db();
         agent(&db, "Reader", Some(r#"["builtin:read_file","builtin:update_plan","builtin:delegate","mcp:srv:search"]"#));
-        let d = Delegation::new(db.list_agents().unwrap(), None, Some("WORKSPACE NOTE".into()), &GenerationParams::default(), &PromptTemplate::default())
+        let d = Delegation::new(db.list_agents().unwrap(), None, &Policy::default(), Some("WORKSPACE NOTE".into()), &GenerationParams::default(), &PromptTemplate::default())
             .unwrap();
         let turn = [
             def(BUILTIN_SERVER_ID, "read_file"),
@@ -388,7 +481,7 @@ mod tests {
     fn a_call_without_a_known_agent_or_a_task_is_refused() {
         let (db, _dir) = fresh_db();
         agent(&db, "Reader", None);
-        let d = Delegation::new(db.list_agents().unwrap(), None, Some("NOTE".into()), &GenerationParams::default(), &PromptTemplate::default()).unwrap();
+        let d = Delegation::new(db.list_agents().unwrap(), None, &Policy::default(), Some("NOTE".into()), &GenerationParams::default(), &PromptTemplate::default()).unwrap();
         assert!(d.prepare(&json!({ "agent": "Reader" }), &[]).unwrap_err().contains("task"));
         assert!(d.prepare(&json!({ "agent": "Nobody", "task": "x" }), &[]).unwrap_err().contains("Reader"));
         // No file tools: no folder note.
@@ -402,21 +495,26 @@ mod tests {
         let params = GenerationParams::default();
         let open = Policy::default();
         let mut none = Vec::new();
-        assert!(offer(&db, &mut none, None, &open, None, &params, &PromptTemplate::default()).is_none(), "no agents, no other tools");
+        assert!(offer(&db, &mut none, None, &open, None, &params, &PromptTemplate::default(), false).is_none(), "no agents, no other tools");
 
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
-        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default()).is_none(), "no agents");
+        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default(), false).is_none(), "no agents");
         agent(&db, "Reader", None);
-        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default()).is_some());
+        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default(), false).is_some());
         assert!(tools.iter().any(is_delegate_tool));
 
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
         let closed = Policy::of(&agent(&db, "Locked", Some(r#"["builtin:read_file"]"#)));
-        assert!(offer(&db, &mut tools, None, &closed, None, &params, &PromptTemplate::default()).is_none(), "the chat's agent leaves it out");
+        assert!(offer(&db, &mut tools, None, &closed, None, &params, &PromptTemplate::default(), false).is_none(), "the chat's agent leaves it out");
+
+        // Asked for by the user, it needs no other tools.
+        let mut alone = Vec::new();
+        let offered = offer(&db, &mut alone, None, &open, None, &params, &PromptTemplate::default(), true);
+        assert!(offered.is_some() && alone.len() == 1);
 
         db.set_setting(SETTING_KEY, "false").unwrap();
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
-        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default()).is_none(), "switched off");
+        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default(), false).is_none(), "switched off");
     }
 
     fn template(date_line: Option<&str>) -> PromptTemplate {
@@ -449,13 +547,15 @@ mod tests {
             params_json: None,
             tools_json: None,
             max_rounds: 10,
+            description: String::new(),
+            delegatable: true,
         };
         db.create_agent(&fields).unwrap();
         fields.name = "Dated".into();
         fields.instructions = "It's {{CURRENT_DATE}}.".into();
         db.create_agent(&fields).unwrap();
         let t = template(Some("Current date: 2026-12-01 (Tuesday, UTC)."));
-        let d = Delegation::new(db.list_agents().unwrap(), None, None, &GenerationParams::default(), &t).unwrap();
+        let d = Delegation::new(db.list_agents().unwrap(), None, &Policy::default(), None, &GenerationParams::default(), &t).unwrap();
 
         let (sub, _) = d.prepare(&json!({ "agent": "Reader", "task": "x" }), &[]).unwrap();
         assert!(sub.system_prompt.starts_with("Current date: 2026-12-01 (Tuesday, UTC).\n\nHelp Ada.\n\n"));
@@ -476,6 +576,8 @@ mod tests {
             params_json: Some(r#"{"temperature":0.1,"think":false,"num_ctx":2048}"#.into()),
             tools_json: None,
             max_rounds: 4,
+            description: String::new(),
+            delegatable: true,
         })
         .unwrap();
         let reply = GenerationParams {
@@ -485,7 +587,7 @@ mod tests {
             think: Some(true),
             ..Default::default()
         };
-        let d = Delegation::new(db.list_agents().unwrap(), None, None, &reply, &PromptTemplate::default()).unwrap();
+        let d = Delegation::new(db.list_agents().unwrap(), None, &Policy::default(), None, &reply, &PromptTemplate::default()).unwrap();
         let (sub, _) = d.prepare(&json!({ "agent": "Quick", "task": "x" }), &[]).unwrap();
         assert_eq!(sub.params.temperature, Some(0.1));
         assert_eq!(sub.params.think, Some(false));

@@ -31,7 +31,7 @@ use crate::mcp::McpToolDef;
 use crate::providers::{
     cap_tool_text, execute_tool_call, resolve_qualified, GenerationParams, ToolCallCtx, MAX_TOOL_RESULT_BYTES,
 };
-use crate::stream::{CutOff, StreamEvent, StreamRegistry};
+use crate::stream::{CutOff, StreamEvent, StreamRegistry, SubTextTo};
 
 pub(crate) use context::Budget;
 pub(crate) use delegate::Delegation;
@@ -94,17 +94,30 @@ pub(crate) trait Wire: Shape + Send + Sync + Sized {
     /// on approval prompts, left out of the rate.
     fn emit_metrics(&self, app: &AppHandle, channel: &str, start: Instant, waited: Duration);
 
-    /// A fresh wire for a sub-agent: the same model, with `params` (the
-    /// reply's settings with its agent's own over them — never another
-    /// context length), offering `tools`. Its text goes to `channel`, which
-    /// nobody listens on — only the sub-agent's final answer reaches the
-    /// chat, as the delegation's result — under `stream_id`, which isn't
-    /// registered, so a failed round can't finish the reply's own stream.
-    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef], params: GenerationParams) -> Self;
+    /// A fresh wire for a sub-agent: the same model, as [`Fork`] says.
+    fn fork(&self, f: Fork<'_>) -> Self;
 
     /// Count the tokens `sub` — a sub-agent's wire, from [`Self::fork`] —
     /// generated as this reply's, so the reply's metrics cover them too.
     fn absorb(&mut self, sub: Self);
+}
+
+/// What a sub-agent's wire ([`Wire::fork`]) is made with.
+pub(crate) struct Fork<'a> {
+    /// Where its terminal events go (`Error`, `Cancelled`): a channel nobody
+    /// listens on — only the sub-agent's final answer reaches the chat, as
+    /// the delegation's result.
+    pub channel: String,
+    /// Not registered, so a failed round can't finish the reply's own
+    /// stream.
+    pub stream_id: String,
+    /// Where its text goes: the card of the `delegate` call, on the
+    /// reply's channel.
+    pub text_to: SubTextTo,
+    pub tools: &'a [McpToolDef],
+    /// The reply's settings with its agent's own over them — never another
+    /// context length.
+    pub params: GenerationParams,
 }
 
 /// The rounds a reply may take, shared with the sub-agent it delegates to.
@@ -146,6 +159,9 @@ pub(crate) struct Run<'a> {
     /// The agents `delegate` may hand work to, when it's offered. `None`
     /// inside a sub-agent: one level only.
     pub delegation: Option<&'a Delegation>,
+    /// A delegation the user asked for (`/delegate`), run before the
+    /// model's first round. `None` inside a sub-agent.
+    pub user_delegation: Option<&'a delegate::UserDelegation>,
 }
 
 /// How a run of the loop ended.
@@ -208,9 +224,17 @@ fn last_round_note(sub_agent: bool) -> Value {
 
 /// Run a reply to the end: until the model answers, Stop, an error, or the
 /// round limit. Always finishes the stream.
-pub(crate) async fn run<W: Wire>(wire: &mut W, messages: Vec<Value>, r: Run<'_>) -> Result<()> {
+pub(crate) async fn run<W: Wire>(wire: &mut W, mut messages: Vec<Value>, r: Run<'_>) -> Result<()> {
     let start = Instant::now();
-    let outcome = drive(wire, messages, &r, r.rounds.max).await?;
+    let started = match r.user_delegation.zip(r.delegation) {
+        Some((asked, d)) => user_delegation(wire, &mut messages, &r, d, asked).await,
+        None => true,
+    };
+    let outcome = if started {
+        drive(wire, messages, &r, r.rounds.max).await?
+    } else {
+        Outcome::Stopped { told: false }
+    };
     match outcome {
         Outcome::Answered { cut_off, .. } => {
             wire.emit_metrics(r.app, r.channel, start, r.tool_ctx.approval_wait());
@@ -327,6 +351,31 @@ fn drive<'a, W: Wire>(
     })
 }
 
+/// Run the delegation the user asked for (`/delegate`) as the reply's first
+/// tool call — as though the model had made it — so the model's first round
+/// reads the sub-agent's answer and replies with it. `false` on Stop.
+async fn user_delegation<W: Wire>(
+    wire: &mut W,
+    messages: &mut Vec<Value>,
+    r: &Run<'_>,
+    d: &Delegation,
+    asked: &delegate::UserDelegation,
+) -> bool {
+    let arguments = json!({ "agent": asked.agent.trim(), "task": asked.task.trim() });
+    let call = ToolRequest {
+        name: delegate::TOOL_NAME.to_string(),
+        wire_arguments: wire.wire_arguments(&arguments),
+        arguments,
+        wire_id: delegate::USER_CALL_ID.to_string(),
+    };
+    let Some(content) = delegate(wire, r, d, delegate::USER_CALL_ID, &call).await else {
+        return false;
+    };
+    messages.push(wire.assistant_turn("", std::slice::from_ref(&call)));
+    messages.push(wire.tool_turn(&call, &content));
+    true
+}
+
 /// Run a `delegate` call: a sub-agent's whole conversation, on the reply's
 /// stream. The chat sees the call, the sub-agent's own tool calls (marked
 /// with its name) and approval cards, and the final answer as the result;
@@ -351,6 +400,7 @@ async fn delegate<W: Wire>(
             existing_bytes: None,
             script_run: None,
             via: None,
+            parent: None,
         },
     );
     // The reply keeps one round back to answer with once the sub-agent is
@@ -378,6 +428,7 @@ async fn delegate<W: Wire>(
                 workspace_root: r.tool_ctx.workspace_root,
                 approval_wait_ms: Default::default(),
                 via: Some(&sub.name),
+                parent: Some(event_id),
             };
             let budget = Budget::new(sub.params.num_ctx, sub.params.max_tokens, tools_chars(&sub.tools));
             let sub_run = Run {
@@ -391,10 +442,16 @@ async fn delegate<W: Wire>(
                 rounds: r.rounds,
                 budget,
                 delegation: None,
+                user_delegation: None,
             };
             let quiet = format!("{}:delegate:{event_id}", r.stream_id);
-            let mut sub_wire =
-                wire.fork(crate::stream::event_channel(&quiet), quiet, &sub.tools, sub.params.clone());
+            let mut sub_wire = wire.fork(Fork {
+                channel: crate::stream::event_channel(&quiet),
+                stream_id: quiet,
+                text_to: SubTextTo { channel: r.channel.to_string(), call_id: event_id.to_string() },
+                tools: &sub.tools,
+                params: sub.params.clone(),
+            });
             let messages = vec![
                 json!({ "role": "system", "content": sub.system_prompt }),
                 json!({ "role": "user", "content": task }),
@@ -462,6 +519,7 @@ fn unknown_tool(r: &Run<'_>, event_id: &str, call: &ToolRequest) -> String {
         &call.name,
         call.arguments.clone(),
         r.tool_ctx.via,
+        r.tool_ctx.parent,
     );
     let _ = r.app.emit(
         r.channel,

@@ -39,6 +39,7 @@ import {
   AGENT_ICONS,
   DEFAULT_AGENT_ICON,
   DEFAULT_MAX_ROUNDS,
+  MAX_DESCRIPTION_CHARS,
   MAX_ROUNDS_LIMIT,
   agentIcon,
   agentToolIds,
@@ -223,7 +224,8 @@ function MetaChip({ icon, children, title }: { icon: React.ReactNode; children: 
 }
 
 function toolsLabel(agent: AgentView): string {
-  const ids = agentToolIds(agent);
+  // Sub-agents it may hand tasks to (`agent:<id>`) aren't tools.
+  const ids = agentToolIds(agent)?.filter((id) => !id.startsWith("agent:")) ?? null;
   if (ids === null) return "All tools";
   if (ids.length === 0) return "No tools";
   return `${ids.length} tool${ids.length === 1 ? "" : "s"}`;
@@ -290,7 +292,7 @@ function AgentCard({
       </header>
 
       <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-[12.5px] leading-relaxed text-foreground/60">
-        {agent.description ?? (agent.instructions.trim() || "No instructions.")}
+        {agent.description || agent.instructions.trim() || "No instructions."}
       </p>
 
       <div className="flex-1" />
@@ -304,6 +306,14 @@ function AgentCard({
           <MetaChip icon={<Repeat className="h-2.5 w-2.5 shrink-0" />} title="Tool rounds per reply">
             {agent.max_rounds} rounds
           </MetaChip>
+          {agent.delegatable && (
+            <MetaChip
+              icon={<Bot className="h-2.5 w-2.5 shrink-0" />}
+              title="Other chats' models can hand it tasks"
+            >
+              Sub-agent
+            </MetaChip>
+          )}
         </div>
         <Button size="sm" variant="outline" onClick={onChat} className="relative h-8 shrink-0 gap-1 rounded-lg px-3 text-xs">
           <MessageSquarePlus className="h-3 w-3" />
@@ -402,6 +412,8 @@ function AgentEditorDialog() {
   const [params, setParams] = useState<ParamDraft>(EMPTY_PARAMS);
   const [tools, setTools] = useState<string[] | null>(null);
   const [rounds, setRounds] = useState(String(DEFAULT_MAX_ROUNDS));
+  const [description, setDescription] = useState("");
+  const [delegatable, setDelegatable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -417,6 +429,8 @@ function AgentEditorDialog() {
     setParams(draftOf(a?.params_json ?? null));
     setTools(a ? agentToolIds(a) : null);
     setRounds(String(a?.max_rounds ?? DEFAULT_MAX_ROUNDS));
+    setDescription(a?.description ?? "");
+    setDelegatable(a?.delegatable ?? false);
     setError(null);
   }, [editor]);
 
@@ -438,6 +452,8 @@ function AgentEditorDialog() {
       params_json: p.json,
       tools_json: tools === null ? null : JSON.stringify(tools),
       max_rounds: r,
+      description: description.trim(),
+      delegatable,
     };
   };
 
@@ -450,10 +466,13 @@ function AgentEditorDialog() {
     params: draftOf(editing?.params_json ?? null),
     tools: editing ? agentToolIds(editing) : null,
     rounds: String(editing?.max_rounds ?? DEFAULT_MAX_ROUNDS),
+    description: editing?.description ?? "",
+    delegatable: editing?.delegatable ?? false,
   });
   const dirty =
     !readOnly &&
-    JSON.stringify({ name, icon, instructions, provider, model, params, tools, rounds }) !== baseline;
+    JSON.stringify({ name, icon, instructions, provider, model, params, tools, rounds, description, delegatable }) !==
+      baseline;
 
   // Escape, the backdrop, ✕ and Cancel all come through here.
   const requestClose = async () => {
@@ -515,6 +534,16 @@ function AgentEditorDialog() {
             />
           </Field>
 
+          <Field label="Description">
+            <Input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What it's for, in a line — e.g. Finds where things are in a project folder"
+              maxLength={MAX_DESCRIPTION_CHARS}
+              disabled={readOnly}
+            />
+          </Field>
+
           <div className="space-y-1.5">
             <span className="text-[11px] font-medium text-foreground/65">Icon</span>
             <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1.5">
@@ -569,7 +598,7 @@ function AgentEditorDialog() {
 
               <ParamsEditor value={params} onChange={setParams} />
 
-              <ToolPicker value={tools} onChange={setTools} />
+              <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} />
 
               <Field label="Round limit">
                 <div className="flex items-center gap-3">
@@ -588,6 +617,17 @@ function AgentEditorDialog() {
                   </span>
                 </div>
               </Field>
+
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-medium text-foreground/65">Sub-agent</span>
+                  <p className="mt-0.5 text-[11px] text-foreground/50">
+                    Other chats' models can hand it a self-contained task, and get back only its
+                    answer. They see its description{description.trim() ? "" : " — add one, or they see the first line of its instructions"}.
+                  </p>
+                </div>
+                <Switch checked={delegatable} onCheckedChange={setDelegatable} aria-label="Sub-agent" />
+              </div>
             </>
           )}
           {error && <p className="text-xs text-destructive">{error}</p>}
@@ -756,10 +796,22 @@ function ToolGroup({
  * The agent's tools: every tool the chat would get (`null`), or a list.
  * The list only narrows — a tool switched off in Settings, an MCP server
  * that's disabled, or a skill that's off stays off whatever is ticked here.
+ * It names the sub-agents it may hand tasks to as well (`agent:<id>`), out
+ * of the agents marked as sub-agents other than itself (`self`).
  */
-function ToolPicker({ value, onChange }: { value: string[] | null; onChange: (v: string[] | null) => void }) {
+function ToolPicker({
+  value,
+  onChange,
+  self,
+}: {
+  value: string[] | null;
+  onChange: (v: string[] | null) => void;
+  self: string | null;
+}) {
   const loadBuiltinTools = useAgentStore((s) => s.loadBuiltinTools);
   const builtins = useAgentStore((s) => s.builtinTools);
+  const saved = useAgentStore((s) => s.agents);
+  const subAgents = useMemo(() => saved.filter((a) => a.delegatable && a.id !== self), [saved, self]);
   const loadCatalog = useSkillStore((s) => s.loadCatalog);
   const skillsOn = useSettingsStore((s) => s.skills_enabled);
   const [mcp, setMcp] = useState<McpToolsOverview | null>(null);
@@ -814,6 +866,7 @@ function ToolPicker({ value, onChange }: { value: string[] | null; onChange: (v:
     ...(builtins ?? []).map((t) => `builtin:${t.name}`),
     ...(mcp?.tools ?? []).map((t) => `mcp:${t.server_id}:${t.name}`),
     ...(skills?.skills ?? []).map((s) => `skill:${s.name}`),
+    ...subAgents.map((a) => `agent:${a.id}`),
   ]);
   const unlisted = builtins && mcp && skills ? [...selected].filter((id) => !listed.has(id)).length : 0;
   // Read once per render rather than subscribed: nothing in the dialog
@@ -831,7 +884,7 @@ function ToolPicker({ value, onChange }: { value: string[] | null; onChange: (v:
           <p className="mt-0.5 text-[11px] text-foreground/50">
             {restricted
               ? "Only the ones picked here. A tool switched off in Settings stays off."
-              : "Every tool the chat would get: built-ins, MCP servers and skills as Settings has them."}
+              : "Every tool the chat would get: built-ins, MCP servers and skills as Settings has them, and every sub-agent."}
           </p>
         </div>
         <label className="flex shrink-0 items-center gap-2 text-[11px] text-foreground/65">
@@ -917,10 +970,36 @@ function ToolPicker({ value, onChange }: { value: string[] | null; onChange: (v:
             </ToolGroup>
           )}
 
+          <ToolGroup
+            title={DELEGATE_TOGGLE.title}
+            note={switchOn(DELEGATE_TOGGLE.key) ? "it may hand tasks to" : "off in Settings → Tools"}
+            ids={subAgents.map((a) => `agent:${a.id}`)}
+            selected={selected}
+            onSetMany={setMany}
+          >
+            {subAgents.length === 0 ? (
+              <p className="text-[11px] text-foreground/50">
+                No other agent is a sub-agent yet: switch on Sub-agent in an agent's editor to list it here.
+              </p>
+            ) : (
+              subAgents.map((a) => (
+                <ToolToggle
+                  key={a.id}
+                  id={`agent:${a.id}`}
+                  label={a.name}
+                  hint={a.description || undefined}
+                  selected={selected.has(`agent:${a.id}`)}
+                  onToggle={toggle}
+                />
+              ))
+            )}
+          </ToolGroup>
+
           {unlisted > 0 && (
             <p className="text-[11px] text-foreground/50">
               {unlisted} more on the list {unlisted === 1 ? "isn't" : "aren't"} available right now (an MCP server
-              that's off or a skill that's gone) — kept, in case {unlisted === 1 ? "it comes" : "they come"} back.
+              that's off, a skill that's gone or an agent no longer a sub-agent) — kept, in case{" "}
+              {unlisted === 1 ? "it comes" : "they come"} back.
             </p>
           )}
         </div>

@@ -12,7 +12,9 @@ use tokio::select;
 use super::{ChatRequest, GenerationParams, ModelInfo};
 use crate::db::Database;
 use crate::mcp::McpToolDef;
-use crate::stream::{admin_channel, event_channel, AdminEvent, CutOff, StreamEvent, StreamRegistry};
+use crate::stream::{
+    admin_channel, emit_text, event_channel, AdminEvent, CutOff, StreamEvent, StreamRegistry, SubTextTo,
+};
 
 /// Per-line ceiling for the NDJSON / SSE pump. A well-behaved provider sends
 /// frames in the low-kilobytes range; this cap is generous enough to fit any
@@ -750,6 +752,7 @@ pub async fn chat_stream(
         workspace_root: req.workspace_root.as_deref(),
         approval_wait_ms: Default::default(),
         via: None,
+        parent: None,
     };
 
     // Defense-in-depth SSRF guard. Identical rationale to the OpenAI
@@ -795,6 +798,7 @@ pub async fn chat_stream(
         stream_id: req.stream_id.clone(),
         cancel: &cancel,
         registry: &registry,
+        text_to: None,
         options: build_options(&req.params),
         think: req.params.think,
         tools_json,
@@ -820,6 +824,7 @@ pub async fn chat_stream(
             rounds: &rounds,
             budget,
             delegation: req.delegation.as_deref(),
+            user_delegation: req.delegate_first.as_ref(),
         },
     )
     .await
@@ -865,12 +870,14 @@ struct OllamaWire<'a> {
     app: &'a AppHandle,
     http: &'a Client,
     req: &'a ChatRequest,
-    /// Where its text goes: the chat's channel, or a sub-agent's, which
+    /// Where its events go: the chat's channel, or a sub-agent's, which
     /// nobody listens on.
     channel: String,
     stream_id: String,
     cancel: &'a Arc<tokio::sync::Notify>,
     registry: &'a StreamRegistry,
+    /// A sub-agent's: where its text goes instead (`Fork::text_to`).
+    text_to: Option<SubTextTo>,
     options: Value,
     /// The Thinking setting: the reply's, or a sub-agent's own.
     think: Option<bool>,
@@ -919,6 +926,7 @@ impl crate::agent::Wire for OllamaWire<'_> {
             self.http,
             &self.req.base_url,
             &self.channel,
+            self.text_to.as_ref(),
             self.cancel,
             &mut body,
             &mut self.total_tokens,
@@ -956,20 +964,21 @@ impl crate::agent::Wire for OllamaWire<'_> {
         );
     }
 
-    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef], params: GenerationParams) -> Self {
+    fn fork(&self, f: crate::agent::Fork<'_>) -> Self {
         OllamaWire {
             app: self.app,
             http: self.http,
             req: self.req,
-            channel,
-            stream_id,
+            channel: f.channel,
+            stream_id: f.stream_id,
             cancel: self.cancel,
             registry: self.registry,
+            text_to: Some(f.text_to),
             // `params` keeps the reply's `num_ctx`: another context length
             // has Ollama reload the model.
-            options: build_options(&params),
-            think: params.think,
-            tools_json: tools_json(tools),
+            options: build_options(&f.params),
+            think: f.params.think,
+            tools_json: tools_json(f.tools),
             keep_alive: self.keep_alive.clone(),
             think_dropped: self.think_dropped,
             total_tokens: 0,
@@ -1072,6 +1081,7 @@ async fn run_one_turn(
     http: &Client,
     base_url: &str,
     channel: &str,
+    text_to: Option<&SubTextTo>,
     cancel: &Arc<tokio::sync::Notify>,
     body: &mut Value,
     total_tokens: &mut u32,
@@ -1295,16 +1305,10 @@ async fn run_one_turn(
                             }
                         }
                         if !pending_think.is_empty() {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Thinking { delta: pending_think },
-                            );
+                            emit_text(app, channel, text_to, pending_think, true);
                         }
                         if !pending_token.is_empty() {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Token { delta: pending_token },
-                            );
+                            emit_text(app, channel, text_to, pending_token, false);
                         }
                         // The text so far went out above; the reply ends
                         // here as an error, not Done.

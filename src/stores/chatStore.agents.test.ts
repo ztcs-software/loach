@@ -30,6 +30,8 @@ const reviewer: Agent = {
   params_json: JSON.stringify({ temperature: 0.1 }),
   tools_json: "[]",
   max_rounds: 4,
+  description: "",
+  delegatable: false,
   created_at: 0,
   updated_at: 0,
 };

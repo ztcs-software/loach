@@ -22,6 +22,8 @@ pub const MAX_ROUNDS_LIMIT: u32 = 50;
 pub const BUILTIN_PREFIX: &str = "builtin:";
 
 const MAX_NAME_CHARS: usize = 80;
+/// An agent's description, which `delegate` shows every turn.
+pub const MAX_DESCRIPTION_CHARS: usize = 200;
 const MAX_INSTRUCTIONS_CHARS: usize = 50_000;
 const MAX_PARAMS_BYTES: usize = 4 * 1024;
 const MAX_TOOL_IDS: usize = 2_000;
@@ -42,8 +44,9 @@ pub fn tool_id(def: &McpToolDef) -> String {
 /// What a chat's agent lets one of its turns use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
-    /// Ids of the tools and skills (`skill:<name>`) the agent may use, or
-    /// `None` when it doesn't restrict them.
+    /// Ids of the tools, skills (`skill:<name>`) and sub-agents
+    /// (`agent:<id>`) the agent may use, or `None` when it doesn't restrict
+    /// them.
     pub tools: Option<HashSet<String>>,
     pub max_rounds: u32,
 }
@@ -124,6 +127,12 @@ impl Policy {
         self.tools.as_ref().is_none_or(|ids| ids.iter().any(|id| id.starts_with("mcp:")))
     }
 
+    /// Whether the agent may hand tasks to the saved agent `id` as a
+    /// sub-agent — one that's available as one at all (`Agent::delegatable`).
+    pub fn allows_agent(&self, id: &str) -> bool {
+        self.tools.as_ref().is_none_or(|ids| ids.contains(&format!("agent:{id}")))
+    }
+
     /// Names of the skills the agent may use, or `None` for every one.
     pub fn skills(&self) -> Option<HashSet<String>> {
         self.tools.as_ref().map(|ids| {
@@ -167,6 +176,11 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
     if !is_key(&a.icon) {
         return Err(format!("invalid agent icon `{}`", a.icon));
     }
+    // One line: it's shown on a card and in a tool description.
+    a.description = a.description.split_whitespace().collect::<Vec<_>>().join(" ");
+    if a.description.chars().count() > MAX_DESCRIPTION_CHARS {
+        return Err(format!("An agent's description can be at most {MAX_DESCRIPTION_CHARS} characters."));
+    }
     if a.instructions.chars().count() > MAX_INSTRUCTIONS_CHARS {
         return Err(format!(
             "An agent's instructions can be at most {MAX_INSTRUCTIONS_CHARS} characters."
@@ -195,7 +209,7 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
         let mut seen = HashSet::new();
         let mut kept = Vec::with_capacity(ids.len());
         for id in ids {
-            let known = ["builtin:", "mcp:", "skill:"].iter().any(|p| id.starts_with(p));
+            let known = ["builtin:", "mcp:", "skill:", "agent:"].iter().any(|p| id.starts_with(p));
             if !known || id.chars().count() > MAX_TOOL_ID_CHARS {
                 return Err(format!("invalid tool `{id}`"));
             }
@@ -249,6 +263,8 @@ mod tests {
             params_json: None,
             tools_json: tools.map(str::to_owned),
             max_rounds,
+            description: String::new(),
+            delegatable: false,
         }
     }
 
@@ -276,6 +292,8 @@ mod tests {
             .create_agent(&fields(Some(r#"["builtin:read_file","mcp:srv-1:search","skill:pdf"]"#), 4))
             .unwrap();
         let policy = Policy::of(&agent);
+        assert!(!policy.allows_agent("other"), "no agent: on the list");
+        assert!(Policy::default().allows_agent("other"), "no list: every one");
         let mut tools = vec![
             def(BUILTIN_SERVER_ID, "read_file"),
             def(BUILTIN_SERVER_ID, "write_file"),
@@ -336,12 +354,14 @@ mod tests {
             provider: Some("ollama".into()),
             model: Some(" qwen3:8b ".into()),
             params_json: Some(r#"{"temperature":0.2}"#.into()),
-            ..fields(Some(r#"["builtin:calculate","builtin:calculate"]"#), 12)
+            description: " Finds bugs,\n  fast. ".into(),
+            ..fields(Some(r#"["builtin:calculate","builtin:calculate","agent:a-1"]"#), 12)
         })
         .unwrap();
         assert_eq!(ok.name, "Reviewer");
         assert_eq!(ok.model.as_deref(), Some("qwen3:8b"));
-        assert_eq!(ok.tools_json.as_deref(), Some(r#"["builtin:calculate"]"#));
+        assert_eq!(ok.tools_json.as_deref(), Some(r#"["builtin:calculate","agent:a-1"]"#));
+        assert_eq!(ok.description, "Finds bugs, fast.");
 
         let bad = [
             AgentFields { name: " ".into(), ..fields(None, 10) },
@@ -350,6 +370,7 @@ mod tests {
             AgentFields { provider: Some("x".into()), model: Some("m".into()), ..fields(None, 10) },
             AgentFields { params_json: Some(r#"{"temperature":"hot"}"#.into()), ..fields(None, 10) },
             fields(Some(r#"["calculate"]"#), 10),
+            AgentFields { description: "x".repeat(MAX_DESCRIPTION_CHARS + 1), ..fields(None, 10) },
             fields(None, 0),
             fields(None, MAX_ROUNDS_LIMIT + 1),
         ];
