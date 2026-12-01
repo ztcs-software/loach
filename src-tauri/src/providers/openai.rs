@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::select;
 
-use super::{ChatRequest, ModelInfo};
+use super::{ChatRequest, GenerationParams, ModelInfo};
 use crate::db::Database;
 use crate::mcp::McpToolDef;
 use crate::secrets;
@@ -383,6 +383,7 @@ pub async fn chat_stream(
         cancel: &cancel,
         registry: &registry,
         api_key,
+        params: req.params.clone(),
         tools_json,
         refused: Vec::new(),
         total_tokens: 0,
@@ -427,6 +428,8 @@ struct OpenAiWire<'a> {
     cancel: &'a Arc<tokio::sync::Notify>,
     registry: &'a StreamRegistry,
     api_key: Option<String>,
+    /// The settings it sends: the reply's, or a sub-agent's own.
+    params: GenerationParams,
     tools_json: Option<Value>,
     /// Request fields the server refused earlier in this stream (see
     /// `refused_field`), re-applied to every later round's body so each
@@ -445,7 +448,7 @@ struct OpenAiWire<'a> {
 
 impl crate::agent::Wire for OpenAiWire<'_> {
     async fn round(&mut self, messages: &[Value], last: bool) -> Result<Option<crate::agent::Round>> {
-        let p = &self.req.params;
+        let p = &self.params;
         let mut body = json!({
             "model": self.req.model,
             "messages": messages,
@@ -537,7 +540,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
         emit_metrics(app, channel, self.reported_tokens.unwrap_or(self.total_tokens), start, waited);
     }
 
-    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef]) -> Self {
+    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef], params: GenerationParams) -> Self {
         OpenAiWire {
             app: self.app,
             http: self.http,
@@ -547,6 +550,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             cancel: self.cancel,
             registry: self.registry,
             api_key: self.api_key.clone(),
+            params,
             tools_json: tools_json(tools),
             // What the server refused for this reply, it refuses for the
             // sub-agent too.
@@ -554,6 +558,14 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             total_tokens: 0,
             reported_tokens: None,
             turn: 0,
+        }
+    }
+
+    fn absorb(&mut self, sub: Self) {
+        // Summed as a round of this wire's own would be.
+        self.total_tokens = self.total_tokens.saturating_add(sub.total_tokens);
+        if let Some(n) = sub.reported_tokens {
+            self.reported_tokens = Some(self.reported_tokens.unwrap_or(0).saturating_add(n));
         }
     }
 }

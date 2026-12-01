@@ -523,6 +523,18 @@ export interface ChatRequest {
    *  itself, by design. Omitted by the compaction and Private Chat paths,
    *  neither of which should reach the filesystem tools. */
   session_id?: string;
+  /** What a sub-agent's instructions are filled in with, as the chat's
+   *  own are — the backend builds those. */
+  prompt_template?: PromptTemplate;
+}
+
+/** Template values for a prompt the backend builds (a sub-agent's): each
+ *  placeholder's value (`USER_NAME`, `CURRENT_DATE`, …), and the date line
+ *  for one that places none of the date placeholders itself — null with
+ *  temporal awareness off. Mirrors `providers::PromptTemplate`. */
+export interface PromptTemplate {
+  vars: Record<string, string>;
+  date_line: string | null;
 }
 
 export type StreamEvent =

@@ -2,7 +2,7 @@
 // Space's page) or inherited from the Space's default, switched in an open
 // chat, and its instructions heading the system prompt.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Agent, Session, Space } from "@/types";
 import { __testing, useChatStore } from "./chatStore";
 import { useAgentStore } from "./agentStore";
@@ -92,6 +92,13 @@ describe("switching an open chat's agent", () => {
     expect(session(s.id)).toMatchObject({ agent_id: null, model: "big-model" });
   });
 
+  it("sets only the settings the agent has, leaving the chat's others", async () => {
+    const s = await useChatStore.getState().newSession({ spaceId: null });
+    await useChatStore.getState().setSessionParams(s.id, { num_ctx: 8192, temperature: 0.7 });
+    await useChatStore.getState().setSessionAgent(s.id, reviewer.id);
+    expect(params(session(s.id))).toEqual({ num_ctx: 8192, temperature: 0.1 });
+  });
+
   it("refuses an agent that no longer exists", async () => {
     const s = await useChatStore.getState().newSession({ spaceId: null });
     await useChatStore.getState().setSessionAgent(s.id, "deleted");
@@ -109,5 +116,42 @@ describe("the agent's instructions", () => {
     };
     const { request } = await __testing.buildTaskRequest(s, s.id, [], "hi", []);
     expect(request.system_prompt).toBe("Review strictly.\n\nAnswer in Polish.");
+  });
+
+  describe("templated", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 1, 9, 30));
+      useSettingsStore.setState({ user_name: "Ada", temporal_awareness: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const requestAs = async (instructions: string) => {
+      useAgentStore.setState({ agents: [{ ...reviewer, instructions }] });
+      const s = {
+        ...(await useChatStore.getState().newSession({ spaceId: null })),
+        agent_id: "agent-1",
+        system_prompt: "Answer in Polish.",
+      };
+      return (await __testing.buildTaskRequest(s, s.id, [], "hi", [])).request;
+    };
+
+    it("fill in the user's name and the date, placing the date themselves", async () => {
+      const request = await requestAs("Help {{USER_NAME}}. Today is {{ CURRENT_DATE }}.");
+      expect(request.system_prompt).toBe("Help Ada. Today is 2026-12-01.\n\nAnswer in Polish.");
+    });
+
+    it("leave the date line to the chat when they don't place it", async () => {
+      const request = await requestAs("Help {{USER_NAME}}.");
+      expect(request.system_prompt).toMatch(/^Help Ada\.\n\nCurrent date: 2026-12-01 \(Tuesday, .+\)\.\n\nAnswer in Polish\.$/);
+    });
+
+    it("go to the backend for a sub-agent's instructions", async () => {
+      const request = await requestAs("x");
+      expect(request.prompt_template.vars).toMatchObject({ USER_NAME: "Ada", CURRENT_DATE: "2026-12-01" });
+      expect(request.prompt_template.date_line).toMatch(/^Current date: 2026-12-01 \(Tuesday, /);
+    });
   });
 });

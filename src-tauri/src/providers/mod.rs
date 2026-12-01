@@ -826,4 +826,21 @@ pub struct ChatRequest {
     /// renderer.
     #[serde(skip)]
     pub delegation: Option<std::sync::Arc<crate::agent::Delegation>>,
+    /// What a sub-agent's instructions are filled in with, as the renderer
+    /// fills the chat's own.
+    #[serde(default)]
+    pub prompt_template: PromptTemplate,
+}
+
+/// Template values for a prompt the backend builds — a sub-agent's — from
+/// the renderer, which keeps the clock and the user's name: each
+/// placeholder's value (`USER_NAME`, `CURRENT_DATE`, …), and the date line
+/// for a prompt that places none of the date ones itself (`None` with
+/// temporal awareness off). Mirrors `src/lib/temporal.ts`.
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct PromptTemplate {
+    #[serde(default)]
+    pub vars: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub date_line: Option<String>,
 }

@@ -948,11 +948,16 @@ page flips to **Skills** (§9.5).
   at any time, or go back to none; the agent is saved with the chat, so it
   survives a restart, and a fork keeps it.
 - **Instructions** head the system prompt, ahead of the chat's own
-  instructions and the tone.
+  instructions and the tone. Template variables (§16) work in them; one
+  of the `{{CURRENT_*}}` ones there places the date, so the chat's date
+  line is left out.
 - **Model and settings.** Picking an agent that has a model switches the
-  chat to it, and one with settings replaces the chat's — the chat can
-  still change either afterwards. An agent's model doesn't become the one
-  new chats default to. Without a model the chat keeps its own.
+  chat to it, and one with settings sets those on the chat, leaving the
+  others as they were — the chat can still change either afterwards. An
+  agent's model doesn't become the one new chats default to. Without a
+  model the chat keeps its own. A changed model or settings reach a chat
+  when the agent is next picked for it; changed instructions, tools and
+  round limit reach every chat using it with its next message.
 - **Tools.** **All tools** gives the agent whatever the chat would get
   anyway. Turned off, the agent gets only the built-in tools, MCP tools
   and skills ticked in its editor. The list only narrows: a tool switched
@@ -1115,11 +1120,16 @@ context — which helps small local models most. Limits:
 - One level only: a sub-agent can't delegate. It doesn't get `update_plan`
   or skills either.
 - Its rounds count toward the reply's round limit, less one kept back for
-  the reply to answer with. When they run out, the sub-agent's answer says
-  it was cut short.
-- It runs on the chat's model and settings, whatever model its agent names:
-  switching mid-reply would have Ollama reload the model, slow on a small
-  graphics card.
+  the reply to answer with, and it gets at most its own agent's round
+  limit of them. When they run out, the sub-agent's answer says it was cut
+  short; with too few left for it to use a tool and then answer, the model
+  is told so instead.
+- It runs on the chat's model and context length, whatever its agent
+  names: switching mid-reply would have Ollama reload the model, slow on a
+  small graphics card. Its agent's temperature, top P, max tokens and
+  Thinking do apply: changing those needs no reload. Its instructions are
+  templated as the chat's are (§16).
+- What it generates counts in the reply's token count and speed.
 - Built-in agents and the chat's own agent aren't offered. Later messages
   send back the `delegate` call and its answer, never the sub-agent's own
   tool calls.
@@ -2024,7 +2034,8 @@ instead of a stale warning they have to know to dismiss.
 The **Custom instructions** textarea in **Settings → General** is applied
 as the system prompt of every new chat (Spaces and per-chat overrides win
 when set). Supported template variables — usable anywhere a prompt is
-authored (custom instructions, Space instructions, snippets, per-chat):
+authored (custom instructions, Space instructions, snippets, per-chat,
+agents):
 
 - `{{USER_NAME}}` — the name from **Settings → General**.
 - `{{CURRENT_DATE}}` — `YYYY-MM-DD`.

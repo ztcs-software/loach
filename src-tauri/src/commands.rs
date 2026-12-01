@@ -518,6 +518,7 @@ pub async fn chat_tools_size(
         &policy,
         None,
         &providers::GenerationParams::default(),
+        &providers::PromptTemplate::default(),
     );
     Ok(ChatToolsSize {
         skills_chars: skills.prompt.map_or(0, |p| p.chars().count()),
@@ -3337,6 +3338,7 @@ pub async fn chat_stream(
             &policy,
             workspace_note,
             &request.params,
+            &request.prompt_template,
         )
         .map(std::sync::Arc::new);
 

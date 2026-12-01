@@ -78,7 +78,7 @@ export function temporalVars(now: Date = new Date()): TemporalVars {
  * concrete values. Whitespace inside the braces is tolerated so copy-pastes
  * from other tools don't break silently.
  */
-function substituteTemporalVars(prompt: string, vars: TemporalVars): string {
+export function substituteTemporalVars(prompt: string, vars: TemporalVars): string {
   return prompt.replace(
     /\{\{\s*(CURRENT_DATE|CURRENT_TIME|CURRENT_WEEKDAY|CURRENT_DATETIME|CURRENT_TIMEZONE)\s*\}\}/g,
     (_match, key: keyof TemporalVars) => vars[key],
@@ -88,7 +88,7 @@ function substituteTemporalVars(prompt: string, vars: TemporalVars): string {
 /** Does the prompt already reference any temporal template variable? If so,
  *  the user has taken manual control and we skip the auto preamble so we
  *  don't stomp on their phrasing. */
-function promptUsesTemporalVars(prompt: string): boolean {
+export function promptUsesTemporalVars(prompt: string): boolean {
   return /\{\{\s*(CURRENT_DATE|CURRENT_TIME|CURRENT_WEEKDAY|CURRENT_DATETIME|CURRENT_TIMEZONE)\s*\}\}/.test(
     prompt,
   );
@@ -107,7 +107,7 @@ function promptUsesTemporalVars(prompt: string): boolean {
  * time can place `{{CURRENT_TIME}}` explicitly (accepting that trade-off) or
  * enable the datetime built-in tool, which the model can call on demand.
  */
-function temporalPreamble(vars: TemporalVars): string {
+export function temporalPreamble(vars: TemporalVars): string {
   return `Current date: ${vars.CURRENT_DATE} (${vars.CURRENT_WEEKDAY}, ${vars.CURRENT_TIMEZONE}).`;
 }
 

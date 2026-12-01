@@ -13,11 +13,13 @@
 //!
 //! - **One level.** A sub-agent can't delegate.
 //! - **Shared rounds.** Its rounds come out of the reply's round limit,
-//!   less one kept back for the reply to answer with.
-//! - **Same model and settings.** A sub-agent runs on the chat's model,
-//!   whatever its own agent names: switching mid-reply would have Ollama
-//!   reload — slow on an 8 GB card — and a different context length is a
-//!   reload too.
+//!   less one kept back for the reply to answer with — at most its own
+//!   agent's round limit of them.
+//! - **Same model.** A sub-agent runs on the chat's model and context
+//!   length, whatever its own agent names: switching mid-reply would have
+//!   Ollama reload — slow on an 8 GB card — and a different context length
+//!   is a reload too. Its agent's temperature, top P, max tokens and
+//!   Thinking apply: a request changes those without a reload.
 //! - **Narrower tools.** This turn's tools, narrowed to the agent's own list
 //!   — never more than the chat has. Not `update_plan` (its plan would
 //!   replace the reply's), nor skills (loading one marks it loaded in the
@@ -28,12 +30,14 @@
 //! On unless switched off in Settings → Tools, and offered only beside other
 //! tools and when there is an agent to delegate to.
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use super::Policy;
 use crate::db::{Agent, Database};
 use crate::mcp::McpToolDef;
-use crate::providers::GenerationParams;
+use crate::providers::{GenerationParams, PromptTemplate};
 use crate::tools::builtin::{BUILTIN_SERVER_ID, SERVER_NAME};
 
 pub const TOOL_NAME: &str = "delegate";
@@ -67,8 +71,10 @@ pub(crate) struct Delegation {
     /// The note telling the model about the chat's folder (and its project
     /// instructions), for a sub-agent that gets the file tools.
     workspace_note: Option<String>,
-    num_ctx: Option<u32>,
-    max_tokens: Option<u32>,
+    /// The reply's settings, which a sub-agent's are made from.
+    params: GenerationParams,
+    /// What its agent's instructions are filled in with.
+    template: PromptTemplate,
 }
 
 /// A sub-agent, ready to run.
@@ -77,6 +83,11 @@ pub(crate) struct Prepared {
     pub name: String,
     pub system_prompt: String,
     pub tools: Vec<McpToolDef>,
+    /// The reply's settings with its agent's own over them
+    /// ([`sub_agent_params`]).
+    pub params: GenerationParams,
+    /// Its agent's round limit.
+    pub max_rounds: u32,
 }
 
 impl Delegation {
@@ -87,6 +98,7 @@ impl Delegation {
         current: Option<&str>,
         workspace_note: Option<String>,
         params: &GenerationParams,
+        template: &PromptTemplate,
     ) -> Option<Self> {
         let mut targets: Vec<Target> = Vec::new();
         for agent in agents.into_iter().filter(|a| Some(a.id.as_str()) != current) {
@@ -98,20 +110,12 @@ impl Delegation {
             }
             targets.push(Target { name, agent });
         }
-        (!targets.is_empty()).then_some(Self {
+        (!targets.is_empty()).then(|| Self {
             targets,
             workspace_note,
-            num_ctx: params.num_ctx,
-            max_tokens: params.max_tokens,
+            params: params.clone(),
+            template: template.clone(),
         })
-    }
-
-    pub fn num_ctx(&self) -> Option<u32> {
-        self.num_ctx
-    }
-
-    pub fn max_tokens(&self) -> Option<u32> {
-        self.max_tokens
     }
 
     pub fn tool_def(&self) -> McpToolDef {
@@ -179,10 +183,16 @@ impl Delegation {
             t.server_id == BUILTIN_SERVER_ID
                 && crate::tools::builtin::workspace_tool_names().any(|n| n == t.name)
         });
+        // Templated as the chat's own instructions are: the date line first,
+        // unless the instructions place the date themselves.
+        let (instructions, dated) = fill(target.agent.instructions.trim(), &self.template.vars);
         let mut system_prompt = String::new();
-        let instructions = target.agent.instructions.trim();
+        if let Some(line) = self.template.date_line.as_deref().filter(|_| !dated) {
+            system_prompt.push_str(line);
+            system_prompt.push_str("\n\n");
+        }
         if !instructions.is_empty() {
-            system_prompt.push_str(instructions);
+            system_prompt.push_str(&instructions);
             system_prompt.push_str("\n\n");
         }
         system_prompt.push_str(
@@ -196,8 +206,65 @@ impl Delegation {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(note);
         }
-        Ok((Prepared { name: target.name.clone(), system_prompt, tools }, task.to_string()))
+        let prepared = Prepared {
+            name: target.name.clone(),
+            system_prompt,
+            tools,
+            params: sub_agent_params(&self.params, &target.agent),
+            max_rounds: policy.max_rounds,
+        };
+        Ok((prepared, task.to_string()))
     }
+}
+
+/// The settings a sub-agent runs with: the reply's, with its agent's own
+/// temperature, top P, max tokens and Thinking over them — what a request
+/// can change without Ollama reloading the model. Not its context length,
+/// which would.
+fn sub_agent_params(reply: &GenerationParams, agent: &Agent) -> GenerationParams {
+    let own: GenerationParams = agent
+        .params_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    GenerationParams {
+        temperature: own.temperature.or(reply.temperature),
+        top_p: own.top_p.or(reply.top_p),
+        max_tokens: own.max_tokens.or(reply.max_tokens),
+        think: own.think.or(reply.think),
+        ..reply.clone()
+    }
+}
+
+/// `text` with each `{{NAME}}` that `vars` has a value for filled in —
+/// spaces inside the braces allowed, as the renderer allows them — and
+/// whether one of them was a date or time placeholder, which places the
+/// date itself.
+fn fill(text: &str, vars: &HashMap<String, String>) -> (String, bool) {
+    let mut out = String::with_capacity(text.len());
+    let mut dated = false;
+    let mut rest = text;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        let value = after.find("}}").and_then(|close| {
+            let name = after[..close].trim();
+            vars.get(name).map(|v| (name, v, close))
+        });
+        match value {
+            Some((name, v, close)) => {
+                out.push_str(v);
+                dated |= name.starts_with("CURRENT_");
+                rest = &after[close + 2..];
+            }
+            None => {
+                out.push_str("{{");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, dated)
 }
 
 /// The first line of an agent's instructions, cut short — what the tool
@@ -224,6 +291,7 @@ pub(crate) fn offer(
     policy: &Policy,
     workspace_note: Option<String>,
     params: &GenerationParams,
+    template: &PromptTemplate,
 ) -> Option<Delegation> {
     if tools.is_empty() || !enabled(db) {
         return None;
@@ -232,7 +300,7 @@ pub(crate) fn offer(
         tracing::warn!("couldn't list agents to delegate to: {e:#}");
         Vec::new()
     });
-    let delegation = Delegation::new(agents, current_agent, workspace_note, params)?;
+    let delegation = Delegation::new(agents, current_agent, workspace_note, params, template)?;
     let def = delegation.tool_def();
     if !policy.allows(&def) {
         return None;
@@ -284,20 +352,20 @@ mod tests {
         let me = agent(&db, "Me", None);
         agent(&db, "Explorer", None);
         agent(&db, "explorer", None);
-        let d = Delegation::new(db.list_agents().unwrap(), Some(&me.id), None, &GenerationParams::default()).unwrap();
+        let d = Delegation::new(db.list_agents().unwrap(), Some(&me.id), None, &GenerationParams::default(), &PromptTemplate::default()).unwrap();
         let names: Vec<&str> = d.targets.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Explorer", "explorer (2)"]);
         let schema = d.tool_def().input_schema;
         assert_eq!(schema["properties"]["agent"]["enum"], json!(["Explorer", "explorer (2)"]));
         assert!(d.tool_def().description.unwrap().contains("- Explorer: You explore for Explorer."));
-        assert!(Delegation::new(vec![me.clone()], Some(&me.id), None, &GenerationParams::default()).is_none());
+        assert!(Delegation::new(vec![me.clone()], Some(&me.id), None, &GenerationParams::default(), &PromptTemplate::default()).is_none());
     }
 
     #[test]
     fn a_sub_agent_gets_this_turns_tools_narrowed_to_its_own() {
         let (db, _dir) = fresh_db();
         agent(&db, "Reader", Some(r#"["builtin:read_file","builtin:update_plan","builtin:delegate","mcp:srv:search"]"#));
-        let d = Delegation::new(db.list_agents().unwrap(), None, Some("WORKSPACE NOTE".into()), &GenerationParams::default())
+        let d = Delegation::new(db.list_agents().unwrap(), None, Some("WORKSPACE NOTE".into()), &GenerationParams::default(), &PromptTemplate::default())
             .unwrap();
         let turn = [
             def(BUILTIN_SERVER_ID, "read_file"),
@@ -320,7 +388,7 @@ mod tests {
     fn a_call_without_a_known_agent_or_a_task_is_refused() {
         let (db, _dir) = fresh_db();
         agent(&db, "Reader", None);
-        let d = Delegation::new(db.list_agents().unwrap(), None, Some("NOTE".into()), &GenerationParams::default()).unwrap();
+        let d = Delegation::new(db.list_agents().unwrap(), None, Some("NOTE".into()), &GenerationParams::default(), &PromptTemplate::default()).unwrap();
         assert!(d.prepare(&json!({ "agent": "Reader" }), &[]).unwrap_err().contains("task"));
         assert!(d.prepare(&json!({ "agent": "Nobody", "task": "x" }), &[]).unwrap_err().contains("Reader"));
         // No file tools: no folder note.
@@ -334,20 +402,95 @@ mod tests {
         let params = GenerationParams::default();
         let open = Policy::default();
         let mut none = Vec::new();
-        assert!(offer(&db, &mut none, None, &open, None, &params).is_none(), "no agents, no other tools");
+        assert!(offer(&db, &mut none, None, &open, None, &params, &PromptTemplate::default()).is_none(), "no agents, no other tools");
 
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
-        assert!(offer(&db, &mut tools, None, &open, None, &params).is_none(), "no agents");
+        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default()).is_none(), "no agents");
         agent(&db, "Reader", None);
-        assert!(offer(&db, &mut tools, None, &open, None, &params).is_some());
+        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default()).is_some());
         assert!(tools.iter().any(is_delegate_tool));
 
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
         let closed = Policy::of(&agent(&db, "Locked", Some(r#"["builtin:read_file"]"#)));
-        assert!(offer(&db, &mut tools, None, &closed, None, &params).is_none(), "the chat's agent leaves it out");
+        assert!(offer(&db, &mut tools, None, &closed, None, &params, &PromptTemplate::default()).is_none(), "the chat's agent leaves it out");
 
         db.set_setting(SETTING_KEY, "false").unwrap();
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];
-        assert!(offer(&db, &mut tools, None, &open, None, &params).is_none(), "switched off");
+        assert!(offer(&db, &mut tools, None, &open, None, &params, &PromptTemplate::default()).is_none(), "switched off");
+    }
+
+    fn template(date_line: Option<&str>) -> PromptTemplate {
+        PromptTemplate {
+            vars: HashMap::from([
+                ("USER_NAME".to_string(), "Ada".to_string()),
+                ("CURRENT_DATE".to_string(), "2026-12-01".to_string()),
+            ]),
+            date_line: date_line.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn placeholders_with_a_value_are_filled_and_others_left() {
+        let vars = template(None).vars;
+        assert_eq!(fill("Hi {{USER_NAME}}, {{ USER_NAME }}!", &vars), ("Hi Ada, Ada!".into(), false));
+        assert_eq!(fill("Today is {{CURRENT_DATE}}.", &vars), ("Today is 2026-12-01.".into(), true));
+        assert_eq!(fill("{{OTHER}} {{ {{USER_NAME}} {{", &vars), ("{{OTHER}} {{ Ada {{".into(), false));
+    }
+
+    #[test]
+    fn a_sub_agents_instructions_are_templated_under_the_date_line() {
+        let (db, _dir) = fresh_db();
+        let mut fields = AgentFields {
+            name: "Reader".into(),
+            icon: "bot".into(),
+            instructions: "Help {{USER_NAME}}.".into(),
+            provider: None,
+            model: None,
+            params_json: None,
+            tools_json: None,
+            max_rounds: 10,
+        };
+        db.create_agent(&fields).unwrap();
+        fields.name = "Dated".into();
+        fields.instructions = "It's {{CURRENT_DATE}}.".into();
+        db.create_agent(&fields).unwrap();
+        let t = template(Some("Current date: 2026-12-01 (Tuesday, UTC)."));
+        let d = Delegation::new(db.list_agents().unwrap(), None, None, &GenerationParams::default(), &t).unwrap();
+
+        let (sub, _) = d.prepare(&json!({ "agent": "Reader", "task": "x" }), &[]).unwrap();
+        assert!(sub.system_prompt.starts_with("Current date: 2026-12-01 (Tuesday, UTC).\n\nHelp Ada.\n\n"));
+        // Placing the date itself, it gets no date line.
+        let (sub, _) = d.prepare(&json!({ "agent": "Dated", "task": "x" }), &[]).unwrap();
+        assert!(sub.system_prompt.starts_with("It's 2026-12-01.\n\n"), "{}", sub.system_prompt);
+    }
+
+    #[test]
+    fn a_sub_agent_runs_with_its_own_settings_but_the_replys_context_length() {
+        let (db, _dir) = fresh_db();
+        db.create_agent(&AgentFields {
+            name: "Quick".into(),
+            icon: "bot".into(),
+            instructions: String::new(),
+            provider: None,
+            model: None,
+            params_json: Some(r#"{"temperature":0.1,"think":false,"num_ctx":2048}"#.into()),
+            tools_json: None,
+            max_rounds: 4,
+        })
+        .unwrap();
+        let reply = GenerationParams {
+            temperature: Some(0.8),
+            top_p: Some(0.9),
+            num_ctx: Some(16384),
+            think: Some(true),
+            ..Default::default()
+        };
+        let d = Delegation::new(db.list_agents().unwrap(), None, None, &reply, &PromptTemplate::default()).unwrap();
+        let (sub, _) = d.prepare(&json!({ "agent": "Quick", "task": "x" }), &[]).unwrap();
+        assert_eq!(sub.params.temperature, Some(0.1));
+        assert_eq!(sub.params.think, Some(false));
+        assert_eq!(sub.params.top_p, Some(0.9), "not set on the agent: the reply's");
+        assert_eq!(sub.params.num_ctx, Some(16384), "another context length would reload the model");
+        assert_eq!(sub.max_rounds, 4);
     }
 }

@@ -73,7 +73,13 @@ import { defaultNumCtx, isU32 } from "@/lib/modelParams";
 import { decodeModelChoice, fullOllamaTag } from "@/lib/modelChoice";
 import { findAgent, type AgentView } from "@/lib/agents";
 import { getTone } from "@/lib/tones";
-import { applyTemporalAwareness } from "@/lib/temporal";
+import {
+  applyTemporalAwareness,
+  promptUsesTemporalVars,
+  substituteTemporalVars,
+  temporalPreamble,
+  temporalVars,
+} from "@/lib/temporal";
 import { chatImageScaling, cutText, resolveSources } from "@/lib/sources";
 import {
   buildFetchToolRecords,
@@ -93,6 +99,7 @@ import {
   type Message,
   type MessageMetrics,
   type ModelInfo,
+  type PromptTemplate,
   type ProviderId,
   type Session,
   type SpaceContext,
@@ -139,6 +146,7 @@ interface QueueTask {
     system_prompt: string | null;
     messages: ChatMessageIn[];
     params: GenerationParams;
+    prompt_template: PromptTemplate;
   };
   /** Pre-stream tool-call records that should appear on the assistant
    *  bubble alongside any MCP / calculator calls the model itself makes
@@ -1014,14 +1022,16 @@ ${transcript}
   return cleanSummary;
 }
 
-/** The generation settings an agent sets on a chat, or null when it sets
- *  none (or they don't parse — the backend checked them on save). */
-function agentParamsOf(agent: AgentView | null): GenerationParams | null {
+/** A chat's own settings (`chatParams`, its `params_json`) with the ones its
+ *  agent sets over them — the rest stay as the chat has them — or null when
+ *  the agent sets none (or they don't parse — the backend checked them on
+ *  save). */
+function withAgentParams(chatParams: string | null, agent: AgentView | null): GenerationParams | null {
   if (!agent?.params_json) return null;
   try {
     const parsed: unknown = JSON.parse(agent.params_json);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as GenerationParams)
+      ? { ...parseOverrides(chatParams), ...(parsed as GenerationParams) }
       : null;
   } catch {
     return null;
@@ -1163,8 +1173,15 @@ async function buildTaskRequest(
 
   const withUserName = (text: string) =>
     text.replace(/\{\{\s*USER_NAME\s*\}\}/g, settings.user_name ?? "");
+  // The chat's agent. Its tools and round limit are the backend's to apply
+  // (it reads the agent from the chat's row); its model is already the
+  // chat's.
+  const agent = findAgent(session.agent_id, await useAgentStore.getState().ensureLoaded());
+  const agentText = agent?.instructions.trim() ?? "";
+  const vars = temporalVars();
   // 1. The instructions, templated: `{{USER_NAME}}`, the temporal
-  //    placeholders, and the date line when they don't place it themselves.
+  //    placeholders, and the date line when they — or the agent's — don't
+  //    place it themselves.
   // 2. Full-text sources, untouched: they're the user's material, so a
   //    `{{USER_NAME}}` or `{{CURRENT_DATE}}` inside one is text, not a
   //    placeholder (templated, a source got rewritten — and one with
@@ -1174,18 +1191,19 @@ async function buildTaskRequest(
   //    sources sit before them and stay in its prompt cache.
   let effectiveSystemPrompt: string | null =
     [
-      applyTemporalAwareness(instructions ? withUserName(instructions) : null, settings.temporal_awareness),
+      applyTemporalAwareness(
+        instructions ? withUserName(instructions) : null,
+        settings.temporal_awareness && !promptUsesTemporalVars(agentText),
+      ),
       sources.systemBlock,
       ...memoryBlocks.map(withUserName),
     ]
       .filter(Boolean)
       .join("\n\n") || null;
 
-  // The chat's agent's instructions head the prompt, where a persona's did.
-  // Its tools and round limit are the backend's to apply (it reads the
-  // agent from the chat's row); its model is already the chat's.
-  const agent = findAgent(session.agent_id, await useAgentStore.getState().ensureLoaded());
-  const agentInstructions = agent?.instructions.trim() ?? "";
+  // The agent's instructions head the prompt, where a persona's did,
+  // templated as the chat's own are.
+  const agentInstructions = substituteTemporalVars(withUserName(agentText), vars);
   if (agentInstructions) {
     effectiveSystemPrompt = effectiveSystemPrompt
       ? `${agentInstructions}\n\n${effectiveSystemPrompt}`
@@ -1226,6 +1244,11 @@ async function buildTaskRequest(
       system_prompt: effectiveSystemPrompt,
       messages: chatMessages,
       params,
+      // For a sub-agent's instructions, which the backend builds.
+      prompt_template: {
+        vars: { USER_NAME: settings.user_name ?? "", ...vars },
+        date_line: settings.temporal_awareness ? temporalPreamble(vars) : null,
+      },
     },
     preToolCalls: sources.record ? [sources.record] : [],
   };
@@ -1753,6 +1776,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
         system_prompt: task.request.system_prompt,
         messages: task.request.messages,
         params: task.request.params,
+        prompt_template: task.request.prompt_template,
         // Lets the backend find this chat's workspace directory. Only the
         // id travels — the path is read from the session row in Rust, so
         // nothing here can widen what the filesystem tools may touch.
@@ -2366,7 +2390,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeSessionId: session.id,
       messages: { ...s.messages, [session.id]: [] },
     }));
-    const agentParams = agentParamsOf(agent);
+    const agentParams = withAgentParams(session.params_json, agent);
     if (agentParams) await get().setSessionParams(session.id, agentParams);
     // A model picked for this chat (the Models page, a snippet, a search
     // result) is the most recent one, as a header switch is: only those used
@@ -2753,7 +2777,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     ) {
       await get().setSessionModel(id, agent.provider, agent.model, { remember: false });
     }
-    const params = agentParamsOf(agent);
+    const params = withAgentParams(get().sessions.find((x) => x.id === id)?.params_json ?? null, agent);
     if (params) await get().setSessionParams(id, params);
   },
 

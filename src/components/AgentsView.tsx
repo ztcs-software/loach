@@ -499,7 +499,7 @@ function AgentEditorDialog() {
           <DialogDescription>
             {readOnly
               ? "A built-in agent: it uses the chat's model and every tool, and can't be edited."
-              : "Instructions, a model, the tools it may use and how many tool rounds a reply can take. Picked for a chat, it switches the chat to its model and settings; the chat can still change them."}
+              : "Instructions, a model, the tools it may use and how many tool rounds a reply can take. Picked for a chat, it switches the chat to its model and settings; the chat can still change them. Saved changes to the instructions, tools and round limit reach every chat using the agent; a new model or settings reach a chat when the agent is next picked for it."}
           </DialogDescription>
         </DialogHeader>
 

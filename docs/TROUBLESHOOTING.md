@@ -648,9 +648,12 @@ it couldn't do something.
   allows. A sub-agent meant to read files needs the workspace tools on, a
   folder added to the chat, and `read_file` (and friends) ticked in its
   editor.
-- Its rounds come out of the reply's limit. If the answer says it ran out
-  of rounds, raise the round limit of the chat's agent, or press
-  **Continue** when the reply pauses.
+- Its rounds come out of the reply's limit, and it gets at most its own
+  agent's round limit of them. If the answer says it ran out of rounds,
+  raise the round limit of the chat's agent (and of the sub-agent's), or
+  press **Continue** when the reply pauses. With too few rounds left for it
+  to use a tool and then answer, the model is told so instead of
+  delegating.
 - Small models can be slow to delegate on their own; asking for it
   ("have the Explorer agent find where X is defined") helps.
 

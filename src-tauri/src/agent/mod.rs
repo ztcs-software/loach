@@ -28,7 +28,9 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
 use crate::mcp::McpToolDef;
-use crate::providers::{cap_tool_text, execute_tool_call, resolve_qualified, ToolCallCtx, MAX_TOOL_RESULT_BYTES};
+use crate::providers::{
+    cap_tool_text, execute_tool_call, resolve_qualified, GenerationParams, ToolCallCtx, MAX_TOOL_RESULT_BYTES,
+};
 use crate::stream::{CutOff, StreamEvent, StreamRegistry};
 
 pub(crate) use context::Budget;
@@ -92,12 +94,17 @@ pub(crate) trait Wire: Shape + Send + Sync + Sized {
     /// on approval prompts, left out of the rate.
     fn emit_metrics(&self, app: &AppHandle, channel: &str, start: Instant, waited: Duration);
 
-    /// A fresh wire for a sub-agent: the same model and settings, offering
-    /// `tools`. Its text goes to `channel`, which nobody listens on — only
-    /// the sub-agent's final answer reaches the chat, as the delegation's
-    /// result — under `stream_id`, which isn't registered, so a failed round
-    /// can't finish the reply's own stream.
-    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef]) -> Self;
+    /// A fresh wire for a sub-agent: the same model, with `params` (the
+    /// reply's settings with its agent's own over them — never another
+    /// context length), offering `tools`. Its text goes to `channel`, which
+    /// nobody listens on — only the sub-agent's final answer reaches the
+    /// chat, as the delegation's result — under `stream_id`, which isn't
+    /// registered, so a failed round can't finish the reply's own stream.
+    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef], params: GenerationParams) -> Self;
+
+    /// Count the tokens `sub` — a sub-agent's wire, from [`Self::fork`] —
+    /// generated as this reply's, so the reply's metrics cover them too.
+    fn absorb(&mut self, sub: Self);
 }
 
 /// The rounds a reply may take, shared with the sub-agent it delegates to.
@@ -150,19 +157,33 @@ enum Outcome {
     Stopped { told: bool },
 }
 
-/// Whether a reply that answered in round `turn` (0-based) paused at the
-/// round limit rather than finishing: it ran the last round, the one sent
-/// without tools, while it had tools to use — so it may have stopped short
-/// of the task. A limit of one round never offers tools, so it never pauses.
+/// Whether a run of `limit` rounds — a reply's, or a sub-agent's — that
+/// answered in its round `turn` (0-based) paused at the round limit rather
+/// than finishing: it ran the last round, the one sent without tools, while
+/// it had tools to use — so it may have stopped short of the task. A limit
+/// of one round never offers tools, so it never pauses.
 fn paused_at(turn: u32, limit: u32, has_tools: bool) -> bool {
     has_tools && limit > 1 && turn + 1 == limit
 }
 
-/// Whether a round is the last of a run that had tools — the one sent
-/// without them, which [`last_round_note`] explains to the model. A limit of
-/// one round never offers tools, so there's nothing to explain.
+/// Whether a round is the last of a run of `limit` rounds that had tools —
+/// the one sent without them, which [`last_round_note`] explains to the
+/// model. A limit of one round never offers tools, so there's nothing to
+/// explain.
 fn notes_last_round(last: bool, has_tools: bool, limit: u32) -> bool {
     last && has_tools && limit > 1
+}
+
+/// The shared round count a sub-agent may run up to, starting when `used`
+/// of the reply's `max` rounds are gone: as many as its own round limit
+/// (`own`) allows, but never the reply's last round, which the reply keeps
+/// to answer with. `None` when that leaves too few to be of use — one with
+/// tools needs a round to use them and one to answer, or it answers blind.
+fn sub_agent_limit(used: u32, max: u32, own: u32, has_tools: bool) -> Option<u32> {
+    let left = max.saturating_sub(1).saturating_sub(used);
+    let rounds = own.max(1).min(left);
+    let needed = if has_tools && own > 1 { 2 } else { 1 };
+    (rounds >= needed).then_some(used + rounds)
 }
 
 /// What the model is told on that round: no more tools, answer with what it
@@ -218,6 +239,10 @@ fn drive<'a, W: Wire>(
 ) -> Pin<Box<dyn Future<Output = Result<Outcome>> + Send + 'a>> {
     Box::pin(async move {
         let has_tools = !r.tools.is_empty();
+        // A sub-agent starts partway through the shared count: its own
+        // rounds are the ones from here to `limit`.
+        let first = r.rounds.used();
+        let span = limit.saturating_sub(first);
         let mut last_text = String::new();
         while r.rounds.used() < limit {
             let turn = r.rounds.take();
@@ -229,7 +254,7 @@ fn drive<'a, W: Wire>(
             // planning its next call — in its thinking — and ended without a
             // word for the user. Said for this round only: the note isn't
             // the user's, and never joins the history.
-            let noted = notes_last_round(last, has_tools, limit);
+            let noted = notes_last_round(last, has_tools, span);
             if noted {
                 messages.push(last_round_note(r.tool_ctx.via.is_some()));
             }
@@ -243,7 +268,7 @@ fn drive<'a, W: Wire>(
             let calls = match round.end {
                 RoundEnd::Done(cut_off) => {
                     // A length limit says more than the round limit does.
-                    let cut_off = cut_off.or(paused_at(turn, limit, has_tools).then_some(CutOff::Rounds));
+                    let cut_off = cut_off.or(paused_at(turn - first, span, has_tools).then_some(CutOff::Rounds));
                     return Ok(Outcome::Answered { text: round.text, cut_off });
                 }
                 // Asked for tools on the last round anyway (a server that
@@ -267,7 +292,7 @@ fn drive<'a, W: Wire>(
                 let event_id = format!("call_{turn}_{idx}");
                 let content = match resolve_qualified(r.tools, &call.name) {
                     Some((def, _)) if delegate::is_delegate_tool(def) => match r.delegation {
-                        Some(d) => match delegate(&*wire, r, d, &event_id, call).await {
+                        Some(d) => match delegate(&mut *wire, r, d, &event_id, call).await {
                             Some(answer) => answer,
                             None => return Ok(Outcome::Stopped { told: false }),
                         },
@@ -307,7 +332,7 @@ fn drive<'a, W: Wire>(
 /// with its name) and approval cards, and the final answer as the result;
 /// the model sees only the answer. `None` on Stop.
 async fn delegate<W: Wire>(
-    wire: &W,
+    wire: &mut W,
     r: &Run<'_>,
     d: &Delegation,
     event_id: &str,
@@ -329,17 +354,19 @@ async fn delegate<W: Wire>(
         },
     );
     // The reply keeps one round back to answer with once the sub-agent is
-    // done: the sub-agent may count up to the limit less one.
-    let limit = r.rounds.max.saturating_sub(1);
-    let (content, is_error) = match d.prepare(&call.arguments, r.tools) {
+    // done; the sub-agent gets at most its own round limit of the rest.
+    let prepared = d.prepare(&call.arguments, r.tools).and_then(|(sub, task)| {
+        sub_agent_limit(r.rounds.used(), r.rounds.max, sub.max_rounds, !sub.tools.is_empty())
+            .map(|limit| (sub, task, limit))
+            .ok_or_else(|| {
+                "Too few rounds are left in this reply for a sub-agent to work. Answer with what \
+                 you have, or tell the user to press Continue."
+                    .to_string()
+            })
+    });
+    let (content, is_error) = match prepared {
         Err(e) => (e, true),
-        Ok(_) if r.rounds.used() >= limit => (
-            "No rounds are left for a sub-agent in this reply. Answer with what you have, or \
-             tell the user to press Continue."
-                .to_string(),
-            true,
-        ),
-        Ok((sub, task)) => {
+        Ok((sub, task, limit)) => {
             let ctx = ToolCallCtx {
                 app: r.tool_ctx.app,
                 channel: r.tool_ctx.channel,
@@ -352,7 +379,7 @@ async fn delegate<W: Wire>(
                 approval_wait_ms: Default::default(),
                 via: Some(&sub.name),
             };
-            let budget = Budget::new(d.num_ctx(), d.max_tokens(), tools_chars(&sub.tools));
+            let budget = Budget::new(sub.params.num_ctx, sub.params.max_tokens, tools_chars(&sub.tools));
             let sub_run = Run {
                 app: r.app,
                 channel: r.channel,
@@ -366,12 +393,15 @@ async fn delegate<W: Wire>(
                 delegation: None,
             };
             let quiet = format!("{}:delegate:{event_id}", r.stream_id);
-            let mut sub_wire = wire.fork(crate::stream::event_channel(&quiet), quiet, &sub.tools);
+            let mut sub_wire =
+                wire.fork(crate::stream::event_channel(&quiet), quiet, &sub.tools, sub.params.clone());
             let messages = vec![
                 json!({ "role": "system", "content": sub.system_prompt }),
                 json!({ "role": "user", "content": task }),
             ];
             let outcome = drive(&mut sub_wire, messages, &sub_run, limit).await;
+            // Its tokens are the reply's too, however it ended.
+            wire.absorb(sub_wire);
             r.tool_ctx
                 .approval_wait_ms
                 .fetch_add(ctx.approval_wait_ms.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -477,6 +507,23 @@ mod tests {
         assert!(text.contains("press Continue"));
         let sub = last_round_note(true);
         assert!(!sub["content"].as_str().unwrap().contains("Continue"), "a sub-agent has no Continue");
+    }
+
+    #[test]
+    fn a_sub_agent_gets_its_own_limit_of_the_rounds_left_less_the_replys_last() {
+        // Delegated in the reply's first round, of ten: up to round 9, the
+        // reply keeping round 10 to answer with.
+        assert_eq!(sub_agent_limit(1, 10, 10, true), Some(9));
+        // Its own limit caps it.
+        assert_eq!(sub_agent_limit(1, 10, 3, true), Some(4));
+        // One round left: with tools it would only answer blind.
+        assert_eq!(sub_agent_limit(8, 10, 10, true), None);
+        assert_eq!(sub_agent_limit(9, 10, 10, true), None);
+        // One is enough for an agent with no tools, or one that only ever
+        // gets one round.
+        assert_eq!(sub_agent_limit(8, 10, 10, false), Some(9));
+        assert_eq!(sub_agent_limit(8, 10, 1, true), Some(9));
+        assert_eq!(sub_agent_limit(9, 10, 1, false), None, "never the reply's last round");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::select;
 
-use super::{ChatRequest, ModelInfo};
+use super::{ChatRequest, GenerationParams, ModelInfo};
 use crate::db::Database;
 use crate::mcp::McpToolDef;
 use crate::stream::{admin_channel, event_channel, AdminEvent, CutOff, StreamEvent, StreamRegistry};
@@ -795,7 +795,8 @@ pub async fn chat_stream(
         stream_id: req.stream_id.clone(),
         cancel: &cancel,
         registry: &registry,
-        options: build_options(&req),
+        options: build_options(&req.params),
+        think: req.params.think,
         tools_json,
         keep_alive,
         think_dropped: false,
@@ -871,6 +872,8 @@ struct OllamaWire<'a> {
     cancel: &'a Arc<tokio::sync::Notify>,
     registry: &'a StreamRegistry,
     options: Value,
+    /// The Thinking setting: the reply's, or a sub-agent's own.
+    think: Option<bool>,
     tools_json: Option<Value>,
     keep_alive: Option<Value>,
     /// The server refused `think` for this model once: it isn't sent again.
@@ -897,7 +900,7 @@ impl crate::agent::Wire for OllamaWire<'_> {
         if let Some(ka) = self.keep_alive.as_ref() {
             body["keep_alive"] = ka.clone();
         }
-        if let Some(t) = self.req.params.think {
+        if let Some(t) = self.think {
             if !self.think_dropped {
                 body["think"] = json!(t);
             }
@@ -953,7 +956,7 @@ impl crate::agent::Wire for OllamaWire<'_> {
         );
     }
 
-    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef]) -> Self {
+    fn fork(&self, channel: String, stream_id: String, tools: &[McpToolDef], params: GenerationParams) -> Self {
         OllamaWire {
             app: self.app,
             http: self.http,
@@ -962,15 +965,27 @@ impl crate::agent::Wire for OllamaWire<'_> {
             stream_id,
             cancel: self.cancel,
             registry: self.registry,
-            // The same options — `num_ctx` above all: another context length
+            // `params` keeps the reply's `num_ctx`: another context length
             // has Ollama reload the model.
-            options: self.options.clone(),
+            options: build_options(&params),
+            think: params.think,
             tools_json: tools_json(tools),
             keep_alive: self.keep_alive.clone(),
             think_dropped: self.think_dropped,
             total_tokens: 0,
             reported_tokens: None,
             reported_eval_ns: None,
+        }
+    }
+
+    fn absorb(&mut self, sub: Self) {
+        // Summed as a round of this wire's own would be.
+        self.total_tokens = self.total_tokens.saturating_add(sub.total_tokens);
+        if let Some(n) = sub.reported_tokens {
+            self.reported_tokens = Some(self.reported_tokens.unwrap_or(0).saturating_add(n));
+        }
+        if let Some(d) = sub.reported_eval_ns {
+            self.reported_eval_ns = Some(self.reported_eval_ns.unwrap_or(0).saturating_add(d));
         }
     }
 }
@@ -1436,9 +1451,8 @@ pub fn keep_alive_value(setting: &str) -> Option<Value> {
     }
 }
 
-fn build_options(req: &ChatRequest) -> Value {
+fn build_options(p: &GenerationParams) -> Value {
     let mut o = serde_json::Map::new();
-    let p = &req.params;
     if let Some(v) = p.temperature {
         o.insert("temperature".into(), json!(v));
     }
@@ -1608,7 +1622,7 @@ mod tests {
             "params": { "num_ctx": 4096, "num_gpu": 20, "low_vram": true },
         }))
         .expect("parameters saved by an older version still parse");
-        assert_eq!(build_options(&req), json!({ "num_ctx": 4096, "num_gpu": 20 }));
+        assert_eq!(build_options(&req.params), json!({ "num_ctx": 4096, "num_gpu": 20 }));
     }
 
     // --- normalise_args -------------------------------------------------------
