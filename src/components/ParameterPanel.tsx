@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ImageScalingControl } from "@/components/ImageScalingControl";
 import { layerParams, parseOverrides, useChatStore } from "@/stores/chatStore";
+import { useAgentStore } from "@/stores/agentStore";
+import { agentToneOf } from "@/lib/agents";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -53,7 +55,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   );
   const setSessionTone = useUIStore((s) => s.setSessionTone);
   const defaultToneId = useSettingsStore((s) => s.default_tone_id);
-  const effectiveToneId = canonicalToneId(activeToneId ?? defaultToneId ?? DEFAULT_TONE_ID);
+  // The chat's agent's tone sits between the chat's own and the default.
+  const agentToneId = useAgentStore((s) => agentToneOf(session?.agent_id, s.agents));
+  const effectiveToneId = canonicalToneId(activeToneId ?? agentToneId ?? defaultToneId ?? DEFAULT_TONE_ID);
 
   // Subscribe to the per-model patch so this component re-renders the moment
   // the lazy fetch lands. The selector returns the raw object reference, so

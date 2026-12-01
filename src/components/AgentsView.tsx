@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
+  Copy,
   Cpu,
+  Download,
+  Folder,
+  Layers,
   Loader2,
   MessageSquarePlus,
+  MessagesSquare,
   MoreHorizontal,
   Pencil,
   Plus,
   Repeat,
   Trash2,
+  Upload,
   Wrench,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,14 +49,20 @@ import {
   MAX_DESCRIPTION_CHARS,
   MAX_ROUNDS_LIMIT,
   agentIcon,
+  agentStarters,
   agentToolIds,
   allAgents,
+  copyFields,
   type AgentView,
 } from "@/lib/agents";
-import { mcpTools } from "@/lib/tauri";
+import { TONES } from "@/lib/tones";
+import { clearAgentWorkspace, exportAgent, importAgent, mcpTools, pickAgentWorkspace } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { LibraryPicker } from "@/components/library/LibraryPicker";
+import { DatasetIcon, ItemIcon } from "@/components/library/libraryUi";
 import { useAgentStore } from "@/stores/agentStore";
 import { useChatStore } from "@/stores/chatStore";
+import { useLibraryStore } from "@/stores/libraryStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -84,6 +97,19 @@ async function startChatWith(agentId: string) {
  * agents (built-in and the user's own) and the installed Agent Skills,
  * which used to live under Settings.
  */
+/** Read an agent file into a new agent's editor; nothing is saved until the
+ *  user saves it there. */
+async function importAgentFile() {
+  try {
+    const imported = await importAgent();
+    if (imported) {
+      useAgentStore.getState().openEditor(null, { draft: imported.fields, notes: imported.notes });
+    }
+  } catch (e) {
+    toastError("Couldn't import the agent", e);
+  }
+}
+
 export function AgentsView() {
   const [tab, setTab] = useState<AgentsTab>("agents");
   const openEditor = useAgentStore((s) => s.openEditor);
@@ -104,10 +130,16 @@ export function AgentsView() {
               </p>
             </div>
             {tab === "agents" && (
-              <Button onClick={() => openEditor(null)} className="gap-1.5 rounded-xl">
-                <Plus className="h-4 w-4" />
-                New agent
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" onClick={() => void importAgentFile()} className="gap-1.5 rounded-xl">
+                  <Upload className="h-4 w-4" />
+                  Import
+                </Button>
+                <Button onClick={() => openEditor(null)} className="gap-1.5 rounded-xl">
+                  <Plus className="h-4 w-4" />
+                  New agent
+                </Button>
+              </div>
             )}
           </header>
 
@@ -140,14 +172,24 @@ function AgentsGrid() {
   const hydrate = useAgentStore((s) => s.hydrate);
   const remove = useAgentStore((s) => s.remove);
   const openEditor = useAgentStore((s) => s.openEditor);
+  const usage = useAgentStore((s) => s.usage);
+  const loadUsage = useAgentStore((s) => s.loadUsage);
   const agents = useMemo(() => allAgents(saved), [saved]);
   const mine = agents.filter((a) => !a.builtIn);
   const builtIn = agents.filter((a) => a.builtIn);
 
+  // Counted afresh each time the page opens: chats come and go elsewhere.
+  useEffect(() => {
+    void loadUsage();
+  }, [loadUsage]);
+
   const handleDelete = async (agent: AgentView) => {
+    const used = usageLabel(usage[agent.id]);
     const ok = await confirm({
       title: `Delete “${agent.name}”?`,
-      body: "The agent is removed permanently. Chats and Spaces using it carry on without an agent.",
+      body: used
+        ? `The agent is removed permanently. It's used by ${used}, which carry on without an agent.`
+        : "The agent is removed permanently. No chat or Space uses it.",
       confirmLabel: "Delete agent",
       destructive: true,
     });
@@ -159,12 +201,25 @@ function AgentsGrid() {
     }
   };
 
+  const handleExport = async (agent: AgentView) => {
+    try {
+      const path = await exportAgent(agent.id);
+      if (path) useToastStore.getState().push({ kind: "info", title: "Agent exported", body: path });
+    } catch (e) {
+      toastError("Couldn't export the agent", e);
+    }
+  };
+
   const card = (agent: AgentView) => (
     <AgentCard
       key={agent.id}
       agent={agent}
+      usage={usage[agent.id]}
+      used={usageLabel(usage[agent.id])}
       onOpen={() => openEditor(agent)}
       onChat={() => void startChatWith(agent.id)}
+      onCopy={() => openEditor(null, { draft: copyFields(agent), copyOf: agent.builtIn ? undefined : agent.id })}
+      onExport={agent.builtIn ? undefined : () => void handleExport(agent)}
       onDelete={agent.builtIn ? undefined : () => void handleDelete(agent)}
     />
   );
@@ -223,6 +278,16 @@ function MetaChip({ icon, children, title }: { icon: React.ReactNode; children: 
   );
 }
 
+/** "3 chats and 1 Space", or null when nothing uses the agent. */
+function usageLabel(u: { chats: number; spaces: number } | undefined): string | null {
+  if (!u) return null;
+  const parts = [
+    u.chats > 0 ? `${u.chats} chat${u.chats === 1 ? "" : "s"}` : null,
+    u.spaces > 0 ? `${u.spaces} Space${u.spaces === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" and ") : null;
+}
+
 function toolsLabel(agent: AgentView): string {
   // Sub-agents it may hand tasks to (`agent:<id>`) aren't tools.
   const ids = agentToolIds(agent)?.filter((id) => !id.startsWith("agent:")) ?? null;
@@ -233,13 +298,23 @@ function toolsLabel(agent: AgentView): string {
 
 function AgentCard({
   agent,
+  usage,
+  used,
   onOpen,
   onChat,
+  onCopy,
+  onExport,
   onDelete,
 }: {
   agent: AgentView;
+  /** How many chats and Spaces use it, and the same in words (or null). */
+  usage: { chats: number; spaces: number } | undefined;
+  used: string | null;
   onOpen: () => void;
   onChat: () => void;
+  /** A new agent from this one: a copy, or a built-in one customised. */
+  onCopy: () => void;
+  onExport?: () => void;
   onDelete?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -282,6 +357,14 @@ function AgentCard({
             <DropdownMenuItem onSelect={onOpen}>
               <Pencil className="h-4 w-4" /> {agent.builtIn ? "View" : "Edit"}
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onCopy}>
+              <Copy className="h-4 w-4" /> {agent.builtIn ? "Customise" : "Duplicate"}
+            </DropdownMenuItem>
+            {onExport && (
+              <DropdownMenuItem onSelect={onExport}>
+                <Download className="h-4 w-4" /> Export
+              </DropdownMenuItem>
+            )}
             {onDelete && (
               <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
                 <Trash2 className="h-4 w-4" /> Delete
@@ -312,6 +395,16 @@ function AgentCard({
               title="Other chats' models can hand it tasks"
             >
               Sub-agent
+            </MetaChip>
+          )}
+          {(usage?.chats ?? 0) > 0 && (
+            <MetaChip icon={<MessagesSquare className="h-2.5 w-2.5 shrink-0" />} title={`Used by ${used}`}>
+              {usage!.chats} chat{usage!.chats === 1 ? "" : "s"}
+            </MetaChip>
+          )}
+          {(usage?.spaces ?? 0) > 0 && (
+            <MetaChip icon={<Layers className="h-2.5 w-2.5 shrink-0" />} title={`Used by ${used}`}>
+              {usage!.spaces} Space{usage!.spaces === 1 ? "" : "s"}
             </MetaChip>
           )}
         </div>
@@ -395,6 +488,20 @@ function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null
   return { json: Object.keys(out).length > 0 ? JSON.stringify(out) : null };
 }
 
+/** Link `to` to the Library sources switched on for `from`. A failure
+ *  leaves the new agent without them, and says so. */
+async function copySources(from: string, to: string) {
+  try {
+    const lib = useLibraryStore.getState();
+    const links = (await lib.ensureSources("agent", from)).filter((l) => l.enabled);
+    const itemIds = links.flatMap((l) => (l.item_id ? [l.item_id] : []));
+    const datasetIds = links.flatMap((l) => (l.dataset_id ? [l.dataset_id] : []));
+    if (itemIds.length + datasetIds.length > 0) await lib.addSources("agent", to, { itemIds, datasetIds });
+  } catch (e) {
+    toastError("The copy was saved without its Library sources", e);
+  }
+}
+
 function AgentEditorDialog() {
   const { confirm } = useConfirm();
   const editor = useAgentStore((s) => s.editor);
@@ -414,13 +521,17 @@ function AgentEditorDialog() {
   const [rounds, setRounds] = useState(String(DEFAULT_MAX_ROUNDS));
   const [description, setDescription] = useState("");
   const [delegatable, setDelegatable] = useState(false);
+  const [tone, setTone] = useState<string | null>(null);
+  const [starters, setStarters] = useState<string[]>([]);
+  const [memory, setMemory] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Seed the fields when a different agent (or a new one) opens.
+  // Seed the fields when a different agent (or a new one) opens: the agent's,
+  // a copy's or an imported file's, else blank.
   useEffect(() => {
     if (!editor) return;
-    const a = editor.agent;
+    const a: AgentFields | null = editor.agent ?? editor.draft ?? null;
     setName(a?.name ?? "");
     setIcon(a?.icon ?? DEFAULT_AGENT_ICON);
     setInstructions(a?.instructions ?? "");
@@ -431,6 +542,9 @@ function AgentEditorDialog() {
     setRounds(String(a?.max_rounds ?? DEFAULT_MAX_ROUNDS));
     setDescription(a?.description ?? "");
     setDelegatable(a?.delegatable ?? false);
+    setTone(a?.tone_id ?? null);
+    setStarters(agentStarters(a));
+    setMemory(a?.memory ?? true);
     setError(null);
   }, [editor]);
 
@@ -454,9 +568,17 @@ function AgentEditorDialog() {
       max_rounds: r,
       description: description.trim(),
       delegatable,
+      tone_id: tone,
+      starters_json: (() => {
+        const kept = starters.map((s) => s.trim()).filter(Boolean);
+        return kept.length > 0 ? JSON.stringify(kept) : null;
+      })(),
+      memory,
     };
   };
 
+  // A copy or an imported file counts as unsaved from the start: closing it
+  // asks first, as a new agent with something typed does.
   const baseline = JSON.stringify({
     name: editing?.name ?? "",
     icon: editing?.icon ?? DEFAULT_AGENT_ICON,
@@ -468,11 +590,27 @@ function AgentEditorDialog() {
     rounds: String(editing?.max_rounds ?? DEFAULT_MAX_ROUNDS),
     description: editing?.description ?? "",
     delegatable: editing?.delegatable ?? false,
+    tone: editing?.tone_id ?? null,
+    starters: agentStarters(editing),
+    memory: editing?.memory ?? true,
   });
   const dirty =
     !readOnly &&
-    JSON.stringify({ name, icon, instructions, provider, model, params, tools, rounds, description, delegatable }) !==
-      baseline;
+    JSON.stringify({
+      name,
+      icon,
+      instructions,
+      provider,
+      model,
+      params,
+      tools,
+      rounds,
+      description,
+      delegatable,
+      tone,
+      starters: starters.map((s) => s.trim()).filter(Boolean),
+      memory,
+    }) !== baseline;
 
   // Escape, the backdrop, ✕ and Cancel all come through here.
   const requestClose = async () => {
@@ -500,8 +638,13 @@ function AgentEditorDialog() {
     setSaving(true);
     setError(null);
     try {
-      if (editing) await update(editing.id, f);
-      else await create(f);
+      if (editing) {
+        await update(editing.id, f);
+      } else {
+        const created = await create(f);
+        // A duplicate links the same Library sources — the ones switched on.
+        if (editor?.copyOf) await copySources(editor.copyOf, created.id);
+      }
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -523,6 +666,16 @@ function AgentEditorDialog() {
         </DialogHeader>
 
         <div className="-mr-2 mt-2 max-h-[62vh] space-y-4 overflow-y-auto pr-2">
+          {editor?.notes && editor.notes.length > 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11.5px] text-foreground/70">
+              <p className="font-medium text-foreground/80">Imported — check it before you save:</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {editor.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <Field label="Name">
             <Input
               value={name}
@@ -628,6 +781,25 @@ function AgentEditorDialog() {
                 </div>
                 <Switch checked={delegatable} onCheckedChange={setDelegatable} aria-label="Sub-agent" />
               </div>
+
+              <TonePicker value={tone} onChange={setTone} />
+
+              <StartersEditor value={starters} onChange={setStarters} />
+
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-medium text-foreground/65">Memory</span>
+                  <p className="mt-0.5 text-[11px] text-foreground/50">
+                    Its chats see what's remembered about you and add to it, as Settings and their
+                    Space allow. Off: they neither read nor write memories.
+                  </p>
+                </div>
+                <Switch checked={memory} onCheckedChange={setMemory} aria-label="Memory" />
+              </div>
+
+              <AgentFolder agent={editing} />
+
+              <AgentSources agent={editing} />
             </>
           )}
           {error && <p className="text-xs text-destructive">{error}</p>}
@@ -638,6 +810,14 @@ function AgentEditorDialog() {
             <>
               <Button variant="outline" onClick={close} className="rounded-lg">
                 Close
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => useAgentStore.getState().openEditor(null, { draft: copyFields(editing!) })}
+                className="gap-1.5 rounded-lg"
+              >
+                <Copy className="h-4 w-4" />
+                Customise
               </Button>
               <Button
                 onClick={() => {
@@ -663,6 +843,241 @@ function AgentEditorDialog() {
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The tone the agent's chats use unless they pick one — or none, leaving
+ *  the chat's own (Settings' default). */
+function TonePicker({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  const options: { id: string | null; label: string; hint?: string }[] = [
+    { id: null, label: "Chat's tone" },
+    ...TONES.map((t) => ({ id: t.id, label: t.label, hint: t.shortDescription })),
+  ];
+  return (
+    <div className="space-y-1.5">
+      <span className="text-[11px] font-medium text-foreground/65">
+        Tone <span className="font-normal text-foreground/45">(its chats use it unless they pick another)</span>
+      </span>
+      <div role="radiogroup" aria-label="Tone" className="flex flex-wrap gap-1.5">
+        {options.map((o) => (
+          <button
+            key={o.id ?? "none"}
+            type="button"
+            role="radio"
+            aria-checked={value === o.id}
+            title={o.hint}
+            onClick={() => onChange(o.id)}
+            className={cn(
+              "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+              value === o.id
+                ? "border-primary/50 bg-primary/10 text-foreground"
+                : "border-foreground/10 bg-foreground/[0.03] text-foreground/65 hover:border-foreground/25 hover:text-foreground",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Most starter prompts an agent offers (`MAX_STARTERS`), and how long one
+ *  may be (`MAX_STARTER_CHARS`). */
+const MAX_STARTERS = 6;
+const MAX_STARTER_CHARS = 300;
+
+/** Prompts an empty chat with the agent offers to start with. */
+function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const set = (i: number, text: string) => onChange(value.map((s, j) => (j === i ? text : s)));
+  return (
+    <div className="space-y-1.5">
+      <span className="text-[11px] font-medium text-foreground/65">
+        Starter prompts <span className="font-normal text-foreground/45">(shown in an empty chat with the agent)</span>
+      </span>
+      {value.map((s, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Input
+            value={s}
+            onChange={(e) => set(i, e.target.value)}
+            maxLength={MAX_STARTER_CHARS}
+            placeholder="e.g. Find where this project handles login"
+            className="h-9"
+          />
+          <button
+            type="button"
+            aria-label="Remove starter prompt"
+            onClick={() => onChange(value.filter((_, j) => j !== i))}
+            className="rounded-md p-1.5 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ))}
+      {value.length < MAX_STARTERS && (
+        <button
+          type="button"
+          onClick={() => onChange([...value, ""])}
+          className="inline-flex items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
+        >
+          <Plus className="h-3 w-3" /> Add a starter prompt
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The folder a chat picking the agent gets when it has none of its own.
+ *  Picked in the native dialog, straight onto the saved agent — so only
+ *  once it's saved. */
+function AgentFolder({ agent }: { agent: AgentView | null }) {
+  const live = useAgentStore((s) => (agent ? s.agents.find((a) => a.id === agent.id) : undefined));
+  const setWorkspace = useAgentStore((s) => s.setWorkspace);
+  const filesOn = useSettingsStore((s) => s.workspace_tool_enabled);
+  const root = live?.workspace_root ?? null;
+  const pick = async () => {
+    if (!agent) return;
+    try {
+      const picked = await pickAgentWorkspace(agent.id);
+      if (picked) setWorkspace(agent.id, picked);
+    } catch (e) {
+      toastError("Couldn't set the folder", e);
+    }
+  };
+  const clear = async () => {
+    if (!agent) return;
+    try {
+      await clearAgentWorkspace(agent.id);
+      setWorkspace(agent.id, null);
+    } catch (e) {
+      toastError("Couldn't remove the folder", e);
+    }
+  };
+  return (
+    <div className="space-y-1.5">
+      <span className="text-[11px] font-medium text-foreground/65">Folder</span>
+      <p className="text-[11px] text-foreground/50">
+        A chat that picks the agent and has no folder of its own gets this one, for the workspace file
+        tools{filesOn ? "" : " — off in Settings → Tools"}. Chats that already have it keep it.
+      </p>
+      {!agent ? (
+        <p className="text-[11px] text-foreground/45">Create the agent first, then choose its folder.</p>
+      ) : (
+        <div className="flex items-center gap-2">
+          <span
+            className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-foreground/70"
+            title={root ?? undefined}
+          >
+            <Folder className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{root ?? "None"}</span>
+          </span>
+          <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void pick()}>
+            {root ? "Change…" : "Choose…"}
+          </Button>
+          {root && (
+            <Button size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void clear()}>
+              Remove
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Library items and datasets the agent's chats draw on, beside the chat's
+ *  own and its Space's. Linked straight to the saved agent — so only once
+ *  it's saved. */
+function AgentSources({ agent }: { agent: AgentView | null }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const agentId = agent?.id ?? null;
+  const links = useLibraryStore((s) => (agentId ? s.sources[`agent:${agentId}`] : undefined));
+  const items = useLibraryStore((s) => s.items);
+  const datasets = useLibraryStore((s) => s.datasets);
+  useEffect(() => {
+    if (!agentId) return;
+    const lib = useLibraryStore.getState();
+    if (!lib.hydrated) void lib.hydrate();
+    void lib.ensureSources("agent", agentId).catch((e) => toastError("Couldn't list the agent's sources", e));
+  }, [agentId]);
+  const list = links ?? [];
+  const title = (l: (typeof list)[number]) =>
+    l.item_id
+      ? (items.find((i) => i.id === l.item_id)?.title ?? "Library item")
+      : (datasets.find((d) => d.id === l.dataset_id)?.name ?? "Dataset");
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] font-medium text-foreground/65">
+          Library sources <span className="font-normal text-foreground/45">(its chats draw on them too)</span>
+        </span>
+        {agentId && (
+          <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            className="inline-flex items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
+          >
+            <Plus className="h-3 w-3" /> Add from Library
+          </button>
+        )}
+      </div>
+      {!agentId ? (
+        <p className="text-[11px] text-foreground/45">Create the agent first, then link Library sources.</p>
+      ) : list.length === 0 ? (
+        <p className="text-[11px] text-foreground/45">None yet.</p>
+      ) : (
+        <ul className="space-y-1">
+          {list.map((l) => {
+            const item = l.item_id ? items.find((i) => i.id === l.item_id) : undefined;
+            return (
+              <li
+                key={l.id}
+                className="flex items-center gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 text-[11.5px]"
+              >
+                {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
+                <span className={cn("min-w-0 flex-1 truncate", !l.enabled && "text-foreground/40 line-through")}>
+                  {title(l)}
+                </span>
+                <Switch
+                  checked={l.enabled}
+                  onCheckedChange={(on) => void useLibraryStore.getState().setSourceEnabled("agent", agentId, l.id, on)}
+                  aria-label={`Use ${title(l)}`}
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove ${title(l)}`}
+                  onClick={() => void useLibraryStore.getState().removeSource("agent", agentId, l.id)}
+                  className="rounded-md p-1 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {agentId && (
+        <LibraryPicker
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          title="Add from Library"
+          description={`Link datasets, texts, files and links to “${agent!.name}”. Every chat with the agent can use them.`}
+          confirmLabel="Add to agent"
+          linkedItemIds={list.filter((l) => l.enabled && l.item_id).map((l) => l.item_id!)}
+          linkedDatasetIds={list.filter((l) => l.enabled && l.dataset_id).map((l) => l.dataset_id!)}
+          offItemIds={list.filter((l) => !l.enabled && l.item_id).map((l) => l.item_id!)}
+          offDatasetIds={list.filter((l) => !l.enabled && l.dataset_id).map((l) => l.dataset_id!)}
+          onConfirm={async (sel) => {
+            try {
+              await useLibraryStore.getState().addSources("agent", agentId, sel);
+              setPickerOpen(false);
+            } catch (e) {
+              toastError("Couldn't link the sources", e);
+            }
+          }}
+        />
+      )}
+    </div>
   );
 }
 

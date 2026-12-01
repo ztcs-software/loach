@@ -1109,7 +1109,7 @@ function PrivateChatComposer() {
             {activeTone && (
               <ToneChip
                 tone={activeTone}
-                fromGlobal={!toneId}
+                source={toneId ? "chat" : "global"}
                 onRemove={() => setTone(DEFAULT_TONE_ID)}
               />
             )}

@@ -13,7 +13,7 @@ import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { CHAT_LABELS } from "@/lib/labels";
 import { logger } from "@/lib/logger";
-import { agentToolIds, allAgents, BUILT_IN_PREFIX, findAgent, type AgentView } from "@/lib/agents";
+import { agentToneOf, agentToolIds, allAgents, BUILT_IN_PREFIX, findAgent, type AgentView } from "@/lib/agents";
 import { parseDelegation } from "@/lib/delegation";
 import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
@@ -1212,14 +1212,19 @@ async function runTone(rest: string): Promise<CommandResult> {
   const query = rest.trim();
   const session = requireSession();
   if (!query) {
-    // Bare `/tone` reports the effective tone: this chat's own, else the
-    // app-wide default — the order the composer's tone chip reads them in.
+    // Bare `/tone` reports the effective tone: this chat's own, else its
+    // agent's, else the app-wide default — the order the composer's tone
+    // chip reads them in.
     const own = useUIStore.getState().toneIdBySession[session.id];
-    const current = getTone(own ?? useSettingsStore.getState().default_tone_id);
+    const agentTone = agentToneOf(session.agent_id, await useAgentStore.getState().ensureLoaded());
+    const current = getTone(own ?? agentTone ?? useSettingsStore.getState().default_tone_id);
     if (!current || current.id === DEFAULT_TONE_ID) {
       return ok("No tone set", "Apply one with /tone <name>.");
     }
-    return ok("Current tone", own ? current.label : `${current.label} (app default)`);
+    return ok(
+      "Current tone",
+      own ? current.label : agentTone ? `${current.label} (the agent's)` : `${current.label} (app default)`,
+    );
   }
   const lower = query.toLowerCase();
   const exact = TONES.find(

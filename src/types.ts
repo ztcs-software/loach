@@ -82,12 +82,36 @@ export interface Agent {
   description: string;
   /** Offered to other chats' models as a sub-agent — opt-in. */
   delegatable: boolean;
+  /** Tone its chats use unless they pick one (a `TONES` id), or null. */
+  tone_id: string | null;
+  /** JSON array of prompts an empty chat with the agent offers, or null. */
+  starters_json: string | null;
+  /** Folder a chat picking the agent gets when it has none — set only by
+   *  `pickAgentWorkspace` (the native dialog), never through the fields. */
+  workspace_root: string | null;
+  /** Whether its chats read and write memories. */
+  memory: boolean;
   created_at: number;
   updated_at: number;
 }
 
-/** An agent's editable fields, as `create_agent` / `update_agent` take them. */
-export type AgentFields = Omit<Agent, "id" | "created_at" | "updated_at">;
+/** An agent's editable fields, as `create_agent` / `update_agent` take them.
+ *  Not its folder: only the native dialog sets that. */
+export type AgentFields = Omit<Agent, "id" | "created_at" | "updated_at" | "workspace_root">;
+
+/** How many chats and Spaces name an agent (`agent_usage`). */
+export interface AgentUsage {
+  agent_id: string;
+  chats: number;
+  spaces: number;
+}
+
+/** An agent file read by `import_agent`: fields for a new agent's editor,
+ *  and what didn't come across. */
+export interface ImportedAgent {
+  fields: AgentFields;
+  notes: string[];
+}
 
 /** A built-in tool an agent's tool list can name, from `agent_builtin_tools`. */
 export interface BuiltinToolInfo {
@@ -1203,7 +1227,7 @@ export interface LibrarySource {
   created_at: number;
 }
 
-export type LibrarySourceOwner = "space" | "session";
+export type LibrarySourceOwner = "space" | "session" | "agent";
 
 export interface LibraryUsage {
   /** Names of Spaces linking the items / datasets directly. */

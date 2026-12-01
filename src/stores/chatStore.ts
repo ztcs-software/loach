@@ -177,6 +177,8 @@ interface QueueTask {
    *  its reply waits or streams; the turn belongs with the Space whose
    *  instructions and memory its request was built from. */
   memoryScope: MemoryScope;
+  /** The chat's agent has memory off: the turn is never read for facts. */
+  noMemory?: true;
 }
 
 /** The memory scope of a turn sent from `session` (see `QueueTask`). */
@@ -1069,7 +1071,7 @@ async function buildTaskRequest(
   history: Message[],
   triggerContent: string,
   triggerAttachments: Attachment[],
-): Promise<{ request: QueueTask["request"]; preToolCalls: ToolCallRecord[] }> {
+): Promise<{ request: QueueTask["request"]; preToolCalls: ToolCallRecord[]; memory: boolean }> {
   const settings = useSettingsStore.getState();
   const baseUrl =
     session.provider === "ollama"
@@ -1207,7 +1209,8 @@ async function buildTaskRequest(
         settings.temporal_awareness && !promptUsesTemporalVars(agentText),
       ),
       sources.systemBlock,
-      ...memoryBlocks.map(withUserName),
+      // None for an agent with memory off.
+      ...(agent?.memory === false ? [] : memoryBlocks.map(withUserName)),
     ]
       .filter(Boolean)
       .join("\n\n") || null;
@@ -1221,8 +1224,10 @@ async function buildTaskRequest(
       : agentInstructions;
   }
 
+  // This chat's own tone, else its agent's, else the default.
   const toneId =
     useUIStore.getState().toneIdBySession[sessionId] ??
+    agent?.tone_id ??
     settings.default_tone_id;
   const tone = getTone(toneId);
   if (tone && tone.systemPrompt.length > 0) {
@@ -1262,6 +1267,7 @@ async function buildTaskRequest(
       },
     },
     preToolCalls: sources.record ? [sources.record] : [],
+    memory: agent?.memory !== false,
   };
 }
 
@@ -1454,6 +1460,8 @@ function finishRunning(
   const memorySnapshot = (() => {
     if (reason !== "done") return null;
     if (!running || !buf || !producedContent) return null;
+    // The chat's agent has memory off.
+    if (running.noMemory) return null;
     if (!finishedId) return null;
     // Pull the user message that triggered this turn so the extractor sees
     // both halves of the exchange. `userMsgId` was captured when the task
@@ -2788,15 +2796,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
       toastError("That agent no longer exists.");
       return;
     }
+    // A chat without a folder gets the agent's, if it has one — set by the
+    // backend, from the agent's row; this mirrors it.
+    let folder: string | null;
     try {
-      await persistSessionAgent(id, agent?.id ?? null);
+      folder = await persistSessionAgent(id, agent?.id ?? null);
     } catch (e) {
       toastError(e instanceof Error ? e.message : String(e));
       return;
     }
     set((s) => ({
-      sessions: s.sessions.map((x) => (x.id === id ? { ...x, agent_id: agent?.id ?? null } : x)),
+      sessions: s.sessions.map((x) =>
+        x.id === id
+          ? { ...x, agent_id: agent?.id ?? null, ...(folder ? { workspace_root: folder } : {}) }
+          : x,
+      ),
     }));
+    // An agent with a tone brings it, as it brings its model: the chat's own
+    // pick gives way. The chat can pick again afterwards.
+    if (agent?.tone_id) useUIStore.getState().clearSessionTone(id);
     if (
       agent?.provider &&
       agent.model &&
@@ -3114,7 +3132,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // Drop the just-inserted user message from the ambient history; we'll
       // re-add it as the trailing chat message so `images` is attached.
       const trimmed = history.filter((m) => m.id !== userMsg.id);
-      const { request, preToolCalls: sourceRecords } = await buildTaskRequest(
+      const { request, preToolCalls: sourceRecords, memory } = await buildTaskRequest(
         session,
         sessionId,
         trimmed,
@@ -3131,6 +3149,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         request,
         preToolCalls: preToolCalls.length > 0 ? preToolCalls : undefined,
         memoryScope: memoryScopeOf(session),
+        ...(memory ? {} : { noMemory: true as const }),
       };
 
       // 3. Dispatch. If nothing is running (or mid-start) globally, start
@@ -3226,7 +3245,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const history = (get().messages[sessionId] ?? []).filter(
         (m) => m.id !== userMsg.id && m.id !== last.id,
       );
-      const { request, preToolCalls: sourceRecords } = await buildTaskRequest(
+      const { request, preToolCalls: sourceRecords, memory } = await buildTaskRequest(
         session,
         sessionId,
         history,
@@ -3262,6 +3281,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         carryPin: last.pinned_at != null,
         replacesMessageId: last.id,
         memoryScope: memoryScopeOf(session),
+        ...(memory ? {} : { noMemory: true as const }),
       };
 
       // Cancelled while the request was built — as on a send.

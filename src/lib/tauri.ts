@@ -4,6 +4,8 @@ import type {
   AdminEvent,
   Agent,
   AgentFields,
+  AgentUsage,
+  ImportedAgent,
   BuiltinToolInfo,
   ChatLabel,
   ChatRequest,
@@ -327,7 +329,7 @@ export function listAgents(): Promise<Agent[]> {
 export function createAgent(fields: AgentFields): Promise<Agent> {
   if (!isTauri) {
     const now = Date.now();
-    return notInTauri<Agent>({ id: mockId("mock-agent"), ...fields, created_at: now, updated_at: now });
+    return notInTauri<Agent>({ id: mockId("mock-agent"), ...fields, workspace_root: null, created_at: now, updated_at: now });
   }
   return invoke("create_agent", { fields });
 }
@@ -344,10 +346,46 @@ export function deleteAgent(id: string): Promise<void> {
 }
 
 /** Run a chat as `agentId`, or as no agent with `null`. Stores the id only:
- *  the caller switches the chat's model and settings. */
-export function setSessionAgent(id: string, agentId: string | null): Promise<void> {
-  if (!isTauri) return notInTauri(undefined);
+ *  the caller switches the chat's model and settings. Resolves to the folder
+ *  the chat got from the agent — when it had none and the agent has one —
+ *  else null. */
+export function setSessionAgent(id: string, agentId: string | null): Promise<string | null> {
+  if (!isTauri) return notInTauri(null);
   return invoke("set_session_agent", { id, agentId });
+}
+
+/** How many chats and Spaces name each agent. */
+export function agentUsage(): Promise<AgentUsage[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("agent_usage");
+}
+
+/** Open the native folder picker for a saved agent's folder. Resolves to
+ *  the stored path, or null if they cancelled. As with a chat's, there's no
+ *  way to name the folder from here. */
+export function pickAgentWorkspace(agentId: string): Promise<string | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("pick_agent_workspace", { agentId });
+}
+
+/** Take a saved agent's folder away. Chats that got it keep it. */
+export function clearAgentWorkspace(agentId: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("clear_agent_workspace", { agentId });
+}
+
+/** Save a saved agent as a Markdown file where the user picks. Resolves to
+ *  the path, or null if they cancelled. */
+export function exportAgent(id: string): Promise<string | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("export_agent", { id });
+}
+
+/** Read an agent file the user picks — nothing is saved — or null if they
+ *  cancelled. */
+export function importAgent(): Promise<ImportedAgent | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("import_agent");
 }
 
 /** Start new chats in a Space as `agentId`, or as no agent with `null`. */

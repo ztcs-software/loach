@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { logger } from "@/lib/logger";
 import {
   agentBuiltinTools,
+  agentUsage,
   createAgent,
   deleteAgent,
   listAgents,
@@ -11,6 +12,17 @@ import type { AgentView } from "@/lib/agents";
 import type { Agent, AgentFields, BuiltinToolInfo } from "@/types";
 import { useChatStore } from "./chatStore";
 import { useSpaceStore } from "./spaceStore";
+
+/** The editor dialog: an existing agent (read-only when it's built in), or a
+ *  new one (`agent: null`) — blank, or seeded with `draft`: a copy of
+ *  another agent (`copyOf`, whose Library sources it gets once created), or
+ *  an imported file (`notes`: what didn't come across). */
+export interface AgentEditor {
+  agent: AgentView | null;
+  draft?: AgentFields;
+  copyOf?: string;
+  notes?: string[];
+}
 
 /**
  * Saved agents (Agents & Skills → Agents). Built-in agents aren't kept here:
@@ -23,16 +35,20 @@ interface AgentState {
   error: string | null;
   /** What the editor's tool list offers as built-ins. Fetched once. */
   builtinTools: BuiltinToolInfo[] | null;
-  /** The editor dialog: closed (`null`), a new agent (`agent: null`), or
-   *  an existing one — read-only when it's built in. */
-  editor: { agent: AgentView | null } | null;
+  /** How many chats and Spaces name each agent, by id — read when the
+   *  Agents page opens. */
+  usage: Record<string, { chats: number; spaces: number }>;
+  editor: AgentEditor | null;
   hydrate: () => Promise<void>;
   /** The saved agents, loading them first if that hasn't happened yet. */
   ensureLoaded: () => Promise<Agent[]>;
+  loadUsage: () => Promise<void>;
   create: (fields: AgentFields) => Promise<Agent>;
   update: (id: string, fields: AgentFields) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  openEditor: (agent: AgentView | null) => void;
+  /** The agent's folder, as the backend stored it (picked or cleared). */
+  setWorkspace: (id: string, root: string | null) => void;
+  openEditor: (agent: AgentView | null, seed?: Omit<AgentEditor, "agent">) => void;
   closeEditor: () => void;
   loadBuiltinTools: () => Promise<BuiltinToolInfo[]>;
 }
@@ -42,6 +58,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   hydrated: false,
   error: null,
   builtinTools: null,
+  usage: {},
   editor: null,
 
   hydrate: async () => {
@@ -57,6 +74,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   ensureLoaded: async () => {
     if (!get().hydrated || get().error !== null) await get().hydrate();
     return get().agents;
+  },
+
+  loadUsage: async () => {
+    try {
+      const rows = await agentUsage();
+      set({ usage: Object.fromEntries(rows.map((r) => [r.agent_id, { chats: r.chats, spaces: r.spaces }])) });
+    } catch (e) {
+      logger.warn("Failed to count agents' chats", e);
+    }
   },
 
   create: async (fields) => {
@@ -76,7 +102,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   remove: async (id) => {
     await deleteAgent(id);
-    set((s) => ({ agents: s.agents.filter((a) => a.id !== id) }));
+    set((s) => {
+      const { [id]: _gone, ...usage } = s.usage;
+      return { agents: s.agents.filter((a) => a.id !== id), usage };
+    });
     // The backend sent its chats and Spaces back to no agent; so do the
     // copies on screen.
     useChatStore.setState((s) => ({
@@ -89,7 +118,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }));
   },
 
-  openEditor: (agent) => set({ editor: { agent } }),
+  setWorkspace: (id, root) =>
+    set((s) => ({ agents: s.agents.map((a) => (a.id === id ? { ...a, workspace_root: root } : a)) })),
+
+  openEditor: (agent, seed) => set({ editor: { agent, ...seed } }),
   closeEditor: () => set({ editor: null }),
 
   loadBuiltinTools: async () => {

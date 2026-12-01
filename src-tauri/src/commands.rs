@@ -63,6 +63,7 @@ pub async fn create_session(
         .map_err(err)?;
     if let Some(agent_id) = args.agent_id {
         state.db.set_session_agent(&session.id, Some(&agent_id)).map_err(err)?;
+        session.workspace_root = adopt_agent_workspace(&state, &session.id, Some(&agent_id))?;
         session.agent_id = Some(agent_id);
     }
     Ok(session)
@@ -71,15 +72,80 @@ pub async fn create_session(
 /// Run the chat as `agent_id`, or as no agent with `None`. Only the id is
 /// stored: the frontend switches the chat's model and settings to the
 /// agent's itself, and `chat_stream` reads its tools and round limit from
-/// the agent every turn.
+/// the agent every turn. A chat without a folder gets the agent's, if it has
+/// one — returned, so the chat on screen can show it.
 #[tauri::command]
 pub async fn set_session_agent(
     state: State<'_, AppState>,
     id: String,
     agent_id: Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     crate::agent::check_ref(&state.db, agent_id.as_deref())?;
-    state.db.set_session_agent(&id, agent_id.as_deref()).map_err(err)
+    state.db.set_session_agent(&id, agent_id.as_deref()).map_err(err)?;
+    adopt_agent_workspace(&state, &id, agent_id.as_deref())
+}
+
+/// Save agent `id` as a Markdown file where the user picks (`agent::file`).
+/// Returns the path, or `None` when they cancel.
+#[tauri::command]
+pub async fn export_agent(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let agent = state.db.get_agent(&id).map_err(err)?.ok_or("That agent no longer exists.")?;
+    let text = crate::agent::file::render(&agent);
+    let file_name = crate::agent::file::file_name(&agent.name);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_file_name(&file_name).add_filter("Agent", &["md"]).blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("save dialog task failed: {e}"))?;
+    let Some(chosen) = picked else { return Ok(None) };
+    let path = chosen.into_path().map_err(|e| format!("invalid path returned from dialog: {e}"))?;
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write as _;
+        write_replacing(&path, |out| out.write_all(text.as_bytes()))
+            .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("write task panicked: {e}"))?
+}
+
+/// Read an agent file the user picks into fields for a new agent's editor
+/// — nothing is saved until they save it there. `None` when they cancel.
+#[tauri::command]
+pub async fn import_agent(app: AppHandle) -> Result<Option<crate::agent::file::ImportedAgent>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().add_filter("Agent", &["md", "markdown"]).blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("open dialog task failed: {e}"))?;
+    let Some(chosen) = picked else { return Ok(None) };
+    let path = chosen.into_path().map_err(|e| format!("invalid path returned from dialog: {e}"))?;
+    let (text, stem) = tokio::task::spawn_blocking(move || -> Result<(String, String), String> {
+        use std::io::Read as _;
+        let file = std::fs::File::open(&path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(crate::agent::file::MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+        if bytes.len() as u64 > crate::agent::file::MAX_FILE_BYTES {
+            return Err("That file is larger than 256 KB — too big for an agent.".into());
+        }
+        let text = String::from_utf8(bytes).map_err(|_| "That file isn't UTF-8 text.".to_string())?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        Ok((text, stem))
+    })
+    .await
+    .map_err(|e| format!("read task panicked: {e}"))??;
+    crate::agent::file::parse(&text, &stem).map(Some)
+}
+
+/// How many chats and Spaces name each agent, for its card and the delete
+/// confirmation.
+#[tauri::command]
+pub async fn agent_usage(state: State<'_, AppState>) -> Result<Vec<crate::db::AgentUsage>, String> {
+    state.db.agent_usage().map_err(err)
 }
 
 #[tauri::command]
@@ -287,12 +353,79 @@ pub async fn pick_session_workspace(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<Option<String>, String> {
-    use tauri::Manager;
-    use tauri_plugin_dialog::DialogExt;
-
     if state.db.get_session(&session_id).map_err(err)?.is_none() {
         return Err("this chat no longer exists".into());
     }
+    let Some(stored) = pick_project_folder(app).await? else {
+        return Ok(None);
+    };
+    let updated = state
+        .db
+        .set_session_workspace_root(&session_id, Some(&stored))
+        .map_err(err)?;
+    if !updated {
+        return Err("this chat no longer exists".into());
+    }
+    // Any "allow … for this chat" was given for the previous folder; the
+    // new one starts from asking again.
+    state.approvals.revoke_session(&session_id);
+    Ok(Some(stored))
+}
+
+/// Open the native folder picker for an agent's folder — the one a chat
+/// picking the agent gets when it has none of its own. As with a chat's,
+/// the dialog is the only way a path gets here.
+#[tauri::command]
+pub async fn pick_agent_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> Result<Option<String>, String> {
+    if state.db.get_agent(&agent_id).map_err(err)?.is_none() {
+        return Err("That agent no longer exists.".into());
+    }
+    let Some(stored) = pick_project_folder(app).await? else {
+        return Ok(None);
+    };
+    if !state.db.set_agent_workspace_root(&agent_id, Some(&stored)).map_err(err)? {
+        return Err("That agent no longer exists.".into());
+    }
+    Ok(Some(stored))
+}
+
+/// Take an agent's folder away. Chats that already got it keep it.
+#[tauri::command]
+pub async fn clear_agent_workspace(state: State<'_, AppState>, agent_id: String) -> Result<(), String> {
+    state.db.set_agent_workspace_root(&agent_id, None).map_err(err).map(|_| ())
+}
+
+/// Give chat `session_id` the folder of the agent it now runs as, when the
+/// agent has one and the chat has none — what picking an agent brings, like
+/// its model. Copied here, from the agent's row (which only the native
+/// dialog sets), never from anything the renderer sent. Returns the folder
+/// the chat got.
+fn adopt_agent_workspace(state: &AppState, session_id: &str, agent_id: Option<&str>) -> Result<Option<String>, String> {
+    let Some(agent_id) = agent_id else { return Ok(None) };
+    let Some(root) = state.db.get_agent(agent_id).map_err(err)?.and_then(|a| a.workspace_root) else {
+        return Ok(None);
+    };
+    let session = state.db.get_session(session_id).map_err(err)?.ok_or("this chat no longer exists")?;
+    if session.workspace_root.is_some() {
+        return Ok(None);
+    }
+    state.db.set_session_workspace_root(session_id, Some(&root)).map_err(err)?;
+    // As when a folder is picked: nothing granted before carries over.
+    state.approvals.revoke_session(session_id);
+    Ok(Some(root))
+}
+
+/// The native folder picker, checked: a real directory, not a whole drive
+/// nor Loach's own data folder. Returns the path to store, or `None` when
+/// the user cancels.
+async fn pick_project_folder(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+
     // Loach's own data folder, whose `loach.db` holds every chat: reading
     // needs no approval, so it's no place to point the tools.
     let data_dir = app.path().app_data_dir().ok();
@@ -331,18 +464,7 @@ pub async fn pick_session_workspace(
     // verbatim prefix. The sandbox needs the canonical form, so
     // `chat_stream` canonicalizes this string again every turn; the
     // display form is what a person recognises as their folder.
-    let stored = crate::tools::fs::display_path(&canonical);
-    let updated = state
-        .db
-        .set_session_workspace_root(&session_id, Some(&stored))
-        .map_err(err)?;
-    if !updated {
-        return Err("this chat no longer exists".into());
-    }
-    // Any "allow … for this chat" was given for the previous folder; the
-    // new one starts from asking again.
-    state.approvals.revoke_session(&session_id);
-    Ok(Some(stored))
+    Ok(Some(crate::tools::fs::display_path(&canonical)))
 }
 
 /// Take the workspace directory away from a chat. The filesystem tools

@@ -125,11 +125,13 @@ pub struct LibraryUsage {
 }
 
 /// Which kind of thing a [`LibrarySource`] is attached to. Maps to one of
-/// two tables with identical shape, so the FK can cascade from its owner.
+/// three tables with identical shape, so the FK can cascade from its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceOwner {
     Space,
     Session,
+    /// A saved agent: its chats draw on these too.
+    Agent,
 }
 
 impl SourceOwner {
@@ -137,6 +139,7 @@ impl SourceOwner {
         match s {
             "space" => Ok(Self::Space),
             "session" => Ok(Self::Session),
+            "agent" => Ok(Self::Agent),
             other => Err(anyhow!("unknown source owner `{other}`")),
         }
     }
@@ -145,6 +148,7 @@ impl SourceOwner {
         match self {
             Self::Space => "space_library_sources",
             Self::Session => "session_library_sources",
+            Self::Agent => "agent_library_sources",
         }
     }
 }
@@ -396,6 +400,7 @@ pub(super) fn restore_library(conn: &Connection, d: &SnapshotData) -> Result<()>
     for (owner, rows) in [
         (SourceOwner::Space, &d.space_library_sources),
         (SourceOwner::Session, &d.session_library_sources),
+        (SourceOwner::Agent, &d.agent_library_sources),
     ] {
         let sql = format!(
             "INSERT OR IGNORE INTO {} (id, owner_id, item_id, dataset_id, enabled, position, created_at)

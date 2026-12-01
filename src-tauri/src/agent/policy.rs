@@ -29,6 +29,9 @@ const MAX_PARAMS_BYTES: usize = 4 * 1024;
 const MAX_TOOL_IDS: usize = 2_000;
 const MAX_TOOL_ID_CHARS: usize = 400;
 const MAX_KEY_CHARS: usize = 40;
+/// Starter prompts an agent may offer, and how long each may be.
+pub const MAX_STARTERS: usize = 6;
+pub const MAX_STARTER_CHARS: usize = 300;
 
 /// The id an agent's tool list names a tool by: a built-in (`run_script`
 /// included) by its name, an MCP tool by its server's id and its name, so
@@ -219,6 +222,34 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
         }
         a.tools_json = Some(serde_json::to_string(&kept).map_err(|e| e.to_string())?);
     }
+    a.tone_id = a.tone_id.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(tone) = a.tone_id.as_deref() {
+        if !is_key(tone) {
+            return Err(format!("invalid tone `{tone}`"));
+        }
+    }
+    if let Some(json) = a.starters_json.take() {
+        let raw: Vec<String> =
+            serde_json::from_str(&json).map_err(|e| format!("invalid starter prompts: {e}"))?;
+        let mut kept: Vec<String> = Vec::new();
+        for starter in raw {
+            // One line each: they're shown as chips.
+            let line = starter.split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.is_empty() || kept.contains(&line) {
+                continue;
+            }
+            if line.chars().count() > MAX_STARTER_CHARS {
+                return Err(format!("A starter prompt can be at most {MAX_STARTER_CHARS} characters."));
+            }
+            kept.push(line);
+        }
+        if kept.len() > MAX_STARTERS {
+            return Err(format!("An agent can offer at most {MAX_STARTERS} starter prompts."));
+        }
+        if !kept.is_empty() {
+            a.starters_json = Some(serde_json::to_string(&kept).map_err(|e| e.to_string())?);
+        }
+    }
     if !(1..=MAX_ROUNDS_LIMIT).contains(&a.max_rounds) {
         return Err(format!("The round limit must be between 1 and {MAX_ROUNDS_LIMIT}."));
     }
@@ -265,6 +296,9 @@ mod tests {
             max_rounds,
             description: String::new(),
             delegatable: false,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
         }
     }
 
@@ -355,6 +389,8 @@ mod tests {
             model: Some(" qwen3:8b ".into()),
             params_json: Some(r#"{"temperature":0.2}"#.into()),
             description: " Finds bugs,\n  fast. ".into(),
+            tone_id: Some(" direct ".into()),
+            starters_json: Some(r#"["  Review\n this ", "", "Review this", "Find bugs"]"#.into()),
             ..fields(Some(r#"["builtin:calculate","builtin:calculate","agent:a-1"]"#), 12)
         })
         .unwrap();
@@ -362,6 +398,10 @@ mod tests {
         assert_eq!(ok.model.as_deref(), Some("qwen3:8b"));
         assert_eq!(ok.tools_json.as_deref(), Some(r#"["builtin:calculate","agent:a-1"]"#));
         assert_eq!(ok.description, "Finds bugs, fast.");
+        assert_eq!(ok.tone_id.as_deref(), Some("direct"));
+        assert_eq!(ok.starters_json.as_deref(), Some(r#"["Review this","Find bugs"]"#));
+        let blank = check_fields(AgentFields { starters_json: Some(r#"[" "]"#.into()), ..fields(None, 10) }).unwrap();
+        assert_eq!(blank.starters_json, None, "no starters left: none");
 
         let bad = [
             AgentFields { name: " ".into(), ..fields(None, 10) },
@@ -371,6 +411,18 @@ mod tests {
             AgentFields { params_json: Some(r#"{"temperature":"hot"}"#.into()), ..fields(None, 10) },
             fields(Some(r#"["calculate"]"#), 10),
             AgentFields { description: "x".repeat(MAX_DESCRIPTION_CHARS + 1), ..fields(None, 10) },
+            AgentFields { tone_id: Some("Not A Tone".into()), ..fields(None, 10) },
+            AgentFields { starters_json: Some("{}".into()), ..fields(None, 10) },
+            AgentFields {
+                starters_json: Some(serde_json::to_string(&["s".repeat(MAX_STARTER_CHARS + 1)]).unwrap()),
+                ..fields(None, 10)
+            },
+            AgentFields {
+                starters_json: Some(
+                    serde_json::to_string(&(0..=MAX_STARTERS).map(|i| i.to_string()).collect::<Vec<_>>()).unwrap(),
+                ),
+                ..fields(None, 10)
+            },
             fields(None, 0),
             fields(None, MAX_ROUNDS_LIMIT + 1),
         ];

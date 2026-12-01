@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   BUILT_IN_AGENTS,
   agentMentionAt,
+  agentStarters,
+  agentToneOf,
+  copyFields,
   agentToolIds,
   allAgents,
   findAgent,
@@ -25,6 +28,10 @@ const saved = (id: string, name: string, tools_json: string | null = null): Agen
   max_rounds: 10,
   description: "",
   delegatable: false,
+  tone_id: null,
+  starters_json: null,
+  workspace_root: null,
+  memory: true,
   created_at: 0,
   updated_at: 0,
 });
@@ -85,5 +92,31 @@ describe("agentToolIds", () => {
     expect(agentToolIds(saved("x", "X"))).toBeNull();
     expect(agentToolIds(saved("x", "X", '["builtin:calculate"]'))).toEqual(["builtin:calculate"]);
     expect(agentToolIds(saved("x", "X", "nope"))).toEqual([]);
+  });
+});
+
+describe("an agent's defaults", () => {
+  it("offers its starter prompts, none for a broken list", () => {
+    expect(agentStarters({ starters_json: '["Find it","  "]' })).toEqual(["Find it"]);
+    expect(agentStarters({ starters_json: "nope" })).toEqual([]);
+    expect(agentStarters(null)).toEqual([]);
+  });
+
+  it("sets a tone only when it's a saved agent with one", () => {
+    const toned = { ...saved("a1", "Writer"), tone_id: "formal" };
+    expect(agentToneOf("a1", [toned])).toBe("formal");
+    expect(agentToneOf("builtin:translator", [toned])).toBeNull();
+    expect(agentToneOf(null, [toned])).toBeNull();
+  });
+
+  it("copies into a new agent named as a copy, a built-in one too", () => {
+    const long = { ...saved("a1", "x".repeat(80)), memory: false, tone_id: "direct" };
+    const copy = copyFields(allAgents([long]).at(-1)!);
+    expect(copy.name).toHaveLength(80);
+    expect(copy.name.endsWith(" (copy)")).toBe(true);
+    expect(copy).toMatchObject({ memory: false, tone_id: "direct" });
+    expect(copy).not.toHaveProperty("workspace_root");
+    const builtIn = allAgents([])[0]!;
+    expect(copyFields(builtIn)).toMatchObject({ name: `${builtIn.name} (copy)`, instructions: builtIn.instructions });
   });
 });

@@ -369,7 +369,7 @@ fn read_skill_md(dir: &Path) -> Result<String, String> {
 }
 
 /// Split a `SKILL.md` into its YAML header and its body.
-fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
+pub(crate) fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     let first = lines.next().unwrap_or("");
@@ -395,7 +395,7 @@ fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
 /// reads only `name` and `description`. An unquoted value with a colon in
 /// it (`description: Use when: …`), which strict YAML rejects and the
 /// spec's guide asks clients to tolerate, reads as written.
-fn frontmatter_fields(yaml: &str) -> Vec<(String, String)> {
+pub(crate) fn frontmatter_fields(yaml: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = yaml.lines().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1294,6 +1294,9 @@ mod tests {
                 max_rounds: 10,
                 description: String::new(),
                 delegatable: false,
+                tone_id: None,
+                starters_json: None,
+                memory: true,
             })
             .unwrap();
         db.set_session_agent(&session.id, Some(&agent.id)).unwrap();

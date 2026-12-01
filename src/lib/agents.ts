@@ -23,7 +23,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { DEFAULT_PERSONA_ID, PERSONAS } from "@/lib/personas";
-import type { Agent } from "@/types";
+import type { Agent, AgentFields } from "@/types";
 
 /** Icons an agent can wear, by the key stored on it. Keys are lowercase,
  *  digits and hyphens — the backend refuses anything else. */
@@ -91,6 +91,10 @@ export const BUILT_IN_AGENTS: AgentView[] = PERSONAS.filter((p) => p.id !== DEFA
     max_rounds: DEFAULT_MAX_ROUNDS,
     description: p.description,
     delegatable: false,
+    tone_id: null,
+    starters_json: null,
+    workspace_root: null,
+    memory: true,
     created_at: 0,
     updated_at: 0,
     builtIn: true,
@@ -158,4 +162,48 @@ export function agentToolIds(agent: Pick<Agent, "tools_json">): string[] | null 
   } catch {
     return [];
   }
+}
+
+/** The tone a chat running as `agentId` uses unless it picks one: its
+ *  saved agent's, else none (built-in agents set none). */
+export function agentToneOf(agentId: string | null | undefined, saved: readonly Agent[]): string | null {
+  if (!agentId) return null;
+  return saved.find((a) => a.id === agentId)?.tone_id ?? null;
+}
+
+/** The prompts an empty chat with `agent` offers to start with. */
+export function agentStarters(agent: Pick<Agent, "starters_json"> | null | undefined): string[] {
+  if (!agent?.starters_json) return [];
+  try {
+    const v: unknown = JSON.parse(agent.starters_json);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Longest name the backend accepts. */
+const MAX_NAME_CHARS = 80;
+
+/** A new agent's fields copied from `agent` — a saved one's duplicate, or a
+ *  built-in one to customise — named as a copy. Not its folder or Library
+ *  sources, which aren't fields. */
+export function copyFields(agent: AgentView): AgentFields {
+  const suffix = " (copy)";
+  const base = Array.from(agent.name).slice(0, MAX_NAME_CHARS - suffix.length).join("");
+  return {
+    name: `${base}${suffix}`,
+    icon: agent.icon,
+    instructions: agent.instructions,
+    provider: agent.provider,
+    model: agent.model,
+    params_json: agent.params_json,
+    tools_json: agent.tools_json,
+    max_rounds: agent.max_rounds,
+    description: agent.description,
+    delegatable: agent.delegatable,
+    tone_id: agent.tone_id,
+    starters_json: agent.starters_json,
+    memory: agent.memory,
+  };
 }

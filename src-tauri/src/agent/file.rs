@@ -1,0 +1,307 @@
+//! An agent as a Markdown file: a `---` header with its settings, then its
+//! instructions — the shape coding agents' own agent files take (Claude
+//! Code's `name` / `description` / `tools` / `model` header), so one written
+//! for them imports too, as far as Loach has the same tools.
+//!
+//! Export writes what the agent is, not what's local to this machine: never
+//! its folder (a path, as an export scrubs a chat's) nor its Library
+//! sources. Its tool list keeps its ids — an MCP server's or a sub-agent's
+//! means something on this machine only, and elsewhere reads as a tool
+//! that isn't there.
+//!
+//! Import never saves: it fills a new agent's editor, which checks the
+//! fields again (`check_fields`) when the user saves.
+
+use serde::Serialize;
+
+use super::policy::{MAX_DESCRIPTION_CHARS, MAX_ROUNDS_LIMIT, MAX_STARTERS, MAX_STARTER_CHARS};
+use crate::db::{Agent, AgentFields};
+
+/// Largest agent file import reads.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+
+const MAX_NAME_CHARS: usize = 80;
+
+/// An imported agent, for a new agent's editor: its fields, and what didn't
+/// come across, for the user to see before saving.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ImportedAgent {
+    pub fields: AgentFields,
+    pub notes: Vec<String>,
+}
+
+/// Claude Code's tools that Loach has, by the name Loach gives them.
+const CLAUDE_CODE_TOOLS: &[(&str, &str)] = &[
+    ("Read", "builtin:read_file"),
+    ("Grep", "builtin:search_files"),
+    ("Glob", "builtin:find_files"),
+    ("LS", "builtin:list_directory"),
+    ("Write", "builtin:write_file"),
+    ("Edit", "builtin:edit_file"),
+    ("MultiEdit", "builtin:edit_file"),
+];
+
+/// Tool-list ids, as an agent's list names them (`agent::tool_id`).
+const ID_PREFIXES: &[&str] = &["builtin:", "mcp:", "skill:", "agent:"];
+
+/// A double-quoted header value, which the header parser reads back as
+/// written — colons, `#`, quotes and all.
+fn quoted(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+}
+
+/// The file for `agent`.
+pub fn render(agent: &Agent) -> String {
+    let mut out = String::from("---\n");
+    out.push_str(&format!("name: {}\n", quoted(&agent.name)));
+    if !agent.description.is_empty() {
+        out.push_str(&format!("description: {}\n", quoted(&agent.description)));
+    }
+    out.push_str(&format!("icon: {}\n", agent.icon));
+    if let (Some(provider), Some(model)) = (&agent.provider, &agent.model) {
+        out.push_str(&format!("model: {}\n", quoted(&format!("{provider}/{model}"))));
+    }
+    if let Some(settings) = agent.params_json.as_deref() {
+        out.push_str(&format!("settings: {}\n", quoted(settings)));
+    }
+    // No line: every tool. `none`: no tools — an empty value reads as no
+    // line at all.
+    if let Some(json) = agent.tools_json.as_deref() {
+        let ids: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+        let list = if ids.is_empty() { "none".to_string() } else { ids.join(", ") };
+        out.push_str(&format!("tools: {list}\n"));
+    }
+    out.push_str(&format!("max_rounds: {}\n", agent.max_rounds));
+    if agent.delegatable {
+        out.push_str("sub_agent: true\n");
+    }
+    if let Some(tone) = agent.tone_id.as_deref() {
+        out.push_str(&format!("tone: {tone}\n"));
+    }
+    if !agent.memory {
+        out.push_str("memory: false\n");
+    }
+    let starters: Vec<String> =
+        agent.starters_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    if !starters.is_empty() {
+        out.push_str("starters: |\n");
+        for s in &starters {
+            out.push_str(&format!("  {s}\n"));
+        }
+    }
+    out.push_str("---\n\n");
+    out.push_str(agent.instructions.trim());
+    out.push('\n');
+    out
+}
+
+/// A file name for `name`'s export: letters, digits, spaces, `-` and `_`.
+pub fn file_name(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '-' })
+        .collect();
+    let safe = safe.trim().trim_matches('-');
+    format!("{}.md", if safe.is_empty() { "agent" } else { safe })
+}
+
+/// `s` cut to `max` characters, with a note in `notes` when it was.
+fn capped(s: &str, max: usize, what: &str, notes: &mut Vec<String>) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    notes.push(format!("The {what} was shortened to {max} characters."));
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// An agent file's fields, for a new agent's editor. `fallback_name` (the
+/// file's name) stands in when the header names none.
+pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
+    let (header, body) = crate::skills::split_frontmatter(text)
+        .map_err(|_| "That isn't an agent file: it needs a `---` header with the agent's name.".to_string())?;
+    let mut notes = Vec::new();
+    let mut fields = AgentFields {
+        name: String::new(),
+        icon: "bot".into(),
+        instructions: body.trim().to_string(),
+        provider: None,
+        model: None,
+        params_json: None,
+        tools_json: None,
+        max_rounds: crate::providers::DEFAULT_TOOL_ROUNDS,
+        description: String::new(),
+        delegatable: false,
+        tone_id: None,
+        starters_json: None,
+        memory: true,
+    };
+    let key = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c == '-' || c.is_ascii_lowercase() || c.is_ascii_digit());
+    for (k, v) in crate::skills::frontmatter_fields(header) {
+        let v = v.trim();
+        match k.as_str() {
+            "name" => fields.name = capped(v, MAX_NAME_CHARS, "name", &mut notes),
+            "description" => {
+                let line = v.split_whitespace().collect::<Vec<_>>().join(" ");
+                fields.description = capped(&line, MAX_DESCRIPTION_CHARS, "description", &mut notes);
+            }
+            "icon" if key(v) => fields.icon = v.to_string(),
+            "model" => match v.split_once('/') {
+                Some((provider, model)) if crate::db::is_provider(provider) && !model.trim().is_empty() => {
+                    fields.provider = Some(provider.to_string());
+                    fields.model = Some(model.trim().to_string());
+                }
+                _ => notes.push(format!("`{v}` isn't a model Loach knows, so the agent uses the chat's model.")),
+            },
+            "settings" => match serde_json::from_str::<crate::providers::GenerationParams>(v) {
+                Ok(_) => fields.params_json = Some(v.to_string()),
+                Err(_) => notes.push("Its model settings couldn't be read, so they were left out.".into()),
+            },
+            "tools" => fields.tools_json = Some(tool_list(v, &mut notes)),
+            "max_rounds" => match v.parse::<u32>() {
+                Ok(n) if (1..=MAX_ROUNDS_LIMIT).contains(&n) => fields.max_rounds = n,
+                _ => notes.push(format!("Round limit `{v}` is out of range, so it's the default.")),
+            },
+            "sub_agent" => fields.delegatable = v == "true",
+            "tone" if key(v) => fields.tone_id = Some(v.to_string()),
+            "memory" => fields.memory = v != "false",
+            "starters" => {
+                let mut starters: Vec<String> = Vec::new();
+                for line in v.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    let line = capped(line, MAX_STARTER_CHARS, "starter prompt", &mut notes);
+                    if !starters.contains(&line) {
+                        starters.push(line);
+                    }
+                }
+                if starters.len() > MAX_STARTERS {
+                    starters.truncate(MAX_STARTERS);
+                    notes.push(format!("Only the first {MAX_STARTERS} starter prompts were kept."));
+                }
+                if !starters.is_empty() {
+                    fields.starters_json = serde_json::to_string(&starters).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    if fields.name.is_empty() {
+        fields.name = capped(fallback_name.trim(), MAX_NAME_CHARS, "name", &mut notes);
+    }
+    Ok(ImportedAgent { fields, notes })
+}
+
+/// A header's `tools`, as a tool list: Loach's own ids as they are, else
+/// Claude Code's tool names mapped to Loach's — the ones it has no match
+/// for are left out, and a note says which.
+fn tool_list(value: &str, notes: &mut Vec<String>) -> String {
+    let names: Vec<&str> = value.split(',').map(str::trim).filter(|n| !n.is_empty() && *n != "none").collect();
+    let mut ids: Vec<String> = Vec::new();
+    let mut missing: Vec<&str> = Vec::new();
+    for name in names {
+        let id = if ID_PREFIXES.iter().any(|p| name.starts_with(p)) {
+            Some(name.to_string())
+        } else {
+            CLAUDE_CODE_TOOLS.iter().find(|(cc, _)| *cc == name).map(|(_, id)| id.to_string())
+        };
+        match id {
+            Some(id) if !ids.contains(&id) => ids.push(id),
+            Some(_) => {}
+            None => missing.push(name),
+        }
+    }
+    if !missing.is_empty() {
+        notes.push(format!("Loach has no tool like {}, so they were left out.", missing.join(", ")));
+    }
+    serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent() -> Agent {
+        Agent {
+            id: "a-1".into(),
+            name: "Code: Reader \"Q\"".into(),
+            icon: "search".into(),
+            instructions: "Read carefully.\n\n# Steps\n1. Look.".into(),
+            provider: Some("ollama".into()),
+            model: Some("qwen3:8b".into()),
+            params_json: Some(r#"{"temperature":0.2}"#.into()),
+            tools_json: Some(r#"["builtin:read_file","mcp:srv:search"]"#.into()),
+            max_rounds: 8,
+            description: "Finds things: fast # really".into(),
+            delegatable: true,
+            tone_id: Some("direct".into()),
+            starters_json: Some(r#"["Find the parser","What's in src?"]"#.into()),
+            workspace_root: Some("/home/me/project".into()),
+            memory: false,
+            created_at: 1,
+            updated_at: 2,
+        }
+    }
+
+    #[test]
+    fn an_export_imports_as_the_same_agent_without_its_folder() {
+        let a = agent();
+        let text = render(&a);
+        assert!(!text.contains("/home/me/project"), "{text}");
+        let back = parse(&text, "x").unwrap();
+        assert_eq!(back.notes, Vec::<String>::new());
+        let f = back.fields;
+        assert_eq!(f.name, a.name);
+        assert_eq!(f.description, a.description);
+        assert_eq!(f.icon, "search");
+        assert_eq!((f.provider.as_deref(), f.model.as_deref()), (Some("ollama"), Some("qwen3:8b")));
+        assert_eq!(f.params_json, a.params_json);
+        assert_eq!(f.tools_json, a.tools_json);
+        assert_eq!(f.max_rounds, 8);
+        assert!(f.delegatable);
+        assert_eq!(f.tone_id.as_deref(), Some("direct"));
+        assert!(!f.memory);
+        assert_eq!(f.starters_json, a.starters_json);
+        assert_eq!(f.instructions, a.instructions);
+    }
+
+    #[test]
+    fn no_tools_and_every_tool_survive_the_trip() {
+        let mut a = agent();
+        a.tools_json = Some("[]".into());
+        assert_eq!(parse(&render(&a), "x").unwrap().fields.tools_json.as_deref(), Some("[]"));
+        a.tools_json = None;
+        assert_eq!(parse(&render(&a), "x").unwrap().fields.tools_json, None);
+    }
+
+    #[test]
+    fn a_claude_code_agent_imports_with_the_tools_loach_has() {
+        let text = "---\nname: code-reviewer\ndescription: Reviews code. Use after edits.\n\
+                    tools: Read, Grep, Glob, Bash\nmodel: sonnet\ncolor: red\n---\n\nYou review code.\n";
+        let got = parse(text, "file").unwrap();
+        assert_eq!(got.fields.name, "code-reviewer");
+        assert_eq!(
+            got.fields.tools_json.as_deref(),
+            Some(r#"["builtin:read_file","builtin:search_files","builtin:find_files"]"#)
+        );
+        assert_eq!(got.fields.provider, None);
+        assert_eq!(got.fields.instructions, "You review code.");
+        assert!(got.notes.iter().any(|n| n.contains("Bash")), "{:?}", got.notes);
+        assert!(got.notes.iter().any(|n| n.contains("sonnet")), "{:?}", got.notes);
+    }
+
+    #[test]
+    fn what_doesnt_fit_is_cut_and_said() {
+        let text = format!("---\ndescription: {}\n---\nHi", "d".repeat(500));
+        let got = parse(&text, " From file ").unwrap();
+        assert_eq!(got.fields.name, "From file", "the file's name stands in");
+        assert_eq!(got.fields.description.chars().count(), MAX_DESCRIPTION_CHARS);
+        assert_eq!(got.notes.len(), 1);
+        assert!(parse("no header", "x").is_err());
+    }
+
+    #[test]
+    fn file_names_keep_to_safe_characters() {
+        assert_eq!(file_name("Code: Reader/2"), "Code- Reader-2.md");
+        assert_eq!(file_name("///"), "agent.md");
+    }
+}

@@ -101,6 +101,8 @@ interface UIState {
   setPendingAgent: (pending: { id: string | null } | null) => void;
   consumePendingAgent: () => { id: string | null } | null;
   setSessionTone: (sessionId: string, toneId: string) => void;
+  /** Drop a chat's own tone, so its agent's (else the default) applies. */
+  clearSessionTone: (sessionId: string) => void;
   setPendingOpenModelPicker: (v: boolean) => void;
   consumePendingOpenModelPicker: () => boolean;
   setPendingOpenExport: (v: boolean) => void;
@@ -173,6 +175,12 @@ export const useUIStore = create<UIState>((set, get) => ({
     set((s) => ({
       toneIdBySession: { ...s.toneIdBySession, [sessionId]: toneId },
     })),
+  clearSessionTone: (sessionId) =>
+    set((s) => {
+      if (!(sessionId in s.toneIdBySession)) return s;
+      const { [sessionId]: _gone, ...rest } = s.toneIdBySession;
+      return { toneIdBySession: rest };
+    }),
   setPendingOpenModelPicker: (v) => set({ pendingOpenModelPicker: v }),
   consumePendingOpenModelPicker: (): boolean => {
     const v = get().pendingOpenModelPicker;

@@ -13,6 +13,7 @@
 
 mod context;
 pub(crate) mod delegate;
+pub(crate) mod file;
 mod history;
 mod policy;
 

@@ -9,7 +9,8 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { selectMemoriesForPrompt } from "@/lib/memoryRules";
-import { estimateChatSources } from "@/lib/sources";
+import { agentSourcesId, estimateChatSources } from "@/lib/sources";
+import { useAgentStore } from "@/stores/agentStore";
 import { chatToolsSize } from "@/lib/tauri";
 import {
   DEFAULT_PARAMS,
@@ -102,13 +103,18 @@ export function ContextUsageBar() {
   const spaceMemories = useSpaceStore((s) =>
     session?.space_id ? s.spaceMemories[session.space_id] : undefined,
   );
+  // None when the chat's agent has memory off, as on send.
+  const agentMemoryOff = useAgentStore(
+    (s) => !!session?.agent_id && s.agents.find((a) => a.id === session.agent_id)?.memory === false,
+  );
   const memoryText = useMemo(() => {
+    if (agentMemoryOff) return null;
     const rows = [
       ...(globalMemoryOn && globalMemories ? selectMemoriesForPrompt(globalMemories) : []),
       ...(spaceMemories ? selectMemoriesForPrompt(spaceMemories) : []),
     ];
     return rows.length > 0 ? rows.map((m) => `- ${m.content}`).join("\n") : null;
-  }, [globalMemoryOn, globalMemories, spaceMemories]);
+  }, [agentMemoryOff, globalMemoryOn, globalMemories, spaceMemories]);
   // Sources: the Space's own uploads and the Library items linked to the
   // Space or to this chat. Loaded here if nothing else has yet, so the bar
   // counts them from the first render of a chat.
@@ -122,13 +128,15 @@ export function ContextUsageBar() {
   const ensureSources = useLibraryStore((s) => s.ensureSources);
   const spaceId = session?.space_id ?? null;
   const sessionId = session?.id ?? null;
+  const agentId = session ? agentSourcesId(session) : null;
   useEffect(() => {
     if (spaceId && !useSpaceStore.getState().spaceFiles[spaceId]) {
       void loadSpaceFiles(spaceId).catch(() => undefined);
     }
     if (spaceId) void ensureSources("space", spaceId).catch(() => undefined);
     if (sessionId) void ensureSources("session", sessionId).catch(() => undefined);
-  }, [spaceId, sessionId, loadSpaceFiles, ensureSources]);
+    if (agentId) void ensureSources("agent", agentId).catch(() => undefined);
+  }, [spaceId, sessionId, agentId, loadSpaceFiles, ensureSources]);
   // The tool definitions every request carries, sized by the backend — it
   // alone builds the catalogue. Asked again when the chat, its folder or any
   // setting changes (most tools are a Settings switch), and once a turn in

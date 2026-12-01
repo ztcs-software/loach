@@ -64,6 +64,7 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import {
   agentMentionAt,
   allAgents,
+  agentToneOf,
   findAgent,
   matchAgents,
   type AgentView,
@@ -225,12 +226,14 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const sessionToneId = composerSessionId
     ? toneIdBySession[composerSessionId]
     : undefined;
-  const effectiveToneId = sessionToneId ?? defaultToneId ?? DEFAULT_TONE_ID;
+  // Between the two: the tone of the chat's agent, when it sets one.
+  const agentToneId = composerSessionId ? agentToneOf(sessionAgentId, savedAgents) : null;
+  const effectiveToneId = sessionToneId ?? agentToneId ?? defaultToneId ?? DEFAULT_TONE_ID;
   const activeTone =
     composerSessionId && effectiveToneId !== DEFAULT_TONE_ID
       ? getTone(effectiveToneId)
       : null;
-  const toneFromGlobal = !sessionToneId;
+  const toneSource = sessionToneId ? "chat" : agentToneId ? "agent" : "global";
 
   const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
   const [attachments, setAttachments] = useState<Attachment[]>(
@@ -1217,7 +1220,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
             {activeTone && (
               <ToneChip
                 tone={activeTone}
-                fromGlobal={toneFromGlobal}
+                source={toneSource}
                 onRemove={clearTone}
               />
             )}

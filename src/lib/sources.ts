@@ -310,6 +310,13 @@ function sourcesRecord(report: SourcesReport, result: string, isError = false): 
   };
 }
 
+/** The saved agent whose Library sources a chat draws on too, by id — none
+ *  for a built-in agent, which has no links. */
+export function agentSourcesId(session: Pick<Session, "agent_id">): string | null {
+  const id = session.agent_id;
+  return id && !id.startsWith("builtin:") ? id : null;
+}
+
 /** Gather a chat's sources and turn them into prompt material. */
 export async function resolveSources(args: {
   session: Session;
@@ -339,23 +346,28 @@ export async function resolveSources(args: {
     warnings.push(`Couldn't read your Library sources: ${e instanceof Error ? e.message : String(e)}`);
   };
 
-  // The chat's own picks first: when full text has to leave something out
-  // to fit, it's the Space's background material, not what the user
-  // attached to this very chat.
+  // The chat's own picks first, then its agent's: when full text has to
+  // leave something out to fit, it's the Space's background material, not
+  // what the user attached to this very chat or the agent brought for it.
   let chatItems: LibraryItemMeta[] = [];
   let spaceItems: LibraryItemMeta[] = [];
+  const agentId = agentSourcesId(session);
   try {
-    const [spaceLinks, chatLinks] = await Promise.all([
+    const [spaceLinks, chatLinks, agentLinks] = await Promise.all([
       session.space_id ? lib.ensureSources("space", session.space_id) : Promise.resolve([]),
       lib.ensureSources("session", session.id),
+      agentId ? lib.ensureSources("agent", agentId) : Promise.resolve([]),
     ]);
     // The links read but the Library still didn't: what they point at is
     // unknown, so they count as unreadable rather than as nothing.
-    if (hydrateError !== null && [...spaceLinks, ...chatLinks].some((l) => l.enabled)) {
+    if (hydrateError !== null && [...spaceLinks, ...chatLinks, ...agentLinks].some((l) => l.enabled)) {
       throw new Error(hydrateError);
     }
     const { datasets, items } = useLibraryStore.getState();
-    chatItems = expandSources(chatLinks, datasets, items);
+    // The chat's and its agent's, each item once.
+    chatItems = expandSources([...chatLinks, ...agentLinks], datasets, items).filter(
+      (item, i, all) => all.findIndex((x) => x.id === item.id) === i,
+    );
     const inChat = new Set(chatItems.map((i) => i.id));
     spaceItems = expandSources(spaceLinks, datasets, items).filter((i) => !inChat.has(i.id));
   } catch (e) {
@@ -583,12 +595,16 @@ export function estimateChatSources(args: {
     if (f.enabled === false || f.kind !== "text") continue;
     docs.push({ chars: f.data.length, text: f.data });
   }
+  const agentId = agentSourcesId(session);
   const lists = [
     session.space_id ? lib.sources[`space:${session.space_id}`] ?? [] : [],
     lib.sources[`session:${session.id}`] ?? [],
+    agentId ? lib.sources[`agent:${agentId}`] ?? [] : [],
   ];
+  const seen = new Set<string>();
   for (const item of expandSources(lists.flat(), lib.datasets, lib.items)) {
-    if (item.media !== "text") continue;
+    if (item.media !== "text" || seen.has(item.id)) continue;
+    seen.add(item.id);
     docs.push({ chars: item.chars, preview: item.preview });
   }
   if (docs.length === 0) return { tokens: 0, mode: null, count: 0 };

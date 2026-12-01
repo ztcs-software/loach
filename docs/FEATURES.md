@@ -938,10 +938,12 @@ Two layers that compose with the chat's system prompt at send time.
 An agent is a saved setup for a kind of work: a **name**, a one-line
 **description** and an **icon**, **instructions**, optionally a **model**
 and its **settings** (temperature, top P, context length, max tokens,
-Thinking), the **tools** it may use, a **round limit**, and whether it's a
-**sub-agent** other chats can hand tasks to. Make and edit them in **Agents &
-Skills → Agents** (the robot in the sidebar); a switch at the top of that
-page flips to **Skills** (§9.5).
+Thinking), the **tools** it may use, a **round limit**, whether it's a
+**sub-agent** other chats can hand tasks to, and what it brings to its
+chats: a **tone**, **starter prompts**, **memory** on or off, a **folder**
+and **Library sources**. Make and edit them in **Agents & Skills →
+Agents** (the robot in the sidebar); a switch at the top of that page flips
+to **Skills** (§9.5).
 
 - **Picking one.** The agent button next to the composer's **+**, `@` in
   the message box, `/agent <name>`, or **Chat** on an agent's card (a new
@@ -973,6 +975,22 @@ page flips to **Skills** (§9.5).
 - **Round limit** — how many times one reply may go back to the model,
   1–50 (10 by default, as without an agent); tools can run in every round
   but the last (§9).
+- **Tone** (§7.2) — its chats use it unless they pick their own; picking
+  the agent drops a chat's own pick, as it switches the model. Without one
+  the chat's tone, else Settings' default, applies.
+- **Starter prompts** — up to six, shown instead of the general
+  suggestions in an empty chat with the agent; one click puts it in the
+  message box.
+- **Memory** — on by default. Off, its chats neither see what's remembered
+  (global or Space memory) nor have their replies read for new facts.
+- **Folder** — chosen in the native folder dialog once the agent is saved.
+  A chat that picks the agent and has no folder of its own gets it (for
+  the workspace file tools, §9.4); one that already has a folder keeps it,
+  and so do chats that got it when the agent's folder changes or goes.
+  Never in an export, as a chat's isn't.
+- **Library sources** (§4) — linked in its editor once it's saved: its
+  chats draw on them beside the chat's own and its Space's, the chat's own
+  first when they don't all fit.
 - **A Space's default agent** (its **Settings** tab) is the one new chats
   there start as, unless you pick another — or **No agent** — first. An
   agent's model wins over the Space's default model.
@@ -984,9 +1002,25 @@ page flips to **Skills** (§9.5).
   - **Explain Like I'm 5** — plain language and concrete analogies.
   - **Translator** — accurate translation that preserves tone and idiom.
 
-Deleting an agent sends its chats and Spaces back to no agent. Agents
-aren't available in Private Chat (§2.8), which keeps the five built-in
-texts as persona pills.
+On the page each card shows how many chats and Spaces use the agent, and
+its **⋯** menu has:
+
+- **Duplicate** — a new agent with the same settings and Library
+  sources (not its folder), named as a copy. On a built-in agent it's
+  **Customise**: the way to change one.
+- **Export** — saves it as a Markdown file: a `---` header with its
+  settings, then its instructions. Not its folder or Library sources,
+  which only mean something on this machine. **Import** at the top of the
+  page reads one back into a new agent's editor — nothing is saved until
+  you press **Create** — and says what didn't come across. Agent files
+  written for Claude Code import too: their `name`, `description` and
+  instructions, and the tools Loach has under other names (`Read`, `Grep`,
+  `Glob`, `LS`, `Write`, `Edit`); their model and other tools are left
+  out.
+
+Deleting an agent sends its chats and Spaces back to no agent — the
+confirmation says how many. Agents aren't available in Private Chat
+(§2.8), which keeps the five built-in texts as persona pills.
 
 Your agents can also work as **sub-agents**: switch on **Sub-agent** in an
 agent's editor and other chats' models can hand it a task with the

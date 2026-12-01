@@ -150,6 +150,22 @@ pub struct Agent {
     /// Offered to other chats' models as a sub-agent (`agent::delegate`).
     #[serde(default)]
     pub delegatable: bool,
+    /// Tone its chats use unless they pick one (`src/lib/tones.ts` id).
+    #[serde(default)]
+    pub tone_id: Option<String>,
+    /// JSON array of prompts an empty chat with the agent offers to start
+    /// with.
+    #[serde(default)]
+    pub starters_json: Option<String>,
+    /// Folder a chat picking the agent gets when it has none of its own.
+    /// Set only by `pick_agent_workspace` — the native dialog — never from
+    /// the renderer's fields; scrubbed from exports and never restored, as a
+    /// chat's is.
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    /// Whether its chats read and write memories.
+    #[serde(default = "default_true")]
+    pub memory: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -158,9 +174,17 @@ fn default_max_rounds() -> u32 {
     crate::providers::DEFAULT_TOOL_ROUNDS
 }
 
+/// How many chats and Spaces name an agent (`Database::agent_usage`).
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+pub struct AgentUsage {
+    pub agent_id: String,
+    pub chats: i64,
+    pub spaces: i64,
+}
+
 /// An agent's editable fields, as `create_agent` / `update_agent` store them
 /// once `commands` has checked them.
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct AgentFields {
     pub name: String,
     pub icon: String,
@@ -179,10 +203,17 @@ pub struct AgentFields {
     pub description: String,
     #[serde(default)]
     pub delegatable: bool,
+    #[serde(default)]
+    pub tone_id: Option<String>,
+    #[serde(default)]
+    pub starters_json: Option<String>,
+    #[serde(default = "default_true")]
+    pub memory: bool,
 }
 
 const AGENT_SELECT: &str = "SELECT id, name, icon, instructions, provider, model, params_json, tools_json,
-            max_rounds, created_at, updated_at, description, delegatable
+            max_rounds, created_at, updated_at, description, delegatable, tone_id, starters_json,
+            workspace_root, memory
      FROM agents";
 
 fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
@@ -200,6 +231,10 @@ fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
         updated_at: r.get(10)?,
         description: r.get(11)?,
         delegatable: r.get(12)?,
+        tone_id: r.get(13)?,
+        starters_json: r.get(14)?,
+        workspace_root: r.get(15)?,
+        memory: r.get(16)?,
     })
 }
 
@@ -1374,6 +1409,41 @@ impl Database {
         if !has_column(&conn, "agents", "delegatable")? {
             conn.execute_batch("ALTER TABLE agents ADD COLUMN delegatable INTEGER NOT NULL DEFAULT 0;")?;
         }
+        // What an agent brings to its chats beyond a prompt: a tone, starter
+        // prompts, a folder, memory on or off, and Library sources.
+        for (column, def) in [
+            ("tone_id", "TEXT"),
+            ("starters_json", "TEXT"),
+            ("workspace_root", "TEXT"),
+            ("memory", "INTEGER NOT NULL DEFAULT 1"),
+        ] {
+            if !has_column(&conn, "agents", column)? {
+                conn.execute_batch(&format!("ALTER TABLE agents ADD COLUMN {column} {def};"))?;
+            }
+        }
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS agent_library_sources (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+                item_id TEXT REFERENCES library_items(id) ON DELETE CASCADE,
+                dataset_id TEXT REFERENCES library_datasets(id) ON DELETE CASCADE,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                position INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_library_sources_item
+                ON agent_library_sources(owner_id, item_id) WHERE item_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_library_sources_dataset
+                ON agent_library_sources(owner_id, dataset_id) WHERE dataset_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_agent_library_sources_owner
+                ON agent_library_sources(owner_id);
+            CREATE INDEX IF NOT EXISTS idx_agent_library_sources_item_id
+                ON agent_library_sources(item_id);
+            CREATE INDEX IF NOT EXISTS idx_agent_library_sources_dataset_id
+                ON agent_library_sources(dataset_id);
+            "#,
+        )?;
 
         Ok(())
     }
@@ -2646,8 +2716,8 @@ impl Database {
         conn.execute(
             "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
                                  tools_json, max_rounds, created_at, updated_at, description,
-                                 delegatable)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12)",
+                                 delegatable, tone_id, starters_json, memory)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 id,
                 a.name,
@@ -2660,7 +2730,10 @@ impl Database {
                 a.max_rounds,
                 now,
                 a.description,
-                a.delegatable
+                a.delegatable,
+                a.tone_id,
+                a.starters_json,
+                a.memory
             ],
         )?;
         Ok(Agent {
@@ -2675,6 +2748,10 @@ impl Database {
             max_rounds: a.max_rounds,
             description: a.description.clone(),
             delegatable: a.delegatable,
+            tone_id: a.tone_id.clone(),
+            starters_json: a.starters_json.clone(),
+            workspace_root: None,
+            memory: a.memory,
             created_at: now,
             updated_at: now,
         })
@@ -2688,7 +2765,8 @@ impl Database {
         let changed = conn.execute(
             "UPDATE agents SET name = ?1, icon = ?2, instructions = ?3, provider = ?4, model = ?5,
                                params_json = ?6, tools_json = ?7, max_rounds = ?8, updated_at = ?9,
-                               description = ?11, delegatable = ?12
+                               description = ?11, delegatable = ?12, tone_id = ?13,
+                               starters_json = ?14, memory = ?15
              WHERE id = ?10",
             params![
                 a.name,
@@ -2702,10 +2780,42 @@ impl Database {
                 now,
                 id,
                 a.description,
-                a.delegatable
+                a.delegatable,
+                a.tone_id,
+                a.starters_json,
+                a.memory
             ],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Set or clear agent `id`'s folder. Only `pick_agent_workspace` and
+    /// `clear_agent_workspace` call this — the folder never comes from the
+    /// renderer's fields. `false` when there's no such agent.
+    pub fn set_agent_workspace_root(&self, id: &str, root: Option<&str>) -> Result<bool> {
+        let conn = self.conn.lock();
+        let changed = conn.execute("UPDATE agents SET workspace_root = ?1 WHERE id = ?2", params![root, id])?;
+        Ok(changed > 0)
+    }
+
+    /// How many chats and Spaces name each agent (saved or built-in) — for
+    /// its card, and what deleting it would touch.
+    pub fn agent_usage(&self) -> Result<Vec<AgentUsage>> {
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT agent_id, SUM(chats), SUM(spaces) FROM (
+                    SELECT agent_id, COUNT(*) AS chats, 0 AS spaces FROM sessions
+                     WHERE agent_id IS NOT NULL GROUP BY agent_id
+                    UNION ALL
+                    SELECT default_agent_id, 0, COUNT(*) FROM spaces
+                     WHERE default_agent_id IS NOT NULL GROUP BY default_agent_id
+                 ) GROUP BY agent_id",
+            )?;
+            let rows = stmt
+                .query_map([], |r| Ok(AgentUsage { agent_id: r.get(0)?, chats: r.get(1)?, spaces: r.get(2)? }))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
     }
 
     /// Delete agent `id`. The chats and Spaces that named it go back to no
@@ -3580,7 +3690,17 @@ impl Database {
                 space_library_sources: self.all_library_sources(library::SourceOwner::Space)?,
                 session_library_sources: self.all_library_sources(library::SourceOwner::Session)?,
                 session_skills: self.all_session_skills()?,
-                agents: self.list_agents()?,
+                // An agent's folder is a machine-local path, scrubbed as a
+                // chat's is (above).
+                agents: self
+                    .list_agents()?
+                    .into_iter()
+                    .map(|mut a| {
+                        a.workspace_root = None;
+                        a
+                    })
+                    .collect(),
+                agent_library_sources: self.all_library_sources(library::SourceOwner::Agent)?,
             },
         };
         serde_json::to_writer_pretty(out, &doc)?;
@@ -3629,6 +3749,7 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
             DELETE FROM session_library_sources;
@@ -3787,8 +3908,8 @@ impl Database {
             tx.execute(
                 "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
                                      tools_json, max_rounds, created_at, updated_at, description,
-                                     delegatable)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                     delegatable, tone_id, starters_json, memory)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     a.id,
                     a.name,
@@ -3803,6 +3924,9 @@ impl Database {
                     a.updated_at,
                     a.description,
                     a.delegatable,
+                    a.tone_id,
+                    a.starters_json,
+                    a.memory,
                 ],
             )?;
         }
@@ -4029,6 +4153,7 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
             DELETE FROM session_library_sources;
@@ -4100,6 +4225,7 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
             DELETE FROM session_library_sources;
@@ -4264,6 +4390,7 @@ struct SnapshotDataOut {
     session_library_sources: Vec<library::LibrarySource>,
     session_skills: Vec<SessionSkill>,
     agents: Vec<Agent>,
+    agent_library_sources: Vec<library::LibrarySource>,
 }
 
 const ALL_MESSAGES_SQL: &str = "SELECT id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at
@@ -4365,6 +4492,9 @@ pub struct SnapshotData {
     /// the field, like `session_skills`.
     #[serde(default)]
     pub agents: Vec<Agent>,
+    /// Library items / datasets linked to agents. Older builds ignore it.
+    #[serde(default)]
+    pub agent_library_sources: Vec<library::LibrarySource>,
 }
 
 /// Row-count breakdown returned after a successful import.
@@ -5282,6 +5412,9 @@ mod tests {
             max_rounds: 5,
             description: "Answers briefly.".into(),
             delegatable: true,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
         };
         let kept = db.create_agent(&fields("Kept")).unwrap();
         let dropped = db.create_agent(&fields("Dropped")).unwrap();
@@ -5321,6 +5454,80 @@ mod tests {
         assert!(db2.list_agents().unwrap().is_empty());
     }
 
+    /// What an agent brings beyond its prompt: its chats and Spaces are
+    /// counted, its folder never leaves the machine, and its Library links
+    /// travel with it.
+    #[test]
+    fn an_agents_usage_folder_and_sources() {
+        let (db, _dir) = fresh_db();
+        let fields = AgentFields {
+            name: "Reader".into(),
+            icon: "bot".into(),
+            instructions: String::new(),
+            provider: None,
+            model: None,
+            params_json: None,
+            tools_json: None,
+            max_rounds: 10,
+            description: String::new(),
+            delegatable: false,
+            tone_id: Some("direct".into()),
+            starters_json: Some(r#"["Hi"]"#.into()),
+            memory: false,
+        };
+        let agent = db.create_agent(&fields).unwrap();
+        let a = db.create_session("a", "ollama", "m", None, None).unwrap();
+        let b = db.create_session("b", "ollama", "m", None, None).unwrap();
+        db.set_session_agent(&a.id, Some(&agent.id)).unwrap();
+        db.set_session_agent(&b.id, Some(&agent.id)).unwrap();
+        let sp = db.create_space("Work", "", "").unwrap();
+        db.set_space_default_agent(&sp.id, Some(&agent.id)).unwrap();
+        db.set_session_agent(&db.create_session("c", "ollama", "m", None, None).unwrap().id, Some("builtin:translator"))
+            .unwrap();
+        let mut usage = db.agent_usage().unwrap();
+        usage.sort_by(|x, y| x.agent_id.cmp(&y.agent_id));
+        assert_eq!(
+            usage,
+            [
+                AgentUsage { agent_id: agent.id.clone(), chats: 2, spaces: 1 },
+                AgentUsage { agent_id: "builtin:translator".into(), chats: 1, spaces: 0 },
+            ]
+        );
+
+        assert!(db.set_agent_workspace_root(&agent.id, Some("/home/me/project")).unwrap());
+        let item = db
+            .create_library_item(&library::NewLibraryItem {
+                kind: "text",
+                title: "Notes",
+                mime: "text/plain",
+                media: "text",
+                content: "hello",
+                size: 5,
+                url: None,
+                fetched_at: None,
+                truncated: false,
+            }, None)
+            .unwrap();
+        db.add_library_sources(library::SourceOwner::Agent, &agent.id, std::slice::from_ref(&item.id), &[]).unwrap();
+        // Saving the agent's fields leaves its folder alone.
+        db.update_agent(&agent.id, &fields).unwrap();
+        let stored = db.get_agent(&agent.id).unwrap().unwrap();
+        assert_eq!(stored.workspace_root.as_deref(), Some("/home/me/project"));
+        assert_eq!((stored.tone_id.as_deref(), stored.memory), (Some("direct"), false));
+
+        let snap = db.snapshot().unwrap();
+        assert!(snap.data.agents.iter().all(|x| x.workspace_root.is_none()), "the folder leaked into the export");
+        let (db2, _dir2) = fresh_db();
+        db2.restore_snapshot(&snap).unwrap();
+        let restored = db2.get_agent(&agent.id).unwrap().unwrap();
+        assert_eq!(restored.workspace_root, None);
+        assert_eq!(restored.starters_json.as_deref(), Some(r#"["Hi"]"#));
+        assert_eq!(db2.list_library_sources(library::SourceOwner::Agent, &agent.id).unwrap().len(), 1);
+
+        db2.delete_agent(&agent.id).unwrap();
+        assert!(db2.all_library_sources(library::SourceOwner::Agent).unwrap().is_empty(), "links go with the agent");
+    }
+
     /// A deleted agent leaves the tool lists of the agents that could hand
     /// it tasks; the rest of each list stays.
     #[test]
@@ -5337,6 +5544,9 @@ mod tests {
             max_rounds: 10,
             description: String::new(),
             delegatable: true,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
         };
         let sub = db.create_agent(&fields("Sub", None)).unwrap();
         let other = db.create_agent(&fields("Other", None)).unwrap();

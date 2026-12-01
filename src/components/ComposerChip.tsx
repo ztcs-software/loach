@@ -146,23 +146,22 @@ export function SkillChip({ name, onRemove }: { name: string; onRemove: () => vo
 
 export function ToneChip({
   tone,
-  fromGlobal,
+  source,
   onRemove,
 }: {
   tone: Tone;
-  // True when the tone is inherited from Settings → General rather than set
-  // on this chat. Only the tooltip changes — the chip looks the same either
-  // way, because the effect on the next send is identical.
-  fromGlobal: boolean;
+  // Where the tone comes from: set on this chat, its agent's, or inherited
+  // from Settings → General. Only the tooltip changes — the chip looks the
+  // same either way, because the effect on the next send is identical.
+  source: "chat" | "agent" | "global";
   onRemove: () => void;
 }) {
   const Icon = tone.icon;
+  const from = { chat: "set for this chat", agent: "its agent's", global: "your global default" }[source];
   return (
     <div
       className={composerChipClass("config")}
-      title={`Tone: ${tone.label} (${
-        fromGlobal ? "your global default" : "set for this chat"
-      }) — ${tone.description}`}
+      title={`Tone: ${tone.label} (${from}) — ${tone.description}`}
     >
       <Icon className={composerChipIconClass("config")} />
       <span>{tone.label}</span>

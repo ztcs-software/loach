@@ -379,6 +379,9 @@ mod tests {
             max_rounds: 10,
             description: String::new(),
             delegatable: true,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
         })
         .unwrap()
     }
@@ -549,6 +552,9 @@ mod tests {
             max_rounds: 10,
             description: String::new(),
             delegatable: true,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
         };
         db.create_agent(&fields).unwrap();
         fields.name = "Dated".into();
@@ -578,6 +584,9 @@ mod tests {
             max_rounds: 4,
             description: String::new(),
             delegatable: true,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
         })
         .unwrap();
         let reply = GenerationParams {

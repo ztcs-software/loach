@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { TitleBar } from "@/components/TitleBar";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatHeader } from "@/components/ChatHeader";
@@ -85,6 +85,7 @@ import { logger } from "@/lib/logger";
 import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useAgentStore } from "@/stores/agentStore";
+import { agentStarters } from "@/lib/agents";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -755,6 +756,16 @@ function HeroComposer() {
   // No model to send to (setup skipped, nothing installed): say so and where
   // to get one — "Ask anything" over a Send that did nothing was a dead end.
   const noModel = useChatStore((s) => !s.sessions.find((x) => x.id === s.activeSessionId)?.model);
+  // A chat with an agent that offers starter prompts shows those instead of
+  // the general suggestions.
+  const agentId = useChatStore((s) => s.sessions.find((x) => x.id === s.activeSessionId)?.agent_id ?? null);
+  const startersJson = useAgentStore((s) =>
+    agentId ? (s.agents.find((a) => a.id === agentId)?.starters_json ?? null) : null,
+  );
+  const chips = useMemo(() => {
+    const starters = agentStarters({ starters_json: startersJson });
+    return starters.length > 0 ? starters.map((p) => ({ label: p, prompt: p })) : SUGGESTIONS;
+  }, [startersJson]);
 
   // Pick a greeting once per mount so it stays stable while this hero is
   // visible but re-rolls on every fresh empty-state visit (new chat etc.).
@@ -812,12 +823,13 @@ function HeroComposer() {
         </div>
         <ChatInput centered />
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-          {SUGGESTIONS.map((s) => (
+          {chips.map((s) => (
             <button
               key={s.label}
               type="button"
               onClick={() => insertDraft(s.prompt)}
-              className="chip-glass rounded-full px-4 py-2 text-xs font-medium transition-colors"
+              title={s.prompt}
+              className="chip-glass max-w-xs truncate rounded-full px-4 py-2 text-xs font-medium transition-colors"
             >
               {s.label}
             </button>

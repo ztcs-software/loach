@@ -32,6 +32,10 @@ const reviewer: Agent = {
   max_rounds: 4,
   description: "",
   delegatable: false,
+  tone_id: null,
+  starters_json: null,
+  workspace_root: null,
+  memory: true,
   created_at: 0,
   updated_at: 0,
 };
