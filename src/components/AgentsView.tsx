@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Copy,
@@ -116,34 +116,42 @@ async function importAgentFile() {
 export function AgentsView() {
   const [tab, setTab] = useState<AgentsTab>("agents");
   const openEditor = useAgentStore((s) => s.openEditor);
+  // The editor belongs to this page: leaving it closes the editor, which
+  // would otherwise pop up again, reset, on the next visit.
+  useEffect(() => () => useAgentStore.getState().closeEditor(), []);
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <ScrollArea className="flex-1">
         <div className="mx-auto w-full max-w-6xl px-8 py-8">
+          {/* Both tabs' texts and the Agents tab's buttons always take up
+              room — hidden on the other tab — so the tabs below stay put. */}
           <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
               <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight text-foreground">
                 <Bot className="h-6 w-6 text-foreground/60" />
                 Agents &amp; Skills
               </h1>
-              <p className="mt-2 max-w-xl text-sm text-foreground/55">
-                {tab === "agents"
-                  ? "An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or by typing @."
-                  : "Skills teach the model a kind of task. Agents can narrow which ones their chats are offered."}
-              </p>
-            </div>
-            {tab === "agents" && (
-              <div className="flex items-center gap-2">
-                <Button variant="outline" onClick={() => void importAgentFile()} className="gap-1.5 rounded-xl">
-                  <Upload className="h-4 w-4" />
-                  Import
-                </Button>
-                <Button onClick={() => openEditor(null)} className="gap-1.5 rounded-xl">
-                  <Plus className="h-4 w-4" />
-                  New agent
-                </Button>
+              <div className="mt-2 grid max-w-xl text-sm text-foreground/55">
+                <p className={cn("col-start-1 row-start-1", tab !== "agents" && "invisible")}>
+                  An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it
+                  may use and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or
+                  by typing @.
+                </p>
+                <p className={cn("col-start-1 row-start-1", tab !== "skills" && "invisible")}>
+                  Skills teach the model a kind of task. Agents can narrow which ones their chats are offered.
+                </p>
               </div>
-            )}
+            </div>
+            <div className={cn("flex items-center gap-2", tab !== "agents" && "invisible")}>
+              <Button variant="outline" onClick={() => void importAgentFile()} className="gap-1.5 rounded-xl">
+                <Upload className="h-4 w-4" />
+                Import
+              </Button>
+              <Button onClick={() => openEditor(null)} className="gap-1.5 rounded-xl">
+                <Plus className="h-4 w-4" />
+                New agent
+              </Button>
+            </div>
           </header>
 
           <Tabs value={tab} onValueChange={(v) => setTab(v as AgentsTab)}>
@@ -384,7 +392,9 @@ function AgentCard({
       <div className="flex-1" />
 
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10.5px]">
+        {/* Above the stretched button, so the chips' tooltips show; a click
+            on them still opens the agent. */}
+        <div onClick={onOpen} className="relative flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5 text-[10.5px]">
           <MetaChip icon={<Cpu className="h-2.5 w-2.5 shrink-0" />} title={agent.model ? `${agent.provider} · ${agent.model}` : undefined}>
             {agent.model ?? "Chat's model"}
           </MetaChip>
@@ -398,7 +408,7 @@ function AgentCard({
             </MetaChip>
           )}
           <MetaChip icon={<Repeat className="h-2.5 w-2.5 shrink-0" />} title="Tool rounds per reply">
-            {agent.max_rounds} rounds
+            {agent.max_rounds} round{agent.max_rounds === 1 ? "" : "s"}
           </MetaChip>
           {agent.delegatable && (
             <MetaChip
@@ -538,6 +548,7 @@ function AgentEditorDialog() {
   const [skills, setSkills] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   // Seed the fields when a different agent (or a new one) opens: the agent's,
   // a copy's or an imported file's, else blank.
@@ -559,6 +570,10 @@ function AgentEditorDialog() {
     setMemory(a?.memory ?? true);
     setSkills(agentSkills(a));
     setError(null);
+    // Customise swaps a built-in agent's view for the editor in the open
+    // dialog, where focus would stay on the button that is now Create.
+    // (On a fresh opening the field isn't mounted yet: `autoFocus` covers it.)
+    if (!editor.agent?.builtIn) nameRef.current?.focus();
   }, [editor]);
 
   const fields = (): AgentFields | string => {
@@ -628,8 +643,9 @@ function AgentEditorDialog() {
       skills,
     }) !== baseline;
 
-  // Escape, the backdrop, ✕ and Cancel all come through here.
-  const requestClose = async () => {
+  // Escape, the backdrop, ✕, Cancel and the Library picker's Open Library
+  // all come through here. Resolves to whether the editor closed.
+  const requestClose = async (): Promise<boolean> => {
     if (
       dirty &&
       !(await confirm({
@@ -640,9 +656,10 @@ function AgentEditorDialog() {
         destructive: true,
       }))
     ) {
-      return;
+      return false;
     }
     close();
+    return true;
   };
 
   const handleSave = async () => {
@@ -671,7 +688,7 @@ function AgentEditorDialog() {
 
   return (
     <Dialog open={!!editor} onOpenChange={(o) => !o && void requestClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="flex max-h-[84vh] max-w-2xl flex-col">
         <DialogHeader>
           <DialogTitle>{readOnly ? editing!.name : editing ? "Edit agent" : "New agent"}</DialogTitle>
           <DialogDescription>
@@ -681,7 +698,7 @@ function AgentEditorDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="-mr-2 mt-2 max-h-[62vh] space-y-4 overflow-y-auto pr-2">
+        <div className="-mr-2 mt-2 min-h-0 flex-1 space-y-4 overflow-y-auto pr-2">
           {editor?.notes && editor.notes.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11.5px] text-foreground/70">
               <p className="font-medium text-foreground/80">Imported — check it before you save:</p>
@@ -700,6 +717,7 @@ function AgentEditorDialog() {
               maxLength={80}
               disabled={readOnly}
               autoFocus={!readOnly}
+              ref={nameRef}
             />
           </Field>
 
@@ -817,13 +835,15 @@ function AgentEditorDialog() {
 
               <AgentFolder agent={editing} />
 
-              <AgentSources agent={editing} />
+              <AgentSources agent={editing} beforeOpenLibrary={requestClose} />
             </>
           )}
-          {error && <p className="text-xs text-destructive">{error}</p>}
         </div>
 
         <div className="mt-3 flex items-center justify-end gap-2">
+          {/* Beside Save rather than at the end of the form, which is
+              usually scrolled out of sight. */}
+          {error && <p className="mr-auto min-w-0 text-xs text-destructive">{error}</p>}
           {readOnly ? (
             <>
               <Button variant="outline" onClick={close} className="rounded-lg">
@@ -1005,8 +1025,15 @@ function AgentFolder({ agent }: { agent: AgentView | null }) {
 
 /** Library items and datasets the agent's chats draw on, beside the chat's
  *  own and its Space's. Linked straight to the saved agent — so only once
- *  it's saved. */
-function AgentSources({ agent }: { agent: AgentView | null }) {
+ *  it's saved. `beforeOpenLibrary` closes the editor (asking first if it
+ *  has unsaved changes) before the picker leaves for the Library page. */
+function AgentSources({
+  agent,
+  beforeOpenLibrary,
+}: {
+  agent: AgentView | null;
+  beforeOpenLibrary: () => Promise<boolean>;
+}) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const agentId = agent?.id ?? null;
   const links = useLibraryStore((s) => (agentId ? s.sources[`agent:${agentId}`] : undefined));
@@ -1081,6 +1108,7 @@ function AgentSources({ agent }: { agent: AgentView | null }) {
           title="Add from Library"
           description={`Link datasets, texts, files and links to “${agent!.name}”. Every chat with the agent can use them.`}
           confirmLabel="Add to agent"
+          beforeOpenLibrary={beforeOpenLibrary}
           linkedItemIds={list.filter((l) => l.enabled && l.item_id).map((l) => l.item_id!)}
           linkedDatasetIds={list.filter((l) => l.enabled && l.dataset_id).map((l) => l.dataset_id!)}
           offItemIds={list.filter((l) => !l.enabled && l.item_id).map((l) => l.item_id!)}

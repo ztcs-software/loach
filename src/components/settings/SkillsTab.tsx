@@ -182,7 +182,7 @@ export function SkillsTab() {
           <ul className="divide-y divide-foreground/10 rounded-xl border border-foreground/10">
             {catalog.skills.map((skill) => (
               <li key={skill.name} className="flex items-start justify-between gap-4 px-3 py-2.5">
-                <div className={cn("min-w-0", !skill.enabled && "opacity-60")}>
+                <div className={cn("min-w-0 flex-1", !skill.enabled && "opacity-60")}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-xs font-medium text-foreground/85">{skill.name}</span>
                     <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] text-foreground/55">
@@ -190,7 +190,10 @@ export function SkillsTab() {
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-foreground/55">{skill.description}</p>
-                  <p className="mt-0.5 truncate font-mono text-[10px] text-foreground/40" title={skill.path}>
+                  {/* No width of its own (`w-0 min-w-full`): in the page's
+                      scroll area a long path otherwise widened the whole
+                      page instead of being cut short. */}
+                  <p className="mt-0.5 w-0 min-w-full truncate font-mono text-[10px] text-foreground/40" title={skill.path}>
                     {skill.path}
                   </p>
                   {skill.warnings.map((w) => (

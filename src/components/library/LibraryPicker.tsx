@@ -72,6 +72,7 @@ function PickerBody({
   spaceId = null,
   mode = "auto",
   onConfirm,
+  beforeOpenLibrary,
 }: {
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -96,6 +97,10 @@ function PickerBody({
    *  what that mode will do with the selection. */
   mode?: RetrievalMode;
   onConfirm: (sel: LibrarySelection) => void | Promise<void>;
+  /** Run before the empty state's Open Library leaves for the Library page;
+   *  resolving to false stays put — an agent's editor with unsaved changes
+   *  asks first. */
+  beforeOpenLibrary?: () => Promise<boolean>;
 }) {
   const items = useLibraryStore((s) => s.items);
   const datasets = useLibraryStore((s) => s.datasets);
@@ -291,7 +296,8 @@ function PickerBody({
             </p>
             <Button
               className="mt-4 rounded-lg"
-              onClick={() => {
+              onClick={async () => {
+                if (beforeOpenLibrary && !(await beforeOpenLibrary())) return;
                 onOpenChange(false);
                 useSpaceStore.getState().setViewingSpace(null);
                 useModelsStore.getState().setViewingModel(null);
