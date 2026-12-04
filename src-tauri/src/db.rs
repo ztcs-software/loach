@@ -166,6 +166,10 @@ pub struct Agent {
     /// Whether its chats read and write memories.
     #[serde(default = "default_true")]
     pub memory: bool,
+    /// JSON array of skill names whose instructions its chats — and its
+    /// sub-agent runs — start every turn with, as if loaded, or null.
+    #[serde(default)]
+    pub skills_json: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -209,11 +213,13 @@ pub struct AgentFields {
     pub starters_json: Option<String>,
     #[serde(default = "default_true")]
     pub memory: bool,
+    #[serde(default)]
+    pub skills_json: Option<String>,
 }
 
 const AGENT_SELECT: &str = "SELECT id, name, icon, instructions, provider, model, params_json, tools_json,
             max_rounds, created_at, updated_at, description, delegatable, tone_id, starters_json,
-            workspace_root, memory
+            workspace_root, memory, skills_json
      FROM agents";
 
 fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
@@ -235,6 +241,7 @@ fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
         starters_json: r.get(14)?,
         workspace_root: r.get(15)?,
         memory: r.get(16)?,
+        skills_json: r.get(17)?,
     })
 }
 
@@ -1410,12 +1417,14 @@ impl Database {
             conn.execute_batch("ALTER TABLE agents ADD COLUMN delegatable INTEGER NOT NULL DEFAULT 0;")?;
         }
         // What an agent brings to its chats beyond a prompt: a tone, starter
-        // prompts, a folder, memory on or off, and Library sources.
+        // prompts, a folder, memory on or off, preloaded skills, and Library
+        // sources.
         for (column, def) in [
             ("tone_id", "TEXT"),
             ("starters_json", "TEXT"),
             ("workspace_root", "TEXT"),
             ("memory", "INTEGER NOT NULL DEFAULT 1"),
+            ("skills_json", "TEXT"),
         ] {
             if !has_column(&conn, "agents", column)? {
                 conn.execute_batch(&format!("ALTER TABLE agents ADD COLUMN {column} {def};"))?;
@@ -2716,8 +2725,8 @@ impl Database {
         conn.execute(
             "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
                                  tools_json, max_rounds, created_at, updated_at, description,
-                                 delegatable, tone_id, starters_json, memory)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13, ?14, ?15)",
+                                 delegatable, tone_id, starters_json, memory, skills_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 id,
                 a.name,
@@ -2733,7 +2742,8 @@ impl Database {
                 a.delegatable,
                 a.tone_id,
                 a.starters_json,
-                a.memory
+                a.memory,
+                a.skills_json
             ],
         )?;
         Ok(Agent {
@@ -2752,6 +2762,7 @@ impl Database {
             starters_json: a.starters_json.clone(),
             workspace_root: None,
             memory: a.memory,
+            skills_json: a.skills_json.clone(),
             created_at: now,
             updated_at: now,
         })
@@ -2766,7 +2777,7 @@ impl Database {
             "UPDATE agents SET name = ?1, icon = ?2, instructions = ?3, provider = ?4, model = ?5,
                                params_json = ?6, tools_json = ?7, max_rounds = ?8, updated_at = ?9,
                                description = ?11, delegatable = ?12, tone_id = ?13,
-                               starters_json = ?14, memory = ?15
+                               starters_json = ?14, memory = ?15, skills_json = ?16
              WHERE id = ?10",
             params![
                 a.name,
@@ -2783,7 +2794,8 @@ impl Database {
                 a.delegatable,
                 a.tone_id,
                 a.starters_json,
-                a.memory
+                a.memory,
+                a.skills_json
             ],
         )?;
         Ok(changed > 0)
@@ -3898,7 +3910,8 @@ impl Database {
         }
 
         // Screened like the commands screen them: a model only with a known
-        // provider, and a round limit in range. A `tools_json` that doesn't
+        // provider, a round limit in range, and preloaded skills by
+        // well-formed names, as a chat's are. A `tools_json` that doesn't
         // parse reads as "no tools" (see `agent::Policy`), never as all.
         for a in &d.agents {
             let model = a
@@ -3908,8 +3921,8 @@ impl Database {
             tx.execute(
                 "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
                                      tools_json, max_rounds, created_at, updated_at, description,
-                                     delegatable, tone_id, starters_json, memory)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                                     delegatable, tone_id, starters_json, memory, skills_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     a.id,
                     a.name,
@@ -3927,6 +3940,7 @@ impl Database {
                     a.tone_id,
                     a.starters_json,
                     a.memory,
+                    crate::agent::screen_skills(a.skills_json.as_deref()),
                 ],
             )?;
         }
@@ -5415,6 +5429,7 @@ mod tests {
             tone_id: None,
             starters_json: None,
             memory: true,
+            skills_json: None,
         };
         let kept = db.create_agent(&fields("Kept")).unwrap();
         let dropped = db.create_agent(&fields("Dropped")).unwrap();
@@ -5474,6 +5489,7 @@ mod tests {
             tone_id: Some("direct".into()),
             starters_json: Some(r#"["Hi"]"#.into()),
             memory: false,
+            skills_json: Some(r#"["pdf"]"#.into()),
         };
         let agent = db.create_agent(&fields).unwrap();
         let a = db.create_session("a", "ollama", "m", None, None).unwrap();
@@ -5515,13 +5531,17 @@ mod tests {
         assert_eq!(stored.workspace_root.as_deref(), Some("/home/me/project"));
         assert_eq!((stored.tone_id.as_deref(), stored.memory), (Some("direct"), false));
 
-        let snap = db.snapshot().unwrap();
+        let mut snap = db.snapshot().unwrap();
         assert!(snap.data.agents.iter().all(|x| x.workspace_root.is_none()), "the folder leaked into the export");
+        assert_eq!(snap.data.agents[0].skills_json.as_deref(), Some(r#"["pdf"]"#));
+        // A backup's preloaded skills are screened as a chat's are.
+        snap.data.agents[0].skills_json = Some(r#"["pdf","Bad Name","pdf","con"]"#.into());
         let (db2, _dir2) = fresh_db();
         db2.restore_snapshot(&snap).unwrap();
         let restored = db2.get_agent(&agent.id).unwrap().unwrap();
         assert_eq!(restored.workspace_root, None);
         assert_eq!(restored.starters_json.as_deref(), Some(r#"["Hi"]"#));
+        assert_eq!(restored.skills_json.as_deref(), Some(r#"["pdf"]"#));
         assert_eq!(db2.list_library_sources(library::SourceOwner::Agent, &agent.id).unwrap().len(), 1);
 
         db2.delete_agent(&agent.id).unwrap();
@@ -5547,6 +5567,7 @@ mod tests {
             tone_id: None,
             starters_json: None,
             memory: true,
+            skills_json: None,
         };
         let sub = db.create_agent(&fields("Sub", None)).unwrap();
         let other = db.create_agent(&fields("Other", None)).unwrap();

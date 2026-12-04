@@ -37,7 +37,7 @@ use crate::stream::{CutOff, StreamEvent, StreamRegistry, SubTextTo};
 pub(crate) use context::Budget;
 pub(crate) use delegate::Delegation;
 pub(crate) use history::replay;
-pub use policy::{check_fields, check_ref, Policy, MAX_ROUNDS_LIMIT};
+pub use policy::{check_fields, check_ref, screen_skills, Policy, MAX_ROUNDS_LIMIT};
 
 /// A tool call the model asked for, in Loach's terms.
 pub(crate) struct ToolRequest {
@@ -404,9 +404,25 @@ async fn delegate<W: Wire>(
             parent: None,
         },
     );
+    let mut prepared = d.prepare(&call.arguments, r.tools);
+    // Its skills, when this turn has skill tools at all: read from the skill
+    // folders, so raced against Stop as the chat's own are.
+    if let Ok((sub, _)) = prepared.as_mut() {
+        let skills_on = r.tools.iter().any(|t| {
+            t.server_id == crate::tools::builtin::BUILTIN_SERVER_ID && crate::skills::is_skill_tool(&t.name)
+        });
+        if skills_on {
+            let task = crate::skills::prepare_task_async(r.app, r.tool_ctx.session_id, &sub.policy);
+            tokio::select! {
+                biased;
+                _ = r.cancel.notified() => return None,
+                task = task => sub.add_skills(task),
+            }
+        }
+    }
     // The reply keeps one round back to answer with once the sub-agent is
     // done; the sub-agent gets at most its own round limit of the rest.
-    let prepared = d.prepare(&call.arguments, r.tools).and_then(|(sub, task)| {
+    let prepared = prepared.and_then(|(sub, task)| {
         sub_agent_limit(r.rounds.used(), r.rounds.max, sub.max_rounds, !sub.tools.is_empty())
             .map(|limit| (sub, task, limit))
             .ok_or_else(|| {
@@ -430,6 +446,7 @@ async fn delegate<W: Wire>(
                 approval_wait_ms: Default::default(),
                 via: Some(&sub.name),
                 parent: Some(event_id),
+                skills: Some(&sub.skills),
             };
             let budget = Budget::new(sub.params.num_ctx, sub.params.max_tokens, tools_chars(&sub.tools));
             let sub_run = Run {

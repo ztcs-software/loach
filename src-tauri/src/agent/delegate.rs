@@ -22,8 +22,10 @@
 //!   Thinking apply: a request changes those without a reload.
 //! - **Narrower tools.** This turn's tools, narrowed to the agent's own list
 //!   — never more than the chat has. Not `update_plan` (its plan would
-//!   replace the reply's), nor skills (loading one marks it loaded in the
-//!   chat).
+//!   replace the reply's). Skills likewise: of those this turn may use, the
+//!   ones its agent allows, with the instructions of the ones it preloads in
+//!   its system prompt (`skills::prepare_task`). Loading one lasts for its
+//!   task and records nothing in the chat.
 //!
 //! The targets are the user's saved agents marked as sub-agents
 //! (`Agent::delegatable`, opt-in) other than the chat's own — and, when the
@@ -106,6 +108,26 @@ pub(crate) struct Prepared {
     pub params: GenerationParams,
     /// Its agent's round limit.
     pub max_rounds: u32,
+    /// What its agent allows, for its skills ([`Self::add_skills`]).
+    pub policy: Policy,
+    /// The skills its skill tools reach (`skills::Task::scope`): none until
+    /// [`Self::add_skills`].
+    pub skills: Vec<String>,
+}
+
+impl Prepared {
+    /// Give it its skills: their instructions after its prompt, and the
+    /// skill tools.
+    pub fn add_skills(&mut self, task: crate::skills::Task) {
+        if let Some(block) = task.prompt {
+            self.system_prompt.push_str("
+
+");
+            self.system_prompt.push_str(&block);
+        }
+        self.tools.extend(task.tools);
+        self.skills = task.scope;
+    }
 }
 
 impl Delegation {
@@ -192,9 +214,9 @@ impl Delegation {
         let tools: Vec<McpToolDef> = tools
             .iter()
             .filter(|t| {
-                // Never its own delegation (one level), the plan (it would
-                // replace the reply's) or skills (loading one marks it
-                // loaded in the chat).
+                // Never its own delegation (one level) or the plan (it would
+                // replace the reply's). The chat's skill tools neither: they
+                // load into the chat, so `add_skills` brings its own.
                 let withheld = is_delegate_tool(t)
                     || crate::tools::plan::is_plan_tool(t)
                     || (t.server_id == BUILTIN_SERVER_ID && crate::skills::is_skill_tool(&t.name));
@@ -235,6 +257,8 @@ impl Delegation {
             tools,
             params: sub_agent_params(&self.params, &target.agent),
             max_rounds: policy.max_rounds,
+            policy,
+            skills: Vec::new(),
         };
         Ok((prepared, task.to_string()))
     }
@@ -382,6 +406,7 @@ mod tests {
             tone_id: None,
             starters_json: None,
             memory: true,
+            skills_json: None,
         })
         .unwrap()
     }
@@ -555,6 +580,7 @@ mod tests {
             tone_id: None,
             starters_json: None,
             memory: true,
+            skills_json: None,
         };
         db.create_agent(&fields).unwrap();
         fields.name = "Dated".into();
@@ -587,6 +613,7 @@ mod tests {
             tone_id: None,
             starters_json: None,
             memory: true,
+            skills_json: None,
         })
         .unwrap();
         let reply = GenerationParams {

@@ -30,6 +30,7 @@ const saved = (id: string, name: string, tools_json: string | null = null): Agen
   delegatable: false,
   tone_id: null,
   starters_json: null,
+  skills_json: null,
   workspace_root: null,
   memory: true,
   created_at: 0,

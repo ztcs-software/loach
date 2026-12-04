@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   SquareTerminal,
   Trash2,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import { useSnippetStore } from "@/stores/snippetStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
+import { pickSuggestionSet } from "@/lib/homePills";
 import { openExternal } from "@/lib/tauri";
 import { cn, relativeTime } from "@/lib/utils";
 import type { Snippet } from "@/types";
@@ -125,6 +127,15 @@ export function SnippetsLibrary() {
                 Prompt gallery
                 <ExternalLink className="h-3.5 w-3.5" />
               </button>
+              <Button
+                variant="outline"
+                onClick={() => useUIStore.getState().setPillCustomizerSet(pickSuggestionSet())}
+                className="gap-1.5 rounded-xl"
+                title="Pin snippets to the pills under the message box on a new chat"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                New-chat pills
+              </Button>
               <Button
                 onClick={() => openDialog("new")}
                 className="gap-1.5 rounded-xl"

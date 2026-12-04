@@ -28,6 +28,7 @@ import { SnippetDialog } from "@/components/SnippetDialog";
 import { ItemPreviewDialog, TextEditorDialog } from "@/components/library/LibraryDialogs";
 import { SnippetVariableDialog } from "@/components/SnippetVariableDialog";
 import { SnippetVariableFillDialog } from "@/components/SnippetVariableFillDialog";
+import { PillCustomizerDialog } from "@/components/PillCustomizerDialog";
 const SnippetsLibrary = lazy(() =>
   import("@/components/SnippetsLibrary").then((m) => ({ default: m.SnippetsLibrary })),
 );
@@ -75,7 +76,7 @@ import { ToastHost } from "@/components/ToastHost";
 import { ConfirmDialogHost } from "@/components/ConfirmDialog";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
-import { RefreshCw, SquarePen } from "lucide-react";
+import { RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useMcpStore } from "@/stores/mcpStore";
@@ -86,6 +87,9 @@ import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useAgentStore } from "@/stores/agentStore";
 import { agentStarters } from "@/lib/agents";
+import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
+import { expandAndPrimeSnippet } from "@/lib/runSnippet";
+import type { Snippet } from "@/types";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -584,6 +588,9 @@ export default function App() {
         <ErrorBoundary name="Snippet variable fill">
           <SnippetVariableFillDialog />
         </ErrorBoundary>
+        <ErrorBoundary name="Pill customizer">
+          <PillCustomizerDialog />
+        </ErrorBoundary>
         {showOnboarding && (
           <ErrorBoundary name="Onboarding">
             <Suspense fallback={null}>
@@ -637,26 +644,6 @@ export default function App() {
     </>
   );
 }
-
-const SUGGESTIONS: { label: string; prompt: string }[] = [
-  {
-    label: "Explain a concept",
-    prompt: "Explain the following concept clearly, with a small example: ",
-  },
-  {
-    label: "Write code",
-    prompt: "Write a function in TypeScript that ",
-  },
-  {
-    label: "Summarize a file",
-    prompt:
-      "Summarize the attached file in 5 bullet points, highlighting the key takeaways.",
-  },
-  {
-    label: "Brainstorm",
-    prompt: "Help me brainstorm 10 creative ideas about ",
-  },
-];
 
 const HERO_GREETINGS = [
   "How can I help today?",
@@ -762,16 +749,44 @@ function HeroComposer() {
   const startersJson = useAgentStore((s) =>
     agentId ? (s.agents.find((a) => a.id === agentId)?.starters_json ?? null) : null,
   );
-  const chips = useMemo(() => {
-    const starters = agentStarters({ starters_json: startersJson });
-    return starters.length > 0 ? starters.map((p) => ({ label: p, prompt: p })) : SUGGESTIONS;
-  }, [startersJson]);
+  const starters = useMemo(() => agentStarters({ starters_json: startersJson }), [startersJson]);
+  const homePills = useSettingsStore((s) => s.home_pills);
+  const snippets = useSnippetStore((s) => s.snippets);
+  const snippetsHydrated = useSnippetStore((s) => s.hydrated);
 
   // Pick a greeting once per mount so it stays stable while this hero is
   // visible but re-rolls on every fresh empty-state visit (new chat etc.).
   const [headingText] = useState(
     () => HERO_GREETINGS[Math.floor(Math.random() * HERO_GREETINGS.length)],
   );
+  // The suggestion set, picked the same way.
+  const [suggestionSet] = useState(() => pickSuggestionSet());
+
+  const chips = useMemo(() => {
+    if (starters.length > 0) {
+      return starters.map((p) => ({ key: p, label: p, title: p, snippet: false, run: () => insertDraft(p) }));
+    }
+    const layout = parsePillLayout(homePills);
+    // A pinned slot would show its suggestion until the snippets load.
+    if (!snippetsHydrated && layout.slots.some(Boolean)) return [];
+    return resolvePills(layout, SUGGESTION_SETS[suggestionSet]!, snippets).map((pill, i) =>
+      pill.kind === "snippet"
+        ? {
+            key: `${i}:${pill.snippet.id}`,
+            label: pill.snippet.title,
+            title: pill.snippet.prompt,
+            snippet: true,
+            run: () => runSnippetPill(pill.snippet),
+          }
+        : {
+            key: `${i}:${pill.label}`,
+            label: pill.label,
+            title: pill.prompt,
+            snippet: false,
+            run: () => insertDraft(pill.prompt),
+          },
+    );
+  }, [starters, homePills, snippets, snippetsHydrated, suggestionSet, insertDraft]);
 
   return (
     <div className="flex flex-1 items-center justify-center px-6">
@@ -825,17 +840,49 @@ function HeroComposer() {
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
           {chips.map((s) => (
             <button
-              key={s.label}
+              key={s.key}
               type="button"
-              onClick={() => insertDraft(s.prompt)}
-              title={s.prompt}
-              className="chip-glass max-w-xs truncate rounded-full px-4 py-2 text-xs font-medium transition-colors"
+              onClick={s.run}
+              title={s.title}
+              className="chip-glass inline-flex max-w-xs items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors"
             >
-              {s.label}
+              {s.snippet && <SquareTerminal className="h-3 w-3 shrink-0 opacity-60" />}
+              <span className="truncate">{s.label}</span>
             </button>
           ))}
         </div>
+        {/* An agent's starters are its own; there's nothing to customize. */}
+        {starters.length === 0 && (
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => useUIStore.getState().setPillCustomizerSet(suggestionSet)}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-foreground/45 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              Customize
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+/** A pinned snippet's pill: what its Run does, in this empty chat instead of
+ *  a new one — switched to the snippet's model, if it pins one, once the
+ *  prompt is final (a cancelled fill-in changes nothing). */
+function runSnippetPill(snippet: Snippet) {
+  void expandAndPrimeSnippet(snippet, async () => {
+    const { sessions, activeSessionId, setSessionModel } = useChatStore.getState();
+    const chat = sessions.find((s) => s.id === activeSessionId);
+    if (
+      chat &&
+      snippet.provider &&
+      snippet.model &&
+      (chat.provider !== snippet.provider || chat.model !== snippet.model)
+    ) {
+      await setSessionModel(chat.id, snippet.provider, snippet.model, { remember: false });
+    }
+  });
 }

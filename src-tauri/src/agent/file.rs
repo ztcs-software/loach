@@ -1,7 +1,8 @@
 //! An agent as a Markdown file: a `---` header with its settings, then its
 //! instructions — the shape coding agents' own agent files take (Claude
-//! Code's `name` / `description` / `tools` / `model` header), so one written
-//! for them imports too, as far as Loach has the same tools.
+//! Code's `name` / `description` / `tools` / `model` / `skills` header), so
+//! one written for them imports too, as far as Loach has the same tools.
+//! Its `skills` are the ones it preloads, as Claude Code's are.
 //!
 //! Export writes what the agent is, not what's local to this machine: never
 //! its folder (a path, as an export scrubs a chat's) nor its Library
@@ -14,7 +15,7 @@
 
 use serde::Serialize;
 
-use super::policy::{MAX_DESCRIPTION_CHARS, MAX_ROUNDS_LIMIT, MAX_STARTERS, MAX_STARTER_CHARS};
+use super::policy::{MAX_DESCRIPTION_CHARS, MAX_ROUNDS_LIMIT, MAX_SKILLS, MAX_STARTERS, MAX_STARTER_CHARS};
 use crate::db::{Agent, AgentFields};
 
 /// Largest agent file import reads.
@@ -70,6 +71,11 @@ pub fn render(agent: &Agent) -> String {
         let ids: Vec<String> = serde_json::from_str(json).unwrap_or_default();
         let list = if ids.is_empty() { "none".to_string() } else { ids.join(", ") };
         out.push_str(&format!("tools: {list}\n"));
+    }
+    let skills: Vec<String> =
+        agent.skills_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    if !skills.is_empty() {
+        out.push_str(&format!("skills: {}\n", skills.join(", ")));
     }
     out.push_str(&format!("max_rounds: {}\n", agent.max_rounds));
     if agent.delegatable {
@@ -136,6 +142,7 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
         tone_id: None,
         starters_json: None,
         memory: true,
+        skills_json: None,
     };
     let key = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c == '-' || c.is_ascii_lowercase() || c.is_ascii_digit());
     for (k, v) in crate::skills::frontmatter_fields(header) {
@@ -159,6 +166,7 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
                 Err(_) => notes.push("Its model settings couldn't be read, so they were left out.".into()),
             },
             "tools" => fields.tools_json = Some(tool_list(v, &mut notes)),
+            "skills" => fields.skills_json = skill_list(v, &mut notes),
             "max_rounds" => match v.parse::<u32>() {
                 Ok(n) if (1..=MAX_ROUNDS_LIMIT).contains(&n) => fields.max_rounds = n,
                 _ => notes.push(format!("Round limit `{v}` is out of range, so it's the default.")),
@@ -185,10 +193,54 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
             _ => {}
         }
     }
+    // Claude Code's docs write `skills` as a YAML list, which the header
+    // reader skips.
+    if fields.skills_json.is_none() {
+        if let Some(v) = yaml_list(header, "skills") {
+            fields.skills_json = skill_list(&v, &mut notes);
+        }
+    }
     if fields.name.is_empty() {
         fields.name = capped(fallback_name.trim(), MAX_NAME_CHARS, "name", &mut notes);
     }
     Ok(ImportedAgent { fields, notes })
+}
+
+/// A header's `skills` — comma-separated, or a flow list (`[a, b]`) — as a
+/// skill list: the well-formed names, once each, at most [`MAX_SKILLS`].
+/// Whether they're installed here is for the editor to show.
+fn skill_list(value: &str, notes: &mut Vec<String>) -> Option<String> {
+    let value = value.trim().trim_start_matches('[').trim_end_matches(']');
+    let mut names: Vec<String> = Vec::new();
+    let mut bad: Vec<&str> = Vec::new();
+    for name in value.split(',').map(|n| n.trim().trim_matches(['"', '\''])).filter(|n| !n.is_empty()) {
+        if !crate::skills::is_valid_name(name) {
+            bad.push(name);
+        } else if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+    if !bad.is_empty() {
+        notes.push(format!("{} isn't a skill name Loach can use, so it was left out.", bad.join(", ")));
+    }
+    if names.len() > MAX_SKILLS {
+        names.truncate(MAX_SKILLS);
+        notes.push(format!("Only the first {MAX_SKILLS} skills were kept."));
+    }
+    (!names.is_empty()).then(|| serde_json::to_string(&names).ok()).flatten()
+}
+
+/// A top-level `key:` whose value is a YAML block list (`- item` lines), as
+/// one comma-separated value.
+fn yaml_list(header: &str, key: &str) -> Option<String> {
+    let mut lines = header.lines();
+    lines.find(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(':')).is_some_and(|r| r.trim().is_empty()))?;
+    let items: Vec<&str> = lines
+        .take_while(|l| l.trim().is_empty() || l.starts_with([' ', '\t', '-']))
+        .filter_map(|l| l.trim().strip_prefix('-'))
+        .map(str::trim)
+        .collect();
+    (!items.is_empty()).then(|| items.join(", "))
 }
 
 /// A header's `tools`, as a tool list: Loach's own ids as they are, else
@@ -237,6 +289,7 @@ mod tests {
             starters_json: Some(r#"["Find the parser","What's in src?"]"#.into()),
             workspace_root: Some("/home/me/project".into()),
             memory: false,
+            skills_json: Some(r#"["pdf","docx"]"#.into()),
             created_at: 1,
             updated_at: 2,
         }
@@ -261,6 +314,7 @@ mod tests {
         assert_eq!(f.tone_id.as_deref(), Some("direct"));
         assert!(!f.memory);
         assert_eq!(f.starters_json, a.starters_json);
+        assert_eq!(f.skills_json, a.skills_json);
         assert_eq!(f.instructions, a.instructions);
     }
 
@@ -287,6 +341,20 @@ mod tests {
         assert_eq!(got.fields.instructions, "You review code.");
         assert!(got.notes.iter().any(|n| n.contains("Bash")), "{:?}", got.notes);
         assert!(got.notes.iter().any(|n| n.contains("sonnet")), "{:?}", got.notes);
+    }
+
+    #[test]
+    fn a_claude_code_agents_skills_import_as_preloaded_ones() {
+        let skills = |text: &str| parse(text, "x").unwrap().fields.skills_json;
+        let text = "---\nname: pdf-filler\ndescription: Fills PDFs.\nskills:\n  - pdf\n  - \"docx\"\n  - pdf\n\
+                    model: inherit\n---\nFill forms.\n";
+        assert_eq!(skills(text).as_deref(), Some(r#"["pdf","docx"]"#));
+        assert_eq!(skills("---\nname: a\nskills:\n- pdf\n---\n").as_deref(), Some(r#"["pdf"]"#));
+        assert_eq!(skills("---\nname: a\nskills: pdf, docx\n---\n").as_deref(), Some(r#"["pdf","docx"]"#));
+        assert_eq!(skills("---\nname: a\n---\n"), None);
+        let got = parse("---\nname: a\nskills: [pdf, Not Valid]\n---\n", "x").unwrap();
+        assert_eq!(got.fields.skills_json.as_deref(), Some(r#"["pdf"]"#));
+        assert!(got.notes.iter().any(|n| n.contains("Not Valid")), "{:?}", got.notes);
     }
 
     #[test]

@@ -17,6 +17,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
@@ -46,7 +47,7 @@ import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
 import { openSessionWorkspace } from "@/lib/tauri";
 import { chatRetrievalMode } from "@/lib/sources";
 import { AgentChip, ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
-import { AgentMenu, AgentPalette } from "./AgentPicker";
+import { AgentPalette, AgentSubmenu } from "./AgentPicker";
 import { WorkspaceNotice } from "./WorkspaceNotice";
 import { PlanChecklist } from "./PlanChecklist";
 import { LibraryPicker, type LibrarySelection } from "./library/LibraryPicker";
@@ -63,6 +64,7 @@ import {
 import { useLibraryStore } from "@/stores/libraryStore";
 import {
   agentMentionAt,
+  agentSkills,
   allAgents,
   agentToneOf,
   findAgent,
@@ -293,7 +295,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
   const [commandResult, setCommandResult] = useState<CommandResult | null>(null);
-  // Library: the "+ → From Library" picker, and the `#` mention list. The
+  // Library: the "+ → Add from Library" picker, and the `#` mention list. The
   // caret is tracked so the mention follows the token being typed, not the
   // end of the text.
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
@@ -320,24 +322,28 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   );
   const chatSources = useChatSources(composerSessionId, sourcesSpaceId);
   const hasChatSources = chatSources.chips.length > 0 || chatSources.spaceCount > 0;
-  // Skills loaded in this chat. Shown only while skills are on, and only
-  // those still enabled once the catalogue is known: the rest aren't sent.
+  // Skills loaded in this chat, after those its agent preloads. Shown only
+  // while skills are on, and only those still enabled once the catalogue is
+  // known: the rest aren't sent.
   const skillsOn = useSettingsStore((s) => s.skills_enabled);
   const recordedSkills = useSkillStore((s) =>
     composerSessionId ? s.bySession[composerSessionId] : undefined,
   );
   const skillCatalog = useSkillStore((s) => s.catalog);
+  const agentPreloads = agentSkills(activeAgent);
+  const hasAgentSkills = agentPreloads.length > 0;
   useEffect(() => {
-    if (!skillsOn || !composerSessionId) return;
+    if (!skillsOn || (!composerSessionId && !hasAgentSkills)) return;
     const skills = useSkillStore.getState();
-    void skills.loadSession(composerSessionId).catch(() => {});
+    if (composerSessionId) void skills.loadSession(composerSessionId).catch(() => {});
     if (!skills.catalog) void skills.loadCatalog().catch(() => {});
-  }, [skillsOn, composerSessionId]);
+  }, [skillsOn, composerSessionId, hasAgentSkills]);
+  const sentSkill = (name: string) =>
+    !skillCatalog || skillCatalog.skills.some((s) => s.name === name && s.enabled);
+  const preloadedSkills = skillsOn ? agentPreloads.filter(sentSkill) : [];
   const chatSkills = !skillsOn
     ? []
-    : (recordedSkills ?? []).filter(
-        (name) => !skillCatalog || skillCatalog.skills.some((s) => s.name === name && s.enabled),
-      );
+    : (recordedSkills ?? []).filter((name) => !preloadedSkills.includes(name) && sentSkill(name));
   const removeSkill = (name: string) => {
     if (!composerSessionId) return;
     void useSkillStore
@@ -1224,6 +1230,8 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                 onRemove={clearTone}
               />
             )}
+            {activeAgent &&
+              preloadedSkills.map((name) => <SkillChip key={`agent:${name}`} name={name} agent={activeAgent.name} />)}
             {chatSkills.map((name) => (
               <SkillChip key={name} name={name} onRemove={() => removeSkill(name)} />
             ))}
@@ -1302,19 +1310,20 @@ export function ChatInput({ centered = false }: ChatInputProps) {
 
           <div className="flex items-end gap-2">
             {/* Composer "+" menu. Two ways to bring material into a chat, and
-                they are not variants of each other: "Add files" copies the
-                contents into this one message, while "Add directory" grants
-                the model tools over a folder for the rest of the chat. The
-                menu copy leans on that difference — picking the wrong one
-                silently does something quite unlike what was intended. */}
+                they are not variants of each other: "Attach files" copies the
+                contents into this one message, while "Work in directory"
+                grants the model tools over a folder for the rest of the chat.
+                The labels lean on that difference — picking the wrong one
+                silently does something quite unlike what was intended. The
+                agent, a setting rather than material, sits below a divider. */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="Add files, Library sources or a directory"
-                  title="Add files, Library sources or a directory"
+                  aria-label="Add files, Library sources, a directory or an agent"
+                  title="Add files, Library sources, a directory or an agent"
                   className="rounded-full text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
                 >
                   <Plus className="h-4 w-4" />
@@ -1323,21 +1332,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               <DropdownMenuContent align="start" className="min-w-[248px]">
                 <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                   <FileUp className="mr-2 h-4 w-4" />
-                  <div className="min-w-0">
-                    <div>Add files</div>
-                    <p className="text-[11px] text-foreground/50">
-                      Attach their contents to this message
-                    </p>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setLibraryPickerOpen(true)}>
-                  <Library className="mr-2 h-4 w-4" />
-                  <div className="min-w-0">
-                    <div>From Library</div>
-                    <p className="text-[11px] text-foreground/50">
-                      Use saved sources in this chat · or type #
-                    </p>
-                  </div>
+                  Attach files
                 </DropdownMenuItem>
                 {/* Changing the folder waits for a running reply to end: that
                     turn keeps the folder it started with (see WorkspaceNotice's
@@ -1350,20 +1345,16 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                   }
                 >
                   <FolderOpen className="mr-2 h-4 w-4" />
-                  <div className="min-w-0">
-                    <div>{workspaceRoot ? "Change directory" : "Add directory"}</div>
-                    <p className="text-[11px] text-foreground/50">
-                      {!composerSessionId
-                        ? "Send a message first to start this chat"
-                        : streamingThisChat && workspaceRoot
-                          ? "Wait for the reply to finish"
-                          : "Let the model read and edit files in a folder"}
-                    </p>
-                  </div>
+                  {workspaceRoot ? "Change directory" : "Work in directory"}
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setLibraryPickerOpen(true)}>
+                  <Library className="mr-2 h-4 w-4" />
+                  Add from Library
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <AgentSubmenu activeId={activeAgent?.id ?? null} onPick={applyAgent} />
               </DropdownMenuContent>
             </DropdownMenu>
-            <AgentMenu activeId={activeAgent?.id ?? null} onPick={applyAgent} />
             <input
               ref={fileInputRef}
               type="file"

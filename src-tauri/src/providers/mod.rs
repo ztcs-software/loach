@@ -98,6 +98,10 @@ pub(crate) struct ToolCallCtx<'a> {
     /// The `delegate` call that sub-agent works under, whose card holds
     /// theirs. `None` for the reply's own.
     pub parent: Option<&'a str>,
+    /// The skills that sub-agent may use (`skills::Task::scope`): its skill
+    /// tool calls reach only these, and record nothing in the chat. `None`
+    /// for the reply's own, which reach the chat's.
+    pub skills: Option<&'a [String]>,
 }
 
 impl ToolCallCtx<'_> {
@@ -176,9 +180,10 @@ pub(crate) async fn execute_tool_call(
     let script_run = if every_time {
         let (app, root, args) = (ctx.app.clone(), ctx.workspace_root.map(|p| p.to_path_buf()), args.clone());
         let (tool, sid) = (tool_name.to_string(), ctx.session_id.map(str::to_owned));
+        let scope = ctx.skills.map(<[String]>::to_vec);
         let probe = tokio::task::spawn_blocking(move || {
             if tool == crate::skills::RUN_SKILL_SCRIPT {
-                crate::skills::script_preview(&app, sid.as_deref(), root.as_deref(), &args)
+                crate::skills::script_preview(&app, sid.as_deref(), root.as_deref(), scope.as_deref(), &args)
             } else {
                 crate::tools::run_script::preview(root.as_deref(), &args)
             }
@@ -305,7 +310,7 @@ pub(crate) async fn execute_tool_call(
     // it kills the process.
     let dispatch = async {
         if builtin && crate::skills::is_skill_tool(tool_name) {
-            Ok(crate::skills::dispatch(ctx.app, ctx.session_id, ctx.workspace_root, tool_name, args).await)
+            Ok(crate::skills::dispatch(ctx.app, ctx.session_id, ctx.workspace_root, ctx.skills, tool_name, args).await)
         } else if builtin && tool_name == crate::tools::run_script::TOOL_NAME {
             Ok(crate::tools::run_script::dispatch(ctx.db, ctx.workspace_root, args).await)
         } else if builtin && tool_name == crate::tools::plan::TOOL_NAME {

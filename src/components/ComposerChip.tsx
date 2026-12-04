@@ -131,15 +131,21 @@ export function AgentChip({
 /** A skill loaded in this chat (`/skill`, or the model's `activate_skill`).
  *  Config, not payload: its instructions go with every message until the
  *  chip is removed. */
-export function SkillChip({ name, onRemove }: { name: string; onRemove: () => void }) {
+/** A skill loaded in the chat, or — `agent` — one its agent preloads,
+ *  which only the agent's editor can take away. */
+export function SkillChip({ name, agent, onRemove }: { name: string; agent?: string; onRemove?: () => void }) {
   return (
     <div
       className={composerChipClass("config")}
-      title={`Skill: ${name} — its instructions go with every message in this chat`}
+      title={
+        agent
+          ? `Skill: ${name} — the ${agent} agent loads it, so its instructions go with every message`
+          : `Skill: ${name} — its instructions go with every message in this chat`
+      }
     >
       <Puzzle className={composerChipIconClass("config")} />
       <span>{name}</span>
-      <ChipRemove label={`Remove the ${name} skill from this chat`} onClick={onRemove} />
+      {onRemove && <ChipRemove label={`Remove the ${name} skill from this chat`} onClick={onRemove} />}
     </div>
   );
 }

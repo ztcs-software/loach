@@ -13,7 +13,15 @@ import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { CHAT_LABELS } from "@/lib/labels";
 import { logger } from "@/lib/logger";
-import { agentToneOf, agentToolIds, allAgents, BUILT_IN_PREFIX, findAgent, type AgentView } from "@/lib/agents";
+import {
+  agentSkills,
+  agentToneOf,
+  agentToolIds,
+  allAgents,
+  BUILT_IN_PREFIX,
+  findAgent,
+  type AgentView,
+} from "@/lib/agents";
 import { parseDelegation } from "@/lib/delegation";
 import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
@@ -837,10 +845,18 @@ async function runFetch(rest: string): Promise<CommandResult> {
   ]);
 }
 
+/** The skills chat `sid`'s agent preloads. */
+function agentPreloadedSkills(sid: string | null): string[] {
+  if (!sid) return [];
+  const agentId = useChatStore.getState().sessions.find((s) => s.id === sid)?.agent_id;
+  return agentId ? agentSkills(useAgentStore.getState().agents.find((a) => a.id === agentId)) : [];
+}
+
 /** `/skill` lists the enabled skills; `/skill <name>` loads one into the
  *  chat — the same as the model calling `activate_skill`, so its
  *  instructions go with every message from now on. A unique prefix or
- *  substring is enough. */
+ *  substring is enough. A skill the chat's agent preloads is loaded
+ *  already. */
 async function runSkill(rest: string): Promise<CommandResult> {
   if (!useSettingsStore.getState().skills_enabled) {
     throw new Error("Skills are off. Turn them on in Agents & Skills → Skills.");
@@ -854,11 +870,12 @@ async function runSkill(rest: string): Promise<CommandResult> {
     }
     const sid = composerSessionId();
     const loaded = sid ? await skills.loadSession(sid) : [];
+    const preloaded = agentPreloadedSkills(sid);
     return listItems(
       "Skills",
       enabled.map((s) => ({
         label: s.name,
-        detail: loaded.includes(s.name) ? "loaded" : undefined,
+        detail: preloaded.includes(s.name) ? "loaded by its agent" : loaded.includes(s.name) ? "loaded" : undefined,
         hint: s.description,
       })),
     );
@@ -876,6 +893,9 @@ async function runSkill(rest: string): Promise<CommandResult> {
     );
   }
   const skill = matches[0]!;
+  if (agentPreloadedSkills(session.id).includes(skill.name)) {
+    return ok("Already loaded", `${skill.name} — this chat's agent loads it on every message.`);
+  }
   await skills.setActive(session.id, skill.name, true);
   return ok("Skill loaded", `${skill.name} — its instructions now go with every message in this chat.`);
 }

@@ -331,6 +331,7 @@ pub async fn chat_stream(
         approval_wait_ms: Default::default(),
         via: None,
         parent: None,
+        skills: None,
     };
 
     // Defense-in-depth SSRF guard. The shared HTTP client is intentionally

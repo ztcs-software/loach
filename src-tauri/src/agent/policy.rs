@@ -32,6 +32,9 @@ const MAX_KEY_CHARS: usize = 40;
 /// Starter prompts an agent may offer, and how long each may be.
 pub const MAX_STARTERS: usize = 6;
 pub const MAX_STARTER_CHARS: usize = 300;
+/// Skills an agent may preload. Each one's instructions go with every
+/// message of its chats.
+pub const MAX_SKILLS: usize = 10;
 
 /// The id an agent's tool list names a tool by: a built-in (`run_script`
 /// included) by its name, an MCP tool by its server's id and its name, so
@@ -52,12 +55,16 @@ pub struct Policy {
     /// them.
     pub tools: Option<HashSet<String>>,
     pub max_rounds: u32,
+    /// Skills loaded on every turn without the model asking
+    /// (`Agent::skills_json`), in the agent's order. Allowed whatever
+    /// `tools` says.
+    pub preloaded: Vec<String>,
 }
 
 impl Default for Policy {
     /// No agent, or a built-in one: every tool, the default round limit.
     fn default() -> Self {
-        Self { tools: None, max_rounds: DEFAULT_TOOL_ROUNDS }
+        Self { tools: None, max_rounds: DEFAULT_TOOL_ROUNDS, preloaded: Vec::new() }
     }
 }
 
@@ -65,7 +72,7 @@ impl Policy {
     /// When the agent can't be read: no tools rather than all of them, so a
     /// read-only agent doesn't get the write tools over a hiccup.
     fn closed() -> Self {
-        Self { tools: Some(HashSet::new()), max_rounds: DEFAULT_TOOL_ROUNDS }
+        Self { tools: Some(HashSet::new()), ..Self::default() }
     }
 
     pub fn of(agent: &Agent) -> Self {
@@ -78,7 +85,13 @@ impl Policy {
                 .into_iter()
                 .collect()
         });
-        Self { tools, max_rounds: agent.max_rounds.clamp(1, MAX_ROUNDS_LIMIT) }
+        let preloaded = agent.skills_json.as_deref().map_or_else(Vec::new, |json| {
+            skill_names(json).unwrap_or_else(|| {
+                tracing::warn!("agent `{}` has an unreadable skill list; it preloads none", agent.id);
+                Vec::new()
+            })
+        });
+        Self { tools, max_rounds: agent.max_rounds.clamp(1, MAX_ROUNDS_LIMIT), preloaded }
     }
 
     /// The policy of the agent named `agent_id` (none, a built-in, or a row).
@@ -136,11 +149,13 @@ impl Policy {
         self.tools.as_ref().is_none_or(|ids| ids.contains(&format!("agent:{id}")))
     }
 
-    /// Names of the skills the agent may use, or `None` for every one.
+    /// Names of the skills the agent may use — those on its tool list and
+    /// those it preloads — or `None` for every one.
     pub fn skills(&self) -> Option<HashSet<String>> {
         self.tools.as_ref().map(|ids| {
             ids.iter()
                 .filter_map(|id| id.strip_prefix("skill:"))
+                .chain(self.preloaded.iter().map(String::as_str))
                 .map(str::to_owned)
                 .collect()
         })
@@ -157,6 +172,27 @@ impl Policy {
                 .any(|name| ids.contains(&format!("builtin:{name}"))),
         }
     }
+}
+
+/// The well-formed names in a skill list, once each and at most
+/// [`MAX_SKILLS`] of them, in order. `None` when it isn't a JSON array of
+/// strings.
+fn skill_names(json: &str) -> Option<Vec<String>> {
+    let raw: Vec<String> = serde_json::from_str(json).ok()?;
+    let mut kept: Vec<String> = Vec::new();
+    for name in raw {
+        if crate::skills::is_valid_name(&name) && !kept.contains(&name) && kept.len() < MAX_SKILLS {
+            kept.push(name);
+        }
+    }
+    Some(kept)
+}
+
+/// A restored agent's skill list, screened as `check_fields` would have it:
+/// well-formed names only, none when nothing usable is left.
+pub fn screen_skills(json: Option<&str>) -> Option<String> {
+    let names = skill_names(json?)?;
+    (!names.is_empty()).then(|| serde_json::to_string(&names).ok()).flatten()
 }
 
 /// An icon key or built-in agent id's tail: lowercase ASCII, digits and
@@ -250,6 +286,24 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
             a.starters_json = Some(serde_json::to_string(&kept).map_err(|e| e.to_string())?);
         }
     }
+    if let Some(json) = a.skills_json.take() {
+        let raw: Vec<String> = serde_json::from_str(&json).map_err(|e| format!("invalid skill list: {e}"))?;
+        let mut kept: Vec<String> = Vec::new();
+        for name in raw {
+            if !crate::skills::is_valid_name(&name) {
+                return Err(format!("invalid skill name `{name}`"));
+            }
+            if !kept.contains(&name) {
+                kept.push(name);
+            }
+        }
+        if kept.len() > MAX_SKILLS {
+            return Err(format!("An agent can preload at most {MAX_SKILLS} skills."));
+        }
+        if !kept.is_empty() {
+            a.skills_json = Some(serde_json::to_string(&kept).map_err(|e| e.to_string())?);
+        }
+    }
     if !(1..=MAX_ROUNDS_LIMIT).contains(&a.max_rounds) {
         return Err(format!("The round limit must be between 1 and {MAX_ROUNDS_LIMIT}."));
     }
@@ -299,6 +353,7 @@ mod tests {
             tone_id: None,
             starters_json: None,
             memory: true,
+            skills_json: None,
         }
     }
 
@@ -353,6 +408,32 @@ mod tests {
         let closed = Policy::of(&broken);
         assert_eq!(closed.tools, Some(HashSet::new()));
         assert!(!closed.allows_workspace());
+    }
+
+    #[test]
+    fn preloaded_skills_are_checked_screened_and_allowed() {
+        let with = |json: &str| AgentFields { skills_json: Some(json.into()), ..fields(Some(r#"["builtin:read_file"]"#), 10) };
+        let ok = check_fields(with(r#"["pdf","docx","pdf"]"#)).unwrap();
+        assert_eq!(ok.skills_json.as_deref(), Some(r#"["pdf","docx"]"#));
+        assert_eq!(check_fields(with("[]")).unwrap().skills_json, None);
+        assert!(check_fields(with(r#"["Not Valid"]"#)).is_err());
+        assert!(check_fields(with("pdf")).is_err());
+        let many: Vec<String> = (0..=MAX_SKILLS).map(|i| format!("s{i}")).collect();
+        assert!(check_fields(with(&serde_json::to_string(&many).unwrap())).is_err());
+
+        let (db, _dir) = fresh_db();
+        let policy = Policy::of(&db.create_agent(&ok).unwrap());
+        assert_eq!(policy.preloaded, ["pdf", "docx"]);
+        assert_eq!(
+            policy.skills(),
+            Some(HashSet::from(["pdf".to_string(), "docx".to_string()])),
+            "preloaded is allowed, off the tool list too"
+        );
+
+        assert_eq!(screen_skills(Some(r#"["pdf","Bad","pdf"]"#)).as_deref(), Some(r#"["pdf"]"#));
+        assert_eq!(screen_skills(Some(r#"["Bad"]"#)), None);
+        assert_eq!(screen_skills(Some("not json")), None);
+        assert_eq!(screen_skills(None), None);
     }
 
     #[test]

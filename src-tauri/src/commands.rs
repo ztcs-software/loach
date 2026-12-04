@@ -1233,6 +1233,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "lock_idle_timeout",
     "lock_on_hide",
     "recent_commands",
+    "home_pills",
     "embedding_provider",
     "embedding_model",
     "image_scaling",

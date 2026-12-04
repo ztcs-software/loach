@@ -42,6 +42,7 @@ const writer: Agent = {
   delegatable: false,
   tone_id: "formal",
   starters_json: null,
+  skills_json: null,
   workspace_root: "/home/me/drafts",
   memory: false,
   created_at: 0,

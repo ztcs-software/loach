@@ -95,6 +95,7 @@ export const BUILT_IN_AGENTS: AgentView[] = PERSONAS.filter((p) => p.id !== DEFA
     starters_json: null,
     workspace_root: null,
     memory: true,
+    skills_json: null,
     created_at: 0,
     updated_at: 0,
     builtIn: true,
@@ -182,6 +183,20 @@ export function agentStarters(agent: Pick<Agent, "starters_json"> | null | undef
   }
 }
 
+/** Most skills an agent may preload (`MAX_SKILLS`). */
+export const MAX_AGENT_SKILLS = 10;
+
+/** The skills `agent` preloads, in its order. */
+export function agentSkills(agent: Pick<Agent, "skills_json"> | null | undefined): string[] {
+  if (!agent?.skills_json) return [];
+  try {
+    const v: unknown = JSON.parse(agent.skills_json);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Longest name the backend accepts. */
 const MAX_NAME_CHARS = 80;
 
@@ -205,5 +220,6 @@ export function copyFields(agent: AgentView): AgentFields {
     tone_id: agent.tone_id,
     starters_json: agent.starters_json,
     memory: agent.memory,
+    skills_json: agent.skills_json,
   };
 }

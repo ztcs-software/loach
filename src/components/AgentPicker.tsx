@@ -7,6 +7,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { agentIcon, allAgents, type AgentView } from "@/lib/agents";
@@ -48,11 +51,11 @@ function AgentRow({ agent, active }: { agent: AgentView; active: boolean }) {
 }
 
 /**
- * The composer's agent button: pick the agent this chat runs as — or, on
- * the welcome screen and a Space's page, the one the next chat starts as.
- * Typing `@` in the composer offers the same list.
+ * The composer "+" menu's Agent entry: pick the agent this chat runs as —
+ * or, on the welcome screen and a Space's page, the one the next chat
+ * starts as. Typing `@` in the composer offers the same list.
  */
-export function AgentMenu({
+export function AgentSubmenu({
   activeId,
   onPick,
 }: {
@@ -62,27 +65,20 @@ export function AgentMenu({
   const agents = useAllAgents();
   const builtIn = agents.filter((a) => a.builtIn);
   const saved = agents.filter((a) => !a.builtIn);
+  const active = agents.find((a) => a.id === activeId) ?? null;
+  const ActiveIcon = active ? agentIcon(active.icon) : Bot;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Pick an agent"
-          title="Pick an agent · or type @"
-          className={cn(
-            "rounded-full hover:bg-foreground/10 hover:text-foreground",
-            activeId ? "text-primary" : "text-foreground/65",
-          )}
-        >
-          <Bot className="h-4 w-4" />
-        </Button>
-      </DropdownMenuTrigger>
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <ActiveIcon className="mr-2 h-4 w-4" />
+        <span className="flex-1">Agent</span>
+        {active && (
+          <span className="max-w-[120px] truncate text-xs text-foreground/50">{active.name}</span>
+        )}
+      </DropdownMenuSubTrigger>
       {/* Kept clear of the title bar: on a short window the list is taller
           than the room above the composer, so it scrolls in what's left. */}
-      <DropdownMenuContent
-        align="start"
+      <DropdownMenuSubContent
         collisionPadding={{ top: 40 }}
         className="max-h-[min(60vh,var(--radix-dropdown-menu-content-available-height))] min-w-[260px]"
       >
@@ -118,8 +114,8 @@ export function AgentMenu({
           <Settings2 className="mr-2 h-4 w-4" />
           Manage agents…
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 

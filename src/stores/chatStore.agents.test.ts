@@ -34,6 +34,7 @@ const reviewer: Agent = {
   delegatable: false,
   tone_id: null,
   starters_json: null,
+  skills_json: null,
   workspace_root: null,
   memory: true,
   created_at: 0,

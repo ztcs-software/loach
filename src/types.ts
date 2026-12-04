@@ -91,6 +91,10 @@ export interface Agent {
   workspace_root: string | null;
   /** Whether its chats read and write memories. */
   memory: boolean;
+  /** JSON array of skill names its chats — and its sub-agent runs — load on
+   *  every turn without the model asking, or null. Allowed whatever
+   *  `tools_json` says. */
+  skills_json: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -146,6 +150,9 @@ export interface SkillInfo {
   source: "loach" | "agents";
   /** Off in Agents & Skills → Skills: the model isn't offered it. */
   enabled: boolean;
+  /** Characters of its instructions, which a loaded skill adds to every
+   *  message. */
+  instructions_chars: number;
   /** Departures from the spec that didn't stop it loading. */
   warnings: string[];
 }
@@ -854,6 +861,10 @@ export interface Settings {
    *  happens to live in the same KV table. Encode/decode via
    *  `src/lib/commands/recency.ts`; `""` means no history yet. */
   recent_commands: string;
+  /** The welcome screen's pill layout — snippets pinned to slots, and
+   *  whether open slots show suggestions — as JSON. `""` is the default (all
+   *  suggestions). Encode/decode via `src/lib/homePills.ts`. */
+  home_pills: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -904,6 +915,7 @@ export const DEFAULT_SETTINGS: Settings = {
   image_scaling: "",
   library_image_scaling: "",
   recent_commands: "",
+  home_pills: "",
 };
 
 /** Coarse host capacity from the Rust `system_info` command. Read by

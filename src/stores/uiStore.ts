@@ -34,6 +34,10 @@ interface UIState {
    *  by the dialog's close button. Lives on uiStore so the dispatcher
    *  can flip it without ChatInput having to own a local state. */
   helpOpen: boolean;
+  /** The new-chat pill customizer: closed when null, else open and
+   *  previewing this suggestion set (`SUGGESTION_SETS` index) — the welcome
+   *  screen's own, when opened from there. */
+  pillCustomizerSet: number | null;
   /** Which Settings tab to show when the dialog opens. Defaults to `general`
    *  so the cold-open lands on the user-personalisation surface. */
   settingsTab: SettingsTab;
@@ -87,6 +91,7 @@ interface UIState {
   toggleParams: () => void;
   setSettingsOpen: (open: boolean) => void;
   setHelpOpen: (open: boolean) => void;
+  setPillCustomizerSet: (set: number | null) => void;
   setSettingsTab: (tab: SettingsTab) => void;
   /** Open the Settings dialog on a specific tab in one call — used by
    *  "Archive" in the sidebar rail. */
@@ -119,6 +124,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   paramsOpen: false,
   settingsOpen: false,
   helpOpen: false,
+  pillCustomizerSet: null,
   settingsTab: "general",
   sidebarTab: "chats",
   recentSessionIds: [],
@@ -136,6 +142,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   toggleParams: () => set((s) => ({ paramsOpen: !s.paramsOpen })),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
+  setPillCustomizerSet: (pillCustomizerSet) => set({ pillCustomizerSet }),
   setSettingsTab: (settingsTab) => set({ settingsTab }),
   openSettingsTab: (settingsTab) => set({ settingsTab, settingsOpen: true }),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),

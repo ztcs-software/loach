@@ -701,7 +701,7 @@ of the script's output.
   run scripts** in **Agents & Skills → Skills**.
 - *This chat has no workspace folder, so there's no script file to run.* —
   a script file can only come from the chat's folder, and only while
-  **Workspace files** is on. Choose **Add directory** in the composer's
+  **Workspace files** is on. Choose **Work in directory** in the composer's
   **+** menu, or let the model send the code instead.
 
 Scripts never run in Private Chat. The **Run scripts** button in the code

@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Puzzle,
   Repeat,
   Trash2,
   Upload,
@@ -46,9 +47,11 @@ import {
   AGENT_ICONS,
   DEFAULT_AGENT_ICON,
   DEFAULT_MAX_ROUNDS,
+  MAX_AGENT_SKILLS,
   MAX_DESCRIPTION_CHARS,
   MAX_ROUNDS_LIMIT,
   agentIcon,
+  agentSkills,
   agentStarters,
   agentToolIds,
   allAgents,
@@ -125,7 +128,7 @@ export function AgentsView() {
               </h1>
               <p className="mt-2 max-w-xl text-sm text-foreground/55">
                 {tab === "agents"
-                  ? "An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use and how many tool rounds a reply can take. Pick one for a chat with the agent button or by typing @."
+                  ? "An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or by typing @."
                   : "Skills teach the model a kind of task. Agents can narrow which ones their chats are offered."}
               </p>
             </div>
@@ -386,6 +389,14 @@ function AgentCard({
             {agent.model ?? "Chat's model"}
           </MetaChip>
           <MetaChip icon={<Wrench className="h-2.5 w-2.5 shrink-0" />}>{toolsLabel(agent)}</MetaChip>
+          {agentSkills(agent).length > 0 && (
+            <MetaChip
+              icon={<Puzzle className="h-2.5 w-2.5 shrink-0" />}
+              title={`Preloads ${agentSkills(agent).join(", ")}`}
+            >
+              {agentSkills(agent).length} skill{agentSkills(agent).length === 1 ? "" : "s"}
+            </MetaChip>
+          )}
           <MetaChip icon={<Repeat className="h-2.5 w-2.5 shrink-0" />} title="Tool rounds per reply">
             {agent.max_rounds} rounds
           </MetaChip>
@@ -524,6 +535,7 @@ function AgentEditorDialog() {
   const [tone, setTone] = useState<string | null>(null);
   const [starters, setStarters] = useState<string[]>([]);
   const [memory, setMemory] = useState(true);
+  const [skills, setSkills] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -545,6 +557,7 @@ function AgentEditorDialog() {
     setTone(a?.tone_id ?? null);
     setStarters(agentStarters(a));
     setMemory(a?.memory ?? true);
+    setSkills(agentSkills(a));
     setError(null);
   }, [editor]);
 
@@ -574,6 +587,7 @@ function AgentEditorDialog() {
         return kept.length > 0 ? JSON.stringify(kept) : null;
       })(),
       memory,
+      skills_json: skills.length > 0 ? JSON.stringify(skills) : null,
     };
   };
 
@@ -593,6 +607,7 @@ function AgentEditorDialog() {
     tone: editing?.tone_id ?? null,
     starters: agentStarters(editing),
     memory: editing?.memory ?? true,
+    skills: agentSkills(editing),
   });
   const dirty =
     !readOnly &&
@@ -610,6 +625,7 @@ function AgentEditorDialog() {
       tone,
       starters: starters.map((s) => s.trim()).filter(Boolean),
       memory,
+      skills,
     }) !== baseline;
 
   // Escape, the backdrop, ✕ and Cancel all come through here.
@@ -661,7 +677,7 @@ function AgentEditorDialog() {
           <DialogDescription>
             {readOnly
               ? "A built-in agent: it uses the chat's model and every tool, and can't be edited."
-              : "Instructions, a model, the tools it may use and how many tool rounds a reply can take. Picked for a chat, it switches the chat to its model and settings; the chat can still change them. Saved changes to the instructions, tools and round limit reach every chat using the agent; a new model or settings reach a chat when the agent is next picked for it."}
+              : "Instructions, a model, the tools it may use and how many tool rounds a reply can take. Picked for a chat, it switches the chat to its model and settings; the chat can still change them. Saved changes to the instructions, tools, skills and round limit reach every chat using the agent; a new model or settings reach a chat when the agent is next picked for it."}
           </DialogDescription>
         </DialogHeader>
 
@@ -751,7 +767,9 @@ function AgentEditorDialog() {
 
               <ParamsEditor value={params} onChange={setParams} />
 
-              <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} />
+              <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} preloaded={skills} />
+
+              <SkillPicker value={skills} onChange={setSkills} />
 
               <Field label="Round limit">
                 <div className="flex items-center gap-3">
@@ -1137,6 +1155,79 @@ function ParamsEditor({ value, onChange }: { value: ParamDraft; onChange: (v: Pa
   );
 }
 
+/**
+ * The skills the agent preloads: their instructions go with every message
+ * of its chats, and with a task it's handed as a sub-agent, without the
+ * model having to load them. Preloading one allows it whatever the tool
+ * list says; a skill off in Settings, or skills off altogether, stays off.
+ */
+function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const catalog = useSkillStore((s) => s.catalog);
+  const loadCatalog = useSkillStore((s) => s.loadCatalog);
+  const skillsOn = useSettingsStore((s) => s.skills_enabled);
+  useEffect(() => {
+    void loadCatalog().catch(() => {});
+  }, [loadCatalog]);
+
+  const installed = catalog?.skills ?? [];
+  // Preloaded but not installed here — from an imported agent, or removed
+  // since: listed so they can be unticked, and kept in case they come back.
+  const missing = catalog ? value.filter((n) => !installed.some((s) => s.name === n)) : [];
+  const full = value.length >= MAX_AGENT_SKILLS;
+  const toggle = (name: string) => {
+    if (value.includes(name)) onChange(value.filter((n) => n !== name));
+    else if (!full) onChange([...value, name]);
+  };
+  // About four characters to a token.
+  const tokens = Math.round(
+    installed.filter((s) => s.enabled && value.includes(s.name)).reduce((n, s) => n + s.instructions_chars, 0) / 4,
+  );
+
+  return (
+    <div className="space-y-1.5">
+      <span className="text-[11px] font-medium text-foreground/65">
+        Skills
+        {!skillsOn && <span className="ml-1.5 font-normal text-foreground/45">skills are off</span>}
+      </span>
+      <p className="text-[11px] text-foreground/50">
+        Loaded on every message of its chats, and in any task it's handed as a sub-agent — the model doesn't
+        have to load them. Their instructions take up context on every message
+        {tokens > 0 ? `: about ${tokens.toLocaleString()} tokens for these.` : "."}
+      </p>
+      {catalog === null ? (
+        <p className="flex items-center gap-2 text-[11px] text-foreground/50">
+          <Loader2 className="h-3 w-3 animate-spin" /> Listing skills…
+        </p>
+      ) : installed.length === 0 && missing.length === 0 ? (
+        <p className="text-[11px] text-foreground/50">No skills installed yet: add one on the Skills tab.</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {installed.map((s) => (
+            <ToolToggle
+              key={s.name}
+              id={s.name}
+              label={s.name}
+              hint={s.enabled ? s.description : `${s.description} (switched off)`}
+              selected={value.includes(s.name)}
+              onToggle={toggle}
+            />
+          ))}
+          {missing.map((n) => (
+            <ToolToggle key={n} id={n} label={n} hint="Not installed here" selected onToggle={toggle} />
+          ))}
+        </div>
+      )}
+      {missing.length > 0 && (
+        <p className="text-[11px] text-foreground/50">
+          {missing.join(", ")} {missing.length === 1 ? "isn't" : "aren't"} installed here — kept, in case{" "}
+          {missing.length === 1 ? "it comes" : "they come"} back.
+        </p>
+      )}
+      {full && <p className="text-[11px] text-foreground/50">An agent can preload up to {MAX_AGENT_SKILLS} skills.</p>}
+    </div>
+  );
+}
+
 /** One selectable tool, skill or MCP tool. */
 function ToolToggle({
   id,
@@ -1212,16 +1303,19 @@ function ToolGroup({
  * The list only narrows — a tool switched off in Settings, an MCP server
  * that's disabled, or a skill that's off stays off whatever is ticked here.
  * It names the sub-agents it may hand tasks to as well (`agent:<id>`), out
- * of the agents marked as sub-agents other than itself (`self`).
+ * of the agents marked as sub-agents other than itself (`self`). The skills
+ * it preloads (`preloaded`) are allowed whether ticked or not.
  */
 function ToolPicker({
   value,
   onChange,
   self,
+  preloaded,
 }: {
   value: string[] | null;
   onChange: (v: string[] | null) => void;
   self: string | null;
+  preloaded: string[];
 }) {
   const loadBuiltinTools = useAgentStore((s) => s.loadBuiltinTools);
   const builtins = useAgentStore((s) => s.builtinTools);
@@ -1367,7 +1461,7 @@ function ToolPicker({
           {skills && skills.skills.length > 0 && (
             <ToolGroup
               title="Skills"
-              note={skillsOn ? undefined : "skills are off"}
+              note={!skillsOn ? "skills are off" : preloaded.length > 0 ? "and the ones it preloads, below" : undefined}
               ids={skills.skills.map((s) => `skill:${s.name}`)}
               selected={selected}
               onSetMany={setMany}

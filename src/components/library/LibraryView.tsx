@@ -404,7 +404,7 @@ export function LibraryView() {
                 </h1>
                 <p className="mt-2 max-w-xl text-sm text-foreground/55">
                   Texts, files and links you give your models — saved once, used anywhere. Attach them
-                  to a chat with <span className="font-medium text-foreground/80">+ → From Library</span>{" "}
+                  to a chat with <span className="font-medium text-foreground/80">+ → Add from Library</span>{" "}
                   or <span className="font-medium text-foreground/80">#</span>, or add them to a Space's
                   sources.
                 </p>

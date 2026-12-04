@@ -193,25 +193,30 @@ The input box at the bottom of every chat.
 - **Slash commands** — type `/` at the start of the composer to open the
   command palette and run chat actions, switch model, fetch a URL, and
   more without leaving the keyboard (see §2.9).
-- **`+` menu** — **Add files** opens the file dialog (drag and drop also
-  works anywhere in the window); **From Library** links saved texts, files,
-  links and datasets to the chat — or type `#` in the message box (§4.3);
-  **Add directory** gives the chat a workspace folder, and reads **Change
-  directory** once it has one (§9.4).
-- **Suggestion chips** — on the welcome hero screen of an empty chat,
-  shortcuts seed the composer with starter prompts ("Explain a concept",
-  "Write code", "Summarize a file", "Brainstorm").
-- **Agent button** — the robot next to **+** picks the agent the chat
-  runs as (§7.1), or the one a new chat starts as on the welcome screen
-  and a Space's page. Typing `@` in the message box offers the same list:
+- **`+` menu** — **Attach files** opens the file dialog (drag and drop also
+  works anywhere in the window); **Work in directory** gives the chat a
+  workspace folder, and reads **Change directory** once it has one (§9.4);
+  **Add from Library** links saved texts, files, links and datasets to the
+  chat — or type `#` in the message box (§4.3). Below a divider, **Agent**
+  picks the agent.
+- **Suggestion chips** — on the welcome hero screen of an empty chat, four
+  pills seed the composer with a starter prompt. Like the greeting above
+  them, each visit picks one of five sets at random; every set mixes
+  learning, writing, code and thinking ("Explain a concept", "Draft an
+  email", "Debug an error", "Weigh pros and cons", …). **Customize** under
+  them pins snippets to slots (§5.2). A chat with an agent that has starter
+  prompts shows those instead, without **Customize**.
+- **Agent picker** — **+ → Agent** picks the agent the chat runs as
+  (§7.1), or the one a new chat starts as on the welcome screen and a
+  Space's page. Typing `@` in the message box offers the same list:
   arrow to one and press Enter or Tab, and the `@name` is taken out of the
   message.
 - **Chip row** — the active agent and tone, the skills loaded in the chat
   (§9.5) and its linked Library sources (§4.3) show as chips above the
   input, sharing the row with the attachment chips. These stick across
   sends; file chips are neutral and leave on send, with a divider between
-  the two groups. Click a chip's ✕ to clear it (swap the agent from the
-  agent button, the tone from the parameters panel). Clearing a tone clears
+  the two groups. Click a chip's ✕ to clear it (swap the agent from
+  **+ → Agent**, the tone from the parameters panel). Clearing a tone clears
   it for *this* chat only — it's
   written as a per-chat override rather than an unset, which would fall
   straight back through to the **Settings → General** default and put the
@@ -752,7 +757,7 @@ before storing it twice.
 
 ### 4.3 Using sources in a chat
 
-- In the composer, **`+` → From Library** opens a picker of datasets and
+- In the composer, **`+` → Add from Library** opens a picker of datasets and
   items, or type `#` and a few letters to pick one inline (`Tab`, or the
   arrow keys and `Enter`, attaches it; `Esc` dismisses the list). Picked on
   the welcome screen, sources attach to the chat once it's created.
@@ -863,6 +868,7 @@ They live in the **Snippets** sidebar tab.
 - **Run / Run in Space / Edit / Delete** behind a per-tile `⋯` menu
   (**Run in Space** starts the chat inside a Space; a pinned model still
   wins); clicking a tile opens it in the editor.
+- **New-chat pills** in the header opens the pill customizer (§5.2).
 
 ### 5.1 Snippet variables
 
@@ -877,6 +883,29 @@ that get filled in when the snippet is expanded:
 - **Prompt-on-use placeholders** — any `{{PLACEHOLDER}}` left unresolved
   after the static pass opens a small fill-in dialog when you run the
   snippet. Your answers are remembered per snippet for next time.
+
+### 5.2 New-chat pills
+
+The four pills under the message box on a new chat can hold your snippets.
+**Customize** under the pills, or **New-chat pills** on the Snippets page,
+opens the customizer:
+
+- A **preview** of the welcome screen's message box and pills. Click a pill
+  to pick its slot; pinned snippets show as solid pills, open slots as
+  dashed suggestion pills.
+- For the picked slot, choose **Suggestion** or one of your snippets (a
+  search box appears past six). A snippet pinned elsewhere is badged with
+  its slot and moves when picked. **Move left** / **Move right** swap the
+  slot with its neighbour.
+- **Fill open slots with suggestions** — off, open slots are left out and
+  the pinned pills close up.
+- **Reset** goes back to all suggestions. Changes save as you make them.
+
+Clicking a pinned pill runs the snippet in that chat as **Run** would — the
+fill-in dialog for placeholders, then the composer primed and the chat
+switched to the snippet's pinned model, if any. A pin to a deleted snippet
+falls back to a suggestion. The layout is the `home_pills` setting, so it
+travels with exports.
 
 ---
 
@@ -945,7 +974,7 @@ and **Library sources**. Make and edit them in **Agents & Skills →
 Agents** (the robot in the sidebar); a switch at the top of that page flips
 to **Skills** (§9.5).
 
-- **Picking one.** The agent button next to the composer's **+**, `@` in
+- **Picking one.** **Agent** in the composer's **+** menu, `@` in
   the message box, `/agent <name>`, or **Chat** on an agent's card (a new
   chat as that agent). On the welcome screen or a Space's page the pick
   waits for the chat the first message starts. A chat can switch agents
@@ -1400,8 +1429,8 @@ Calls render in the collapsible tool-call block described in §2.1.
 Give a chat a folder and the model can work in it — read the project,
 search it, and make changes — the way a coding assistant does, minus the
 shell (running code is a separate opt-in, §9.6). Click the **+** button
-next to the message box and choose **Add
-directory** (the same menu's **Add files** attaches file contents to one
+next to the message box and choose **Work in
+directory** (the same menu's **Attach files** attaches file contents to one
 message instead; the two are not variants of each other). A chat needs
 its first message before it can have a folder, and the picker refuses a
 whole drive (`C:\`, `/`) and Loach's own data folder, whose `loach.db`
