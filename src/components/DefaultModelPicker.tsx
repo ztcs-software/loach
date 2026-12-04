@@ -27,16 +27,22 @@ function providerName(provider: ProviderId): string {
  * component for both so they read and behave the same: they had drifted
  * apart ("No default model" with a Clear button in the snippet dialog,
  * "Select a model" with a "Clear selection" item on a Space's page).
+ * An agent unpinned keeps the chat's model instead, so it names that
+ * choice its own way (`unpinnedLabel`, `unpinnedHint`).
  */
 export function DefaultModelPicker({
   provider,
   model,
   onChange,
+  unpinnedLabel = DEFAULT_MODEL_LABEL,
+  unpinnedHint = "from Settings",
 }: {
   provider: ProviderId | null;
   model: string | null;
   /** `(null, null)` unpins — the snippet or Space uses the default again. */
   onChange: (provider: ProviderId | null, model: string | null) => void;
+  unpinnedLabel?: string;
+  unpinnedHint?: string;
 }) {
   // Slice the store: only the field that gates the API section. A full
   // `useSettingsStore()` subscription would re-render this picker on every
@@ -59,7 +65,7 @@ export function DefaultModelPicker({
               <span className="shrink-0 text-[11px] text-foreground/45">{providerName(provider!)}</span>
             </span>
           ) : (
-            <span className="text-foreground/55">{DEFAULT_MODEL_LABEL}</span>
+            <span className="text-foreground/55">{unpinnedLabel}</span>
           )}
           <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
         </Button>
@@ -83,8 +89,8 @@ export function DefaultModelPicker({
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onChange(null, null)}>
           <Check className={cn("h-4 w-4 shrink-0", pinned && "opacity-0")} />
-          {DEFAULT_MODEL_LABEL}
-          <span className="ml-auto pl-3 text-[11px] text-foreground/45">from Settings</span>
+          {unpinnedLabel}
+          <span className="ml-auto pl-3 text-[11px] text-foreground/45">{unpinnedHint}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="flex items-center gap-1.5">

@@ -4,6 +4,7 @@ import {
   Copy,
   Cpu,
   Download,
+  Eye,
   Folder,
   Layers,
   Loader2,
@@ -37,6 +38,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -74,6 +76,20 @@ import { useUIStore } from "@/stores/uiStore";
 import type { AgentFields, McpToolsOverview, ProviderId, SkillCatalog } from "@/types";
 
 type AgentsTab = "agents" | "skills";
+
+const TAB_KEY = "loach.agents.tab";
+
+/** An agent that sets no model — on its card and in the editor's picker. */
+const CHATS_MODEL_LABEL = "Chat's model";
+
+/** The tab the user last picked, else Agents. */
+function readTab(): AgentsTab {
+  try {
+    return localStorage.getItem(TAB_KEY) === "skills" ? "skills" : "agents";
+  } catch {
+    return "agents";
+  }
+}
 
 function toastError(title: string, e: unknown) {
   useToastStore.getState().push({
@@ -114,7 +130,15 @@ async function importAgentFile() {
 }
 
 export function AgentsView() {
-  const [tab, setTab] = useState<AgentsTab>("agents");
+  const [tab, setTabState] = useState<AgentsTab>(readTab);
+  const setTab = (t: AgentsTab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* remembered tab is a convenience */
+    }
+  };
   const openEditor = useAgentStore((s) => s.openEditor);
   // The editor belongs to this page: leaving it closes the editor, which
   // would otherwise pop up again, reset, on the next visit.
@@ -323,7 +347,7 @@ function AgentCard({
   used: string | null;
   onOpen: () => void;
   onChat: () => void;
-  /** A new agent from this one: a copy, or a built-in one customised. */
+  /** A new agent from this one: a copy, or a built-in one customized. */
   onCopy: () => void;
   onExport?: () => void;
   onDelete?: () => void;
@@ -346,7 +370,6 @@ function AgentCard({
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="line-clamp-1 text-[15px] font-semibold text-foreground/90">{agent.name}</h3>
-          {agent.builtIn && <p className="text-[11px] text-foreground/45">Built-in</p>}
         </div>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
@@ -366,10 +389,11 @@ function AgentCard({
               <MessageSquarePlus className="h-4 w-4" /> New chat
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={onOpen}>
-              <Pencil className="h-4 w-4" /> {agent.builtIn ? "View" : "Edit"}
+              {agent.builtIn ? <Eye className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
+              {agent.builtIn ? "View" : "Edit"}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={onCopy}>
-              <Copy className="h-4 w-4" /> {agent.builtIn ? "Customise" : "Duplicate"}
+              <Copy className="h-4 w-4" /> {agent.builtIn ? "Customize" : "Duplicate"}
             </DropdownMenuItem>
             {onExport && (
               <DropdownMenuItem onSelect={onExport}>
@@ -377,9 +401,12 @@ function AgentCard({
               </DropdownMenuItem>
             )}
             {onDelete && (
-              <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
-                <Trash2 className="h-4 w-4" /> Delete
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
+                  <Trash2 className="h-4 w-4" /> Delete
+                </DropdownMenuItem>
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -396,7 +423,7 @@ function AgentCard({
             on them still opens the agent. */}
         <div onClick={onOpen} className="relative flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5 text-[10.5px]">
           <MetaChip icon={<Cpu className="h-2.5 w-2.5 shrink-0" />} title={agent.model ? `${agent.provider} · ${agent.model}` : undefined}>
-            {agent.model ?? "Chat's model"}
+            {agent.model ?? CHATS_MODEL_LABEL}
           </MetaChip>
           <MetaChip icon={<Wrench className="h-2.5 w-2.5 shrink-0" />}>{toolsLabel(agent)}</MetaChip>
           {agentSkills(agent).length > 0 && (
@@ -549,6 +576,7 @@ function AgentEditorDialog() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   // Seed the fields when a different agent (or a new one) opens: the agent's,
   // a copy's or an imported file's, else blank.
@@ -570,9 +598,9 @@ function AgentEditorDialog() {
     setMemory(a?.memory ?? true);
     setSkills(agentSkills(a));
     setError(null);
-    // Customise swaps a built-in agent's view for the editor in the open
+    // Customize swaps a built-in agent's view for the editor in the open
     // dialog, where focus would stay on the button that is now Create.
-    // (On a fresh opening the field isn't mounted yet: `autoFocus` covers it.)
+    // (On a fresh opening the field isn't mounted yet: the dialog focuses it.)
     if (!editor.agent?.builtIn) nameRef.current?.focus();
   }, [editor]);
 
@@ -688,13 +716,22 @@ function AgentEditorDialog() {
 
   return (
     <Dialog open={!!editor} onOpenChange={(o) => !o && void requestClose()}>
-      <DialogContent className="flex max-h-[84vh] max-w-2xl flex-col">
+      <DialogContent
+        className="flex max-h-[84vh] max-w-2xl flex-col"
+        // A built-in agent's view focuses Close rather than its first
+        // field, which took focus and its ring as if it were editable.
+        onOpenAutoFocus={(e) => {
+          if (!readOnly) return;
+          e.preventDefault();
+          closeRef.current?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{readOnly ? editing!.name : editing ? "Edit agent" : "New agent"}</DialogTitle>
           <DialogDescription>
             {readOnly
               ? "A built-in agent: it uses the chat's model and every tool, and can't be edited."
-              : "Instructions, a model, the tools it may use and how many tool rounds a reply can take. Picked for a chat, it switches the chat to its model and settings; the chat can still change them. Saved changes to the instructions, tools, skills and round limit reach every chat using the agent; a new model or settings reach a chat when the agent is next picked for it."}
+              : "Picked for a chat, it switches the chat to its model and settings. Saved changes reach every chat using it — a new model or settings, when it's next picked."}
           </DialogDescription>
         </DialogHeader>
 
@@ -715,7 +752,7 @@ function AgentEditorDialog() {
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Read-only reviewer"
               maxLength={80}
-              disabled={readOnly}
+              readOnly={readOnly}
               autoFocus={!readOnly}
               ref={nameRef}
             />
@@ -727,33 +764,36 @@ function AgentEditorDialog() {
               onChange={(e) => setDescription(e.target.value)}
               placeholder="What it's for, in a line — e.g. Finds where things are in a project folder"
               maxLength={MAX_DESCRIPTION_CHARS}
-              disabled={readOnly}
+              readOnly={readOnly}
             />
           </Field>
 
           <div className="space-y-1.5">
             <span className="text-[11px] font-medium text-foreground/65">Icon</span>
             <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1.5">
-              {Object.entries(AGENT_ICONS).map(([key, Icon]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="radio"
-                  aria-checked={icon === key}
-                  aria-label={key.replace(/-/g, " ")}
-                  title={key.replace(/-/g, " ")}
-                  disabled={readOnly}
-                  onClick={() => setIcon(key)}
-                  className={cn(
-                    "grid h-8 w-8 place-items-center rounded-lg border transition-colors disabled:cursor-default",
-                    icon === key
-                      ? "border-primary/50 bg-primary/10 text-primary"
-                      : "border-foreground/10 bg-foreground/[0.03] text-foreground/60 enabled:hover:bg-foreground/[0.08]",
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                </button>
-              ))}
+              {/* A built-in agent's view shows just its own. */}
+              {Object.entries(AGENT_ICONS)
+                .filter(([key]) => !readOnly || key === icon)
+                .map(([key, Icon]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="radio"
+                    aria-checked={icon === key}
+                    aria-label={key.replace(/-/g, " ")}
+                    title={key.replace(/-/g, " ")}
+                    disabled={readOnly}
+                    onClick={() => setIcon(key)}
+                    className={cn(
+                      "grid h-8 w-8 place-items-center rounded-lg border transition-colors disabled:cursor-default",
+                      icon === key
+                        ? "border-primary/50 bg-primary/10 text-primary"
+                        : "border-foreground/10 bg-foreground/[0.03] text-foreground/60 enabled:hover:bg-foreground/[0.08]",
+                    )}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </button>
+                ))}
             </div>
           </div>
 
@@ -771,7 +811,7 @@ function AgentEditorDialog() {
             <>
               <div className="space-y-1.5">
                 <span className="text-[11px] font-medium text-foreground/65">
-                  Model <span className="font-normal text-foreground/45">(optional — leave it on Default model to keep the chat's)</span>
+                  Model <span className="font-normal text-foreground/45">(optional — leave it on Chat's model to keep the chat's)</span>
                 </span>
                 <DefaultModelPicker
                   provider={provider}
@@ -780,6 +820,8 @@ function AgentEditorDialog() {
                     setProvider(p);
                     setModel(m);
                   }}
+                  unpinnedLabel={CHATS_MODEL_LABEL}
+                  unpinnedHint="whatever the chat has"
                 />
               </div>
 
@@ -846,7 +888,7 @@ function AgentEditorDialog() {
           {error && <p className="mr-auto min-w-0 text-xs text-destructive">{error}</p>}
           {readOnly ? (
             <>
-              <Button variant="outline" onClick={close} className="rounded-lg">
+              <Button ref={closeRef} variant="outline" onClick={close} className="rounded-lg">
                 Close
               </Button>
               <Button
@@ -855,7 +897,7 @@ function AgentEditorDialog() {
                 className="gap-1.5 rounded-lg"
               >
                 <Copy className="h-4 w-4" />
-                Customise
+                Customize
               </Button>
               <Button
                 onClick={() => {
@@ -873,7 +915,11 @@ function AgentEditorDialog() {
               <Button variant="outline" onClick={() => void requestClose()} className="rounded-lg">
                 Cancel
               </Button>
-              <Button onClick={() => void handleSave()} disabled={saving || !name.trim()} className="rounded-lg">
+              <Button
+                onClick={() => void handleSave()}
+                disabled={saving || !name.trim() || (!!editing && !dirty)}
+                className="rounded-lg"
+              >
                 {editing ? (saving ? "Saving…" : "Save") : saving ? "Creating…" : "Create"}
               </Button>
             </>
@@ -888,13 +934,16 @@ function AgentEditorDialog() {
  *  the chat's own (Settings' default). */
 function TonePicker({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
   const options: { id: string | null; label: string; hint?: string }[] = [
-    { id: null, label: "Chat's tone" },
+    { id: null, label: "Chat's tone", hint: "Sets none: the chat keeps Settings' tone, or the one it picks." },
     ...TONES.map((t) => ({ id: t.id, label: t.label, hint: t.shortDescription })),
   ];
   return (
     <div className="space-y-1.5">
       <span className="text-[11px] font-medium text-foreground/65">
-        Tone <span className="font-normal text-foreground/45">(its chats use it unless they pick another)</span>
+        Tone{" "}
+        <span className="font-normal text-foreground/45">
+          (its chats use it unless they pick another. Chat's tone sets none; Default is the model's natural voice)
+        </span>
       </span>
       <div role="radiogroup" aria-label="Tone" className="flex flex-wrap gap-1.5">
         {options.map((o) => (
@@ -927,12 +976,28 @@ const MAX_STARTER_CHARS = 300;
 
 /** Prompts an empty chat with the agent offers to start with. */
 function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  // The row Add just made, which takes focus as it appears.
+  const [added, setAdded] = useState<number | null>(null);
   const set = (i: number, text: string) => onChange(value.map((s, j) => (j === i ? text : s)));
   return (
     <div className="space-y-1.5">
-      <span className="text-[11px] font-medium text-foreground/65">
-        Starter prompts <span className="font-normal text-foreground/45">(shown in an empty chat with the agent)</span>
-      </span>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] font-medium text-foreground/65">
+          Starter prompts <span className="font-normal text-foreground/45">(shown in an empty chat with the agent)</span>
+        </span>
+        {value.length < MAX_STARTERS && (
+          <button
+            type="button"
+            onClick={() => {
+              setAdded(value.length);
+              onChange([...value, ""]);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
+          >
+            <Plus className="h-3 w-3" /> Add a starter prompt
+          </button>
+        )}
+      </div>
       {value.map((s, i) => (
         <div key={i} className="flex items-center gap-2">
           <Input
@@ -941,6 +1006,7 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
             maxLength={MAX_STARTER_CHARS}
             placeholder="e.g. Find where this project handles login"
             className="h-9"
+            autoFocus={i === added}
           />
           <button
             type="button"
@@ -952,15 +1018,6 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
           </button>
         </div>
       ))}
-      {value.length < MAX_STARTERS && (
-        <button
-          type="button"
-          onClick={() => onChange([...value, ""])}
-          className="inline-flex items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
-        >
-          <Plus className="h-3 w-3" /> Add a starter prompt
-        </button>
-      )}
     </div>
   );
 }
@@ -997,6 +1054,7 @@ function AgentFolder({ agent }: { agent: AgentView | null }) {
       <p className="text-[11px] text-foreground/50">
         A chat that picks the agent and has no folder of its own gets this one, for the workspace file
         tools{filesOn ? "" : " — off in Settings → Tools"}. Chats that already have it keep it.
+        {agent && " Saved as soon as you choose it, without Save."}
       </p>
       {!agent ? (
         <p className="text-[11px] text-foreground/45">Create the agent first, then choose its folder.</p>
@@ -1007,7 +1065,10 @@ function AgentFolder({ agent }: { agent: AgentView | null }) {
             title={root ?? undefined}
           >
             <Folder className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{root ?? "None"}</span>
+            {/* Cut short at the start, keeping the folder's own name. */}
+            <span className="truncate text-left [direction:rtl]">
+              <bdi>{root ?? "None"}</bdi>
+            </span>
           </span>
           <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void pick()}>
             {root ? "Change…" : "Choose…"}
@@ -1054,7 +1115,10 @@ function AgentSources({
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-[11px] font-medium text-foreground/65">
-          Library sources <span className="font-normal text-foreground/45">(its chats draw on them too)</span>
+          Library sources{" "}
+          <span className="font-normal text-foreground/45">
+            (its chats draw on them too{agentId ? "; changes here save right away" : ""})
+          </span>
         </span>
         {agentId && (
           <button
@@ -1206,16 +1270,19 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
     if (value.includes(name)) onChange(value.filter((n) => n !== name));
     else if (!full) onChange([...value, name]);
   };
-  // About four characters to a token.
-  const tokens = Math.round(
-    installed.filter((s) => s.enabled && value.includes(s.name)).reduce((n, s) => n + s.instructions_chars, 0) / 4,
-  );
+  // About four characters to a token. Nothing loads while skills are off.
+  const tokens = skillsOn
+    ? Math.round(
+        installed.filter((s) => s.enabled && value.includes(s.name)).reduce((n, s) => n + s.instructions_chars, 0) /
+          4,
+      )
+    : 0;
 
   return (
     <div className="space-y-1.5">
       <span className="text-[11px] font-medium text-foreground/65">
-        Skills
-        {!skillsOn && <span className="ml-1.5 font-normal text-foreground/45">skills are off</span>}
+        Preloaded skills
+        {!skillsOn && <span className="ml-1.5 font-normal text-foreground/45">skills are off on the Skills tab</span>}
       </span>
       <p className="text-[11px] text-foreground/50">
         Loaded on every message of its chats, and in any task it's handed as a sub-agent — the model doesn't
@@ -1237,11 +1304,12 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
               label={s.name}
               hint={s.enabled ? s.description : `${s.description} (switched off)`}
               selected={value.includes(s.name)}
+              off={!s.enabled}
               onToggle={toggle}
             />
           ))}
           {missing.map((n) => (
-            <ToolToggle key={n} id={n} label={n} hint="Not installed here" selected onToggle={toggle} />
+            <ToolToggle key={n} id={n} label={n} hint="Not installed here" selected off onToggle={toggle} />
           ))}
         </div>
       )}
@@ -1256,31 +1324,39 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
   );
 }
 
-/** One selectable tool, skill or MCP tool. */
+/** One selectable tool, skill or MCP tool. `off`: it won't reach the model
+ *  as things stand (switched off, or not here) — dimmed, still pickable.
+ *  `locked`: allowed some other way, shown picked and not clickable. */
 function ToolToggle({
   id,
   label,
   hint,
   selected,
+  off = false,
+  locked = false,
   onToggle,
 }: {
   id: string;
   label: string;
   hint?: string;
   selected: boolean;
+  off?: boolean;
+  locked?: boolean;
   onToggle: (id: string) => void;
 }) {
   return (
     <button
       type="button"
       aria-pressed={selected}
+      disabled={locked}
       onClick={() => onToggle(id)}
       title={hint}
       className={cn(
-        "inline-flex max-w-full items-center rounded-full border px-2 py-1 font-mono text-[11px] transition-colors",
+        "inline-flex max-w-full items-center rounded-full border px-2 py-1 font-mono text-[11px] transition-colors disabled:cursor-default",
         selected
           ? "border-primary/50 bg-primary/10 text-foreground"
           : "border-foreground/10 bg-foreground/[0.03] text-foreground/65 hover:border-foreground/25 hover:text-foreground",
+        off && "opacity-50",
       )}
     >
       <span className="truncate">{label}</span>
@@ -1389,6 +1465,10 @@ function ToolPicker({
     for (const t of builtins ?? []) groups.set(t.setting_key, [...(groups.get(t.setting_key) ?? []), t.name]);
     return [...groups.entries()];
   }, [builtins]);
+  // Switches with one tool share a group; one with several (the workspace
+  // files) keeps its own — a heading per tool made the list very long.
+  const singleTools = builtinGroups.filter(([, names]) => names.length === 1);
+  const toolSets = builtinGroups.filter(([, names]) => names.length > 1);
   const mcpGroups = useMemo(() => {
     const groups = new Map<string, { name: string; tools: string[] }>();
     for (const t of mcp?.tools ?? []) {
@@ -1405,13 +1485,19 @@ function ToolPicker({
     ...(skills?.skills ?? []).map((s) => `skill:${s.name}`),
     ...subAgents.map((a) => `agent:${a.id}`),
   ]);
-  const unlisted = builtins && mcp && skills ? [...selected].filter((id) => !listed.has(id)).length : 0;
+  const unlisted = builtins && mcp && skills ? [...selected].filter((id) => !listed.has(id)) : [];
+  // An unavailable entry's name, as far as the id tells it.
+  const unlistedLabel = (id: string) =>
+    id.startsWith("agent:")
+      ? (saved.find((a) => `agent:${a.id}` === id)?.name ?? "Deleted agent")
+      : id.slice(id.lastIndexOf(":") + 1);
   // Read once per render rather than subscribed: nothing in the dialog
   // changes these switches.
   const switchOn = (key: string) =>
     (useSettingsStore.getState() as unknown as Record<string, unknown>)[key] === true;
   const toggleTitle = (key: string) =>
     [...TOOL_TOGGLES, RUN_SCRIPT_TOGGLE, PLAN_TOGGLE, DELEGATE_TOGGLE].find((t) => t.key === key)?.title ?? key;
+  const delegateOn = switchOn(DELEGATE_TOGGLE.key);
 
   return (
     <div className="space-y-2.5">
@@ -1437,20 +1523,50 @@ function ToolPicker({
               <Loader2 className="h-3 w-3 animate-spin" /> Listing tools…
             </p>
           ) : (
-            builtinGroups.map(([key, names]) => (
-              <ToolGroup
-                key={key}
-                title={toggleTitle(key)}
-                note={switchOn(key) ? undefined : "off in Settings → Tools"}
-                ids={names.map((n) => `builtin:${n}`)}
-                selected={selected}
-                onSetMany={setMany}
-              >
-                {names.map((n) => (
-                  <ToolToggle key={n} id={`builtin:${n}`} label={n} selected={selected.has(`builtin:${n}`)} onToggle={toggle} />
-                ))}
-              </ToolGroup>
-            ))
+            <>
+              {singleTools.length > 0 && (
+                <ToolGroup
+                  title="Built-in tools"
+                  note={singleTools.some(([key]) => !switchOn(key)) ? "dimmed: off in Settings → Tools" : undefined}
+                  ids={singleTools.map(([, [n]]) => `builtin:${n}`)}
+                  selected={selected}
+                  onSetMany={setMany}
+                >
+                  {singleTools.map(([key, [n]]) => (
+                    <ToolToggle
+                      key={n}
+                      id={`builtin:${n}`}
+                      label={n}
+                      hint={switchOn(key) ? toggleTitle(key) : `${toggleTitle(key)} (off in Settings → Tools)`}
+                      selected={selected.has(`builtin:${n}`)}
+                      off={!switchOn(key)}
+                      onToggle={toggle}
+                    />
+                  ))}
+                </ToolGroup>
+              )}
+              {toolSets.map(([key, names]) => (
+                <ToolGroup
+                  key={key}
+                  title={toggleTitle(key)}
+                  note={switchOn(key) ? undefined : "off in Settings → Tools"}
+                  ids={names.map((n) => `builtin:${n}`)}
+                  selected={selected}
+                  onSetMany={setMany}
+                >
+                  {names.map((n) => (
+                    <ToolToggle
+                      key={n}
+                      id={`builtin:${n}`}
+                      label={n}
+                      selected={selected.has(`builtin:${n}`)}
+                      off={!switchOn(key)}
+                      onToggle={toggle}
+                    />
+                  ))}
+                </ToolGroup>
+              ))}
+            </>
           )}
 
           {mcp === null ? (
@@ -1489,27 +1605,47 @@ function ToolPicker({
           {skills && skills.skills.length > 0 && (
             <ToolGroup
               title="Skills"
-              note={!skillsOn ? "skills are off" : preloaded.length > 0 ? "and the ones it preloads, below" : undefined}
-              ids={skills.skills.map((s) => `skill:${s.name}`)}
+              note={
+                !skillsOn
+                  ? "skills are off on the Skills tab"
+                  : preloaded.length > 0
+                    ? "the preloaded ones are always allowed"
+                    : undefined
+              }
+              ids={skills.skills.filter((s) => !preloaded.includes(s.name)).map((s) => `skill:${s.name}`)}
               selected={selected}
               onSetMany={setMany}
             >
-              {skills.skills.map((s) => (
-                <ToolToggle
-                  key={s.name}
-                  id={`skill:${s.name}`}
-                  label={s.name}
-                  hint={s.enabled ? s.description : `${s.description} (switched off)`}
-                  selected={selected.has(`skill:${s.name}`)}
-                  onToggle={toggle}
-                />
-              ))}
+              {skills.skills.map((s) =>
+                preloaded.includes(s.name) ? (
+                  <ToolToggle
+                    key={s.name}
+                    id={`skill:${s.name}`}
+                    label={s.name}
+                    hint="Preloaded, so allowed whatever this list says"
+                    selected
+                    locked
+                    off={!skillsOn || !s.enabled}
+                    onToggle={toggle}
+                  />
+                ) : (
+                  <ToolToggle
+                    key={s.name}
+                    id={`skill:${s.name}`}
+                    label={s.name}
+                    hint={s.enabled ? s.description : `${s.description} (switched off)`}
+                    selected={selected.has(`skill:${s.name}`)}
+                    off={!skillsOn || !s.enabled}
+                    onToggle={toggle}
+                  />
+                ),
+              )}
             </ToolGroup>
           )}
 
           <ToolGroup
             title={DELEGATE_TOGGLE.title}
-            note={switchOn(DELEGATE_TOGGLE.key) ? "it may hand tasks to" : "off in Settings → Tools"}
+            note={delegateOn ? "it may hand tasks to" : "off in Settings → Tools"}
             ids={subAgents.map((a) => `agent:${a.id}`)}
             selected={selected}
             onSetMany={setMany}
@@ -1526,18 +1662,25 @@ function ToolPicker({
                   label={a.name}
                   hint={a.description || undefined}
                   selected={selected.has(`agent:${a.id}`)}
+                  off={!delegateOn}
                   onToggle={toggle}
                 />
               ))
             )}
           </ToolGroup>
 
-          {unlisted > 0 && (
-            <p className="text-[11px] text-foreground/50">
-              {unlisted} more on the list {unlisted === 1 ? "isn't" : "aren't"} available right now (an MCP server
-              that's off, a skill that's gone or an agent no longer a sub-agent) — kept, in case{" "}
-              {unlisted === 1 ? "it comes" : "they come"} back.
-            </p>
+          {unlisted.length > 0 && (
+            <ToolGroup
+              title="Not available right now"
+              note="an MCP server that's off, a skill that's gone or an agent no longer a sub-agent — kept in case they come back; click one to drop it"
+              ids={unlisted}
+              selected={selected}
+              onSetMany={setMany}
+            >
+              {unlisted.map((id) => (
+                <ToolToggle key={id} id={id} label={unlistedLabel(id)} hint={id} selected off onToggle={toggle} />
+              ))}
+            </ToolGroup>
           )}
         </div>
       )}

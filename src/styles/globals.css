@@ -582,6 +582,13 @@ html.font-size-large   { --font-scale: 1.05; }
 .text-foreground\/90 { color: hsl(var(--foreground) / 0.98); }
 .text-foreground\/95 { color: hsl(var(--foreground)); }
 
+/* Native control chrome (number spinners, date pickers) drew light in dark
+   mode — a white spinner on a dark field. Scoped to inputs: a root-wide
+   color-scheme also changes how embedded documents are painted. */
+.dark input {
+  color-scheme: dark;
+}
+
 /* Light theme: the low tiers lifted further. Over the Aurora background's
    peach band (around rgb(245,200,185)) the values above left /40 at about
    4.3:1 and /30 near 3:1, so hints and metrics went faint. Dark mode keeps

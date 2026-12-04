@@ -110,7 +110,12 @@ export function SkillsTab() {
         />
       </div>
 
-      <div className="ml-5 flex items-start justify-between gap-4 border-l border-foreground/10 pl-3">
+      <div
+        className={cn(
+          "ml-5 flex items-start justify-between gap-4 border-l border-foreground/10 pl-3",
+          !enabled && "opacity-60",
+        )}
+      >
         <div className="min-w-0">
           <Label htmlFor="setting-skill-scripts" className="flex items-center gap-1.5">
             <Terminal className="h-3.5 w-3.5 text-foreground/60" />
@@ -125,6 +130,7 @@ export function SkillsTab() {
         </div>
         <Switch id="setting-skill-scripts"
           checked={scripts}
+          disabled={!enabled}
           onCheckedChange={(next) => void update("skill_scripts_enabled", next)}
           className="shrink-0"
           aria-label={scripts ? "Stop letting skills run scripts" : "Let skills run scripts"}
@@ -178,23 +184,39 @@ export function SkillsTab() {
           </div>
         )}
 
+        {catalog && catalog.skills.length > 0 && !enabled && (
+          <p className="text-[11px] text-foreground/50">
+            Skills are off, so none of these is offered — whatever its switch says.
+          </p>
+        )}
+
         {catalog && catalog.skills.length > 0 && (
-          <ul className="divide-y divide-foreground/10 rounded-xl border border-foreground/10">
+          <ul
+            className={cn("divide-y divide-foreground/10 rounded-xl border border-foreground/10", !enabled && "opacity-60")}
+          >
             {catalog.skills.map((skill) => (
               <li key={skill.name} className="flex items-start justify-between gap-4 px-3 py-2.5">
-                <div className={cn("min-w-0 flex-1", !skill.enabled && "opacity-60")}>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div className="min-w-0 flex-1">
+                  {/* A switched-off skill dims its name and description;
+                      the path, already faint, would turn unreadable. */}
+                  <div className={cn("flex flex-wrap items-center gap-1.5", !skill.enabled && "opacity-60")}>
                     <span className="font-mono text-xs font-medium text-foreground/85">{skill.name}</span>
                     <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] text-foreground/55">
                       {skill.source === "loach" ? "Loach" : "~/.agents"}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-foreground/55">{skill.description}</p>
+                  <p className={cn("mt-0.5 text-[11px] text-foreground/55", !skill.enabled && "opacity-60")}>
+                    {skill.description}
+                  </p>
                   {/* No width of its own (`w-0 min-w-full`): in the page's
                       scroll area a long path otherwise widened the whole
-                      page instead of being cut short. */}
-                  <p className="mt-0.5 w-0 min-w-full truncate font-mono text-[10px] text-foreground/40" title={skill.path}>
-                    {skill.path}
+                      page instead of being cut short. Cut at the start, so
+                      the skill's own folder stays in view. */}
+                  <p
+                    className="mt-0.5 w-0 min-w-full truncate text-left font-mono text-[10px] text-foreground/40 [direction:rtl]"
+                    title={skill.path}
+                  >
+                    <bdi>{skill.path}</bdi>
                   </p>
                   {skill.warnings.map((w) => (
                     <p key={w} className="mt-0.5 flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-300">
