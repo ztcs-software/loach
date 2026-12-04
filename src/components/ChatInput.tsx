@@ -709,6 +709,14 @@ export function ChatInput({ centered = false }: ChatInputProps) {
     if (composerSessionId) setSessionTone(composerSessionId, DEFAULT_TONE_ID);
   };
 
+  // Why "+ → Work in directory" is greyed out, shown under it; null while
+  // it's available.
+  const workspaceBlockedReason = !composerSessionId
+    ? "Send a message first to start this chat"
+    : streamingThisChat && workspaceRoot
+      ? "Wait for the reply to finish"
+      : null;
+
   const chooseWorkspace = async () => {
     if (!composerSessionId) return;
     setError(null);
@@ -1340,12 +1348,15 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                     simply applies from the next turn. */}
                 <DropdownMenuItem
                   onSelect={() => void chooseWorkspace()}
-                  disabled={
-                    !composerSessionId || pickingWorkspace || (streamingThisChat && !!workspaceRoot)
-                  }
+                  disabled={!!workspaceBlockedReason || pickingWorkspace}
                 >
                   <FolderOpen className="mr-2 h-4 w-4" />
-                  {workspaceRoot ? "Change directory" : "Work in directory"}
+                  <div className="min-w-0">
+                    <div>{workspaceRoot ? "Change directory" : "Work in directory"}</div>
+                    {workspaceBlockedReason && (
+                      <p className="text-[11px] text-foreground/50">{workspaceBlockedReason}</p>
+                    )}
+                  </div>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setLibraryPickerOpen(true)}>
                   <Library className="mr-2 h-4 w-4" />
