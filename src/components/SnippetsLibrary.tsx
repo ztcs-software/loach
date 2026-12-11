@@ -6,15 +6,23 @@ import {
   Pencil,
   Play,
   Plus,
-  RefreshCw,
-  Search,
   SlidersHorizontal,
   SquareTerminal,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingGrid,
+  NoResults,
+  PAGE_GRID,
+  Page,
+  PageCount,
+  PageHeader,
+  PageSearch,
+  PageToolbar,
+} from "@/components/ui/page";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -102,97 +110,76 @@ export function SnippetsLibrary() {
   };
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
-      <ScrollArea className="flex-1">
-        <div className="mx-auto w-full max-w-6xl px-8 py-8">
-          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight text-foreground">
-                <SquareTerminal className="h-6 w-6 text-foreground/60" />
-                Snippets
-              </h1>
-              <p className="mt-2 max-w-xl text-sm text-foreground/55">
-                Reusable prompts. Hit{" "}
-                <span className="font-medium text-foreground/80">Run</span> on
-                any tile to start a fresh chat with the prompt pre-filled —
-                and, if pinned, the right model already selected.
-              </p>
-            </div>
-            <div className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => void openExternal(PROMPT_GALLERY_URL)}
-                className="inline-flex items-center gap-1 text-sm text-foreground/60 underline underline-offset-2 transition-colors hover:text-foreground"
-              >
-                Prompt gallery
-                <ExternalLink className="h-3.5 w-3.5" />
-              </button>
-              <Button
-                variant="outline"
-                onClick={() => useUIStore.getState().setPillCustomizerSet(pickSuggestionSet())}
-                className="gap-1.5 rounded-xl"
-                title="Pin snippets to the pills under the message box on a new chat"
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-                New-chat pills
-              </Button>
-              <Button
-                onClick={() => openDialog("new")}
-                className="gap-1.5 rounded-xl"
-              >
-                <Plus className="h-4 w-4" />
-                New snippet
-              </Button>
-            </div>
-          </header>
+    <Page>
+      <PageHeader
+        icon={SquareTerminal}
+        title="Snippets"
+        description="Reusable prompts. Run one to start a fresh chat with the prompt filled in — and its model already picked, if it has one."
+        actions={
+          <>
+            <Button variant="ghost" onClick={() => void openExternal(PROMPT_GALLERY_URL)}>
+              Prompt gallery
+              <ExternalLink />
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => useUIStore.getState().setPillCustomizerSet(pickSuggestionSet())}
+              title="Pin snippets to the pills under the message box on a new chat"
+            >
+              <SlidersHorizontal />
+              New-chat pills
+            </Button>
+            <Button onClick={() => openDialog("new")}>
+              <Plus />
+              New snippet
+            </Button>
+          </>
+        }
+      />
 
-          <SnippetVariablesPanel />
+      <SnippetVariablesPanel />
 
-          {!hydrated ? (
-            <LibraryLoading />
-          ) : loadError ? (
-            <LibraryError message={loadError} onRetry={() => void hydrate()} />
-          ) : snippets.length === 0 ? (
-            <EmptyLibraryState
-              icon={<SquareTerminal className="h-7 w-7 text-foreground/45" />}
-              title="No snippets yet"
-              description="Save a prompt you send often — code review checklists, summary templates, persona setups — and run it with one click later."
-              cta={
-                <Button
-                  onClick={() => openDialog("new")}
-                  className="gap-1.5 rounded-xl"
-                >
-                  <Plus className="h-4 w-4" />
-                  Create your first snippet
-                </Button>
-              }
-            />
+      {!hydrated ? (
+        <LoadingGrid />
+      ) : loadError ? (
+        <ErrorState message={loadError} onRetry={() => void hydrate()} />
+      ) : snippets.length === 0 ? (
+        <EmptyState
+          icon={<SquareTerminal className="h-7 w-7 text-foreground/45" />}
+          title="No snippets yet"
+          description="Save a prompt you send often — code review checklists, summary templates, persona setups — and run it with one click later."
+          action={
+            <Button onClick={() => openDialog("new")}>
+              <Plus />
+              Create your first snippet
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          <PageToolbar>
+            <PageCount count={snippets.length} one="snippet" many="snippets" />
+            <PageSearch value={query} onChange={setQuery} label="Search snippets" />
+          </PageToolbar>
+          {sorted.length === 0 ? (
+            <NoResults>No snippets match your search.</NoResults>
           ) : (
-            <>
-              <SearchField value={query} onChange={setQuery} label="Search snippets" />
-              {sorted.length === 0 ? (
-                <p className="mt-10 text-center text-sm text-foreground/45">
-                  No snippets match your search.
-                </p>
-              ) : (
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                  {sorted.map((snippet) => (
-                    <SnippetCard
-                      key={snippet.id}
-                      snippet={snippet}
-                      onRun={() => void runSnippet(snippet)}
-                      onRunInSpace={(spaceId) => void runSnippet(snippet, spaceId)}
-                      onEdit={() => openDialog(snippet)}
-                      onDelete={() => handleDelete(snippet)}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
+            <div className={PAGE_GRID}>
+              {sorted.map((snippet) => (
+                <SnippetCard
+                  key={snippet.id}
+                  snippet={snippet}
+                  onRun={() => void runSnippet(snippet)}
+                  onRunInSpace={(spaceId) => void runSnippet(snippet, spaceId)}
+                  onEdit={() => openDialog(snippet)}
+                  onDelete={() => handleDelete(snippet)}
+                />
+              ))}
+            </div>
           )}
-        </div>
-      </ScrollArea>
-    </main>
+        </>
+      )}
+    </Page>
   );
 }
 
@@ -314,102 +301,5 @@ function SnippetCard({
         </Button>
       </footer>
     </article>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Shared empty state — reused by SpacesLibrary too via plain shape parity, but
-// kept local for now to avoid a tiny shared file.
-// ---------------------------------------------------------------------------
-
-/** Search box above the grid, styled like the Library's. */
-function SearchField({
-  value,
-  onChange,
-  label,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  label: string;
-}) {
-  return (
-    <div className="relative mb-5 ml-auto w-full sm:w-64">
-      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
-      <Input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={label}
-        aria-label={label}
-        className="h-10 rounded-2xl pl-9"
-      />
-    </div>
-  );
-}
-
-function LibraryLoading() {
-  return (
-    <div
-      className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-      aria-busy
-      aria-label="Loading"
-    >
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div
-          key={i}
-          className="h-32 animate-pulse rounded-2xl border border-foreground/10 bg-foreground/[0.03]"
-        />
-      ))}
-    </div>
-  );
-}
-
-function LibraryError({
-  message,
-  onRetry,
-}: {
-  message: string;
-  onRetry: () => void;
-}) {
-  return (
-    <div className="mx-auto mt-10 flex max-w-md flex-col items-center justify-center rounded-3xl border border-dashed border-destructive/25 bg-destructive/[0.04] px-8 py-14 text-center">
-      <h2 className="text-base font-semibold text-foreground/85">
-        Couldn't load
-      </h2>
-      <p className="mt-2 text-sm leading-relaxed text-foreground/55">{message}</p>
-      <Button
-        onClick={onRetry}
-        variant="outline"
-        size="sm"
-        className="mt-5 gap-1.5"
-      >
-        <RefreshCw className="h-3.5 w-3.5" />
-        Retry
-      </Button>
-    </div>
-  );
-}
-
-function EmptyLibraryState({
-  icon,
-  title,
-  description,
-  cta,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  cta?: React.ReactNode;
-}) {
-  return (
-    <div className="mx-auto mt-10 flex max-w-md flex-col items-center justify-center rounded-3xl border border-dashed border-foreground/10 bg-foreground/[0.015] px-8 py-14 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-foreground/[0.05]">
-        {icon}
-      </div>
-      <h2 className="text-base font-semibold text-foreground/85">{title}</h2>
-      <p className="mt-2 text-sm leading-relaxed text-foreground/55">
-        {description}
-      </p>
-      {cta && <div className="mt-5">{cta}</div>}
-    </div>
   );
 }

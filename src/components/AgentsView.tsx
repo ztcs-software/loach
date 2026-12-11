@@ -33,7 +33,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingGrid,
+  PAGE_GRID,
+  Page,
+  PageHeader,
+  PageToolbar,
+  SectionHeading,
+} from "@/components/ui/page";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -162,58 +171,54 @@ export function AgentsView() {
   // would otherwise pop up again, reset, on the next visit.
   useEffect(() => () => useAgentStore.getState().closeEditor(), []);
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
-      <ScrollArea className="flex-1">
-        <div className="mx-auto w-full max-w-6xl px-8 py-8">
-          {/* Both tabs' texts and the Agents tab's buttons always take up
-              room — hidden on the other tab — so the tabs below stay put. */}
-          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight text-foreground">
-                <Bot className="h-6 w-6 text-foreground/60" />
-                Agents &amp; Skills
-              </h1>
-              <div className="mt-2 grid max-w-xl text-sm text-foreground/55">
-                <p className={cn("col-start-1 row-start-1", tab !== "agents" && "invisible")}>
-                  An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it
-                  may use and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or
-                  by typing @.
-                </p>
-                <p className={cn("col-start-1 row-start-1", tab !== "skills" && "invisible")}>
-                  Skills teach the model a kind of task. Agents can narrow which ones their chats are offered.
-                </p>
-              </div>
-            </div>
-            <div className={cn("flex items-center gap-2", tab !== "agents" && "invisible")}>
-              <Button variant="outline" onClick={() => void importAgentFile()} className="gap-1.5 rounded-xl">
-                <Upload className="h-4 w-4" />
-                Import
-              </Button>
-              <Button onClick={() => openEditor(null)} className="gap-1.5 rounded-xl">
-                <Plus className="h-4 w-4" />
-                New agent
-              </Button>
-            </div>
-          </header>
+    <Page after={<AgentEditorDialog />}>
+      {/* Both tabs' texts and the Agents tab's buttons always take up room —
+          hidden on the other tab — so the tabs below stay put. */}
+      <PageHeader
+        icon={Bot}
+        title="Agents & Skills"
+        description={
+          <div className="grid">
+            <p className={cn("col-start-1 row-start-1", tab !== "agents" && "invisible")}>
+              An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use
+              and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or by typing @.
+            </p>
+            <p className={cn("col-start-1 row-start-1", tab !== "skills" && "invisible")}>
+              Skills teach the model a kind of task. Agents can narrow which ones their chats are offered.
+            </p>
+          </div>
+        }
+        actions={
+          <div className={cn("flex items-center gap-2", tab !== "agents" && "invisible")}>
+            <Button variant="outline" onClick={() => void importAgentFile()}>
+              <Upload />
+              Import
+            </Button>
+            <Button onClick={() => openEditor(null)}>
+              <Plus />
+              New agent
+            </Button>
+          </div>
+        }
+      />
 
-          <Tabs value={tab} onValueChange={(v) => setTab(v as AgentsTab)}>
-            <TabsList>
-              <TabsTrigger value="agents">Agents</TabsTrigger>
-              <TabsTrigger value="skills">Skills</TabsTrigger>
-            </TabsList>
-            <TabsContent value="agents" className="mt-6">
-              <AgentsGrid />
-            </TabsContent>
-            <TabsContent value="skills" className="mt-6">
-              <div className="max-w-3xl space-y-6">
-                <SkillsTab />
-              </div>
-            </TabsContent>
-          </Tabs>
-        </div>
-      </ScrollArea>
-      <AgentEditorDialog />
-    </main>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as AgentsTab)}>
+        <PageToolbar>
+          <TabsList>
+            <TabsTrigger value="agents">Agents</TabsTrigger>
+            <TabsTrigger value="skills">Skills</TabsTrigger>
+          </TabsList>
+        </PageToolbar>
+        <TabsContent value="agents" className="mt-0">
+          <AgentsGrid />
+        </TabsContent>
+        <TabsContent value="skills" className="mt-0">
+          <div className="max-w-3xl space-y-6">
+            <SkillsTab />
+          </div>
+        </TabsContent>
+      </Tabs>
+    </Page>
   );
 }
 
@@ -278,42 +283,33 @@ function AgentsGrid() {
   );
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <section>
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/55">
-          Your agents
-        </h2>
+        <SectionHeading title="Your agents" count={hydrated && !loadError ? mine.length : undefined} />
         {!hydrated ? (
-          <div className="flex items-center gap-2 py-6 text-sm text-foreground/50">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading agents…
-          </div>
+          <LoadingGrid count={3} />
         ) : loadError ? (
-          <div className="rounded-2xl border border-destructive/30 px-4 py-4 text-sm text-foreground/70">
-            Couldn't load your agents: {loadError}{" "}
-            <button type="button" className="underline underline-offset-2" onClick={() => void hydrate()}>
-              Try again
-            </button>
-          </div>
+          <ErrorState title="Couldn't load your agents" message={loadError} onRetry={() => void hydrate()} />
         ) : mine.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-foreground/15 px-6 py-8 text-center">
-            <p className="text-sm text-foreground/60">
-              No agents of your own yet. Make one for a job you do often — a read-only code
-              reviewer, a researcher with web tools, a writer on a bigger model.
-            </p>
-            <Button onClick={() => openEditor(null)} variant="outline" className="mt-4 gap-1.5 rounded-xl">
-              <Plus className="h-4 w-4" />
-              Create your first agent
-            </Button>
-          </div>
+          <EmptyState
+            compact
+            icon={<Bot className="h-5 w-5 text-foreground/45" />}
+            title="No agents of your own yet"
+            description="Make one for a job you do often — a read-only code reviewer, a researcher with web tools, a writer on a bigger model."
+            action={
+              <Button onClick={() => openEditor(null)}>
+                <Plus />
+                Create your first agent
+              </Button>
+            }
+          />
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{mine.map(card)}</div>
+          <div className={PAGE_GRID}>{mine.map(card)}</div>
         )}
       </section>
       <section>
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/55">
-          Built-in
-        </h2>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{builtIn.map(card)}</div>
+        <SectionHeading title="Built-in" count={builtIn.length} />
+        <div className={PAGE_GRID}>{builtIn.map(card)}</div>
       </section>
     </div>
   );

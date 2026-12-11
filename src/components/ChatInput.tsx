@@ -88,6 +88,9 @@ import { type Attachment } from "@/types";
 
 interface ChatInputProps {
   centered?: boolean;
+  /** Fill the parent's width rather than the centred reading column: on a
+   *  Space's page, whose column is the page's own. */
+  fill?: boolean;
 }
 
 /** Composer drafts by chat — `space:<id>` for the composer on a Space's page
@@ -120,7 +123,7 @@ useChatStore.subscribe((state, prev) => {
   }
 });
 
-export function ChatInput({ centered = false }: ChatInputProps) {
+export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // "Streaming in this chat" means the global runner is currently producing
   // tokens for the active session. "Waiting in this chat" means this chat
   // has a task parked in the cross-chat queue. Either state counts as "busy"
@@ -1206,11 +1209,12 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   return (
     <div
       className={cn(
-        "relative px-4",
+        "relative",
+        !fill && "px-4",
         centered ? "py-0" : "pb-5 pt-3",
       )}
     >
-      <div className="relative mx-auto w-full max-w-3xl">
+      <div className={cn("relative mx-auto w-full", !fill && "max-w-3xl")}>
         <ModelDownloadBanner />
         {composerSessionId && <PlanChecklist sessionId={composerSessionId} />}
         {commandResult && commandResult.kind === "list" && (

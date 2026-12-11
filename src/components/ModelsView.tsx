@@ -1,16 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Brain,
-  ChevronRight,
   Cpu,
   Eye,
   EyeOff,
   HardDrive,
   Info,
   Loader2,
-  Play,
   Save,
   Sliders,
+  SquarePen,
   Trash2,
   X,
 } from "lucide-react";
@@ -19,7 +18,8 @@ import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { MetaChip, Page, PageHeader, PageMenu } from "@/components/ui/page";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -219,285 +219,264 @@ export function ModelsView() {
     setSidebarTab("chats");
   };
 
-  return (
-    <main className="flex min-w-0 flex-1 flex-col">
-      <ScrollArea className="flex-1">
-        {/* Same column as a Space's and a dataset's page. */}
-        <div className="mx-auto w-full max-w-3xl px-4 pb-12 pt-8">
-          {/* Breadcrumb — the same one a Space's and a dataset's page lead
-              with, so every detail page goes back the same way. */}
-          <button
-            type="button"
-            onClick={handleBack}
-            className="mb-6 inline-flex max-w-full items-center gap-1.5 text-xs text-foreground/45 transition-colors hover:text-foreground/75"
-          >
-            <span>Models</span>
-            <ChevronRight className="h-3 w-3 shrink-0" />
-            <span className="truncate text-foreground/55">{viewingModel}</span>
-          </button>
+  const facts = [
+    ...new Set([baseInfo?.family, ...detailFacts(details)].filter((f): f is string => !!f)),
+  ];
 
-          {/* Header */}
-          <div className="mb-6 flex items-start justify-between gap-4">
-            <div className="min-w-0 flex-1">
-              {/* The tag in its own span: `truncate` on the flex row itself
-                  draws no ellipsis, so a long tag was just clipped. */}
-              <h1
-                className="flex min-w-0 items-center gap-2 text-3xl font-semibold tracking-tight"
-                title={viewingModel}
+  return (
+    <Page>
+      <PageHeader
+        back={{ label: "Models", onClick: handleBack }}
+        icon={Cpu}
+        title={viewingModel}
+        meta={
+          facts.length > 0 || baseInfo?.size ? (
+            <>
+              {facts.map((f) => (
+                <MetaChip key={f}>{f}</MetaChip>
+              ))}
+              {baseInfo?.size ? (
+                <MetaChip>
+                  <HardDrive className="h-3 w-3" />
+                  {formatBytes(baseInfo.size)}
+                </MetaChip>
+              ) : null}
+            </>
+          ) : undefined
+        }
+        actions={
+          <>
+            <Button variant="outline" onClick={() => void handleRunInChat()}>
+              <SquarePen />
+              New chat
+            </Button>
+            <PageMenu label="Model actions">
+              <DropdownMenuItem
+                onSelect={() => void handleDelete()}
+                className="text-destructive focus:text-destructive"
               >
-                <Cpu className="h-6 w-6 shrink-0 text-foreground/60" />
-                <span className="truncate">{viewingModel}</span>
-              </h1>
-              <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground/50">
-                {baseInfo?.family && <span>Family: {baseInfo.family}</span>}
-                {baseInfo?.size && (
-                  <span className="inline-flex items-center gap-1">
-                    <HardDrive className="h-3 w-3" />
-                    {formatBytes(baseInfo.size)}
-                  </span>
-                )}
-                {detailSummary(details)}
-              </p>
+                <Trash2 className="h-4 w-4" /> Delete model
+              </DropdownMenuItem>
+            </PageMenu>
+          </>
+        }
+      />
+
+      {loading && (
+        <div className="flex items-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-6 text-sm text-foreground/50">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Reading model details…
+        </div>
+      )}
+
+      {loadError && (
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/[0.06] px-4 py-3 text-sm text-destructive">
+          {loadError}
+        </div>
+      )}
+
+      {!loading && !loadError && (
+        <div className="space-y-8">
+          {/* Save-as card */}
+          <section className="rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-5">
+            <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-foreground/85">
+              <Save className="h-4 w-4 text-foreground/60" />
+              Save as new model
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <p className="mb-3 text-xs text-foreground/55">
+              Customizations are stored as a{" "}
+              <span className="font-mono">derived model</span>. The base
+              model ({form.from}) is untouched — pick a new tag below and
+              Loach will call{" "}
+              <span className="font-mono">POST /api/create</span> for you.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="modelfile-new-tag">New model tag</Label>
+                <Input
+                  id="modelfile-new-tag"
+                  className="mt-1.5"
+                  value={form.name}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, name: e.target.value }))
+                  }
+                  placeholder="my-llama:v1"
+                />
+              </div>
+              <div>
+                <Label htmlFor="modelfile-base-model">Base model (FROM)</Label>
+                <Input
+                  id="modelfile-base-model"
+                  className="mt-1.5"
+                  value={form.from}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, from: e.target.value }))
+                  }
+                  placeholder="llama3.1:8b"
+                />
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
               <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleRunInChat()}
+                onClick={() => void handleSave()}
+                disabled={saving || !form.name.trim() || !form.from.trim()}
                 className="gap-1.5"
               >
-                <Play className="h-3.5 w-3.5" />
-                New chat
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                Save
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => void handleDelete()}
-                className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setShowPreview((v) => !v)}
+                className="gap-1.5 text-foreground/60"
               >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete
+                {showPreview ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+                {showPreview ? "Hide" : "Preview"} Modelfile
               </Button>
+              {saveError && (
+                <span className="text-xs text-destructive">{saveError}</span>
+              )}
             </div>
-          </div>
+            {showPreview && (
+              <pre className="mt-4 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-relaxed text-foreground/80">
+                {previewText}
+              </pre>
+            )}
+          </section>
 
-          {loading && (
-            <div className="flex items-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-6 text-sm text-foreground/50">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Reading model details…
+          {/* System prompt */}
+          <section>
+            <Label htmlFor="modelfile-system-prompt" className="flex items-center gap-1.5">
+              <Info className="h-3.5 w-3.5 text-foreground/60" />
+              System prompt
+            </Label>
+            <Textarea
+              id="modelfile-system-prompt"
+              className="mt-1.5 min-h-32 resize-y font-mono text-xs"
+              value={form.system}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, system: e.target.value }))
+              }
+              placeholder="You are a helpful assistant…"
+            />
+            <p className="mt-1.5 text-[11px] text-foreground/50">
+              Baked into the model via the{" "}
+              <span className="font-mono">SYSTEM</span> directive. Per-chat
+              overrides still win at runtime.
+            </p>
+          </section>
+
+          {/* Template */}
+          <section>
+            <Label htmlFor="modelfile-template">Prompt template</Label>
+            <Textarea
+              id="modelfile-template"
+              className="mt-1.5 min-h-28 resize-y font-mono text-xs"
+              value={form.template}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, template: e.target.value }))
+              }
+              placeholder="{{ if .System }}<|system|>{{ .System }}<|end|>{{ end }}…"
+            />
+            <p className="mt-1.5 text-[11px] text-foreground/50">
+              Go-template syntax. Leave blank to inherit the base model's
+              template.
+            </p>
+          </section>
+
+          <Separator />
+
+          {/* Thinking — request-time toggle, not a Modelfile thing.
+              Sits above Parameters because it's a coarser switch
+              (whether to reason at all) than the fine-grained sliders
+              below. The toggle is disabled when the model's
+              `/api/show` capabilities don't list "thinking", because
+              flipping it would just be ignored by Ollama at chat time. */}
+          <section>
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground/85">
+              <Brain className="h-4 w-4 text-foreground/60" />
+              Thinking
             </div>
-          )}
+            <ThinkingSection
+              capabilities={details?.capabilities ?? null}
+              pref={thinkPref}
+              onChange={(next) => {
+                if (!viewingModel) return;
+                setThinkPref(viewingModel, next);
+              }}
+            />
+          </section>
 
-          {loadError && (
-            <div className="rounded-2xl border border-destructive/30 bg-destructive/[0.06] px-4 py-3 text-sm text-destructive">
-              {loadError}
+          <Separator />
+
+          {/* Parameters */}
+          <section>
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground/85">
+              <Sliders className="h-4 w-4 text-foreground/60" />
+              Parameters
             </div>
-          )}
+            <p className="mb-4 text-xs text-foreground/55">
+              Each field maps to a{" "}
+              <span className="font-mono">PARAMETER</span> line in the
+              Modelfile. Leave blank to inherit the base model's value.
+            </p>
+            <ParamsGrid
+              params={form.params}
+              onChange={(patch) =>
+                setForm((f) => ({
+                  ...f,
+                  params: { ...f.params, ...patch },
+                }))
+              }
+            />
 
-          {!loading && !loadError && (
-            <div className="space-y-8">
-              {/* Save-as card */}
-              <section className="rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-5">
-                <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-foreground/85">
-                  <Save className="h-4 w-4 text-foreground/60" />
-                  Save as new model
-                </div>
-                <p className="mb-3 text-xs text-foreground/55">
-                  Customizations are stored as a{" "}
-                  <span className="font-mono">derived model</span>. The base
-                  model ({form.from}) is untouched — pick a new tag below and
-                  Loach will call{" "}
-                  <span className="font-mono">POST /api/create</span> for you.
-                </p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label htmlFor="modelfile-new-tag">New model tag</Label>
-                    <Input
-                      id="modelfile-new-tag"
-                      className="mt-1.5"
-                      value={form.name}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, name: e.target.value }))
-                      }
-                      placeholder="my-llama:v1"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="modelfile-base-model">Base model (FROM)</Label>
-                    <Input
-                      id="modelfile-base-model"
-                      className="mt-1.5"
-                      value={form.from}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, from: e.target.value }))
-                      }
-                      placeholder="llama3.1:8b"
-                    />
-                  </div>
-                </div>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <Button
-                    onClick={() => void handleSave()}
-                    disabled={saving || !form.name.trim() || !form.from.trim()}
-                    className="gap-1.5"
-                  >
-                    {saving ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
-                    )}
-                    Save
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setShowPreview((v) => !v)}
-                    className="gap-1.5 text-foreground/60"
-                  >
-                    {showPreview ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                    {showPreview ? "Hide" : "Preview"} Modelfile
-                  </Button>
-                  {saveError && (
-                    <span className="text-xs text-destructive">{saveError}</span>
-                  )}
-                </div>
-                {showPreview && (
-                  <pre className="mt-4 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-relaxed text-foreground/80">
-                    {previewText}
-                  </pre>
-                )}
-              </section>
-
-              {/* System prompt */}
-              <section>
-                <Label htmlFor="modelfile-system-prompt" className="flex items-center gap-1.5">
-                  <Info className="h-3.5 w-3.5 text-foreground/60" />
-                  System prompt
-                </Label>
-                <Textarea
-                  id="modelfile-system-prompt"
-                  className="mt-1.5 min-h-32 resize-y font-mono text-xs"
-                  value={form.system}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, system: e.target.value }))
-                  }
-                  placeholder="You are a helpful assistant…"
-                />
-                <p className="mt-1.5 text-[11px] text-foreground/50">
-                  Baked into the model via the{" "}
-                  <span className="font-mono">SYSTEM</span> directive. Per-chat
-                  overrides still win at runtime.
-                </p>
-              </section>
-
-              {/* Template */}
-              <section>
-                <Label htmlFor="modelfile-template">Prompt template</Label>
-                <Textarea
-                  id="modelfile-template"
-                  className="mt-1.5 min-h-28 resize-y font-mono text-xs"
-                  value={form.template}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, template: e.target.value }))
-                  }
-                  placeholder="{{ if .System }}<|system|>{{ .System }}<|end|>{{ end }}…"
-                />
-                <p className="mt-1.5 text-[11px] text-foreground/50">
-                  Go-template syntax. Leave blank to inherit the base model's
-                  template.
-                </p>
-              </section>
-
-              <Separator />
-
-              {/* Thinking — request-time toggle, not a Modelfile thing.
-                  Sits above Parameters because it's a coarser switch
-                  (whether to reason at all) than the fine-grained sliders
-                  below. The toggle is disabled when the model's
-                  `/api/show` capabilities don't list "thinking", because
-                  flipping it would just be ignored by Ollama at chat time. */}
-              <section>
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground/85">
-                  <Brain className="h-4 w-4 text-foreground/60" />
-                  Thinking
-                </div>
-                <ThinkingSection
-                  capabilities={details?.capabilities ?? null}
-                  pref={thinkPref}
-                  onChange={(next) => {
-                    if (!viewingModel) return;
-                    setThinkPref(viewingModel, next);
-                  }}
-                />
-              </section>
-
-              <Separator />
-
-              {/* Parameters */}
-              <section>
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground/85">
-                  <Sliders className="h-4 w-4 text-foreground/60" />
-                  Parameters
-                </div>
-                <p className="mb-4 text-xs text-foreground/55">
-                  Each field maps to a{" "}
-                  <span className="font-mono">PARAMETER</span> line in the
-                  Modelfile. Leave blank to inherit the base model's value.
-                </p>
-                <ParamsGrid
-                  params={form.params}
-                  onChange={(patch) =>
-                    setForm((f) => ({
-                      ...f,
-                      params: { ...f.params, ...patch },
-                    }))
-                  }
-                />
-
-                {/* Stop sequences */}
-                <div className="mt-5">
-                  <Label>Stop sequences</Label>
-                  <StopEditor
-                    values={form.params.stop ?? []}
-                    onChange={(stop) =>
-                      setForm((f) => ({ ...f, params: { ...f.params, stop } }))
-                    }
-                  />
-                </div>
-              </section>
-
-              <Separator />
-
-              {/* Raw Modelfile (read-only peek at what's live on the daemon) */}
-              <section>
-                <button
-                  type="button"
-                  onClick={() => setShowRaw((v) => !v)}
-                  className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/45 transition-colors hover:text-foreground/70"
-                >
-                  {showRaw ? (
-                    <EyeOff className="h-3 w-3" />
-                  ) : (
-                    <Eye className="h-3 w-3" />
-                  )}
-                  {showRaw ? "Hide" : "Show"} live Modelfile
-                </button>
-                {showRaw && (
-                  <pre className="mt-3 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-relaxed text-foreground/80">
-                    {details?.modelfile?.trim() ||
-                      "# (daemon returned no Modelfile for this model)"}
-                  </pre>
-                )}
-              </section>
+            {/* Stop sequences */}
+            <div className="mt-5">
+              <Label>Stop sequences</Label>
+              <StopEditor
+                values={form.params.stop ?? []}
+                onChange={(stop) =>
+                  setForm((f) => ({ ...f, params: { ...f.params, stop } }))
+                }
+              />
             </div>
-          )}
+          </section>
+
+          <Separator />
+
+          {/* Raw Modelfile (read-only peek at what's live on the daemon) */}
+          <section>
+            <button
+              type="button"
+              onClick={() => setShowRaw((v) => !v)}
+              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/45 transition-colors hover:text-foreground/70"
+            >
+              {showRaw ? (
+                <EyeOff className="h-3 w-3" />
+              ) : (
+                <Eye className="h-3 w-3" />
+              )}
+              {showRaw ? "Hide" : "Show"} live Modelfile
+            </button>
+            {showRaw && (
+              <pre className="mt-3 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-relaxed text-foreground/80">
+                {details?.modelfile?.trim() ||
+                  "# (daemon returned no Modelfile for this model)"}
+              </pre>
+            )}
+          </section>
         </div>
-      </ScrollArea>
-    </main>
+      )}
+    </Page>
   );
 }
 
@@ -530,8 +509,9 @@ function formFromDetails(
   };
 }
 
-function detailSummary(d: OllamaShowResponse | null): React.ReactNode {
-  if (!d) return null;
+/** What `/api/show` says the model is: family, size, quantization, format. */
+function detailFacts(d: OllamaShowResponse | null): string[] {
+  if (!d) return [];
   const bits: string[] = [];
   const dt = d.details as Record<string, unknown> | null | undefined;
   if (dt) {
@@ -544,13 +524,7 @@ function detailSummary(d: OllamaShowResponse | null): React.ReactNode {
     if (qlevel) bits.push(qlevel);
     if (fmt) bits.push(fmt);
   }
-  if (bits.length === 0) return null;
-  return (
-    <span className="inline-flex items-center gap-1">
-      <Info className="h-3 w-3" />
-      {bits.join(" · ")}
-    </span>
-  );
+  return bits;
 }
 
 function asString(v: unknown): string | null {

@@ -3,7 +3,6 @@ import {
   Archive,
   Bot,
   Brain,
-  ChevronRight,
   Cpu,
   Image as ImageIcon,
   Layers,
@@ -32,7 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { MetaChip, Page, PageHeader, PageMenu, PageToolbar } from "@/components/ui/page";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -238,289 +237,225 @@ export function SpaceView() {
   const pinnedModel = space.default_model && space.default_provider ? space.default_model : null;
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
-      <ScrollArea className="flex-1">
-        {/* Page wrapper carries no horizontal padding — children that need
-            indentation handle their own. This way the title column and the
-            ChatInput's visual prompt bar (which has its own internal
-            padding) end up the exact same width. */}
-        <div className="mx-auto w-full max-w-3xl pb-12 pt-8">
-          {/* Title-area block — inset to match the prompt's internal padding. */}
-          <div className="px-4">
-          {/* Breadcrumb */}
-          <button
-            onClick={handleBackToLibrary}
-            className="mb-6 inline-flex items-center gap-1.5 text-xs text-foreground/45 transition-colors hover:text-foreground/75"
-          >
-            <span>Spaces</span>
-            <ChevronRight className="h-3 w-3" />
-            <span className="text-foreground/55">{space.name}</span>
-          </button>
-
-          {/* Title row */}
-          <div className="flex items-center gap-3">
-            <Layers className="h-7 w-7 shrink-0 text-foreground/65" strokeWidth={1.75} />
-            <h1 className="flex-1 truncate text-3xl font-semibold tracking-tight text-foreground">
-              {space.name}
-            </h1>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Space actions"
-                  className="rounded-xl text-foreground/55 hover:bg-foreground/10 hover:text-foreground"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-[180px]">
-                <DropdownMenuItem onSelect={() => setEditDialogOpen(true)}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Edit details
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={handleDeleteSpace}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete Space
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          {/* Description */}
-          <div className="mt-1.5 ml-10">
-            <p
-              className={cn(
-                "text-sm",
-                space.description
-                  ? "text-foreground/55"
-                  : "italic text-foreground/30",
-              )}
-            >
-              {space.description || "No description"}
-            </p>
-
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+    <Page
+      after={
+        <EditSpaceDialog
+          open={editDialogOpen}
+          onOpenChange={setEditDialogOpen}
+          initialName={space.name}
+          initialDescription={space.description}
+          onSave={handleSaveDetails}
+        />
+      }
+    >
+      <PageHeader
+        back={{ label: "Spaces", onClick: handleBackToLibrary }}
+        icon={Layers}
+        title={space.name}
+        description={space.description || <span className="italic text-foreground/35">No description</span>}
+        meta={
+          <>
+            <MetaChip>
+              {spaceSessions.length} {spaceSessions.length === 1 ? "chat" : "chats"}
+            </MetaChip>
+            {sourceCount > 0 && (
               <MetaChip>
-                {spaceSessions.length}{" "}
-                {spaceSessions.length === 1 ? "chat" : "chats"}
+                {sourceCount} {sourceCount === 1 ? "source" : "sources"}
               </MetaChip>
-              {sourceCount > 0 && (
-                <MetaChip>
-                  {sourceCount} {sourceCount === 1 ? "source" : "sources"}
-                </MetaChip>
-              )}
-              {hasInstructions && <MetaChip>Instructions on</MetaChip>}
-              {memories.length > 0 && (
-                <MetaChip>
-                  {memories.length}{" "}
-                  {memories.length === 1 ? "memory" : "memories"}
-                </MetaChip>
-              )}
+            )}
+            {hasInstructions && <MetaChip>Instructions on</MetaChip>}
+            {memories.length > 0 && (
               <MetaChip>
-                {pinnedModel ? (
-                  <span
-                    className="block max-w-[24ch] truncate"
-                    title={`${space.default_provider} · ${pinnedModel}`}
-                  >
-                    {pinnedModel}
-                  </span>
-                ) : (
-                  DEFAULT_MODEL_LABEL
-                )}
+                {memories.length} {memories.length === 1 ? "memory" : "memories"}
               </MetaChip>
-            </div>
-          </div>
-          </div>
-          {/* /title-area */}
-
-          {/* Prompt panel — placed outside the inset wrapper so its visual
-              prompt bar lines up edge-to-edge with the title above. */}
-          <div className="mt-8">
-            <ChatInput centered />
-          </div>
-
-          {/* Tabs — re-inset to match the title column. */}
-          <div className="mt-10 px-4">
-            <Tabs value={tab} onValueChange={(v) => setTab(v as SpaceTab)}>
-              {/* Centered, auto-width — TabsList default is `inline-flex`,
-                  so wrapping in a flex container is enough to centre it
-                  without stretching. */}
-              <div className="flex justify-center">
-                <TabsList>
-                  <TabsTrigger value="chats">Chats</TabsTrigger>
-                  <TabsTrigger value="instructions">Instructions</TabsTrigger>
-                  <TabsTrigger value="files">Sources</TabsTrigger>
-                  <TabsTrigger value="memory">Memory</TabsTrigger>
-                  <TabsTrigger value="settings">Settings</TabsTrigger>
-                </TabsList>
-              </div>
-
-              <TabsContent value="chats" className="mt-6">
-                <ChatsTab
-                  sessions={spaceSessions}
-                  onOpen={openChat}
-                  onRename={(id, title) => notifyOnFail(renameChat(id, title), "rename this chat")}
-                  onPin={(id, pinned) => notifyOnFail(pinChat(id, pinned), "pin this chat")}
-                  onSetLabel={(id, label) => notifyOnFail(setChatLabel(id, label), "label this chat")}
-                  onArchive={(id) => notifyOnFail(archiveChat(id, true), "archive this chat")}
-                  onDelete={(id) => notifyOnFail(removeChat(id), "delete this chat")}
-                />
-              </TabsContent>
-
-              <TabsContent value="instructions" className="mt-6">
-                <InstructionsTab
-                  space={space}
-                  onSave={(instructions) =>
-                    doUpdateNotify({
-                      name: space.name,
-                      description: space.description,
-                      instructions,
-                    })
-                  }
-                />
-              </TabsContent>
-
-              <TabsContent value="files" className="mt-6">
-                <SpaceSourcesTab
-                  space={space}
-                  files={files}
-                  filesLoaded={storedFiles !== undefined}
-                  filesError={failed?.files ?? null}
-                  onRetryFiles={() => load(space.id, "files")}
-                  onUpload={async (fileList) => {
-                    // Each file on its own, as the Library's `prepareFiles`
-                    // reads them: one bad file doesn't stop the rest, and a
-                    // scanned PDF or an empty document — only the shared "no
-                    // text" note — isn't stored as a source.
-                    const failed: string[] = [];
-                    for (const f of Array.from(fileList)) {
-                      try {
-                        const att = await fileToAttachment(f);
-                        if (att.kind === "text" && !hasReadableText(att.data)) {
-                          failed.push(
-                            `${f.name}: no readable text${att.data === NO_PDF_TEXT ? " — it may be a scanned PDF" : ""}`,
-                          );
-                          continue;
-                        }
-                        await doAddFile(
-                          space.id,
-                          att.name,
-                          att.mime,
-                          att.kind,
-                          att.data,
-                          f.size,
-                        );
-                      } catch (e) {
-                        failed.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
-                      }
-                    }
-                    if (failed.length > 0) throw new Error(failed.join("\n"));
-                  }}
-                  onRemoveFile={async (id) => {
-                    // An upload lives only in this Space, so removing it is a
-                    // delete — unlike unlinking a Library source.
-                    const f = files.find((x) => x.id === id);
-                    const ok = await confirm({
-                      title: `Delete “${f?.name ?? "this file"}”?`,
-                      body:
-                        "Uploads are stored only in this Space, so it will be gone for good." +
-                        (f && f.kind !== "file" ? " Save it to your Library first to keep a copy." : ""),
-                      confirmLabel: "Delete",
-                      destructive: true,
-                    });
-                    if (ok) void doRemoveFile(id, space.id);
-                  }}
-                />
-              </TabsContent>
-
-              <TabsContent value="memory" className="mt-6">
-                <MemoryTab
-                  space={space}
-                  memories={memories}
-                  loadError={failed?.memories ?? null}
-                  onRetry={() => load(space.id, "memories")}
-                  onOpenSettings={() => setTab("settings")}
-                  onAdd={(content) =>
-                    doAddMemory({ space_id: space.id, content }).catch((e) => {
-                      useToastStore.getState().push({
-                        kind: "error",
-                        title: "Couldn't add memory",
-                        body: e instanceof Error ? e.message : String(e),
-                      });
-                      // Rethrow so MemoryTab keeps the typed draft instead
-                      // of clearing it as if the add had landed.
-                      throw e;
-                    })
-                  }
-                  onUpdate={(id, content) =>
-                    doUpdateMemory(id, space.id, content).catch((e) => {
-                      useToastStore.getState().push({
-                        kind: "error",
-                        title: "Couldn't update memory",
-                        body: e instanceof Error ? e.message : String(e),
-                      });
-                      // Rethrow so MemoryTab stays in edit mode with the
-                      // draft intact rather than discarding the edit.
-                      throw e;
-                    })
-                  }
-                  onRemoveMany={(ids) =>
-                    doRemoveMemories(ids, space.id).catch((e) => {
-                      useToastStore.getState().push({
-                        kind: "error",
-                        title: "Couldn't remove the memories",
-                        body: e instanceof Error ? e.message : String(e),
-                      });
-                    })
-                  }
-                  onRemove={(id) =>
-                    doRemoveMemory(id, space.id).catch((e) => {
-                      useToastStore.getState().push({
-                        kind: "error",
-                        title: "Couldn't remove memory",
-                        body: e instanceof Error ? e.message : String(e),
-                      });
-                    })
-                  }
-                  onOpenChat={openChat}
-                />
-              </TabsContent>
-
-              <TabsContent value="settings" className="mt-6">
-                <SettingsTab
-                  space={space}
-                  onSave={(patch) =>
-                    doUpdateNotify({
-                      name: space.name,
-                      description: space.description,
-                      instructions: space.instructions,
-                      ...patch,
-                    })
-                  }
-                  onSetMode={(mode) => void setRetrievalMode(space.id, mode)}
-                  onSetImageScaling={(scaling) => void setImageScaling(space.id, scaling)}
-                  onSetAgent={(agentId) => void setDefaultAgent(space.id, agentId)}
-                />
-              </TabsContent>
-            </Tabs>
-          </div>
-        </div>
-      </ScrollArea>
-
-      <EditSpaceDialog
-        open={editDialogOpen}
-        onOpenChange={setEditDialogOpen}
-        initialName={space.name}
-        initialDescription={space.description}
-        onSave={handleSaveDetails}
+            )}
+            {pinnedModel ? (
+              <MetaChip title={`${space.default_provider} · ${pinnedModel}`}>
+                <span className="block max-w-[24ch] truncate">{pinnedModel}</span>
+              </MetaChip>
+            ) : (
+              <MetaChip>{DEFAULT_MODEL_LABEL}</MetaChip>
+            )}
+          </>
+        }
+        actions={
+          <PageMenu label="Space actions">
+            <DropdownMenuItem onSelect={() => setEditDialogOpen(true)}>
+              <Pencil className="h-4 w-4" />
+              Edit details
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={handleDeleteSpace} className="text-destructive focus:text-destructive">
+              <Trash2 className="h-4 w-4" />
+              Delete Space
+            </DropdownMenuItem>
+          </PageMenu>
+        }
       />
-    </main>
+
+      {/* A new chat in this Space, across the page's column. */}
+      <ChatInput centered fill />
+
+      <Tabs value={tab} onValueChange={(v) => setTab(v as SpaceTab)} className="mt-10">
+        <PageToolbar>
+          <TabsList>
+            <TabsTrigger value="chats">Chats</TabsTrigger>
+            <TabsTrigger value="instructions">Instructions</TabsTrigger>
+            <TabsTrigger value="files">Sources</TabsTrigger>
+            <TabsTrigger value="memory">Memory</TabsTrigger>
+            <TabsTrigger value="settings">Settings</TabsTrigger>
+          </TabsList>
+        </PageToolbar>
+
+      <TabsContent value="chats" className="mt-0">
+        <ChatsTab
+          sessions={spaceSessions}
+          onOpen={openChat}
+          onRename={(id, title) => notifyOnFail(renameChat(id, title), "rename this chat")}
+          onPin={(id, pinned) => notifyOnFail(pinChat(id, pinned), "pin this chat")}
+          onSetLabel={(id, label) => notifyOnFail(setChatLabel(id, label), "label this chat")}
+          onArchive={(id) => notifyOnFail(archiveChat(id, true), "archive this chat")}
+          onDelete={(id) => notifyOnFail(removeChat(id), "delete this chat")}
+        />
+      </TabsContent>
+
+      <TabsContent value="instructions" className="mt-0">
+        <InstructionsTab
+          space={space}
+          onSave={(instructions) =>
+            doUpdateNotify({
+              name: space.name,
+              description: space.description,
+              instructions,
+            })
+          }
+        />
+      </TabsContent>
+
+      <TabsContent value="files" className="mt-0">
+        <SpaceSourcesTab
+          space={space}
+          files={files}
+          filesLoaded={storedFiles !== undefined}
+          filesError={failed?.files ?? null}
+          onRetryFiles={() => load(space.id, "files")}
+          onUpload={async (fileList) => {
+            // Each file on its own, as the Library's `prepareFiles`
+            // reads them: one bad file doesn't stop the rest, and a
+            // scanned PDF or an empty document — only the shared "no
+            // text" note — isn't stored as a source.
+            const failed: string[] = [];
+            for (const f of Array.from(fileList)) {
+              try {
+                const att = await fileToAttachment(f);
+                if (att.kind === "text" && !hasReadableText(att.data)) {
+                  failed.push(
+                    `${f.name}: no readable text${att.data === NO_PDF_TEXT ? " — it may be a scanned PDF" : ""}`,
+                  );
+                  continue;
+                }
+                await doAddFile(
+                  space.id,
+                  att.name,
+                  att.mime,
+                  att.kind,
+                  att.data,
+                  f.size,
+                );
+              } catch (e) {
+                failed.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+              }
+            }
+            if (failed.length > 0) throw new Error(failed.join("\n"));
+          }}
+          onRemoveFile={async (id) => {
+            // An upload lives only in this Space, so removing it is a
+            // delete — unlike unlinking a Library source.
+            const f = files.find((x) => x.id === id);
+            const ok = await confirm({
+              title: `Delete “${f?.name ?? "this file"}”?`,
+              body:
+                "Uploads are stored only in this Space, so it will be gone for good." +
+                (f && f.kind !== "file" ? " Save it to your Library first to keep a copy." : ""),
+              confirmLabel: "Delete",
+              destructive: true,
+            });
+            if (ok) void doRemoveFile(id, space.id);
+          }}
+        />
+      </TabsContent>
+
+      <TabsContent value="memory" className="mt-0">
+        <MemoryTab
+          space={space}
+          memories={memories}
+          loadError={failed?.memories ?? null}
+          onRetry={() => load(space.id, "memories")}
+          onOpenSettings={() => setTab("settings")}
+          onAdd={(content) =>
+            doAddMemory({ space_id: space.id, content }).catch((e) => {
+              useToastStore.getState().push({
+                kind: "error",
+                title: "Couldn't add memory",
+                body: e instanceof Error ? e.message : String(e),
+              });
+              // Rethrow so MemoryTab keeps the typed draft instead
+              // of clearing it as if the add had landed.
+              throw e;
+            })
+          }
+          onUpdate={(id, content) =>
+            doUpdateMemory(id, space.id, content).catch((e) => {
+              useToastStore.getState().push({
+                kind: "error",
+                title: "Couldn't update memory",
+                body: e instanceof Error ? e.message : String(e),
+              });
+              // Rethrow so MemoryTab stays in edit mode with the
+              // draft intact rather than discarding the edit.
+              throw e;
+            })
+          }
+          onRemoveMany={(ids) =>
+            doRemoveMemories(ids, space.id).catch((e) => {
+              useToastStore.getState().push({
+                kind: "error",
+                title: "Couldn't remove the memories",
+                body: e instanceof Error ? e.message : String(e),
+              });
+            })
+          }
+          onRemove={(id) =>
+            doRemoveMemory(id, space.id).catch((e) => {
+              useToastStore.getState().push({
+                kind: "error",
+                title: "Couldn't remove memory",
+                body: e instanceof Error ? e.message : String(e),
+              });
+            })
+          }
+          onOpenChat={openChat}
+        />
+      </TabsContent>
+
+      <TabsContent value="settings" className="mt-0">
+        <SettingsTab
+          space={space}
+          onSave={(patch) =>
+            doUpdateNotify({
+              name: space.name,
+              description: space.description,
+              instructions: space.instructions,
+              ...patch,
+            })
+          }
+          onSetMode={(mode) => void setRetrievalMode(space.id, mode)}
+          onSetImageScaling={(scaling) => void setImageScaling(space.id, scaling)}
+          onSetAgent={(agentId) => void setDefaultAgent(space.id, agentId)}
+        />
+      </TabsContent>
+      </Tabs>
+    </Page>
   );
 }
 
@@ -1206,14 +1141,6 @@ function MemoryTab({
  * component so every chip shares the same surface tokens — bumping the
  * styling here updates all of them in lockstep.
  */
-function MetaChip({ children }: { children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-foreground/70">
-      {children}
-    </span>
-  );
-}
-
 // Drop the `:tag` suffix on Ollama model ids (`llama3.1:8b` → `llama3.1`)
 // for compact display in chat-row meta. Falls through for
 // OpenAI-style ids (no colon).
