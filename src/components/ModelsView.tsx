@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Brain,
+  ChevronDown,
   Cpu,
   Eye,
   EyeOff,
@@ -19,7 +20,7 @@ import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { MetaChip, Page, PageHeader, PageMenu } from "@/components/ui/page";
+import { MetaChip, Page, PageHeader, PageMenu, SectionHeading } from "@/components/ui/page";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -30,7 +31,7 @@ import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import { buildModelfile, escapeStop, parseParamsBlock, unescapeStop } from "@/lib/modelfile";
 import { fullOllamaTag } from "@/lib/modelChoice";
-import { formatBytes } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 import type {
   ModelInfo,
   ModelfileForm,
@@ -418,38 +419,10 @@ export function ModelsView() {
 
           <Separator />
 
-          {/* Parameters */}
-          <section>
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground/85">
-              <Sliders className="h-4 w-4 text-foreground/60" />
-              Parameters
-            </div>
-            <p className="mb-4 text-xs text-foreground/55">
-              Each field maps to a{" "}
-              <span className="font-mono">PARAMETER</span> line in the
-              Modelfile. Leave blank to inherit the base model's value.
-            </p>
-            <ParamsGrid
-              params={form.params}
-              onChange={(patch) =>
-                setForm((f) => ({
-                  ...f,
-                  params: { ...f.params, ...patch },
-                }))
-              }
-            />
-
-            {/* Stop sequences */}
-            <div className="mt-5">
-              <Label>Stop sequences</Label>
-              <StopEditor
-                values={form.params.stop ?? []}
-                onChange={(stop) =>
-                  setForm((f) => ({ ...f, params: { ...f.params, stop } }))
-                }
-              />
-            </div>
-          </section>
+          <ParamsGrid
+            params={form.params}
+            onChange={(patch) => setForm((f) => ({ ...f, params: { ...f.params, ...patch } }))}
+          />
 
           <Separator />
 
@@ -547,15 +520,17 @@ const PARAM_GROUPS = [
 ] as const;
 
 /** Metadata drives the field list so we don't drift between the types and
- *  the UI. `hint` is optional — shown under the input so users know what a
- *  sensible range is without having to remember Ollama's docs. Ordered by
- *  group (the grid renders one section per PARAM_GROUPS entry). */
+ *  the UI. `about` is the line under the name: what it does, and its range
+ *  where it has one, so nobody needs Ollama's docs open. `advanced` ones
+ *  show only under "Show more", unless they have a value. Ordered by group
+ *  (one list per PARAM_GROUPS entry). */
 const NUMERIC_FIELDS: {
   key: Exclude<keyof ModelfileParams, "stop">;
   label: string;
   group: (typeof PARAM_GROUPS)[number];
+  about: string;
+  advanced?: boolean;
   step?: number;
-  hint?: string;
   /** Whole numbers only. Set on the fields every chat with the model sends
    *  as its defaults, where the chat request types them as whole numbers
    *  (`u32`, `i64` for the seed) — Ollama itself takes e.g. `num_predict
@@ -565,29 +540,176 @@ const NUMERIC_FIELDS: {
   integer?: boolean;
   min?: number;
 }[] = [
-  { key: "temperature", label: "Temperature", group: "Sampling", step: 0.05, min: 0, hint: "0 – 2" },
-  { key: "top_p", label: "Top-P", group: "Sampling", step: 0.01, min: 0, hint: "0 – 1" },
-  { key: "top_k", label: "Top-K", group: "Sampling", step: 1, integer: true, min: 0 },
-  { key: "min_p", label: "Min-P", group: "Sampling", step: 0.01, min: 0, hint: "0 – 1" },
-  { key: "tfs_z", label: "Tail-free (tfs_z)", group: "Sampling", step: 0.05, min: 0 },
-  { key: "typical_p", label: "Typical-P", group: "Sampling", step: 0.01, min: 0 },
-  { key: "mirostat", label: "Mirostat (0/1/2)", group: "Sampling", step: 1, integer: true, min: 0 },
-  // "eta"/"tau" spelled out: the labels render uppercased, and capital η/τ
-  // (Η/Τ) are indistinguishable from Latin H/T.
-  { key: "mirostat_eta", label: "Mirostat eta", group: "Sampling", step: 0.05, min: 0 },
-  { key: "mirostat_tau", label: "Mirostat tau", group: "Sampling", step: 0.5, min: 0 },
-  { key: "num_ctx", label: "Context (num_ctx)", group: "Length", step: 256, integer: true, min: 0 },
-  { key: "num_predict", label: "Max tokens (num_predict)", group: "Length", step: 16, integer: true, min: 0 },
-  { key: "repeat_penalty", label: "Repeat penalty", group: "Repetition", step: 0.05, min: 0 },
+  {
+    key: "temperature",
+    label: "Temperature",
+    group: "Sampling",
+    about: "How random replies are: lower is focused, higher is more varied. 0–2.",
+    step: 0.05,
+    min: 0,
+  },
+  {
+    key: "top_p",
+    label: "Top-P",
+    group: "Sampling",
+    about: "Picks from the likeliest tokens whose chances add up to this. 0–1.",
+    step: 0.01,
+    min: 0,
+  },
+  {
+    key: "top_k",
+    label: "Top-K",
+    group: "Sampling",
+    about: "Picks from only this many of the likeliest tokens.",
+    step: 1,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "min_p",
+    label: "Min-P",
+    group: "Sampling",
+    about: "Drops tokens less likely than this share of the likeliest one. 0–1.",
+    step: 0.01,
+    min: 0,
+  },
+  {
+    key: "tfs_z",
+    label: "Tail-free sampling",
+    group: "Sampling",
+    about: "Trims unlikely tokens from the tail. 1 turns it off.",
+    advanced: true,
+    step: 0.05,
+    min: 0,
+  },
+  {
+    key: "typical_p",
+    label: "Typical-P",
+    group: "Sampling",
+    about: "Keeps tokens about as surprising as expected. 1 turns it off.",
+    advanced: true,
+    step: 0.01,
+    min: 0,
+  },
+  {
+    key: "mirostat",
+    label: "Mirostat",
+    group: "Sampling",
+    about: "Steers towards a steady level of surprise, in place of Top-K and Top-P. 0 off, 1 or 2 on.",
+    advanced: true,
+    step: 1,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "mirostat_eta",
+    label: "Mirostat eta",
+    group: "Sampling",
+    about: "How quickly Mirostat adjusts to the text so far.",
+    advanced: true,
+    step: 0.05,
+    min: 0,
+  },
+  {
+    key: "mirostat_tau",
+    label: "Mirostat tau",
+    group: "Sampling",
+    about: "Mirostat's target: lower is focused, higher is more varied.",
+    advanced: true,
+    step: 0.5,
+    min: 0,
+  },
+  {
+    key: "num_ctx",
+    label: "Context length",
+    group: "Length",
+    about: "Tokens the model can see at once — the prompt and the reply together.",
+    step: 256,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "num_predict",
+    label: "Max tokens",
+    group: "Length",
+    about: "The longest a reply can be, in tokens.",
+    step: 16,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "repeat_penalty",
+    label: "Repeat penalty",
+    group: "Repetition",
+    about: "How strongly repeated tokens are held back. 1 turns it off.",
+    step: 0.05,
+    min: 0,
+  },
   // -1 is "the whole context", so no minimum.
-  { key: "repeat_last_n", label: "Repeat look-back", group: "Repetition", step: 8, integer: true },
+  {
+    key: "repeat_last_n",
+    label: "Repeat look-back",
+    group: "Repetition",
+    about: "How many recent tokens count towards repeats. 0 turns it off, −1 uses the whole context.",
+    advanced: true,
+    step: 8,
+    integer: true,
+  },
   // A negative penalty favours repeats, so the two penalties have no minimum.
-  { key: "frequency_penalty", label: "Frequency penalty", group: "Repetition", step: 0.05 },
-  { key: "presence_penalty", label: "Presence penalty", group: "Repetition", step: 0.05 },
-  { key: "num_batch", label: "Batch size (num_batch)", group: "Performance", step: 8, integer: true, min: 0 },
-  { key: "num_gpu", label: "GPU layers (num_gpu)", group: "Performance", step: 1, integer: true, min: 0 },
-  { key: "num_thread", label: "CPU threads (num_thread)", group: "Performance", step: 1, integer: true, min: 0 },
-  { key: "seed", label: "Seed (blank = random)", group: "Reproducibility", step: 1, integer: true },
+  {
+    key: "frequency_penalty",
+    label: "Frequency penalty",
+    group: "Repetition",
+    about: "Holds back a token the more often it has appeared.",
+    advanced: true,
+    step: 0.05,
+  },
+  {
+    key: "presence_penalty",
+    label: "Presence penalty",
+    group: "Repetition",
+    about: "Holds back any token that has appeared at all.",
+    advanced: true,
+    step: 0.05,
+  },
+  {
+    key: "num_batch",
+    label: "Batch size",
+    group: "Performance",
+    about: "Prompt tokens read per step. Larger is faster and takes more memory.",
+    advanced: true,
+    step: 8,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "num_gpu",
+    label: "GPU layers",
+    group: "Performance",
+    about: "How many layers run on the GPU. 0 runs the model on the CPU.",
+    advanced: true,
+    step: 1,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "num_thread",
+    label: "CPU threads",
+    group: "Performance",
+    about: "How many threads it runs on. Inherited lets Ollama choose.",
+    advanced: true,
+    step: 1,
+    integer: true,
+    min: 0,
+  },
+  {
+    key: "seed",
+    label: "Seed",
+    group: "Reproducibility",
+    about: "The same seed and prompt give the same reply. Inherited means a new one each time.",
+    step: 1,
+    integer: true,
+  },
 ];
 
 /**
@@ -665,6 +787,15 @@ function ThinkingSection({
   );
 }
 
+/** A framed list of rows, as the parameter groups and stop sequences sit in. */
+const PARAM_LIST =
+  "divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.02]";
+
+/**
+ * The model's parameters: one framed list per group, a row per parameter.
+ * The common ones show; the specialist ones wait behind "Show more", except
+ * any that has a value — a value is never hidden.
+ */
 function ParamsGrid({
   params,
   onChange,
@@ -672,54 +803,69 @@ function ParamsGrid({
   params: ModelfileParams;
   onChange: (patch: Partial<ModelfileParams>) => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const shown = (f: (typeof NUMERIC_FIELDS)[number]) => showAll || !f.advanced || params[f.key] != null;
+  const hidden = NUMERIC_FIELDS.filter((f) => !shown(f)).length;
   return (
-    <div className="space-y-5">
-      {PARAM_GROUPS.map((group) => (
-        <div key={group}>
-          {/* Same header treatment as the Parameter sidebar's <Section>. */}
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70">
-            {group}
-          </h4>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {NUMERIC_FIELDS.filter((f) => f.group === group).map((f) => (
-              <NumField
-                key={f.key}
-                label={f.label}
-                hint={f.hint}
-                step={f.step}
-                integer={f.integer}
-                min={f.min}
-                value={params[f.key] ?? null}
-                onChange={(v) =>
-                  onChange({ [f.key]: v } as Partial<ModelfileParams>)
-                }
-              />
-            ))}
-          </div>
+    <section>
+      <div className="mb-5 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground/85">
+            <Sliders className="h-4 w-4 text-foreground/60" />
+            Parameters
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-foreground/55">
+            Each becomes a <span className="font-mono">PARAMETER</span> line in the Modelfile. Empty ones keep
+            the base model's value.
+          </p>
         </div>
-      ))}
-    </div>
+        {(showAll || hidden > 0) && (
+          <Button variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)} className="shrink-0">
+            {showAll ? "Show fewer" : `Show ${hidden} more`}
+            <ChevronDown className={cn("transition-transform", showAll && "rotate-180")} />
+          </Button>
+        )}
+      </div>
+
+      <div className="space-y-6">
+        {PARAM_GROUPS.map((group) => {
+          const fields = NUMERIC_FIELDS.filter((f) => f.group === group && shown(f));
+          if (fields.length === 0) return null;
+          return (
+            <div key={group}>
+              <SectionHeading title={group} />
+              <div className={PARAM_LIST}>
+                {fields.map((f) => (
+                  <ParamRow
+                    key={f.key}
+                    field={f}
+                    value={params[f.key] ?? null}
+                    onChange={(v) => onChange({ [f.key]: v } as Partial<ModelfileParams>)}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+
+        <StopEditor values={params.stop ?? []} onChange={(stop) => onChange({ stop })} />
+      </div>
+    </section>
   );
 }
 
-function NumField({
-  label,
-  hint,
+/** One parameter: its name and Modelfile key, what it does, and its value
+ *  — empty to inherit, ✕ to go back to that. */
+function ParamRow({
+  field,
   value,
-  step,
-  integer,
-  min,
   onChange,
 }: {
-  label: string;
-  hint?: string;
+  field: (typeof NUMERIC_FIELDS)[number];
   value: number | null;
-  step?: number;
-  integer?: boolean;
-  min?: number;
   onChange: (v: number | null) => void;
 }) {
-  // `label` is a prop, so the id can't be a literal — one per instance.
+  const { key, label, about, step, integer, min } = field;
   const fieldId = useId();
   // Keep the raw string in local state so a user typing "0." doesn't get
   // clobbered by a premature coerce. We only push a committed number up on
@@ -750,29 +896,45 @@ function NumField({
   };
 
   return (
-    <div>
-      <Label htmlFor={fieldId} className="text-[11px] font-medium text-foreground/70">
-        {label}
-      </Label>
-      <NumberInput
-        id={fieldId}
-        inputMode="decimal"
-        step={step}
-        min={min}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          // The Enter that confirms an IME candidate isn't a commit.
-          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        }}
-        placeholder="(inherit)"
-        className="mt-1 h-8 text-sm"
-      />
-      {hint && (
-        <p className="mt-0.5 text-[10px] text-foreground/40">{hint}</p>
-      )}
+    <div className="flex items-center gap-6 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <label htmlFor={fieldId} className="text-[13px] font-medium text-foreground/90">
+            {label}
+          </label>
+          <code className="font-mono text-[11px] text-foreground/40">{key}</code>
+        </div>
+        <p className="mt-0.5 text-xs leading-relaxed text-foreground/50">{about}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {value !== null && (
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            aria-label={`Clear ${label}`}
+            title="Clear — keep the base model's value"
+            className="rounded-md p-1.5 text-foreground/40 transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <NumberInput
+          id={fieldId}
+          inputMode="decimal"
+          step={step}
+          min={min}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            // The Enter that confirms an IME candidate isn't a commit.
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+          placeholder="Inherited"
+          className="h-9 w-32 text-sm"
+        />
+      </div>
     </div>
   );
 }
@@ -797,59 +959,54 @@ function StopEditor({
     setDraft("");
   };
   return (
-    <div className="mt-1.5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {values.map((v, idx) => (
-          <span
-            key={`${v}-${idx}`}
-            className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.08] px-2.5 py-1 font-mono text-[11px] text-foreground/80"
-          >
-            {escapeStop(v)}
-            <button
-              type="button"
-              onClick={() =>
-                onChange(values.filter((_, i) => i !== idx))
+    <div>
+      <SectionHeading title="Stop sequences" />
+      <div className={cn(PARAM_LIST, "focus-within:border-foreground/25")}>
+        {values.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">
+            {values.map((v, idx) => (
+              <span
+                key={`${v}-${idx}`}
+                className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.08] py-1 pl-2.5 pr-1.5 font-mono text-[11px] text-foreground/80"
+              >
+                {escapeStop(v)}
+                <button
+                  type="button"
+                  onClick={() => onChange(values.filter((_, i) => i !== idx))}
+                  className="rounded-full p-0.5 text-foreground/50 hover:bg-foreground/10 hover:text-foreground"
+                  aria-label={`Remove stop sequence ${escapeStop(v)}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center gap-2 py-1.5 pl-4 pr-1.5">
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              // The Enter that confirms an IME candidate isn't an add.
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
               }
-              className="text-foreground/50 hover:text-foreground"
-              aria-label={`Remove stop sequence ${escapeStop(v)}`}
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </span>
-        ))}
+            }}
+            placeholder="Add one, e.g. <|eot_id|>"
+            aria-label="Add a stop sequence"
+            className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-foreground/35"
+          />
+          <Button size="sm" variant="ghost" onClick={add} disabled={!draft.trim()}>
+            Add
+          </Button>
+        </div>
       </div>
-      <div className="mt-2 flex gap-2">
-        <Input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // The Enter that confirms an IME candidate isn't an add.
-            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-            if (e.key === "Enter") {
-              e.preventDefault();
-              add();
-            }
-          }}
-          placeholder={"<|eot|> or similar — Enter to add"}
-          // The "Stop sequences" Label heads the whole set (existing chips
-          // plus this field), so it names the group rather than this input.
-          aria-label="Add a stop sequence"
-          className="h-8 font-mono text-xs"
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={add}
-          disabled={!draft.trim()}
-          className="h-8"
-        >
-          Add
-        </Button>
-      </div>
-      <p className="mt-1 text-[10px] text-foreground/40">
-        Each entry becomes a{" "}
-        <span className="font-mono">PARAMETER stop &quot;…&quot;</span> line. Type{" "}
-        <span className="font-mono">\n</span> for a new line.
+      <p className="mt-2 text-xs leading-relaxed text-foreground/50">
+        The reply ends when the model writes one. Each becomes a{" "}
+        <span className="font-mono">PARAMETER stop</span> line; type <span className="font-mono">\n</span> for a new
+        line.
       </p>
     </div>
   );
