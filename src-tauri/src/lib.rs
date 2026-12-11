@@ -139,6 +139,8 @@ pub struct AppState {
     pub indexer: Arc<rag::indexer::Indexer>,
     /// The folders Agent Skills are read from (see `skills`).
     pub skill_roots: skills::Roots,
+    /// A folder picked for an agent not saved yet, until it's created.
+    pub pending_agent_folder: commands::PendingAgentFolder,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -312,6 +314,7 @@ pub fn run() {
                 stdio_approved: Default::default(),
                 indexer,
                 skill_roots,
+                pending_agent_folder: Default::default(),
             };
             app.manage(state);
 
@@ -539,6 +542,8 @@ pub fn run() {
             commands::agent_usage,
             commands::pick_agent_workspace,
             commands::clear_agent_workspace,
+            commands::pick_new_agent_workspace,
+            commands::claim_agent_workspace,
             commands::export_agent,
             commands::import_agent,
             commands::set_session_agent,

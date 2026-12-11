@@ -399,6 +399,72 @@ pub async fn clear_agent_workspace(state: State<'_, AppState>, agent_id: String)
     state.db.set_agent_workspace_root(&agent_id, None).map_err(err).map(|_| ())
 }
 
+/// A folder picked for an agent not saved yet, held until the new agent
+/// claims it by the token it was handed (`claim_agent_workspace`). As with
+/// `pick_agent_workspace`, the path only ever comes from the dialog: the
+/// renderer gets it back to show, but hands back the token alone. One at a
+/// time, as there's one new agent's editor; a later pick replaces it.
+#[derive(Default)]
+pub struct PendingAgentFolder(parking_lot::Mutex<Option<(String, String)>>);
+
+impl PendingAgentFolder {
+    /// Hold `path`; returns its token.
+    fn put(&self, path: String) -> String {
+        let token = uuid::Uuid::new_v4().to_string();
+        *self.0.lock() = Some((token.clone(), path));
+        token
+    }
+
+    /// The path held under `token`, taken: it's claimed once.
+    fn take(&self, token: &str) -> Option<String> {
+        let mut slot = self.0.lock();
+        if slot.as_ref().is_some_and(|(t, _)| t == token) {
+            slot.take().map(|(_, path)| path)
+        } else {
+            None
+        }
+    }
+}
+
+/// A folder picked for a new agent: the path to show, the token to claim it by.
+#[derive(Serialize)]
+pub struct PickedAgentFolder {
+    token: String,
+    path: String,
+}
+
+/// Open the native folder picker for an agent that isn't saved yet. The
+/// folder is held (`PendingAgentFolder`) until it's created.
+#[tauri::command]
+pub async fn pick_new_agent_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<PickedAgentFolder>, String> {
+    let Some(path) = pick_project_folder(app).await? else {
+        return Ok(None);
+    };
+    let token = state.pending_agent_folder.put(path.clone());
+    Ok(Some(PickedAgentFolder { token, path }))
+}
+
+/// Give the agent just created the folder picked for it before it was
+/// saved. Returns the folder.
+#[tauri::command]
+pub async fn claim_agent_workspace(
+    state: State<'_, AppState>,
+    agent_id: String,
+    token: String,
+) -> Result<String, String> {
+    let path = state
+        .pending_agent_folder
+        .take(&token)
+        .ok_or("The folder you chose is no longer held. Choose it again in the agent's editor.")?;
+    if !state.db.set_agent_workspace_root(&agent_id, Some(&path)).map_err(err)? {
+        return Err("That agent no longer exists.".into());
+    }
+    Ok(path)
+}
+
 /// Give chat `session_id` the folder of the agent it now runs as, when the
 /// agent has one and the chat has none — what picking an agent brings, like
 /// its model. Copied here, from the agent's row (which only the native
@@ -5000,6 +5066,17 @@ pub fn updater_supported() -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_new_agents_folder_is_claimed_once_by_its_own_token() {
+        let pending = PendingAgentFolder::default();
+        let first = pending.put("C:\\one".into());
+        let second = pending.put("C:\\two".into());
+        assert_eq!(pending.take(&first), None, "a later pick replaces an earlier one");
+        assert_eq!(pending.take("a guess"), None);
+        assert_eq!(pending.take(&second).as_deref(), Some("C:\\two"));
+        assert_eq!(pending.take(&second), None, "claimed once");
+    }
 
     fn base_url_rows(settings: &[(String, String)]) -> Vec<&str> {
         settings

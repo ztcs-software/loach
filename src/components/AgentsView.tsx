@@ -62,9 +62,17 @@ import {
   type AgentView,
 } from "@/lib/agents";
 import { TONES } from "@/lib/tones";
-import { clearAgentWorkspace, exportAgent, importAgent, mcpTools, pickAgentWorkspace } from "@/lib/tauri";
+import {
+  claimAgentWorkspace,
+  clearAgentWorkspace,
+  exportAgent,
+  importAgent,
+  mcpTools,
+  pickAgentWorkspace,
+  pickNewAgentWorkspace,
+} from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import { LibraryPicker } from "@/components/library/LibraryPicker";
+import { LibraryPicker, type LibrarySelection } from "@/components/library/LibraryPicker";
 import { DatasetIcon, ItemIcon } from "@/components/library/libraryUi";
 import { useAgentStore } from "@/stores/agentStore";
 import { useChatStore } from "@/stores/chatStore";
@@ -542,17 +550,28 @@ function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null
   return { json: Object.keys(out).length > 0 ? JSON.stringify(out) : null };
 }
 
-/** Link `to` to the Library sources switched on for `from`. A failure
- *  leaves the new agent without them, and says so. */
-async function copySources(from: string, to: string) {
-  try {
-    const lib = useLibraryStore.getState();
-    const links = (await lib.ensureSources("agent", from)).filter((l) => l.enabled);
-    const itemIds = links.flatMap((l) => (l.item_id ? [l.item_id] : []));
-    const datasetIds = links.flatMap((l) => (l.dataset_id ? [l.dataset_id] : []));
-    if (itemIds.length + datasetIds.length > 0) await lib.addSources("agent", to, { itemIds, datasetIds });
-  } catch (e) {
-    toastError("The copy was saved without its Library sources", e);
+/** A folder picked for a new agent: held by the app under `token` until
+ *  the agent is created; `path` is to show. */
+type PickedFolder = { token: string; path: string };
+
+const NO_SOURCES: LibrarySelection = { itemIds: [], datasetIds: [] };
+
+/** Give a just-created agent the folder and Library sources picked in its
+ *  editor. A failure leaves it without them, and says so. */
+async function applyPicks(agentId: string, folder: PickedFolder | null, sources: LibrarySelection) {
+  if (folder) {
+    try {
+      useAgentStore.getState().setWorkspace(agentId, await claimAgentWorkspace(agentId, folder.token));
+    } catch (e) {
+      toastError("The agent was saved without its folder", e);
+    }
+  }
+  if (sources.itemIds.length + sources.datasetIds.length > 0) {
+    try {
+      await useLibraryStore.getState().addSources("agent", agentId, sources);
+    } catch (e) {
+      toastError("The agent was saved without its Library sources", e);
+    }
   }
 }
 
@@ -579,6 +598,9 @@ function AgentEditorDialog() {
   const [starters, setStarters] = useState<string[]>([]);
   const [memory, setMemory] = useState(true);
   const [skills, setSkills] = useState<string[]>([]);
+  // A new agent's folder and Library sources, given to it once it's created.
+  const [newFolder, setNewFolder] = useState<PickedFolder | null>(null);
+  const [newSources, setNewSources] = useState<LibrarySelection>(NO_SOURCES);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -603,11 +625,33 @@ function AgentEditorDialog() {
     setStarters(agentStarters(a));
     setMemory(a?.memory ?? true);
     setSkills(agentSkills(a));
+    setNewFolder(null);
+    setNewSources(NO_SOURCES);
     setError(null);
     // Customize swaps a built-in agent's view for the editor in the open
     // dialog, where focus would stay on the button that is now Create.
     // (On a fresh opening the field isn't mounted yet: the dialog focuses it.)
     if (!editor.agent?.builtIn) nameRef.current?.focus();
+    // A duplicate starts with the Library sources switched on for the
+    // original, listed so they can be taken off before it's created.
+    let stale = false;
+    if (editor.copyOf) {
+      useLibraryStore
+        .getState()
+        .ensureSources("agent", editor.copyOf)
+        .then((links) => {
+          if (stale) return;
+          const on = links.filter((l) => l.enabled);
+          setNewSources({
+            itemIds: on.flatMap((l) => (l.item_id ? [l.item_id] : [])),
+            datasetIds: on.flatMap((l) => (l.dataset_id ? [l.dataset_id] : [])),
+          });
+        })
+        .catch((e) => toastError("Couldn't list the original's Library sources", e));
+    }
+    return () => {
+      stale = true;
+    };
   }, [editor]);
 
   const fields = (): AgentFields | string => {
@@ -660,7 +704,7 @@ function AgentEditorDialog() {
   });
   const dirty =
     !readOnly &&
-    JSON.stringify({
+    (JSON.stringify({
       name,
       icon,
       instructions,
@@ -675,7 +719,8 @@ function AgentEditorDialog() {
       starters: starters.map((s) => s.trim()).filter(Boolean),
       memory,
       skills,
-    }) !== baseline;
+    }) !== baseline ||
+      (!editing && (newFolder !== null || newSources.itemIds.length + newSources.datasetIds.length > 0)));
 
   // Escape, the backdrop, ✕, Cancel and the Library picker's Open Library
   // all come through here. Resolves to whether the editor closed.
@@ -709,8 +754,7 @@ function AgentEditorDialog() {
         await update(editing.id, f);
       } else {
         const created = await create(f);
-        // A duplicate links the same Library sources — the ones switched on.
-        if (editor?.copyOf) await copySources(editor.copyOf, created.id);
+        await applyPicks(created.id, newFolder, newSources);
       }
       close();
     } catch (e) {
@@ -882,9 +926,14 @@ function AgentEditorDialog() {
                 <Switch checked={memory} onCheckedChange={setMemory} aria-label="Memory" />
               </div>
 
-              <AgentFolder agent={editing} />
+              <AgentFolder agent={editing} picked={newFolder} onPicked={setNewFolder} />
 
-              <AgentSources agent={editing} beforeOpenLibrary={requestClose} />
+              <AgentSources
+                agent={editing}
+                picked={newSources}
+                onPicked={setNewSources}
+                beforeOpenLibrary={requestClose}
+              />
             </>
           )}
         </div>
@@ -1030,24 +1079,39 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
 }
 
 /** The folder a chat picking the agent gets when it has none of its own.
- *  Picked in the native dialog, straight onto the saved agent — so only
- *  once it's saved. */
-function AgentFolder({ agent }: { agent: AgentView | null }) {
+ *  Picked in the native dialog: straight onto a saved agent, or for a new
+ *  one held by the app (`picked`) until it's created. */
+function AgentFolder({
+  agent,
+  picked,
+  onPicked,
+}: {
+  agent: AgentView | null;
+  picked: PickedFolder | null;
+  onPicked: (folder: PickedFolder | null) => void;
+}) {
   const live = useAgentStore((s) => (agent ? s.agents.find((a) => a.id === agent.id) : undefined));
   const setWorkspace = useAgentStore((s) => s.setWorkspace);
   const filesOn = useSettingsStore((s) => s.workspace_tool_enabled);
-  const root = live?.workspace_root ?? null;
+  const root = agent ? (live?.workspace_root ?? null) : (picked?.path ?? null);
   const pick = async () => {
-    if (!agent) return;
     try {
-      const picked = await pickAgentWorkspace(agent.id);
-      if (picked) setWorkspace(agent.id, picked);
+      if (agent) {
+        const path = await pickAgentWorkspace(agent.id);
+        if (path) setWorkspace(agent.id, path);
+      } else {
+        const folder = await pickNewAgentWorkspace();
+        if (folder) onPicked(folder);
+      }
     } catch (e) {
       toastError("Couldn't set the folder", e);
     }
   };
   const clear = async () => {
-    if (!agent) return;
+    if (!agent) {
+      onPicked(null);
+      return;
+    }
     try {
       await clearAgentWorkspace(agent.id);
       setWorkspace(agent.id, null);
@@ -1063,43 +1127,44 @@ function AgentFolder({ agent }: { agent: AgentView | null }) {
         tools{filesOn ? "" : " — off in Settings → Tools"}. Chats that already have it keep it.
         {agent && " Saved as soon as you choose it, without Save."}
       </p>
-      {!agent ? (
-        <p className="text-[11px] text-foreground/45">Create the agent first, then choose its folder.</p>
-      ) : (
-        <div className="flex items-center gap-2">
-          <span
-            className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-foreground/70"
-            title={root ?? undefined}
-          >
-            <Folder className="h-3.5 w-3.5 shrink-0" />
-            {/* Cut short at the start, keeping the folder's own name. */}
-            <span className="truncate text-left [direction:rtl]">
-              <bdi>{root ?? "None"}</bdi>
-            </span>
+      <div className="flex items-center gap-2">
+        <span
+          className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-foreground/70"
+          title={root ?? undefined}
+        >
+          <Folder className="h-3.5 w-3.5 shrink-0" />
+          {/* Cut short at the start, keeping the folder's own name. */}
+          <span className="truncate text-left [direction:rtl]">
+            <bdi>{root ?? "None"}</bdi>
           </span>
-          <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void pick()}>
-            {root ? "Change…" : "Choose…"}
+        </span>
+        <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void pick()}>
+          {root ? "Change…" : "Choose…"}
+        </Button>
+        {root && (
+          <Button size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void clear()}>
+            Remove
           </Button>
-          {root && (
-            <Button size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void clear()}>
-              Remove
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
 
 /** Library items and datasets the agent's chats draw on, beside the chat's
- *  own and its Space's. Linked straight to the saved agent — so only once
- *  it's saved. `beforeOpenLibrary` closes the editor (asking first if it
- *  has unsaved changes) before the picker leaves for the Library page. */
+ *  own and its Space's. Linked straight to a saved agent; a new one's are
+ *  held (`picked`) until it's created. `beforeOpenLibrary` closes the editor
+ *  (asking first if it has unsaved changes) before the picker leaves for the
+ *  Library page. */
 function AgentSources({
   agent,
+  picked,
+  onPicked,
   beforeOpenLibrary,
 }: {
   agent: AgentView | null;
+  picked: LibrarySelection;
+  onPicked: (sources: LibrarySelection) => void;
   beforeOpenLibrary: () => Promise<boolean>;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -1108,16 +1173,77 @@ function AgentSources({
   const items = useLibraryStore((s) => s.items);
   const datasets = useLibraryStore((s) => s.datasets);
   useEffect(() => {
-    if (!agentId) return;
     const lib = useLibraryStore.getState();
     if (!lib.hydrated) void lib.hydrate();
+    if (!agentId) return;
     void lib.ensureSources("agent", agentId).catch((e) => toastError("Couldn't list the agent's sources", e));
   }, [agentId]);
   const list = links ?? [];
-  const title = (l: (typeof list)[number]) =>
-    l.item_id
-      ? (items.find((i) => i.id === l.item_id)?.title ?? "Library item")
-      : (datasets.find((d) => d.id === l.dataset_id)?.name ?? "Dataset");
+  const itemTitle = (id: string) => items.find((i) => i.id === id)?.title ?? "Library item";
+  const datasetName = (id: string) => datasets.find((d) => d.id === id)?.name ?? "Dataset";
+  const title = (l: (typeof list)[number]) => (l.item_id ? itemTitle(l.item_id) : datasetName(l.dataset_id!));
+  const row = (key: string, itemId: string | null, name: string, off: boolean, controls: React.ReactNode) => {
+    const item = itemId ? items.find((i) => i.id === itemId) : undefined;
+    return (
+      <li
+        key={key}
+        className="flex items-center gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 text-[11.5px]"
+      >
+        {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
+        <span className={cn("min-w-0 flex-1 truncate", off && "text-foreground/40 line-through")}>{name}</span>
+        {controls}
+      </li>
+    );
+  };
+  const removeButton = (name: string, onClick: () => void) => (
+    <button
+      type="button"
+      aria-label={`Remove ${name}`}
+      onClick={onClick}
+      className="rounded-md p-1 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
+    >
+      <X className="h-3.5 w-3.5" />
+    </button>
+  );
+  const rows = agentId
+    ? list.map((l) =>
+        row(
+          l.id,
+          l.item_id,
+          title(l),
+          !l.enabled,
+          <>
+            <Switch
+              checked={l.enabled}
+              onCheckedChange={(on) => void useLibraryStore.getState().setSourceEnabled("agent", agentId, l.id, on)}
+              aria-label={`Use ${title(l)}`}
+            />
+            {removeButton(title(l), () => void useLibraryStore.getState().removeSource("agent", agentId, l.id))}
+          </>,
+        ),
+      )
+    : [
+        ...picked.datasetIds.map((id) =>
+          row(
+            `d:${id}`,
+            null,
+            datasetName(id),
+            false,
+            removeButton(datasetName(id), () =>
+              onPicked({ ...picked, datasetIds: picked.datasetIds.filter((x) => x !== id) }),
+            ),
+          ),
+        ),
+        ...picked.itemIds.map((id) =>
+          row(
+            `i:${id}`,
+            id,
+            itemTitle(id),
+            false,
+            removeButton(itemTitle(id), () => onPicked({ ...picked, itemIds: picked.itemIds.filter((x) => x !== id) })),
+          ),
+        ),
+      ];
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
@@ -1127,73 +1253,49 @@ function AgentSources({
             (its chats draw on them too{agentId ? "; changes here save right away" : ""})
           </span>
         </span>
-        {agentId && (
-          <button
-            type="button"
-            onClick={() => setPickerOpen(true)}
-            className="inline-flex items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
-          >
-            <Plus className="h-3 w-3" /> Add from Library
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setPickerOpen(true)}
+          className="inline-flex items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
+        >
+          <Plus className="h-3 w-3" /> Add from Library
+        </button>
       </div>
-      {!agentId ? (
-        <p className="text-[11px] text-foreground/45">Create the agent first, then link Library sources.</p>
-      ) : list.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="text-[11px] text-foreground/45">None yet.</p>
       ) : (
-        <ul className="space-y-1">
-          {list.map((l) => {
-            const item = l.item_id ? items.find((i) => i.id === l.item_id) : undefined;
-            return (
-              <li
-                key={l.id}
-                className="flex items-center gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 text-[11.5px]"
-              >
-                {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
-                <span className={cn("min-w-0 flex-1 truncate", !l.enabled && "text-foreground/40 line-through")}>
-                  {title(l)}
-                </span>
-                <Switch
-                  checked={l.enabled}
-                  onCheckedChange={(on) => void useLibraryStore.getState().setSourceEnabled("agent", agentId, l.id, on)}
-                  aria-label={`Use ${title(l)}`}
-                />
-                <button
-                  type="button"
-                  aria-label={`Remove ${title(l)}`}
-                  onClick={() => void useLibraryStore.getState().removeSource("agent", agentId, l.id)}
-                  className="rounded-md p-1 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <ul className="space-y-1">{rows}</ul>
       )}
-      {agentId && (
-        <LibraryPicker
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          title="Add from Library"
-          description={`Link datasets, texts, files and links to “${agent!.name}”. Every chat with the agent can use them.`}
-          confirmLabel="Add to agent"
-          beforeOpenLibrary={beforeOpenLibrary}
-          linkedItemIds={list.filter((l) => l.enabled && l.item_id).map((l) => l.item_id!)}
-          linkedDatasetIds={list.filter((l) => l.enabled && l.dataset_id).map((l) => l.dataset_id!)}
-          offItemIds={list.filter((l) => !l.enabled && l.item_id).map((l) => l.item_id!)}
-          offDatasetIds={list.filter((l) => !l.enabled && l.dataset_id).map((l) => l.dataset_id!)}
-          onConfirm={async (sel) => {
-            try {
-              await useLibraryStore.getState().addSources("agent", agentId, sel);
-              setPickerOpen(false);
-            } catch (e) {
-              toastError("Couldn't link the sources", e);
-            }
-          }}
-        />
-      )}
+      <LibraryPicker
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        title="Add from Library"
+        description={`Link datasets, texts, files and links to ${agent ? `“${agent.name}”` : "the new agent"}. Every chat with the agent can use them.`}
+        confirmLabel="Add to agent"
+        beforeOpenLibrary={beforeOpenLibrary}
+        linkedItemIds={agentId ? list.filter((l) => l.enabled && l.item_id).map((l) => l.item_id!) : picked.itemIds}
+        linkedDatasetIds={
+          agentId ? list.filter((l) => l.enabled && l.dataset_id).map((l) => l.dataset_id!) : picked.datasetIds
+        }
+        offItemIds={agentId ? list.filter((l) => !l.enabled && l.item_id).map((l) => l.item_id!) : undefined}
+        offDatasetIds={agentId ? list.filter((l) => !l.enabled && l.dataset_id).map((l) => l.dataset_id!) : undefined}
+        onConfirm={async (sel) => {
+          if (!agentId) {
+            onPicked({
+              itemIds: [...picked.itemIds, ...sel.itemIds],
+              datasetIds: [...picked.datasetIds, ...sel.datasetIds],
+            });
+            setPickerOpen(false);
+            return;
+          }
+          try {
+            await useLibraryStore.getState().addSources("agent", agentId, sel);
+            setPickerOpen(false);
+          } catch (e) {
+            toastError("Couldn't link the sources", e);
+          }
+        }}
+      />
     </div>
   );
 }

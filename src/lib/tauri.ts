@@ -368,6 +368,21 @@ export function pickAgentWorkspace(agentId: string): Promise<string | null> {
   return invoke("pick_agent_workspace", { agentId });
 }
 
+/** Pick a folder for an agent not saved yet, in the native dialog. The app
+ *  holds it until the agent is created and claims it by `token`; `path` is
+ *  to show. Null if they cancelled. */
+export function pickNewAgentWorkspace(): Promise<{ token: string; path: string } | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("pick_new_agent_workspace");
+}
+
+/** Give a just-created agent the folder picked for it before it was saved.
+ *  Resolves to the folder. */
+export function claimAgentWorkspace(agentId: string, token: string): Promise<string> {
+  if (!isTauri) return notInTauri("");
+  return invoke("claim_agent_workspace", { agentId, token });
+}
+
 /** Take a saved agent's folder away. Chats that got it keep it. */
 export function clearAgentWorkspace(agentId: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
