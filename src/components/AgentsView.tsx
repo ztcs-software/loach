@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Cpu,
   Download,
   Eye,
   Folder,
+  Info,
   Layers,
   Loader2,
   MessageSquarePlus,
@@ -27,7 +31,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { Field } from "@/components/ui/field";
 import {
   Dialog,
   DialogContent,
@@ -61,7 +64,7 @@ import {
   copyFields,
   type AgentView,
 } from "@/lib/agents";
-import { TONES } from "@/lib/tones";
+import { getTone, TONES } from "@/lib/tones";
 import {
   claimAgentWorkspace,
   clearAgentWorkspace,
@@ -69,7 +72,6 @@ import {
   importAgent,
   mcpTools,
   pickAgentWorkspace,
-  pickNewAgentWorkspace,
 } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { LibraryPicker, type LibrarySelection } from "@/components/library/LibraryPicker";
@@ -82,7 +84,7 @@ import { useSkillStore } from "@/stores/skillStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
-import type { AgentFields, McpToolsOverview, ProviderId, SkillCatalog } from "@/types";
+import type { AgentFields, LibrarySource, McpToolsOverview, ProviderId, SkillCatalog } from "@/types";
 
 type AgentsTab = "agents" | "skills";
 
@@ -550,29 +552,185 @@ function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null
   return { json: Object.keys(out).length > 0 ? JSON.stringify(out) : null };
 }
 
-/** A folder picked for a new agent: held by the app under `token` until
- *  the agent is created; `path` is to show. */
-type PickedFolder = { token: string; path: string };
+/** The summary of the model settings shown while they're folded away:
+ *  what's set, or "" when nothing is. */
+function paramsSummary(d: ParamDraft): string {
+  const set = PARAM_FIELDS.flatMap(({ key, label }) => (d[key].trim() ? [`${label} ${d[key].trim()}`] : []));
+  if (d.think) set.push(`Thinking ${d.think}`);
+  return set.join(" · ");
+}
 
-const NO_SOURCES: LibrarySelection = { itemIds: [], datasetIds: [] };
+/** The editor's folder: the agent's own (`token` null), one picked here and
+ *  held by the app under `token` until Save claims it, or none. */
+type FolderDraft = { path: string | null; token: string | null };
 
-/** Give a just-created agent the folder and Library sources picked in its
- *  editor. A failure leaves it without them, and says so. */
-async function applyPicks(agentId: string, folder: PickedFolder | null, sources: LibrarySelection) {
-  if (folder) {
+const NO_FOLDER: FolderDraft = { path: null, token: null };
+
+/** A Library source in the editor: linked already (`id`), or to be linked
+ *  on Save (`id` null). */
+export interface SourceDraft {
+  id: string | null;
+  itemId: string | null;
+  datasetId: string | null;
+  enabled: boolean;
+}
+
+const NO_LINKS: LibrarySource[] = [];
+
+function sourceDrafts(links: LibrarySource[]): SourceDraft[] {
+  return links.map((l) => ({ id: l.id, itemId: l.item_id, datasetId: l.dataset_id, enabled: l.enabled }));
+}
+
+/** What Save does to turn the agent's `saved` Library sources into the
+ *  editor's `draft`: links to remove, links to switch on or off, and new
+ *  items and datasets to link. */
+export function sourceChanges(saved: LibrarySource[], draft: SourceDraft[]) {
+  const kept = new Map(draft.flatMap((d) => (d.id ? [[d.id, d] as const] : [])));
+  const fresh = draft.filter((d) => !d.id);
+  const add: LibrarySelection = {
+    itemIds: fresh.flatMap((d) => (d.itemId ? [d.itemId] : [])),
+    datasetIds: fresh.flatMap((d) => (d.datasetId ? [d.datasetId] : [])),
+  };
+  return {
+    remove: saved.filter((l) => !kept.has(l.id)).map((l) => l.id),
+    toggle: saved.flatMap((l) => {
+      const d = kept.get(l.id);
+      return d && d.enabled !== l.enabled ? [{ id: l.id, enabled: d.enabled }] : [];
+    }),
+    add,
+  };
+}
+
+type SourceChanges = ReturnType<typeof sourceChanges>;
+
+function hasSourceChanges(c: SourceChanges): boolean {
+  return c.remove.length + c.toggle.length + c.add.itemIds.length + c.add.datasetIds.length > 0;
+}
+
+/** After Save: give the agent the folder and Library sources set in its
+ *  editor. A failure leaves the rest saved, and says so. */
+async function applyContext(
+  agentId: string,
+  folder: FolderDraft,
+  savedFolder: string | null,
+  sources: SourceChanges,
+) {
+  if (folder.path !== savedFolder) {
     try {
-      useAgentStore.getState().setWorkspace(agentId, await claimAgentWorkspace(agentId, folder.token));
+      const agents = useAgentStore.getState();
+      if (folder.token) {
+        agents.setWorkspace(agentId, await claimAgentWorkspace(agentId, folder.token));
+      } else if (folder.path === null) {
+        await clearAgentWorkspace(agentId);
+        agents.setWorkspace(agentId, null);
+      }
     } catch (e) {
-      toastError("The agent was saved without its folder", e);
+      toastError("The agent was saved, but not its folder", e);
     }
   }
-  if (sources.itemIds.length + sources.datasetIds.length > 0) {
+  const lib = useLibraryStore.getState();
+  // Removed first, so an item taken off and added back is linked anew.
+  // These two say so themselves when they fail.
+  for (const id of sources.remove) await lib.removeSource("agent", agentId, id);
+  for (const t of sources.toggle) await lib.setSourceEnabled("agent", agentId, t.id, t.enabled);
+  if (sources.add.itemIds.length + sources.add.datasetIds.length > 0) {
     try {
-      await useLibraryStore.getState().addSources("agent", agentId, sources);
+      await lib.addSources("agent", agentId, sources.add);
     } catch (e) {
-      toastError("The agent was saved without its Library sources", e);
+      toastError("The agent was saved, but not its new Library sources", e);
     }
   }
+}
+
+/** A group of the editor's fields, under a heading. */
+function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-4 border-t border-foreground/10 pt-4 first:border-t-0 first:pt-0">
+      {title && (
+        <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-foreground/45">{title}</h3>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** A field's label (for the control `htmlFor` names), with an optional
+ *  one-line `hint` under it, a longer note behind ⓘ (`more`: shown on
+ *  hover, or under the hint on a click) and a control on the right
+ *  (`aside`). */
+function FieldHead({
+  label,
+  htmlFor,
+  hint,
+  more,
+  aside,
+}: {
+  label: string;
+  htmlFor?: string;
+  hint?: string;
+  more?: string;
+  aside?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1">
+          <label htmlFor={htmlFor} className="text-[12px] font-medium text-foreground/80">
+            {label}
+          </label>
+          {more && (
+            <button
+              type="button"
+              aria-label={`About ${label}`}
+              aria-expanded={open}
+              title={more}
+              onClick={() => setOpen((o) => !o)}
+              className="rounded p-0.5 text-foreground/40 transition-colors hover:text-foreground/75"
+            >
+              <Info className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        {hint && <p className="mt-0.5 text-[11.5px] text-foreground/55">{hint}</p>}
+        {open && more && <p className="mt-1 text-[11.5px] text-foreground/55">{more}</p>}
+      </div>
+      {aside}
+    </div>
+  );
+}
+
+/** A row of two or three choices, one picked. */
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-foreground/10 p-0.5">
+      {options.map(([v, text]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={value === v}
+          onClick={() => onChange(v)}
+          className={cn(
+            "rounded-md px-2.5 py-1 text-[11px] transition-colors",
+            value === v ? "bg-foreground/[0.10] text-foreground" : "text-foreground/60 hover:text-foreground",
+          )}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function AgentEditorDialog() {
@@ -590,6 +748,7 @@ function AgentEditorDialog() {
   const [provider, setProvider] = useState<ProviderId | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [params, setParams] = useState<ParamDraft>(EMPTY_PARAMS);
+  const [paramsOpen, setParamsOpen] = useState(false);
   const [tools, setTools] = useState<string[] | null>(null);
   const [rounds, setRounds] = useState(String(DEFAULT_MAX_ROUNDS));
   const [description, setDescription] = useState("");
@@ -598,13 +757,25 @@ function AgentEditorDialog() {
   const [starters, setStarters] = useState<string[]>([]);
   const [memory, setMemory] = useState(true);
   const [skills, setSkills] = useState<string[]>([]);
-  // A new agent's folder and Library sources, given to it once it's created.
-  const [newFolder, setNewFolder] = useState<PickedFolder | null>(null);
-  const [newSources, setNewSources] = useState<LibrarySelection>(NO_SOURCES);
+  // The folder and Library sources, given to the agent on Save like the
+  // rest. The sources stay null until they're edited: the saved ones show
+  // till then, as they arrive.
+  const [folder, setFolder] = useState<FolderDraft>(NO_FOLDER);
+  const [sourcesDraft, setSourcesDraft] = useState<SourceDraft[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const nameId = useId();
+  const descriptionId = useId();
+  const instructionsId = useId();
+  const roundsId = useId();
+
+  // The agent's Library sources as saved; undefined while they load.
+  const savedSources = useLibraryStore((s) => (editing ? s.sources[`agent:${editing.id}`] : NO_LINKS));
+  const sources = sourcesDraft ?? sourceDrafts(savedSources ?? NO_LINKS);
+  const sourceEdits = sourceChanges(savedSources ?? NO_LINKS, sources);
+  const savedFolder = editing?.workspace_root ?? null;
 
   // Seed the fields when a different agent (or a new one) opens: the agent's,
   // a copy's or an imported file's, else blank.
@@ -617,6 +788,7 @@ function AgentEditorDialog() {
     setProvider(a?.provider ?? null);
     setModel(a?.model ?? null);
     setParams(draftOf(a?.params_json ?? null));
+    setParamsOpen(false);
     setTools(a ? agentToolIds(a) : null);
     setRounds(String(a?.max_rounds ?? DEFAULT_MAX_ROUNDS));
     setDescription(a?.description ?? "");
@@ -625,8 +797,8 @@ function AgentEditorDialog() {
     setStarters(agentStarters(a));
     setMemory(a?.memory ?? true);
     setSkills(agentSkills(a));
-    setNewFolder(null);
-    setNewSources(NO_SOURCES);
+    setFolder({ path: editor.agent?.workspace_root ?? null, token: null });
+    setSourcesDraft(null);
     setError(null);
     // Customize swaps a built-in agent's view for the editor in the open
     // dialog, where focus would stay on the button that is now Create.
@@ -641,11 +813,11 @@ function AgentEditorDialog() {
         .ensureSources("agent", editor.copyOf)
         .then((links) => {
           if (stale) return;
-          const on = links.filter((l) => l.enabled);
-          setNewSources({
-            itemIds: on.flatMap((l) => (l.item_id ? [l.item_id] : [])),
-            datasetIds: on.flatMap((l) => (l.dataset_id ? [l.dataset_id] : [])),
-          });
+          setSourcesDraft(
+            links
+              .filter((l) => l.enabled)
+              .map((l) => ({ id: null, itemId: l.item_id, datasetId: l.dataset_id, enabled: true })),
+          );
         })
         .catch((e) => toastError("Couldn't list the original's Library sources", e));
     }
@@ -659,7 +831,7 @@ function AgentEditorDialog() {
     if (!n) return "Give the agent a name.";
     const r = Number(rounds);
     if (!Number.isInteger(r) || r < 1 || r > MAX_ROUNDS_LIMIT) {
-      return `The round limit must be a whole number between 1 and ${MAX_ROUNDS_LIMIT}.`;
+      return `Max tool rounds must be a whole number between 1 and ${MAX_ROUNDS_LIMIT}.`;
     }
     const p = paramsJsonOf(editing?.params_json ?? null, params);
     if ("error" in p) return p.error;
@@ -720,7 +892,8 @@ function AgentEditorDialog() {
       memory,
       skills,
     }) !== baseline ||
-      (!editing && (newFolder !== null || newSources.itemIds.length + newSources.datasetIds.length > 0)));
+      folder.path !== savedFolder ||
+      hasSourceChanges(sourceEdits));
 
   // Escape, the backdrop, ✕, Cancel and the Library picker's Open Library
   // all come through here. Resolves to whether the editor closed.
@@ -744,18 +917,22 @@ function AgentEditorDialog() {
   const handleSave = async () => {
     const f = fields();
     if (typeof f === "string") {
+      // Folded away, a bad model setting would be out of sight.
+      if ("error" in paramsJsonOf(editing?.params_json ?? null, params)) setParamsOpen(true);
       setError(f);
       return;
     }
     setSaving(true);
     setError(null);
     try {
+      let id: string;
       if (editing) {
         await update(editing.id, f);
+        id = editing.id;
       } else {
-        const created = await create(f);
-        await applyPicks(created.id, newFolder, newSources);
+        id = (await create(f)).id;
       }
+      await applyContext(id, folder, savedFolder, sourceEdits);
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -781,13 +958,15 @@ function AgentEditorDialog() {
           <DialogDescription>
             {readOnly
               ? "A built-in agent: it uses the chat's model and every tool, and can't be edited."
-              : "Picked for a chat, it switches the chat to its model and settings. Saved changes reach every chat using it — a new model or settings, when it's next picked."}
+              : editing
+                ? "Saved changes reach every chat using it."
+                : "Pick it in a chat to give that chat its instructions, model and tools."}
           </DialogDescription>
         </DialogHeader>
 
         {/* Padded on both sides (and below), so a focused field's ring isn't
             clipped by the scroll box. */}
-        <div className="-mx-2 mt-2 min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-1">
+        <div className="-mx-2 mt-2 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-1">
           {editor?.notes && editor.notes.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11.5px] text-foreground/70">
               <p className="font-medium text-foreground/80">Imported — check it before you save:</p>
@@ -798,142 +977,136 @@ function AgentEditorDialog() {
               </ul>
             </div>
           )}
-          <Field label="Name">
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Read-only reviewer"
-              maxLength={80}
-              readOnly={readOnly}
-              autoFocus={!readOnly}
-              ref={nameRef}
-            />
-          </Field>
 
-          <Field label="Description">
-            <Input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="What it's for, in a line — e.g. Finds where things are in a project folder"
-              maxLength={MAX_DESCRIPTION_CHARS}
-              readOnly={readOnly}
-            />
-          </Field>
-
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-medium text-foreground/65">Icon</span>
-            <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1.5">
-              {/* A built-in agent's view shows just its own. */}
-              {Object.entries(AGENT_ICONS)
-                .filter(([key]) => !readOnly || key === icon)
-                .map(([key, Icon]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="radio"
-                    aria-checked={icon === key}
-                    aria-label={key.replace(/-/g, " ")}
-                    title={key.replace(/-/g, " ")}
-                    disabled={readOnly}
-                    onClick={() => setIcon(key)}
-                    className={cn(
-                      "grid h-8 w-8 place-items-center rounded-lg border transition-colors disabled:cursor-default",
-                      icon === key
-                        ? "border-primary/50 bg-primary/10 text-primary"
-                        : "border-foreground/10 bg-foreground/[0.03] text-foreground/60 enabled:hover:bg-foreground/[0.08]",
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </button>
-                ))}
+          <Section>
+            <div className="space-y-1.5">
+              <FieldHead label="Name" htmlFor={nameId} />
+              <div className="flex items-center gap-2">
+                <IconPicker value={icon} onChange={setIcon} readOnly={readOnly} />
+                <Input
+                  id={nameId}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Read-only reviewer"
+                  maxLength={80}
+                  readOnly={readOnly}
+                  autoFocus={!readOnly}
+                  ref={nameRef}
+                />
+              </div>
             </div>
-          </div>
 
-          <Field label="Instructions">
-            <Textarea
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              readOnly={readOnly}
-              placeholder="What the agent is for and how it should work. Goes ahead of the chat's own instructions on every message."
-              className="min-h-[140px] rounded-2xl border-foreground/10 bg-foreground/[0.05]"
-            />
-          </Field>
+            <div className="space-y-1.5">
+              <FieldHead label="Description" htmlFor={descriptionId} />
+              <Input
+                id={descriptionId}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="What it's for, in a line — e.g. Finds where things are in a project folder"
+                maxLength={MAX_DESCRIPTION_CHARS}
+                readOnly={readOnly}
+              />
+            </div>
+
+            {!readOnly && (
+              <FieldHead
+                label="Sub-agent"
+                hint="Other chats' models can hand it a task and get back only its answer."
+                more="They see its description, or the first line of its instructions if it has none."
+                aside={<Switch checked={delegatable} onCheckedChange={setDelegatable} aria-label="Sub-agent" />}
+              />
+            )}
+          </Section>
+
+          <Section title="Behaviour">
+            <div className="space-y-1.5">
+              <FieldHead label="Instructions" htmlFor={instructionsId} />
+              <Textarea
+                id={instructionsId}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                readOnly={readOnly}
+                placeholder="What the agent is for and how it should work. Goes ahead of the chat's own instructions on every message."
+                className="min-h-[140px] rounded-2xl border-foreground/10 bg-foreground/[0.05]"
+              />
+            </div>
+            {!readOnly && (
+              <>
+                <TonePicker value={tone} onChange={setTone} />
+                <StartersEditor value={starters} onChange={setStarters} />
+              </>
+            )}
+          </Section>
 
           {!readOnly && (
             <>
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-medium text-foreground/65">
-                  Model <span className="font-normal text-foreground/45">(optional — leave it on Chat's model to keep the chat's)</span>
-                </span>
-                <DefaultModelPicker
-                  provider={provider}
-                  model={model}
-                  onChange={(p, m) => {
-                    setProvider(p);
-                    setModel(m);
-                  }}
-                  unpinnedLabel={CHATS_MODEL_LABEL}
-                  unpinnedHint="whatever the chat has"
-                />
-              </div>
-
-              <ParamsEditor value={params} onChange={setParams} />
-
-              <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} preloaded={skills} />
-
-              <SkillPicker value={skills} onChange={setSkills} />
-
-              <Field label="Round limit">
-                <div className="flex items-center gap-3">
-                  <NumberInput
-                    min={1}
-                    max={MAX_ROUNDS_LIMIT}
-                    step={1}
-                    value={rounds}
-                    onChange={(e) => setRounds(e.target.value)}
-                    className="w-24"
+              <Section title="Model">
+                <div className="space-y-1.5">
+                  <FieldHead
+                    label="Model"
+                    more="Picking the agent switches a chat to this model and these settings. A change here reaches the chats using the agent when it's next picked."
                   />
-                  <span className="text-[11px] text-foreground/50">
-                    How many times one reply may go back to the model (1–{MAX_ROUNDS_LIMIT}, default{" "}
-                    {DEFAULT_MAX_ROUNDS}). It can use tools in every round but the last.
-                  </span>
+                  <DefaultModelPicker
+                    provider={provider}
+                    model={model}
+                    onChange={(p, m) => {
+                      setProvider(p);
+                      setModel(m);
+                    }}
+                    unpinnedLabel={CHATS_MODEL_LABEL}
+                    unpinnedHint="whatever the chat has"
+                  />
                 </div>
-              </Field>
+                <ParamsEditor value={params} onChange={setParams} open={paramsOpen} onOpenChange={setParamsOpen} />
+              </Section>
 
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-medium text-foreground/65">Sub-agent</span>
-                  <p className="mt-0.5 text-[11px] text-foreground/50">
-                    Other chats' models can hand it a self-contained task, and get back only its
-                    answer. They see its description{description.trim() ? "" : " — add one, or they see the first line of its instructions"}.
-                  </p>
+              <Section title="Tools">
+                <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} preloaded={skills} />
+
+                <SkillPicker value={skills} onChange={setSkills} />
+
+                <div className="space-y-1.5">
+                  <FieldHead
+                    label="Max tool rounds"
+                    htmlFor={roundsId}
+                    more="How many times one reply may go back to the model. It can use tools in every round but the last."
+                  />
+                  <div className="flex items-center gap-3">
+                    <NumberInput
+                      id={roundsId}
+                      min={1}
+                      max={MAX_ROUNDS_LIMIT}
+                      step={1}
+                      value={rounds}
+                      onChange={(e) => setRounds(e.target.value)}
+                      className="w-24"
+                    />
+                    <span className="text-[11.5px] text-foreground/55">
+                      1–{MAX_ROUNDS_LIMIT}, default {DEFAULT_MAX_ROUNDS}
+                    </span>
+                  </div>
                 </div>
-                <Switch checked={delegatable} onCheckedChange={setDelegatable} aria-label="Sub-agent" />
-              </div>
+              </Section>
 
-              <TonePicker value={tone} onChange={setTone} />
+              <Section title="Context">
+                <AgentFolder value={folder} onChange={setFolder} />
 
-              <StartersEditor value={starters} onChange={setStarters} />
+                <AgentSources
+                  agentId={editing?.id ?? null}
+                  agentName={editing?.name ?? null}
+                  value={sources}
+                  loading={savedSources === undefined}
+                  onChange={setSourcesDraft}
+                  beforeOpenLibrary={requestClose}
+                />
 
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-medium text-foreground/65">Memory</span>
-                  <p className="mt-0.5 text-[11px] text-foreground/50">
-                    Its chats see what's remembered about you and add to it, as Settings and their
-                    Space allow. Off: they neither read nor write memories.
-                  </p>
-                </div>
-                <Switch checked={memory} onCheckedChange={setMemory} aria-label="Memory" />
-              </div>
-
-              <AgentFolder agent={editing} picked={newFolder} onPicked={setNewFolder} />
-
-              <AgentSources
-                agent={editing}
-                picked={newSources}
-                onPicked={setNewSources}
-                beforeOpenLibrary={requestClose}
-              />
+                <FieldHead
+                  label="Memory"
+                  hint="Its chats read and add to what's remembered about you."
+                  more="As Settings and their Space allow. Off, they neither read nor write memories."
+                  aside={<Switch checked={memory} onCheckedChange={setMemory} aria-label="Memory" />}
+                />
+              </Section>
             </>
           )}
         </div>
@@ -986,41 +1159,102 @@ function AgentEditorDialog() {
   );
 }
 
+/** The agent's icon: a button beside its name that opens the choices. A
+ *  built-in agent's view shows just its own. */
+function IconPicker({
+  value,
+  onChange,
+  readOnly,
+}: {
+  value: string;
+  onChange: (key: string) => void;
+  readOnly: boolean;
+}) {
+  const Current = agentIcon(value);
+  const label = `Icon: ${value.replace(/-/g, " ")}`;
+  const face =
+    "grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-foreground/10 bg-foreground/[0.05] text-foreground/75";
+  if (readOnly) {
+    return (
+      <span role="img" aria-label={label} className={face}>
+        <Current className="h-4 w-4" />
+      </span>
+    );
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title="Change the icon"
+          className={cn(
+            face,
+            "transition-colors hover:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          )}
+        >
+          <Current className="h-4 w-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="grid min-w-0 grid-cols-7 gap-1">
+        {Object.entries(AGENT_ICONS).map(([key, Icon]) => (
+          <DropdownMenuItem
+            key={key}
+            aria-label={key.replace(/-/g, " ")}
+            title={key.replace(/-/g, " ")}
+            onSelect={() => onChange(key)}
+            className={cn("grid h-8 w-8 place-items-center p-0", value === key && "bg-primary/10 text-primary")}
+          >
+            <Icon className="h-4 w-4" />
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The tone choice that sets none, and what it does. */
+const CHATS_TONE_LABEL = "Chat's tone";
+const CHATS_TONE_HINT = "keeps the chat's own";
+
 /** The tone the agent's chats use unless they pick one — or none, leaving
  *  the chat's own (Settings' default). */
 function TonePicker({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
-  const options: { id: string | null; label: string; hint?: string }[] = [
-    { id: null, label: "Chat's tone", hint: "Sets none: the chat keeps Settings' tone, or the one it picks." },
-    ...TONES.map((t) => ({ id: t.id, label: t.label, hint: t.shortDescription })),
-  ];
+  const current = getTone(value);
+  const item = (id: string | null, label: string, hint: string) => (
+    <DropdownMenuItem key={id ?? "none"} onSelect={() => onChange(id)}>
+      <Check className={cn("h-4 w-4 shrink-0", (current?.id ?? null) !== id && "opacity-0")} />
+      <span>{label}</span>
+      <span className="ml-auto pl-3 text-[11px] text-foreground/45">{hint}</span>
+    </DropdownMenuItem>
+  );
   return (
     <div className="space-y-1.5">
-      <span className="text-[11px] font-medium text-foreground/65">
-        Tone{" "}
-        <span className="font-normal text-foreground/45">
-          (its chats use it unless they pick another. Chat's tone sets none; Default is the model's natural voice)
-        </span>
-      </span>
-      <div role="radiogroup" aria-label="Tone" className="flex flex-wrap gap-1.5">
-        {options.map((o) => (
-          <button
-            key={o.id ?? "none"}
-            type="button"
-            role="radio"
-            aria-checked={value === o.id}
-            title={o.hint}
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
-              value === o.id
-                ? "border-primary/50 bg-primary/10 text-foreground"
-                : "border-foreground/10 bg-foreground/[0.03] text-foreground/65 hover:border-foreground/25 hover:text-foreground",
-            )}
+      <FieldHead label="Tone" more="Its chats use it unless they pick another." />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="outline"
+            aria-label={`Tone: ${current?.label ?? CHATS_TONE_LABEL}`}
+            className="h-11 w-full justify-between gap-2 rounded-xl border-foreground/10 bg-foreground/[0.03] px-4 text-left font-normal hover:bg-foreground/[0.06]"
           >
-            {o.label}
-          </button>
-        ))}
-      </div>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className={cn("shrink-0", current ? "text-foreground/90" : "text-foreground/55")}>
+                {current?.label ?? CHATS_TONE_LABEL}
+              </span>
+              <span className="truncate text-[11px] text-foreground/45">
+                {current?.shortDescription ?? CHATS_TONE_HINT}
+              </span>
+            </span>
+            <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-[--radix-dropdown-menu-trigger-width]">
+          {item(null, CHATS_TONE_LABEL, CHATS_TONE_HINT)}
+          <DropdownMenuSeparator />
+          {TONES.map((t) => item(t.id, t.label, t.shortDescription))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -1037,23 +1271,24 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
   const set = (i: number, text: string) => onChange(value.map((s, j) => (j === i ? text : s)));
   return (
     <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-medium text-foreground/65">
-          Starter prompts <span className="font-normal text-foreground/45">(shown in an empty chat with the agent)</span>
-        </span>
-        {value.length < MAX_STARTERS && (
-          <button
-            type="button"
-            onClick={() => {
-              setAdded(value.length);
-              onChange([...value, ""]);
-            }}
-            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
-          >
-            <Plus className="h-3 w-3" /> Add a starter prompt
-          </button>
-        )}
-      </div>
+      <FieldHead
+        label="Starter prompts"
+        hint="Shown in an empty chat with the agent."
+        aside={
+          value.length < MAX_STARTERS && (
+            <button
+              type="button"
+              onClick={() => {
+                setAdded(value.length);
+                onChange([...value, ""]);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
+            >
+              <Plus className="h-3 w-3" /> Add a starter prompt
+            </button>
+          )
+        }
+      />
       {value.map((s, i) => (
         <div key={i} className="flex items-center gap-2">
           <Input
@@ -1079,70 +1314,41 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
 }
 
 /** The folder a chat picking the agent gets when it has none of its own.
- *  Picked in the native dialog: straight onto a saved agent, or for a new
- *  one held by the app (`picked`) until it's created. */
-function AgentFolder({
-  agent,
-  picked,
-  onPicked,
-}: {
-  agent: AgentView | null;
-  picked: PickedFolder | null;
-  onPicked: (folder: PickedFolder | null) => void;
-}) {
-  const live = useAgentStore((s) => (agent ? s.agents.find((a) => a.id === agent.id) : undefined));
-  const setWorkspace = useAgentStore((s) => s.setWorkspace);
+ *  Picked in the native dialog, which the app holds on to (`token`) until
+ *  Save gives it to the agent. */
+function AgentFolder({ value, onChange }: { value: FolderDraft; onChange: (folder: FolderDraft) => void }) {
   const filesOn = useSettingsStore((s) => s.workspace_tool_enabled);
-  const root = agent ? (live?.workspace_root ?? null) : (picked?.path ?? null);
   const pick = async () => {
     try {
-      if (agent) {
-        const path = await pickAgentWorkspace(agent.id);
-        if (path) setWorkspace(agent.id, path);
-      } else {
-        const folder = await pickNewAgentWorkspace();
-        if (folder) onPicked(folder);
-      }
+      const folder = await pickAgentWorkspace();
+      if (folder) onChange(folder);
     } catch (e) {
       toastError("Couldn't set the folder", e);
     }
   };
-  const clear = async () => {
-    if (!agent) {
-      onPicked(null);
-      return;
-    }
-    try {
-      await clearAgentWorkspace(agent.id);
-      setWorkspace(agent.id, null);
-    } catch (e) {
-      toastError("Couldn't remove the folder", e);
-    }
-  };
   return (
     <div className="space-y-1.5">
-      <span className="text-[11px] font-medium text-foreground/65">Folder</span>
-      <p className="text-[11px] text-foreground/50">
-        A chat that picks the agent and has no folder of its own gets this one, for the workspace file
-        tools{filesOn ? "" : " — off in Settings → Tools"}. Chats that already have it keep it.
-        {agent && " Saved as soon as you choose it, without Save."}
-      </p>
+      <FieldHead
+        label="Folder"
+        hint={`Given to a chat that picks the agent and has no folder of its own.${filesOn ? "" : " The workspace file tools are off in Settings → Tools."}`}
+        more="It's for the workspace file tools. Chats that already have it keep it if you change it here."
+      />
       <div className="flex items-center gap-2">
         <span
           className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-foreground/70"
-          title={root ?? undefined}
+          title={value.path ?? undefined}
         >
           <Folder className="h-3.5 w-3.5 shrink-0" />
           {/* Cut short at the start, keeping the folder's own name. */}
           <span className="truncate text-left [direction:rtl]">
-            <bdi>{root ?? "None"}</bdi>
+            <bdi>{value.path ?? "None"}</bdi>
           </span>
         </span>
         <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void pick()}>
-          {root ? "Change…" : "Choose…"}
+          {value.path ? "Change…" : "Choose…"}
         </Button>
-        {root && (
-          <Button size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void clear()}>
+        {value.path && (
+          <Button size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => onChange(NO_FOLDER)}>
             Remove
           </Button>
         )}
@@ -1152,24 +1358,26 @@ function AgentFolder({
 }
 
 /** Library items and datasets the agent's chats draw on, beside the chat's
- *  own and its Space's. Linked straight to a saved agent; a new one's are
- *  held (`picked`) until it's created. `beforeOpenLibrary` closes the editor
- *  (asking first if it has unsaved changes) before the picker leaves for the
- *  Library page. */
+ *  own and its Space's: the saved ones (`agentId`'s, listed here once they
+ *  load), as edited, linked on Save. `beforeOpenLibrary` closes the editor
+ *  (asking first if it has unsaved changes) before the picker leaves for
+ *  the Library page. */
 function AgentSources({
-  agent,
-  picked,
-  onPicked,
+  agentId,
+  agentName,
+  value,
+  loading,
+  onChange,
   beforeOpenLibrary,
 }: {
-  agent: AgentView | null;
-  picked: LibrarySelection;
-  onPicked: (sources: LibrarySelection) => void;
+  agentId: string | null;
+  agentName: string | null;
+  value: SourceDraft[];
+  loading: boolean;
+  onChange: (sources: SourceDraft[]) => void;
   beforeOpenLibrary: () => Promise<boolean>;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const agentId = agent?.id ?? null;
-  const links = useLibraryStore((s) => (agentId ? s.sources[`agent:${agentId}`] : undefined));
   const items = useLibraryStore((s) => s.items);
   const datasets = useLibraryStore((s) => s.datasets);
   useEffect(() => {
@@ -1178,129 +1386,110 @@ function AgentSources({
     if (!agentId) return;
     void lib.ensureSources("agent", agentId).catch((e) => toastError("Couldn't list the agent's sources", e));
   }, [agentId]);
-  const list = links ?? [];
-  const itemTitle = (id: string) => items.find((i) => i.id === id)?.title ?? "Library item";
-  const datasetName = (id: string) => datasets.find((d) => d.id === id)?.name ?? "Dataset";
-  const title = (l: (typeof list)[number]) => (l.item_id ? itemTitle(l.item_id) : datasetName(l.dataset_id!));
-  const row = (key: string, itemId: string | null, name: string, off: boolean, controls: React.ReactNode) => {
-    const item = itemId ? items.find((i) => i.id === itemId) : undefined;
-    return (
-      <li
-        key={key}
-        className="flex items-center gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 text-[11.5px]"
-      >
-        {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
-        <span className={cn("min-w-0 flex-1 truncate", off && "text-foreground/40 line-through")}>{name}</span>
-        {controls}
-      </li>
-    );
-  };
-  const removeButton = (name: string, onClick: () => void) => (
-    <button
-      type="button"
-      aria-label={`Remove ${name}`}
-      onClick={onClick}
-      className="rounded-md p-1 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
-    >
-      <X className="h-3.5 w-3.5" />
-    </button>
-  );
-  const rows = agentId
-    ? list.map((l) =>
-        row(
-          l.id,
-          l.item_id,
-          title(l),
-          !l.enabled,
-          <>
-            <Switch
-              checked={l.enabled}
-              onCheckedChange={(on) => void useLibraryStore.getState().setSourceEnabled("agent", agentId, l.id, on)}
-              aria-label={`Use ${title(l)}`}
-            />
-            {removeButton(title(l), () => void useLibraryStore.getState().removeSource("agent", agentId, l.id))}
-          </>,
-        ),
-      )
-    : [
-        ...picked.datasetIds.map((id) =>
-          row(
-            `d:${id}`,
-            null,
-            datasetName(id),
-            false,
-            removeButton(datasetName(id), () =>
-              onPicked({ ...picked, datasetIds: picked.datasetIds.filter((x) => x !== id) }),
-            ),
-          ),
-        ),
-        ...picked.itemIds.map((id) =>
-          row(
-            `i:${id}`,
-            id,
-            itemTitle(id),
-            false,
-            removeButton(itemTitle(id), () => onPicked({ ...picked, itemIds: picked.itemIds.filter((x) => x !== id) })),
-          ),
-        ),
-      ];
+  const title = (s: SourceDraft) =>
+    s.itemId
+      ? (items.find((i) => i.id === s.itemId)?.title ?? "Library item")
+      : (datasets.find((d) => d.id === s.datasetId)?.name ?? "Dataset");
+  const replace = (i: number, next: SourceDraft | null) =>
+    onChange(next ? value.map((s, j) => (j === i ? next : s)) : value.filter((_, j) => j !== i));
+  const ids = (enabled: boolean, kind: "itemId" | "datasetId") =>
+    value.flatMap((s) => {
+      const id = s[kind];
+      return s.enabled === enabled && id ? [id] : [];
+    });
   return (
     <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-medium text-foreground/65">
-          Library sources{" "}
-          <span className="font-normal text-foreground/45">
-            (its chats draw on them too{agentId ? "; changes here save right away" : ""})
-          </span>
-        </span>
-        <button
-          type="button"
-          onClick={() => setPickerOpen(true)}
-          className="inline-flex items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
-        >
-          <Plus className="h-3 w-3" /> Add from Library
-        </button>
-      </div>
-      {rows.length === 0 ? (
+      <FieldHead
+        label="Library sources"
+        hint="Its chats draw on them too."
+        aside={
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setPickerOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground disabled:opacity-50"
+          >
+            <Plus className="h-3 w-3" /> Add from Library
+          </button>
+        }
+      />
+      {loading ? (
+        <p className="flex items-center gap-2 text-[11px] text-foreground/50">
+          <Loader2 className="h-3 w-3 animate-spin" /> Listing sources…
+        </p>
+      ) : value.length === 0 ? (
         <p className="text-[11px] text-foreground/45">None yet.</p>
       ) : (
-        <ul className="space-y-1">{rows}</ul>
+        <ul className="space-y-1">
+          {value.map((s, i) => {
+            const name = title(s);
+            const item = s.itemId ? items.find((x) => x.id === s.itemId) : undefined;
+            return (
+              <li
+                key={s.id ?? `${s.itemId ?? ""}:${s.datasetId ?? ""}`}
+                className="flex items-center gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 text-[11.5px]"
+              >
+                {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
+                <span className={cn("min-w-0 flex-1 truncate", !s.enabled && "text-foreground/40 line-through")}>
+                  {name}
+                </span>
+                {/* Linked already: it can be switched off rather than removed. */}
+                {s.id && (
+                  <Switch
+                    checked={s.enabled}
+                    onCheckedChange={(on) => replace(i, { ...s, enabled: on })}
+                    aria-label={`Use ${name}`}
+                  />
+                )}
+                <button
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  onClick={() => replace(i, null)}
+                  className="rounded-md p-1 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       )}
       <LibraryPicker
         open={pickerOpen}
         onOpenChange={setPickerOpen}
         title="Add from Library"
-        description={`Link datasets, texts, files and links to ${agent ? `“${agent.name}”` : "the new agent"}. Every chat with the agent can use them.`}
+        description={`Link datasets, texts, files and links to ${agentName ? `“${agentName}”` : "the new agent"}. Every chat with the agent can use them.`}
         confirmLabel="Add to agent"
         beforeOpenLibrary={beforeOpenLibrary}
-        linkedItemIds={agentId ? list.filter((l) => l.enabled && l.item_id).map((l) => l.item_id!) : picked.itemIds}
-        linkedDatasetIds={
-          agentId ? list.filter((l) => l.enabled && l.dataset_id).map((l) => l.dataset_id!) : picked.datasetIds
-        }
-        offItemIds={agentId ? list.filter((l) => !l.enabled && l.item_id).map((l) => l.item_id!) : undefined}
-        offDatasetIds={agentId ? list.filter((l) => !l.enabled && l.dataset_id).map((l) => l.dataset_id!) : undefined}
-        onConfirm={async (sel) => {
-          if (!agentId) {
-            onPicked({
-              itemIds: [...picked.itemIds, ...sel.itemIds],
-              datasetIds: [...picked.datasetIds, ...sel.datasetIds],
-            });
-            setPickerOpen(false);
-            return;
-          }
-          try {
-            await useLibraryStore.getState().addSources("agent", agentId, sel);
-            setPickerOpen(false);
-          } catch (e) {
-            toastError("Couldn't link the sources", e);
-          }
+        linkedItemIds={ids(true, "itemId")}
+        linkedDatasetIds={ids(true, "datasetId")}
+        offItemIds={ids(false, "itemId")}
+        offDatasetIds={ids(false, "datasetId")}
+        onConfirm={(sel) => {
+          onChange([
+            ...value,
+            ...sel.datasetIds.map((id) => ({ id: null, itemId: null, datasetId: id, enabled: true })),
+            ...sel.itemIds.map((id) => ({ id: null, itemId: id, datasetId: null, enabled: true })),
+          ]);
+          setPickerOpen(false);
         }}
       />
     </div>
   );
 }
 
-function ParamsEditor({ value, onChange }: { value: ParamDraft; onChange: (v: ParamDraft) => void }) {
+/** The model settings, folded away under a summary of what's set. */
+function ParamsEditor({
+  value,
+  onChange,
+  open,
+  onOpenChange,
+}: {
+  value: ParamDraft;
+  onChange: (v: ParamDraft) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const set = (patch: Partial<ParamDraft>) => onChange({ ...value, ...patch });
   const numField = ({ key, label, min, max, step }: (typeof PARAM_FIELDS)[number]) => (
     <label key={key} className="block space-y-1">
@@ -1317,39 +1506,36 @@ function ParamsEditor({ value, onChange }: { value: ParamDraft; onChange: (v: Pa
     </label>
   );
   return (
-    <div className="space-y-1.5">
-      <span className="text-[11px] font-medium text-foreground/65">
-        Model settings <span className="font-normal text-foreground/45">(optional — empty ones stay as the chat has them)</span>
-      </span>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {PARAM_FIELDS.map(numField)}
-      </div>
-      <div className="flex items-center gap-3 pt-1">
-        <span className="text-[11px] text-foreground/55">Thinking</span>
-        <div role="radiogroup" aria-label="Thinking" className="inline-flex rounded-lg border border-foreground/10 p-0.5">
-          {(
-            [
-              ["", "Model default"],
-              ["on", "On"],
-              ["off", "Off"],
-            ] as const
-          ).map(([v, label]) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={value.think === v}
-              onClick={() => set({ think: v })}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-[11px] transition-colors",
-                value.think === v ? "bg-foreground/[0.10] text-foreground" : "text-foreground/60 hover:text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
+    <div className="space-y-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onOpenChange(!open)}
+        className="flex w-full min-w-0 items-center gap-1.5 text-left"
+      >
+        <ChevronRight
+          className={cn("h-3.5 w-3.5 shrink-0 text-foreground/50 transition-transform", open && "rotate-90")}
+        />
+        <span className="shrink-0 text-[12px] font-medium text-foreground/80">Model settings</span>
+        <span className="min-w-0 truncate text-[11.5px] text-foreground/50">
+          {paramsSummary(value) || "as the chat has them"}
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-3 pl-5">
+          <p className="text-[11.5px] text-foreground/55">Empty ones stay as the chat has them.</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{PARAM_FIELDS.map(numField)}</div>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-foreground/55">Thinking</span>
+            <Segmented
+              label="Thinking"
+              value={value.think}
+              options={[["", "Model default"], ["on", "On"], ["off", "Off"]] as const}
+              onChange={(think) => set({ think })}
+            />
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -1387,15 +1573,11 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
 
   return (
     <div className="space-y-1.5">
-      <span className="text-[11px] font-medium text-foreground/65">
-        Preloaded skills
-        {!skillsOn && <span className="ml-1.5 font-normal text-foreground/45">skills are off on the Skills tab</span>}
-      </span>
-      <p className="text-[11px] text-foreground/50">
-        Loaded on every message of its chats, and in any task it's handed as a sub-agent — the model doesn't
-        have to load them. Their instructions take up context on every message
-        {tokens > 0 ? `: about ${tokens.toLocaleString()} tokens for these.` : "."}
-      </p>
+      <FieldHead
+        label="Preloaded skills"
+        hint={`Loaded with every message, without the model asking${tokens > 0 ? ` — about ${tokens.toLocaleString()} tokens of context` : ""}.${skillsOn ? "" : " Skills are off on the Skills tab."}`}
+        more="Loaded on every message of its chats, and in any task it's handed as a sub-agent. Their instructions take up context on every message."
+      />
       {catalog === null ? (
         <p className="flex items-center gap-2 text-[11px] text-foreground/50">
           <Loader2 className="h-3 w-3 animate-spin" /> Listing skills…
@@ -1608,20 +1790,22 @@ function ToolPicker({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <span className="text-[11px] font-medium text-foreground/65">Tools</span>
-          <p className="mt-0.5 text-[11px] text-foreground/50">
-            {restricted
-              ? "Only the ones picked here. A tool switched off in Settings stays off."
-              : "Every tool the chat would get: built-ins, MCP servers and skills as Settings has them, and every sub-agent."}
-          </p>
-        </div>
-        <label className="flex shrink-0 items-center gap-2 text-[11px] text-foreground/65">
-          All tools
-          <Switch checked={!restricted} onCheckedChange={(all) => onChange(all ? null : [])} aria-label="All tools" />
-        </label>
-      </div>
+      <FieldHead
+        label="Tools"
+        hint={
+          restricted
+            ? "Only the ones picked here. A tool switched off in Settings stays off."
+            : "Everything the chat would get, as Settings has it: built-ins, MCP servers, skills and sub-agents."
+        }
+        aside={
+          <Segmented
+            label="Tools"
+            value={restricted ? "some" : "all"}
+            options={[["all", "All tools"], ["some", "Only selected"]] as const}
+            onChange={(v) => onChange(v === "all" ? null : (value ?? []))}
+          />
+        }
+      />
 
       {restricted && (
         <div className="space-y-4 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-3.5">
@@ -1750,19 +1934,15 @@ function ToolPicker({
             </ToolGroup>
           )}
 
-          <ToolGroup
-            title={DELEGATE_TOGGLE.title}
-            note={delegateOn ? "it may hand tasks to" : "off in Settings → Tools"}
-            ids={subAgents.map((a) => `agent:${a.id}`)}
-            selected={selected}
-            onSetMany={setMany}
-          >
-            {subAgents.length === 0 ? (
-              <p className="text-[11px] text-foreground/50">
-                No other agent is a sub-agent yet: switch on Sub-agent in an agent's editor to list it here.
-              </p>
-            ) : (
-              subAgents.map((a) => (
+          {subAgents.length > 0 && (
+            <ToolGroup
+              title={DELEGATE_TOGGLE.title}
+              note={delegateOn ? "it may hand tasks to" : "off in Settings → Tools"}
+              ids={subAgents.map((a) => `agent:${a.id}`)}
+              selected={selected}
+              onSetMany={setMany}
+            >
+              {subAgents.map((a) => (
                 <ToolToggle
                   key={a.id}
                   id={`agent:${a.id}`}
@@ -1772,14 +1952,14 @@ function ToolPicker({
                   off={!delegateOn}
                   onToggle={toggle}
                 />
-              ))
-            )}
-          </ToolGroup>
+              ))}
+            </ToolGroup>
+          )}
 
           {unlisted.length > 0 && (
             <ToolGroup
               title="Not available right now"
-              note="an MCP server that's off, a skill that's gone or an agent no longer a sub-agent — kept in case they come back; click one to drop it"
+              note="kept in case they come back — click one to drop it"
               ids={unlisted}
               selected={selected}
               onSetMany={setMany}

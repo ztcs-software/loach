@@ -372,38 +372,17 @@ pub async fn pick_session_workspace(
     Ok(Some(stored))
 }
 
-/// Open the native folder picker for an agent's folder — the one a chat
-/// picking the agent gets when it has none of its own. As with a chat's,
-/// the dialog is the only way a path gets here.
-#[tauri::command]
-pub async fn pick_agent_workspace(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    agent_id: String,
-) -> Result<Option<String>, String> {
-    if state.db.get_agent(&agent_id).map_err(err)?.is_none() {
-        return Err("That agent no longer exists.".into());
-    }
-    let Some(stored) = pick_project_folder(app).await? else {
-        return Ok(None);
-    };
-    if !state.db.set_agent_workspace_root(&agent_id, Some(&stored)).map_err(err)? {
-        return Err("That agent no longer exists.".into());
-    }
-    Ok(Some(stored))
-}
-
 /// Take an agent's folder away. Chats that already got it keep it.
 #[tauri::command]
 pub async fn clear_agent_workspace(state: State<'_, AppState>, agent_id: String) -> Result<(), String> {
     state.db.set_agent_workspace_root(&agent_id, None).map_err(err).map(|_| ())
 }
 
-/// A folder picked for an agent not saved yet, held until the new agent
-/// claims it by the token it was handed (`claim_agent_workspace`). As with
-/// `pick_agent_workspace`, the path only ever comes from the dialog: the
-/// renderer gets it back to show, but hands back the token alone. One at a
-/// time, as there's one new agent's editor; a later pick replaces it.
+/// A folder picked in an agent's editor, held until Save claims it for the
+/// agent by the token it was handed (`claim_agent_workspace`). As with a
+/// chat's, the path only ever comes from the dialog: the renderer gets it
+/// back to show, but hands back the token alone. One at a time, as there's
+/// one agent editor; a later pick replaces it.
 #[derive(Default)]
 pub struct PendingAgentFolder(parking_lot::Mutex<Option<(String, String)>>);
 
@@ -426,17 +405,19 @@ impl PendingAgentFolder {
     }
 }
 
-/// A folder picked for a new agent: the path to show, the token to claim it by.
+/// A folder picked in an agent's editor: the path to show, the token to
+/// claim it by.
 #[derive(Serialize)]
 pub struct PickedAgentFolder {
     token: String,
     path: String,
 }
 
-/// Open the native folder picker for an agent that isn't saved yet. The
-/// folder is held (`PendingAgentFolder`) until it's created.
+/// Open the native folder picker for an agent's folder — the one a chat
+/// picking the agent gets when it has none of its own. The folder is held
+/// (`PendingAgentFolder`) until the editor's Save claims it.
 #[tauri::command]
-pub async fn pick_new_agent_workspace(
+pub async fn pick_agent_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<PickedAgentFolder>, String> {
@@ -447,8 +428,8 @@ pub async fn pick_new_agent_workspace(
     Ok(Some(PickedAgentFolder { token, path }))
 }
 
-/// Give the agent just created the folder picked for it before it was
-/// saved. Returns the folder.
+/// Give the agent the folder picked in its editor, on Save. Returns the
+/// folder.
 #[tauri::command]
 pub async fn claim_agent_workspace(
     state: State<'_, AppState>,

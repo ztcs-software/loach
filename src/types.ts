@@ -86,8 +86,9 @@ export interface Agent {
   tone_id: string | null;
   /** JSON array of prompts an empty chat with the agent offers, or null. */
   starters_json: string | null;
-  /** Folder a chat picking the agent gets when it has none — set only by
-   *  `pickAgentWorkspace` (the native dialog), never through the fields. */
+  /** Folder a chat picking the agent gets when it has none — set only from
+   *  the native dialog (`pickAgentWorkspace`, then `claimAgentWorkspace`),
+   *  never through the fields. */
   workspace_root: string | null;
   /** Whether its chats read and write memories. */
   memory: boolean;

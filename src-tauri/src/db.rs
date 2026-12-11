@@ -158,9 +158,9 @@ pub struct Agent {
     #[serde(default)]
     pub starters_json: Option<String>,
     /// Folder a chat picking the agent gets when it has none of its own.
-    /// Set only by `pick_agent_workspace` — the native dialog — never from
-    /// the renderer's fields; scrubbed from exports and never restored, as a
-    /// chat's is.
+    /// Set only from the native dialog (`pick_agent_workspace`, then
+    /// `claim_agent_workspace`), never from the renderer's fields; scrubbed
+    /// from exports and never restored, as a chat's is.
     #[serde(default)]
     pub workspace_root: Option<String>,
     /// Whether its chats read and write memories.
@@ -2801,7 +2801,7 @@ impl Database {
         Ok(changed > 0)
     }
 
-    /// Set or clear agent `id`'s folder. Only `pick_agent_workspace` and
+    /// Set or clear agent `id`'s folder. Only `claim_agent_workspace` and
     /// `clear_agent_workspace` call this — the folder never comes from the
     /// renderer's fields. `false` when there's no such agent.
     pub fn set_agent_workspace_root(&self, id: &str, root: Option<&str>) -> Result<bool> {

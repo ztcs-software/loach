@@ -360,24 +360,17 @@ export function agentUsage(): Promise<AgentUsage[]> {
   return invoke("agent_usage");
 }
 
-/** Open the native folder picker for a saved agent's folder. Resolves to
- *  the stored path, or null if they cancelled. As with a chat's, there's no
- *  way to name the folder from here. */
-export function pickAgentWorkspace(agentId: string): Promise<string | null> {
+/** Pick a folder in an agent's editor, in the native dialog. The app holds
+ *  it until Save claims it for the agent by `token`; `path` is to show.
+ *  Null if they cancelled. As with a chat's, there's no way to name the
+ *  folder from here. */
+export function pickAgentWorkspace(): Promise<{ token: string; path: string } | null> {
   if (!isTauri) return notInTauri(null);
-  return invoke("pick_agent_workspace", { agentId });
+  return invoke("pick_agent_workspace");
 }
 
-/** Pick a folder for an agent not saved yet, in the native dialog. The app
- *  holds it until the agent is created and claims it by `token`; `path` is
- *  to show. Null if they cancelled. */
-export function pickNewAgentWorkspace(): Promise<{ token: string; path: string } | null> {
-  if (!isTauri) return notInTauri(null);
-  return invoke("pick_new_agent_workspace");
-}
-
-/** Give a just-created agent the folder picked for it before it was saved.
- *  Resolves to the folder. */
+/** Give an agent, on Save, the folder picked in its editor. Resolves to the
+ *  folder. */
 export function claimAgentWorkspace(agentId: string, token: string): Promise<string> {
   if (!isTauri) return notInTauri("");
   return invoke("claim_agent_workspace", { agentId, token });
