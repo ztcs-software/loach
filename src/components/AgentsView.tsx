@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -480,6 +481,21 @@ interface ParamDraft {
 
 const EMPTY_PARAMS: ParamDraft = { temperature: "", top_p: "", num_ctx: "", max_tokens: "", think: "" };
 
+/** The number settings the editor offers: what Save accepts, and the arrows' step. */
+const PARAM_FIELDS: {
+  key: keyof Omit<ParamDraft, "think">;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  integer: boolean;
+}[] = [
+  { key: "temperature", label: "Temperature", min: 0, max: 2, step: 0.05, integer: false },
+  { key: "top_p", label: "Top P", min: 0, max: 1, step: 0.05, integer: false },
+  { key: "num_ctx", label: "Context length", min: 256, max: 1_048_576, step: 1024, integer: true },
+  { key: "max_tokens", label: "Max tokens", min: 1, max: 1_048_576, step: 256, integer: true },
+];
+
 function parseParamsJson(json: string | null): Record<string, unknown> {
   if (!json) return {};
   try {
@@ -506,13 +522,7 @@ function draftOf(json: string | null): ParamDraft {
  *  error to show. */
 function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null } | { error: string } {
   const out = parseParamsJson(base);
-  const num = (
-    key: keyof Omit<ParamDraft, "think">,
-    label: string,
-    min: number,
-    max: number,
-    integer: boolean,
-  ): string | null => {
+  const num = ({ key, label, min, max, integer }: (typeof PARAM_FIELDS)[number]): string | null => {
     const raw = d[key].trim();
     if (!raw) {
       delete out[key];
@@ -525,11 +535,7 @@ function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null
     out[key] = v;
     return null;
   };
-  const error =
-    num("temperature", "Temperature", 0, 2, false) ??
-    num("top_p", "Top P", 0, 1, false) ??
-    num("num_ctx", "Context length", 256, 1_048_576, true) ??
-    num("max_tokens", "Max tokens", 1, 1_048_576, true);
+  const error = PARAM_FIELDS.reduce<string | null>((e, f) => e ?? num(f), null);
   if (error) return { error };
   if (d.think) out.think = d.think === "on";
   else delete out.think;
@@ -735,7 +741,9 @@ function AgentEditorDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="-mr-2 mt-2 min-h-0 flex-1 space-y-4 overflow-y-auto pr-2">
+        {/* Padded on both sides (and below), so a focused field's ring isn't
+            clipped by the scroll box. */}
+        <div className="-mx-2 mt-2 min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-1">
           {editor?.notes && editor.notes.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11.5px] text-foreground/70">
               <p className="font-medium text-foreground/80">Imported — check it before you save:</p>
@@ -833,8 +841,7 @@ function AgentEditorDialog() {
 
               <Field label="Round limit">
                 <div className="flex items-center gap-3">
-                  <Input
-                    type="number"
+                  <NumberInput
                     min={1}
                     max={MAX_ROUNDS_LIMIT}
                     step={1}
@@ -1193,11 +1200,12 @@ function AgentSources({
 
 function ParamsEditor({ value, onChange }: { value: ParamDraft; onChange: (v: ParamDraft) => void }) {
   const set = (patch: Partial<ParamDraft>) => onChange({ ...value, ...patch });
-  const numField = (key: keyof Omit<ParamDraft, "think">, label: string, step: string) => (
-    <label className="block space-y-1">
+  const numField = ({ key, label, min, max, step }: (typeof PARAM_FIELDS)[number]) => (
+    <label key={key} className="block space-y-1">
       <span className="text-[11px] text-foreground/55">{label}</span>
-      <Input
-        type="number"
+      <NumberInput
+        min={min}
+        max={max}
         step={step}
         value={value[key]}
         onChange={(e) => set({ [key]: e.target.value })}
@@ -1212,10 +1220,7 @@ function ParamsEditor({ value, onChange }: { value: ParamDraft; onChange: (v: Pa
         Model settings <span className="font-normal text-foreground/45">(optional — empty ones stay as the chat has them)</span>
       </span>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {numField("temperature", "Temperature", "0.05")}
-        {numField("top_p", "Top P", "0.05")}
-        {numField("num_ctx", "Context length", "1024")}
-        {numField("max_tokens", "Max tokens", "256")}
+        {PARAM_FIELDS.map(numField)}
       </div>
       <div className="flex items-center gap-3 pt-1">
         <span className="text-[11px] text-foreground/55">Thinking</span>

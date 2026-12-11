@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import {
   describeImageScaling,
   IMAGE_SCALING_PERCENT,
@@ -114,8 +114,7 @@ function SizeRow({
 
   return (
     <div className="flex items-center gap-2">
-      <Input
-        type="number"
+      <NumberInput
         inputMode="numeric"
         min={range.min}
         max={range.max}

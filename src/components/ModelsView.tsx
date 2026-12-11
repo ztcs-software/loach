@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -590,22 +591,23 @@ const NUMERIC_FIELDS: {
   integer?: boolean;
   min?: number;
 }[] = [
-  { key: "temperature", label: "Temperature", group: "Sampling", step: 0.05, hint: "0 – 2" },
-  { key: "top_p", label: "Top-P", group: "Sampling", step: 0.01, hint: "0 – 1" },
+  { key: "temperature", label: "Temperature", group: "Sampling", step: 0.05, min: 0, hint: "0 – 2" },
+  { key: "top_p", label: "Top-P", group: "Sampling", step: 0.01, min: 0, hint: "0 – 1" },
   { key: "top_k", label: "Top-K", group: "Sampling", step: 1, integer: true, min: 0 },
-  { key: "min_p", label: "Min-P", group: "Sampling", step: 0.01, hint: "0 – 1" },
-  { key: "tfs_z", label: "Tail-free (tfs_z)", group: "Sampling", step: 0.05 },
-  { key: "typical_p", label: "Typical-P", group: "Sampling", step: 0.01 },
+  { key: "min_p", label: "Min-P", group: "Sampling", step: 0.01, min: 0, hint: "0 – 1" },
+  { key: "tfs_z", label: "Tail-free (tfs_z)", group: "Sampling", step: 0.05, min: 0 },
+  { key: "typical_p", label: "Typical-P", group: "Sampling", step: 0.01, min: 0 },
   { key: "mirostat", label: "Mirostat (0/1/2)", group: "Sampling", step: 1, integer: true, min: 0 },
   // "eta"/"tau" spelled out: the labels render uppercased, and capital η/τ
   // (Η/Τ) are indistinguishable from Latin H/T.
-  { key: "mirostat_eta", label: "Mirostat eta", group: "Sampling", step: 0.05 },
-  { key: "mirostat_tau", label: "Mirostat tau", group: "Sampling", step: 0.5 },
+  { key: "mirostat_eta", label: "Mirostat eta", group: "Sampling", step: 0.05, min: 0 },
+  { key: "mirostat_tau", label: "Mirostat tau", group: "Sampling", step: 0.5, min: 0 },
   { key: "num_ctx", label: "Context (num_ctx)", group: "Length", step: 256, integer: true, min: 0 },
   { key: "num_predict", label: "Max tokens (num_predict)", group: "Length", step: 16, integer: true, min: 0 },
-  { key: "repeat_penalty", label: "Repeat penalty", group: "Repetition", step: 0.05 },
+  { key: "repeat_penalty", label: "Repeat penalty", group: "Repetition", step: 0.05, min: 0 },
   // -1 is "the whole context", so no minimum.
   { key: "repeat_last_n", label: "Repeat look-back", group: "Repetition", step: 8, integer: true },
+  // A negative penalty favours repeats, so the two penalties have no minimum.
   { key: "frequency_penalty", label: "Frequency penalty", group: "Repetition", step: 0.05 },
   { key: "presence_penalty", label: "Presence penalty", group: "Repetition", step: 0.05 },
   { key: "num_batch", label: "Batch size (num_batch)", group: "Performance", step: 8, integer: true, min: 0 },
@@ -778,9 +780,8 @@ function NumField({
       <Label htmlFor={fieldId} className="text-[11px] font-medium text-foreground/70">
         {label}
       </Label>
-      <Input
+      <NumberInput
         id={fieldId}
-        type="number"
         inputMode="decimal"
         step={step}
         min={min}
