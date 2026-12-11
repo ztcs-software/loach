@@ -1,17 +1,20 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Bot,
   Check,
   ChevronDown,
-  ChevronRight,
+  CircleAlert,
+  CircleDashed,
   Copy,
   Cpu,
   Download,
   Eye,
   Folder,
-  Info,
+  IdCard,
   Layers,
   Loader2,
+  MessageSquare,
   MessageSquarePlus,
   MessagesSquare,
   MoreHorizontal,
@@ -19,15 +22,19 @@ import {
   Plus,
   Puzzle,
   Repeat,
+  ScrollText,
   Trash2,
   Upload,
   Wrench,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -35,7 +42,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
@@ -47,6 +53,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { DefaultModelPicker } from "@/components/DefaultModelPicker";
+import { SectionTitle } from "@/components/settings/shared";
 import { SkillsTab } from "@/components/settings/SkillsTab";
 import { DELEGATE_TOGGLE, PLAN_TOGGLE, RUN_SCRIPT_TOGGLE, TOOL_TOGGLES } from "@/components/settings/ToolToggles";
 import {
@@ -529,8 +536,11 @@ function draftOf(json: string | null): ParamDraft {
 }
 
 /** The settings JSON to save, keeping keys the editor doesn't show; or an
- *  error to show. */
-function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null } | { error: string } {
+ *  error to show, and the setting it's about. */
+function paramsJsonOf(
+  base: string | null,
+  d: ParamDraft,
+): { json: string | null } | { error: string; key: (typeof PARAM_FIELDS)[number]["key"] } {
   const out = parseParamsJson(base);
   const num = ({ key, label, min, max, integer }: (typeof PARAM_FIELDS)[number]): string | null => {
     const raw = d[key].trim();
@@ -545,19 +555,13 @@ function paramsJsonOf(base: string | null, d: ParamDraft): { json: string | null
     out[key] = v;
     return null;
   };
-  const error = PARAM_FIELDS.reduce<string | null>((e, f) => e ?? num(f), null);
-  if (error) return { error };
+  for (const f of PARAM_FIELDS) {
+    const error = num(f);
+    if (error) return { error, key: f.key };
+  }
   if (d.think) out.think = d.think === "on";
   else delete out.think;
   return { json: Object.keys(out).length > 0 ? JSON.stringify(out) : null };
-}
-
-/** The summary of the model settings shown while they're folded away:
- *  what's set, or "" when nothing is. */
-function paramsSummary(d: ParamDraft): string {
-  const set = PARAM_FIELDS.flatMap(({ key, label }) => (d[key].trim() ? [`${label} ${d[key].trim()}`] : []));
-  if (d.think) set.push(`Thinking ${d.think}`);
-  return set.join(" · ");
 }
 
 /** The editor's folder: the agent's own (`token` null), one picked here and
@@ -642,61 +646,116 @@ async function applyContext(
   }
 }
 
-/** A group of the editor's fields, under a heading. */
-function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+// ---------------------------------------------------------------------------
+// Editor layout: the pages, and the pieces every page is built from
+// ---------------------------------------------------------------------------
+
+type EditorTab = "general" | "instructions" | "model" | "tools" | "knowledge";
+
+/** The editor's pages, as the rail lists them, each with the line under
+ *  its title. */
+const EDITOR_TABS: { value: EditorTab; label: string; icon: LucideIcon; blurb: string }[] = [
+  { value: "general", label: "General", icon: IdCard, blurb: "How it shows in the agent list and in a chat's picker." },
+  {
+    value: "instructions",
+    label: "Instructions",
+    icon: ScrollText,
+    blurb: "What it's for and how it works. Sent ahead of the chat's own instructions with every message.",
+  },
+  { value: "model", label: "Model", icon: Cpu, blurb: "What a chat switches to when it picks this agent." },
+  { value: "tools", label: "Tools", icon: Wrench, blurb: "What it can use while it works." },
+  { value: "knowledge", label: "Knowledge", icon: BookOpen, blurb: "What its chats can read and remember." },
+];
+
+/** The editor's framed lists (starter prompts, sources, the folder). */
+const LIST = "overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.03]";
+const HINT = "mt-1 text-[11px] leading-relaxed text-foreground/50";
+
+/** One of the editor's pages: its title and line, then its fields. */
+function EditorPage({ value, children }: { value: EditorTab; children: React.ReactNode }) {
+  const page = EDITOR_TABS.find((t) => t.value === value)!;
   return (
-    <section className="space-y-4 border-t border-foreground/10 pt-4 first:border-t-0 first:pt-0">
-      {title && (
-        <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-foreground/45">{title}</h3>
-      )}
-      {children}
-    </section>
+    <TabsContent value={value} className="mt-0 focus-visible:ring-0 focus-visible:ring-offset-0">
+      <header className="mb-7">
+        <SectionTitle>{page.label}</SectionTitle>
+        <p className="mt-1 text-[13px] text-foreground/55">{page.blurb}</p>
+      </header>
+      <div className="space-y-7">{children}</div>
+    </TabsContent>
   );
 }
 
-/** A field's label (for the control `htmlFor` names), with an optional
- *  one-line `hint` under it, a longer note behind ⓘ (`more`: shown on
- *  hover, or under the hint on a click) and a control on the right
- *  (`aside`). */
-function FieldHead({
+/** A labelled control: the label, a line on what it does, then the control. */
+function EditorField({
   label,
   htmlFor,
   hint,
-  more,
-  aside,
+  children,
 }: {
   label: string;
   htmlFor?: string;
   hint?: string;
-  more?: string;
-  aside?: React.ReactNode;
+  children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0">
-        <div className="flex items-center gap-1">
-          <label htmlFor={htmlFor} className="text-[12px] font-medium text-foreground/80">
-            {label}
-          </label>
-          {more && (
-            <button
-              type="button"
-              aria-label={`About ${label}`}
-              aria-expanded={open}
-              title={more}
-              onClick={() => setOpen((o) => !o)}
-              className="rounded p-0.5 text-foreground/40 transition-colors hover:text-foreground/75"
-            >
-              <Info className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-        {hint && <p className="mt-0.5 text-[11.5px] text-foreground/55">{hint}</p>}
-        {open && more && <p className="mt-1 text-[11.5px] text-foreground/55">{more}</p>}
-      </div>
-      {aside}
+    <div>
+      <Label htmlFor={htmlFor}>{label}</Label>
+      {hint && <p className={HINT}>{hint}</p>}
+      <div className={hint ? "mt-2.5" : "mt-1.5"}>{children}</div>
     </div>
+  );
+}
+
+/** A setting with its control on the right: a switch, or a few choices. */
+function SettingRow({
+  label,
+  htmlFor,
+  hint,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  hint: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-6">
+      <div className="min-w-0">
+        <Label htmlFor={htmlFor}>{label}</Label>
+        <p className={HINT}>{hint}</p>
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+/** The last row of a framed list: adds to it. */
+function AddRow({ onClick, disabled, children }: { onClick: () => void; disabled?: boolean; children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[13px] text-foreground/60 transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:bg-foreground/[0.05] focus-visible:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+    >
+      <Plus className="h-3.5 w-3.5" />
+      {children}
+    </button>
+  );
+}
+
+/** A framed list row's ✕, shown on hover or focus. */
+function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title="Remove"
+      onClick={onClick}
+      className="shrink-0 rounded-md p-1.5 text-foreground/40 opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100 group-focus-within:opacity-100"
+    >
+      <X className="h-3.5 w-3.5" />
+    </button>
   );
 }
 
@@ -713,7 +772,7 @@ function Segmented<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-foreground/10 p-0.5">
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-foreground/10 p-0.5">
       {options.map(([v, text]) => (
         <button
           key={v}
@@ -722,7 +781,7 @@ function Segmented<T extends string>({
           aria-checked={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-[11px] transition-colors",
+            "rounded-md px-2.5 py-1 text-[12px] transition-colors",
             value === v ? "bg-foreground/[0.10] text-foreground" : "text-foreground/60 hover:text-foreground",
           )}
         >
@@ -733,6 +792,10 @@ function Segmented<T extends string>({
   );
 }
 
+// ---------------------------------------------------------------------------
+// The editor
+// ---------------------------------------------------------------------------
+
 function AgentEditorDialog() {
   const { confirm } = useConfirm();
   const editor = useAgentStore((s) => s.editor);
@@ -742,13 +805,13 @@ function AgentEditorDialog() {
   const editing = editor?.agent ?? null;
   const readOnly = !!editing?.builtIn;
 
+  const [tab, setTab] = useState<EditorTab>("general");
   const [name, setName] = useState("");
   const [icon, setIcon] = useState(DEFAULT_AGENT_ICON);
   const [instructions, setInstructions] = useState("");
   const [provider, setProvider] = useState<ProviderId | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [params, setParams] = useState<ParamDraft>(EMPTY_PARAMS);
-  const [paramsOpen, setParamsOpen] = useState(false);
   const [tools, setTools] = useState<string[] | null>(null);
   const [rounds, setRounds] = useState(String(DEFAULT_MAX_ROUNDS));
   const [description, setDescription] = useState("");
@@ -763,13 +826,16 @@ function AgentEditorDialog() {
   const [folder, setFolder] = useState<FolderDraft>(NO_FOLDER);
   const [sourcesDraft, setSourcesDraft] = useState<SourceDraft[] | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // What stopped Save, and the page it's on (null: not one field's fault).
+  const [error, setError] = useState<{ message: string; tab: EditorTab | null } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const nameId = useId();
   const descriptionId = useId();
-  const instructionsId = useId();
   const roundsId = useId();
+  const paramsId = useId();
+  const delegatableId = useId();
+  const memoryId = useId();
 
   // The agent's Library sources as saved; undefined while they load.
   const savedSources = useLibraryStore((s) => (editing ? s.sources[`agent:${editing.id}`] : NO_LINKS));
@@ -782,13 +848,13 @@ function AgentEditorDialog() {
   useEffect(() => {
     if (!editor) return;
     const a: AgentFields | null = editor.agent ?? editor.draft ?? null;
+    setTab("general");
     setName(a?.name ?? "");
     setIcon(a?.icon ?? DEFAULT_AGENT_ICON);
     setInstructions(a?.instructions ?? "");
     setProvider(a?.provider ?? null);
     setModel(a?.model ?? null);
     setParams(draftOf(a?.params_json ?? null));
-    setParamsOpen(false);
     setTools(a ? agentToolIds(a) : null);
     setRounds(String(a?.max_rounds ?? DEFAULT_MAX_ROUNDS));
     setDescription(a?.description ?? "");
@@ -800,16 +866,25 @@ function AgentEditorDialog() {
     setFolder({ path: editor.agent?.workspace_root ?? null, token: null });
     setSourcesDraft(null);
     setError(null);
+    if (editor.agent?.builtIn) return;
     // Customize swaps a built-in agent's view for the editor in the open
-    // dialog, where focus would stay on the button that is now Create.
+    // dialog, where focus would stay on the button that is now gone.
     // (On a fresh opening the field isn't mounted yet: the dialog focuses it.)
-    if (!editor.agent?.builtIn) nameRef.current?.focus();
+    nameRef.current?.focus();
+    // The Library, for the sources' names, and the agent's own sources —
+    // loaded now, so the Knowledge page has them when it's opened.
+    const lib = useLibraryStore.getState();
+    if (!lib.hydrated) void lib.hydrate();
+    if (editor.agent) {
+      void lib
+        .ensureSources("agent", editor.agent.id)
+        .catch((e) => toastError("Couldn't list the agent's sources", e));
+    }
     // A duplicate starts with the Library sources switched on for the
     // original, listed so they can be taken off before it's created.
     let stale = false;
     if (editor.copyOf) {
-      useLibraryStore
-        .getState()
+      lib
         .ensureSources("agent", editor.copyOf)
         .then((links) => {
           if (stale) return;
@@ -826,15 +901,20 @@ function AgentEditorDialog() {
     };
   }, [editor]);
 
-  const fields = (): AgentFields | string => {
+  // A problem names its page, and the field to put the caret in.
+  const fields = (): AgentFields | { message: string; tab: EditorTab; field: string } => {
     const n = name.trim();
-    if (!n) return "Give the agent a name.";
+    if (!n) return { message: "Give the agent a name.", tab: "general", field: nameId };
     const r = Number(rounds);
     if (!Number.isInteger(r) || r < 1 || r > MAX_ROUNDS_LIMIT) {
-      return `Max tool rounds must be a whole number between 1 and ${MAX_ROUNDS_LIMIT}.`;
+      return {
+        message: `Max tool rounds must be a whole number from 1 to ${MAX_ROUNDS_LIMIT}.`,
+        tab: "tools",
+        field: roundsId,
+      };
     }
     const p = paramsJsonOf(editing?.params_json ?? null, params);
-    if ("error" in p) return p.error;
+    if ("error" in p) return { message: p.error, tab: "model", field: `${paramsId}-${p.key}` };
     return {
       name: n,
       icon,
@@ -916,10 +996,12 @@ function AgentEditorDialog() {
 
   const handleSave = async () => {
     const f = fields();
-    if (typeof f === "string") {
-      // Folded away, a bad model setting would be out of sight.
-      if ("error" in paramsJsonOf(editing?.params_json ?? null, params)) setParamsOpen(true);
-      setError(f);
+    if ("message" in f) {
+      // The page with the problem, which may not be the one showing, and
+      // the field on it, which may be out of sight.
+      setTab(f.tab);
+      setError({ message: f.message, tab: f.tab });
+      window.setTimeout(() => document.getElementById(f.field)?.focus(), 0);
       return;
     }
     setSaving(true);
@@ -935,265 +1017,312 @@ function AgentEditorDialog() {
       await applyContext(id, folder, savedFolder, sourceEdits);
       close();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError({ message: e instanceof Error ? e.message : String(e), tab: null });
     } finally {
       setSaving(false);
     }
   };
 
+  const Preview = agentIcon(icon);
+
   return (
     <Dialog open={!!editor} onOpenChange={(o) => !o && void requestClose()}>
       <DialogContent
-        className="flex max-h-[84vh] max-w-2xl flex-col"
-        // A built-in agent's view focuses Close rather than its first
-        // field, which took focus and its ring as if it were editable.
+        className={readOnly ? "max-w-lg" : "max-w-4xl gap-0 overflow-hidden p-0"}
+        // A built-in agent's view focuses Close: nothing in it is editable.
         onOpenAutoFocus={(e) => {
           if (!readOnly) return;
           e.preventDefault();
           closeRef.current?.focus();
         }}
       >
-        <DialogHeader>
-          <DialogTitle>{readOnly ? editing!.name : editing ? "Edit agent" : "New agent"}</DialogTitle>
-          <DialogDescription>
-            {readOnly
-              ? "A built-in agent: it uses the chat's model and every tool, and can't be edited."
-              : editing
-                ? "Saved changes reach every chat using it."
-                : "Pick it in a chat to give that chat its instructions, model and tools."}
-          </DialogDescription>
-        </DialogHeader>
-
-        {/* Padded on both sides (and below), so a focused field's ring isn't
-            clipped by the scroll box. */}
-        <div className="-mx-2 mt-2 min-h-0 flex-1 space-y-5 overflow-y-auto px-2 pb-1">
-          {editor?.notes && editor.notes.length > 0 && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11.5px] text-foreground/70">
-              <p className="font-medium text-foreground/80">Imported — check it before you save:</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                {editor.notes.map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <Section>
-            <div className="space-y-1.5">
-              <FieldHead label="Name" htmlFor={nameId} />
-              <div className="flex items-center gap-2">
-                <IconPicker value={icon} onChange={setIcon} readOnly={readOnly} />
-                <Input
-                  id={nameId}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Read-only reviewer"
-                  maxLength={80}
-                  readOnly={readOnly}
-                  autoFocus={!readOnly}
-                  ref={nameRef}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <FieldHead label="Description" htmlFor={descriptionId} />
-              <Input
-                id={descriptionId}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="What it's for, in a line — e.g. Finds where things are in a project folder"
-                maxLength={MAX_DESCRIPTION_CHARS}
-                readOnly={readOnly}
-              />
-            </div>
-
-            {!readOnly && (
-              <FieldHead
-                label="Sub-agent"
-                hint="Other chats' models can hand it a task and get back only its answer."
-                more="They see its description, or the first line of its instructions if it has none."
-                aside={<Switch checked={delegatable} onCheckedChange={setDelegatable} aria-label="Sub-agent" />}
-              />
-            )}
-          </Section>
-
-          <Section title="Behaviour">
-            <div className="space-y-1.5">
-              <FieldHead label="Instructions" htmlFor={instructionsId} />
-              <Textarea
-                id={instructionsId}
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                readOnly={readOnly}
-                placeholder="What the agent is for and how it should work. Goes ahead of the chat's own instructions on every message."
-                className="min-h-[140px] rounded-2xl border-foreground/10 bg-foreground/[0.05]"
-              />
-            </div>
-            {!readOnly && (
-              <>
-                <TonePicker value={tone} onChange={setTone} />
-                <StartersEditor value={starters} onChange={setStarters} />
-              </>
-            )}
-          </Section>
-
-          {!readOnly && (
-            <>
-              <Section title="Model">
-                <div className="space-y-1.5">
-                  <FieldHead
-                    label="Model"
-                    more="Picking the agent switches a chat to this model and these settings. A change here reaches the chats using the agent when it's next picked."
-                  />
-                  <DefaultModelPicker
-                    provider={provider}
-                    model={model}
-                    onChange={(p, m) => {
-                      setProvider(p);
-                      setModel(m);
-                    }}
-                    unpinnedLabel={CHATS_MODEL_LABEL}
-                    unpinnedHint="whatever the chat has"
-                  />
+        {readOnly ? (
+          <BuiltInAgentView agent={editing!} closeRef={closeRef} onClose={close} />
+        ) : (
+          <Tabs
+            value={tab}
+            onValueChange={(v) => setTab(v as EditorTab)}
+            orientation="vertical"
+            className="flex h-[640px] max-h-[85vh]"
+          >
+            {/* The agent as it will look, and the pages. */}
+            <div className="flex w-56 shrink-0 flex-col border-r border-foreground/[0.06] p-3">
+              <div className="flex items-center gap-3 px-2 pb-5 pt-1.5">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                  <Preview className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <DialogTitle
+                    title={name.trim() || undefined}
+                    className={cn("truncate text-[15px] tracking-tight", !name.trim() && "text-foreground/45")}
+                  >
+                    {name.trim() || "Untitled agent"}
+                  </DialogTitle>
+                  <DialogDescription className="text-[11px] text-foreground/50">
+                    {editing ? "Agent" : "New agent"}
+                  </DialogDescription>
                 </div>
-                <ParamsEditor value={params} onChange={setParams} open={paramsOpen} onOpenChange={setParamsOpen} />
-              </Section>
+              </div>
+              <TabsList className="!flex !h-auto !flex-col !items-stretch !justify-start !gap-0.5 !rounded-none !border-0 !bg-transparent !p-0 !backdrop-blur-none text-foreground/70 shadow-none">
+                {EDITOR_TABS.map(({ value, label, icon: Icon }) => (
+                  <TabsTrigger
+                    key={value}
+                    value={value}
+                    className="group relative !justify-start gap-2.5 rounded-xl px-3 py-2 text-sm font-normal text-foreground/65 shadow-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground data-[state=active]:!bg-foreground/10 data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-foreground/55 transition-colors group-hover:text-foreground/85 group-data-[state=active]:text-primary" />
+                    <span>{label}</span>
+                    {error?.tab === value && (
+                      <span className="ml-auto h-1.5 w-1.5 rounded-full bg-destructive">
+                        <span className="sr-only">(has a problem)</span>
+                      </span>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
 
-              <Section title="Tools">
-                <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} preloaded={skills} />
+            <div className="flex min-w-0 flex-1 flex-col">
+              {/* pr-14 keeps the pages clear of the dialog's ✕. */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
+                <EditorPage value="general">
+                  {editor?.notes && editor.notes.length > 0 && (
+                    <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3 text-[12px] text-foreground/70">
+                      <p className="font-medium text-foreground/85">Imported — check it before you save</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                        {editor.notes.map((n) => (
+                          <li key={n}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <EditorField label="Name" htmlFor={nameId}>
+                    <div className="flex items-center gap-2">
+                      <IconPicker value={icon} onChange={setIcon} />
+                      <Input
+                        id={nameId}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="e.g. Code reviewer"
+                        maxLength={80}
+                        autoFocus
+                        ref={nameRef}
+                      />
+                    </div>
+                  </EditorField>
+                  <EditorField
+                    label="Description"
+                    htmlFor={descriptionId}
+                    hint="One line on what it's for. Shown on its card, and to chats that hand it tasks."
+                  >
+                    <Input
+                      id={descriptionId}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="e.g. Finds where things are in a project folder"
+                      maxLength={MAX_DESCRIPTION_CHARS}
+                    />
+                  </EditorField>
+                  <Separator />
+                  <SettingRow
+                    label="Sub-agent"
+                    htmlFor={delegatableId}
+                    hint="Other chats can hand it a self-contained task and get back only its answer."
+                  >
+                    <Switch id={delegatableId} checked={delegatable} onCheckedChange={setDelegatable} />
+                  </SettingRow>
+                </EditorPage>
 
-                <SkillPicker value={skills} onChange={setSkills} />
+                <EditorPage value="instructions">
+                  <Textarea
+                    aria-label="Instructions"
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                    placeholder="e.g. Review code for bugs and security issues. Cite line numbers. Be direct, and say so briefly when something looks fine."
+                    className="min-h-[240px] resize-y leading-relaxed"
+                  />
+                  <Separator />
+                  <TonePicker value={tone} onChange={setTone} />
+                  <StartersEditor value={starters} onChange={setStarters} />
+                </EditorPage>
 
-                <div className="space-y-1.5">
-                  <FieldHead
+                <EditorPage value="model">
+                  <div>
+                    <DefaultModelPicker
+                      provider={provider}
+                      model={model}
+                      onChange={(p, m) => {
+                        setProvider(p);
+                        setModel(m);
+                      }}
+                      unpinnedLabel={CHATS_MODEL_LABEL}
+                      unpinnedHint="whatever the chat has"
+                    />
+                    <p className="mt-2 text-[11px] leading-relaxed text-foreground/50">
+                      {CHATS_MODEL_LABEL} leaves each chat on the model it has.
+                    </p>
+                  </div>
+                  <Separator />
+                  <ParamsEditor idPrefix={paramsId} value={params} onChange={setParams} />
+                </EditorPage>
+
+                <EditorPage value="tools">
+                  <ToolPicker value={tools} onChange={setTools} self={editing?.id ?? null} preloaded={skills} />
+                  <Separator />
+                  <SkillPicker value={skills} onChange={setSkills} />
+                  <Separator />
+                  <EditorField
                     label="Max tool rounds"
                     htmlFor={roundsId}
-                    more="How many times one reply may go back to the model. It can use tools in every round but the last."
+                    hint="How many times one reply can go back to the model. The last round can't use tools."
+                  >
+                    <div className="flex items-center gap-3">
+                      <NumberInput
+                        id={roundsId}
+                        min={1}
+                        max={MAX_ROUNDS_LIMIT}
+                        step={1}
+                        value={rounds}
+                        onChange={(e) => setRounds(e.target.value)}
+                        className="w-28"
+                      />
+                      <span className="text-[12px] text-foreground/50">per reply · default {DEFAULT_MAX_ROUNDS}</span>
+                    </div>
+                  </EditorField>
+                </EditorPage>
+
+                <EditorPage value="knowledge">
+                  <AgentSources
+                    agentName={editing?.name ?? null}
+                    value={sources}
+                    loading={savedSources === undefined}
+                    onChange={setSourcesDraft}
+                    beforeOpenLibrary={requestClose}
                   />
-                  <div className="flex items-center gap-3">
-                    <NumberInput
-                      id={roundsId}
-                      min={1}
-                      max={MAX_ROUNDS_LIMIT}
-                      step={1}
-                      value={rounds}
-                      onChange={(e) => setRounds(e.target.value)}
-                      className="w-24"
-                    />
-                    <span className="text-[11.5px] text-foreground/55">
-                      1–{MAX_ROUNDS_LIMIT}, default {DEFAULT_MAX_ROUNDS}
-                    </span>
-                  </div>
-                </div>
-              </Section>
+                  <AgentFolder value={folder} onChange={setFolder} />
+                  <Separator />
+                  <SettingRow
+                    label="Memory"
+                    htmlFor={memoryId}
+                    hint="Its chats read and add to what's remembered about you, as Settings allows."
+                  >
+                    <Switch id={memoryId} checked={memory} onCheckedChange={setMemory} />
+                  </SettingRow>
+                </EditorPage>
+              </div>
 
-              <Section title="Context">
-                <AgentFolder value={folder} onChange={setFolder} />
-
-                <AgentSources
-                  agentId={editing?.id ?? null}
-                  agentName={editing?.name ?? null}
-                  value={sources}
-                  loading={savedSources === undefined}
-                  onChange={setSourcesDraft}
-                  beforeOpenLibrary={requestClose}
-                />
-
-                <FieldHead
-                  label="Memory"
-                  hint="Its chats read and add to what's remembered about you."
-                  more="As Settings and their Space allow. Off, they neither read nor write memories."
-                  aside={<Switch checked={memory} onCheckedChange={setMemory} aria-label="Memory" />}
-                />
-              </Section>
-            </>
-          )}
-        </div>
-
-        <div className="mt-3 flex items-center justify-end gap-2">
-          {/* Beside Save rather than at the end of the form, which is
-              usually scrolled out of sight. */}
-          {error && <p className="mr-auto min-w-0 text-xs text-destructive">{error}</p>}
-          {readOnly ? (
-            <>
-              <Button ref={closeRef} variant="outline" onClick={close} className="rounded-lg">
-                Close
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => useAgentStore.getState().openEditor(null, { draft: copyFields(editing!) })}
-                className="gap-1.5 rounded-lg"
-              >
-                <Copy className="h-4 w-4" />
-                Customize
-              </Button>
-              <Button
-                onClick={() => {
-                  close();
-                  void startChatWith(editing!.id);
-                }}
-                className="gap-1.5 rounded-lg"
-              >
-                <MessageSquarePlus className="h-4 w-4" />
-                New chat
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button variant="outline" onClick={() => void requestClose()} className="rounded-lg">
-                Cancel
-              </Button>
-              <Button
-                onClick={() => void handleSave()}
-                disabled={saving || !name.trim() || (!!editing && !dirty)}
-                className="rounded-lg"
-              >
-                {editing ? (saving ? "Saving…" : "Save") : saving ? "Creating…" : "Create"}
-              </Button>
-            </>
-          )}
-        </div>
+              <div className="flex items-center gap-2 border-t border-foreground/[0.06] px-8 py-3.5">
+                {/* Here rather than by the field, which may be on another page. */}
+                <p
+                  role={error ? "alert" : undefined}
+                  className={cn(
+                    "mr-auto flex min-w-0 items-center gap-2 text-[12px]",
+                    error ? "text-destructive" : "text-foreground/50",
+                  )}
+                >
+                  {error ? (
+                    <>
+                      <CircleAlert className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0">{error.message}</span>
+                    </>
+                  ) : (
+                    dirty && (
+                      <>
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                        Unsaved changes
+                      </>
+                    )
+                  )}
+                </p>
+                <Button variant="ghost" onClick={() => void requestClose()}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={() => void handleSave()}
+                  disabled={saving || !name.trim() || (!!editing && !dirty)}
+                  className="min-w-[88px]"
+                >
+                  {editing ? (saving ? "Saving…" : "Save") : saving ? "Creating…" : "Create agent"}
+                </Button>
+              </div>
+            </div>
+          </Tabs>
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-/** The agent's icon: a button beside its name that opens the choices. A
- *  built-in agent's view shows just its own. */
-function IconPicker({
-  value,
-  onChange,
-  readOnly,
+/** A built-in agent, shown as it is: it can't be edited, only copied. */
+function BuiltInAgentView({
+  agent,
+  closeRef,
+  onClose,
 }: {
-  value: string;
-  onChange: (key: string) => void;
-  readOnly: boolean;
+  agent: AgentView;
+  closeRef: React.RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
 }) {
+  const Icon = agentIcon(agent.icon);
+  return (
+    <>
+      <div className="flex items-start gap-3.5 pr-8">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary">
+          <Icon className="h-5 w-5" />
+        </span>
+        <div className="min-w-0 pt-0.5">
+          <DialogTitle className="text-lg tracking-tight">{agent.name}</DialogTitle>
+          <DialogDescription className="mt-0.5 text-[13px] text-foreground/60">{agent.description}</DialogDescription>
+        </div>
+      </div>
+      <div>
+        <Label>Instructions</Label>
+        <div className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/80">
+          {agent.instructions}
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-foreground/50">
+          Built in, so it can't be changed. It uses the chat's model and every tool. Customize makes a copy you can
+          edit.
+        </p>
+      </div>
+      <div className="flex justify-end gap-2 pt-1">
+        <Button ref={closeRef} variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => useAgentStore.getState().openEditor(null, { draft: copyFields(agent) })}
+        >
+          <Copy />
+          Customize
+        </Button>
+        <Button
+          onClick={() => {
+            onClose();
+            void startChatWith(agent.id);
+          }}
+        >
+          <MessageSquarePlus />
+          New chat
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** The agent's icon: a button beside its name that opens the choices. */
+function IconPicker({ value, onChange }: { value: string; onChange: (key: string) => void }) {
   const Current = agentIcon(value);
-  const label = `Icon: ${value.replace(/-/g, " ")}`;
-  const face =
-    "grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-foreground/10 bg-foreground/[0.05] text-foreground/75";
-  if (readOnly) {
-    return (
-      <span role="img" aria-label={label} className={face}>
-        <Current className="h-4 w-4" />
-      </span>
-    );
-  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={label}
+          aria-label={`Icon: ${value.replace(/-/g, " ")}`}
           title="Change the icon"
-          className={cn(
-            face,
-            "transition-colors hover:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-primary/15"
         >
-          <Current className="h-4 w-4" />
+          <Current className="h-[18px] w-[18px]" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="grid min-w-0 grid-cols-7 gap-1">
@@ -1215,22 +1344,23 @@ function IconPicker({
 
 /** The tone choice that sets none, and what it does. */
 const CHATS_TONE_LABEL = "Chat's tone";
-const CHATS_TONE_HINT = "keeps the chat's own";
+const CHATS_TONE_HINT = "Keeps the chat's own.";
 
 /** The tone the agent's chats use unless they pick one — or none, leaving
  *  the chat's own (Settings' default). */
 function TonePicker({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
   const current = getTone(value);
-  const item = (id: string | null, label: string, hint: string) => (
-    <DropdownMenuItem key={id ?? "none"} onSelect={() => onChange(id)}>
-      <Check className={cn("h-4 w-4 shrink-0", (current?.id ?? null) !== id && "opacity-0")} />
+  const CurrentIcon = current?.icon ?? CircleDashed;
+  const item = (id: string | null, Icon: LucideIcon, label: string, hint: string) => (
+    <DropdownMenuItem key={id ?? "none"} onSelect={() => onChange(id)} className="gap-2.5">
+      <Icon className="h-4 w-4 shrink-0 text-foreground/55" />
       <span>{label}</span>
-      <span className="ml-auto pl-3 text-[11px] text-foreground/45">{hint}</span>
+      <span className="ml-auto pl-4 text-[11px] text-foreground/45">{hint}</span>
+      <Check className={cn("h-4 w-4 shrink-0 text-primary", (current?.id ?? null) !== id && "invisible")} />
     </DropdownMenuItem>
   );
   return (
-    <div className="space-y-1.5">
-      <FieldHead label="Tone" more="Its chats use it unless they pick another." />
+    <EditorField label="Tone" hint="Its chats use this unless they pick another.">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -1238,24 +1368,25 @@ function TonePicker({ value, onChange }: { value: string | null; onChange: (v: s
             aria-label={`Tone: ${current?.label ?? CHATS_TONE_LABEL}`}
             className="h-11 w-full justify-between gap-2 rounded-xl border-foreground/10 bg-foreground/[0.03] px-4 text-left font-normal hover:bg-foreground/[0.06]"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <span className={cn("shrink-0", current ? "text-foreground/90" : "text-foreground/55")}>
+            <span className="flex min-w-0 items-center gap-2.5">
+              <CurrentIcon className="text-foreground/55" />
+              <span className={current ? "text-foreground/90" : "text-foreground/60"}>
                 {current?.label ?? CHATS_TONE_LABEL}
               </span>
-              <span className="truncate text-[11px] text-foreground/45">
+              <span className="truncate text-[12px] text-foreground/45">
                 {current?.shortDescription ?? CHATS_TONE_HINT}
               </span>
             </span>
-            <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+            <ChevronDown className="opacity-50" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-[--radix-dropdown-menu-trigger-width]">
-          {item(null, CHATS_TONE_LABEL, CHATS_TONE_HINT)}
+          {item(null, CircleDashed, CHATS_TONE_LABEL, CHATS_TONE_HINT)}
           <DropdownMenuSeparator />
-          {TONES.map((t) => item(t.id, t.label, t.shortDescription))}
+          {TONES.map((t) => item(t.id, t.icon, t.label, t.shortDescription))}
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </EditorField>
   );
 }
 
@@ -1270,46 +1401,35 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
   const [added, setAdded] = useState<number | null>(null);
   const set = (i: number, text: string) => onChange(value.map((s, j) => (j === i ? text : s)));
   return (
-    <div className="space-y-1.5">
-      <FieldHead
-        label="Starter prompts"
-        hint="Shown in an empty chat with the agent."
-        aside={
-          value.length < MAX_STARTERS && (
-            <button
-              type="button"
-              onClick={() => {
-                setAdded(value.length);
-                onChange([...value, ""]);
-              }}
-              className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground"
-            >
-              <Plus className="h-3 w-3" /> Add a starter prompt
-            </button>
-          )
-        }
-      />
-      {value.map((s, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Input
-            value={s}
-            onChange={(e) => set(i, e.target.value)}
-            maxLength={MAX_STARTER_CHARS}
-            placeholder="e.g. Find where this project handles login"
-            className="h-9"
-            autoFocus={i === added}
-          />
-          <button
-            type="button"
-            aria-label="Remove starter prompt"
-            onClick={() => onChange(value.filter((_, j) => j !== i))}
-            className="rounded-md p-1.5 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
+    <EditorField label="Starter prompts" hint="Suggestions shown when a chat with it is empty.">
+      <div className={cn(LIST, "divide-y divide-foreground/[0.06]")}>
+        {value.map((s, i) => (
+          <div key={i} className="group flex items-center gap-2.5 pl-3.5 pr-1.5 focus-within:bg-foreground/[0.04]">
+            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-foreground/35" />
+            <input
+              value={s}
+              onChange={(e) => set(i, e.target.value)}
+              maxLength={MAX_STARTER_CHARS}
+              aria-label={`Starter prompt ${i + 1}`}
+              placeholder="e.g. Find where this project handles login"
+              autoFocus={i === added}
+              className="h-10 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-foreground/35"
+            />
+            <RemoveButton label="Remove starter prompt" onClick={() => onChange(value.filter((_, j) => j !== i))} />
+          </div>
+        ))}
+        {value.length < MAX_STARTERS && (
+          <AddRow
+            onClick={() => {
+              setAdded(value.length);
+              onChange([...value, ""]);
+            }}
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ))}
-    </div>
+            Add a starter prompt
+          </AddRow>
+        )}
+      </div>
+    </EditorField>
   );
 }
 
@@ -1327,50 +1447,44 @@ function AgentFolder({ value, onChange }: { value: FolderDraft; onChange: (folde
     }
   };
   return (
-    <div className="space-y-1.5">
-      <FieldHead
-        label="Folder"
-        hint={`Given to a chat that picks the agent and has no folder of its own.${filesOn ? "" : " The workspace file tools are off in Settings → Tools."}`}
-        more="It's for the workspace file tools. Chats that already have it keep it if you change it here."
-      />
-      <div className="flex items-center gap-2">
-        <span
-          className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-foreground/70"
-          title={value.path ?? undefined}
-        >
-          <Folder className="h-3.5 w-3.5 shrink-0" />
-          {/* Cut short at the start, keeping the folder's own name. */}
-          <span className="truncate text-left [direction:rtl]">
-            <bdi>{value.path ?? "None"}</bdi>
-          </span>
+    <EditorField
+      label="Folder"
+      hint={`For the workspace file tools, in chats that pick it without a folder of their own.${filesOn ? "" : " Those tools are off in Settings → Tools."}`}
+    >
+      <div className={cn(LIST, "group flex items-center gap-3 py-1.5 pl-3.5 pr-1.5")}>
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-foreground/[0.06] text-foreground/60">
+          <Folder className="h-3.5 w-3.5" />
         </span>
-        <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => void pick()}>
+        {value.path ? (
+          // Cut short at the start, keeping the folder's own name.
+          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px] text-foreground/80 [direction:rtl]" title={value.path}>
+            <bdi>{value.path}</bdi>
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 text-[13px] text-foreground/45">No folder</span>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => void pick()}>
           {value.path ? "Change…" : "Choose…"}
         </Button>
-        {value.path && (
-          <Button size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-xs" onClick={() => onChange(NO_FOLDER)}>
-            Remove
-          </Button>
-        )}
+        {value.path && <RemoveButton label="Remove the folder" onClick={() => onChange(NO_FOLDER)} />}
       </div>
-    </div>
+    </EditorField>
   );
 }
 
+const ITEM_KINDS: Record<string, string> = { text: "Text", file: "File", link: "Link" };
+
 /** Library items and datasets the agent's chats draw on, beside the chat's
- *  own and its Space's: the saved ones (`agentId`'s, listed here once they
- *  load), as edited, linked on Save. `beforeOpenLibrary` closes the editor
- *  (asking first if it has unsaved changes) before the picker leaves for
- *  the Library page. */
+ *  own and its Space's: the saved ones, as edited, linked on Save.
+ *  `beforeOpenLibrary` closes the editor (asking first if it has unsaved
+ *  changes) before the picker leaves for the Library page. */
 function AgentSources({
-  agentId,
   agentName,
   value,
   loading,
   onChange,
   beforeOpenLibrary,
 }: {
-  agentId: string | null;
   agentName: string | null;
   value: SourceDraft[];
   loading: boolean;
@@ -1380,16 +1494,6 @@ function AgentSources({
   const [pickerOpen, setPickerOpen] = useState(false);
   const items = useLibraryStore((s) => s.items);
   const datasets = useLibraryStore((s) => s.datasets);
-  useEffect(() => {
-    const lib = useLibraryStore.getState();
-    if (!lib.hydrated) void lib.hydrate();
-    if (!agentId) return;
-    void lib.ensureSources("agent", agentId).catch((e) => toastError("Couldn't list the agent's sources", e));
-  }, [agentId]);
-  const title = (s: SourceDraft) =>
-    s.itemId
-      ? (items.find((i) => i.id === s.itemId)?.title ?? "Library item")
-      : (datasets.find((d) => d.id === s.datasetId)?.name ?? "Dataset");
   const replace = (i: number, next: SourceDraft | null) =>
     onChange(next ? value.map((s, j) => (j === i ? next : s)) : value.filter((_, j) => j !== i));
   const ids = (enabled: boolean, kind: "itemId" | "datasetId") =>
@@ -1398,41 +1502,34 @@ function AgentSources({
       return s.enabled === enabled && id ? [id] : [];
     });
   return (
-    <div className="space-y-1.5">
-      <FieldHead
-        label="Library sources"
-        hint="Its chats draw on them too."
-        aside={
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => setPickerOpen(true)}
-            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55 hover:text-foreground disabled:opacity-50"
-          >
-            <Plus className="h-3 w-3" /> Add from Library
-          </button>
-        }
-      />
-      {loading ? (
-        <p className="flex items-center gap-2 text-[11px] text-foreground/50">
-          <Loader2 className="h-3 w-3 animate-spin" /> Listing sources…
-        </p>
-      ) : value.length === 0 ? (
-        <p className="text-[11px] text-foreground/45">None yet.</p>
-      ) : (
-        <ul className="space-y-1">
-          {value.map((s, i) => {
-            const name = title(s);
+    <EditorField label="Library sources" hint="Datasets, texts, files and links its chats draw on, beside their own.">
+      <ul className={cn(LIST, "divide-y divide-foreground/[0.06]")}>
+        {loading ? (
+          <li className="flex items-center gap-2 px-3.5 py-3 text-[12px] text-foreground/50">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Listing sources…
+          </li>
+        ) : (
+          value.map((s, i) => {
             const item = s.itemId ? items.find((x) => x.id === s.itemId) : undefined;
+            const dataset = s.datasetId ? datasets.find((d) => d.id === s.datasetId) : undefined;
+            const name = item?.title ?? dataset?.name ?? (s.itemId ? "Library item" : "Dataset");
+            const kind = dataset
+              ? `Dataset · ${dataset.item_ids.length} item${dataset.item_ids.length === 1 ? "" : "s"}`
+              : item
+                ? (ITEM_KINDS[item.kind] ?? "Library item")
+                : "No longer in the Library";
             return (
-              <li
-                key={s.id ?? `${s.itemId ?? ""}:${s.datasetId ?? ""}`}
-                className="flex items-center gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-2.5 py-1.5 text-[11.5px]"
-              >
+              <li key={s.id ?? `${s.itemId ?? ""}:${s.datasetId ?? ""}`} className="group flex items-center gap-3 py-2 pl-3.5 pr-1.5">
                 {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
-                <span className={cn("min-w-0 flex-1 truncate", !s.enabled && "text-foreground/40 line-through")}>
-                  {name}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={cn("truncate text-[13px]", s.enabled ? "text-foreground/90" : "text-foreground/45")}>
+                    {name}
+                  </p>
+                  <p className="truncate text-[11px] text-foreground/45">
+                    {kind}
+                    {!s.enabled && " · Off"}
+                  </p>
+                </div>
                 {/* Linked already: it can be switched off rather than removed. */}
                 {s.id && (
                   <Switch
@@ -1441,19 +1538,17 @@ function AgentSources({
                     aria-label={`Use ${name}`}
                   />
                 )}
-                <button
-                  type="button"
-                  aria-label={`Remove ${name}`}
-                  onClick={() => replace(i, null)}
-                  className="rounded-md p-1 text-foreground/45 hover:bg-foreground/10 hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <RemoveButton label={`Remove ${name}`} onClick={() => replace(i, null)} />
               </li>
             );
-          })}
-        </ul>
-      )}
+          })
+        )}
+        <li>
+          <AddRow disabled={loading} onClick={() => setPickerOpen(true)}>
+            Add from Library
+          </AddRow>
+        </li>
+      </ul>
       <LibraryPicker
         open={pickerOpen}
         onOpenChange={setPickerOpen}
@@ -1474,69 +1569,51 @@ function AgentSources({
           setPickerOpen(false);
         }}
       />
-    </div>
+    </EditorField>
   );
 }
 
-/** The model settings, folded away under a summary of what's set. */
+/** The model settings the agent sets; empty ones stay as the chat has them. */
 function ParamsEditor({
+  idPrefix,
   value,
   onChange,
-  open,
-  onOpenChange,
 }: {
+  idPrefix: string;
   value: ParamDraft;
   onChange: (v: ParamDraft) => void;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
 }) {
   const set = (patch: Partial<ParamDraft>) => onChange({ ...value, ...patch });
-  const numField = ({ key, label, min, max, step }: (typeof PARAM_FIELDS)[number]) => (
-    <label key={key} className="block space-y-1">
-      <span className="text-[11px] text-foreground/55">{label}</span>
-      <NumberInput
-        min={min}
-        max={max}
-        step={step}
-        value={value[key]}
-        onChange={(e) => set({ [key]: e.target.value })}
-        placeholder="Default"
-        className="h-9"
-      />
-    </label>
-  );
   return (
-    <div className="space-y-2.5">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-        className="flex w-full min-w-0 items-center gap-1.5 text-left"
-      >
-        <ChevronRight
-          className={cn("h-3.5 w-3.5 shrink-0 text-foreground/50 transition-transform", open && "rotate-90")}
-        />
-        <span className="shrink-0 text-[12px] font-medium text-foreground/80">Model settings</span>
-        <span className="min-w-0 truncate text-[11.5px] text-foreground/50">
-          {paramsSummary(value) || "as the chat has them"}
-        </span>
-      </button>
-      {open && (
-        <div className="space-y-3 pl-5">
-          <p className="text-[11.5px] text-foreground/55">Empty ones stay as the chat has them.</p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{PARAM_FIELDS.map(numField)}</div>
-          <div className="flex items-center gap-3">
-            <span className="text-[11px] text-foreground/55">Thinking</span>
-            <Segmented
-              label="Thinking"
-              value={value.think}
-              options={[["", "Model default"], ["on", "On"], ["off", "Off"]] as const}
-              onChange={(think) => set({ think })}
-            />
-          </div>
+    <>
+      <EditorField label="Model settings" hint="Leave one empty to keep the chat's.">
+        <div className="grid grid-cols-4 gap-3">
+          {PARAM_FIELDS.map(({ key, label, min, max, step }) => (
+            <label key={key} className="block">
+              <span className="text-[12px] text-foreground/65">{label}</span>
+              <NumberInput
+                id={`${idPrefix}-${key}`}
+                min={min}
+                max={max}
+                step={step}
+                value={value[key]}
+                onChange={(e) => set({ [key]: e.target.value })}
+                placeholder="Chat's"
+                className="mt-1.5"
+              />
+            </label>
+          ))}
         </div>
-      )}
-    </div>
+      </EditorField>
+      <SettingRow label="Thinking" hint="For models that can reason before they answer.">
+        <Segmented
+          label="Thinking"
+          value={value.think}
+          options={[["", "Model default"], ["on", "On"], ["off", "Off"]] as const}
+          onChange={(think) => set({ think })}
+        />
+      </SettingRow>
+    </>
   );
 }
 
@@ -1572,18 +1649,20 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
     : 0;
 
   return (
-    <div className="space-y-1.5">
-      <FieldHead
-        label="Preloaded skills"
-        hint={`Loaded with every message, without the model asking${tokens > 0 ? ` — about ${tokens.toLocaleString()} tokens of context` : ""}.${skillsOn ? "" : " Skills are off on the Skills tab."}`}
-        more="Loaded on every message of its chats, and in any task it's handed as a sub-agent. Their instructions take up context on every message."
-      />
+    <EditorField
+      label="Preloaded skills"
+      hint={
+        !skillsOn
+          ? "Skills are off — switch them on in the Skills tab."
+          : `Sent with every message, so it never has to ask for them${tokens > 0 ? ` — about ${tokens.toLocaleString()} tokens each time` : ""}.`
+      }
+    >
       {catalog === null ? (
-        <p className="flex items-center gap-2 text-[11px] text-foreground/50">
-          <Loader2 className="h-3 w-3 animate-spin" /> Listing skills…
+        <p className="flex items-center gap-2 text-[12px] text-foreground/50">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Listing skills…
         </p>
       ) : installed.length === 0 && missing.length === 0 ? (
-        <p className="text-[11px] text-foreground/50">No skills installed yet: add one on the Skills tab.</p>
+        <p className="text-[12px] text-foreground/50">No skills installed yet — add one in the Skills tab.</p>
       ) : (
         <div className="flex flex-wrap gap-1.5">
           {installed.map((s) => (
@@ -1603,13 +1682,13 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
         </div>
       )}
       {missing.length > 0 && (
-        <p className="text-[11px] text-foreground/50">
+        <p className="mt-2 text-[11px] text-foreground/50">
           {missing.join(", ")} {missing.length === 1 ? "isn't" : "aren't"} installed here — kept, in case{" "}
           {missing.length === 1 ? "it comes" : "they come"} back.
         </p>
       )}
-      {full && <p className="text-[11px] text-foreground/50">An agent can preload up to {MAX_AGENT_SKILLS} skills.</p>}
-    </div>
+      {full && <p className="mt-2 text-[11px] text-foreground/50">An agent can preload up to {MAX_AGENT_SKILLS} skills.</p>}
+    </EditorField>
   );
 }
 
@@ -1641,18 +1720,21 @@ function ToolToggle({
       onClick={() => onToggle(id)}
       title={hint}
       className={cn(
-        "inline-flex max-w-full items-center rounded-full border px-2 py-1 font-mono text-[11px] transition-colors disabled:cursor-default",
+        "inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-3 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default",
         selected
-          ? "border-primary/50 bg-primary/10 text-foreground"
-          : "border-foreground/10 bg-foreground/[0.03] text-foreground/65 hover:border-foreground/25 hover:text-foreground",
+          ? "border-primary/40 bg-primary/10 text-foreground"
+          : "border-foreground/10 bg-foreground/[0.03] pl-3 text-foreground/65 hover:border-foreground/25 hover:text-foreground",
         off && "opacity-50",
       )}
     >
+      {selected && <Check className="h-3 w-3 shrink-0 text-primary" />}
       <span className="truncate">{label}</span>
     </button>
   );
 }
 
+/** A group of the tool list: its name, a note, Select all / Clear, and its
+ *  tools. */
 function ToolGroup({
   title,
   note,
@@ -1670,24 +1752,34 @@ function ToolGroup({
 }) {
   const allOn = ids.length > 0 && ids.every((id) => selected.has(id));
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11.5px] font-medium text-foreground/75">
+    <div className="space-y-2.5 px-4 py-3.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="min-w-0 text-[12px] font-medium text-foreground/80">
           {title}
           {note && <span className="ml-1.5 font-normal text-foreground/45">{note}</span>}
-        </span>
+        </p>
         {ids.length > 1 && (
           <button
             type="button"
             onClick={() => onSetMany(ids, !allOn)}
-            className="text-[11px] text-foreground/50 underline-offset-2 hover:text-foreground hover:underline"
+            className="shrink-0 text-[11px] text-foreground/50 transition-colors hover:text-foreground"
           >
-            {allOn ? "None" : "All"}
+            {allOn ? "Clear" : "Select all"}
           </button>
         )}
       </div>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </div>
+  );
+}
+
+/** A tool list row while something loads, or says why it can't. */
+function ToolNote({ busy = false, children }: { busy?: boolean; children: React.ReactNode }) {
+  return (
+    <p className="flex items-center gap-2 px-4 py-3 text-[12px] text-foreground/50">
+      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+      {children}
+    </p>
   );
 }
 
@@ -1788,31 +1880,51 @@ function ToolPicker({
     [...TOOL_TOGGLES, RUN_SCRIPT_TOGGLE, PLAN_TOGGLE, DELEGATE_TOGGLE].find((t) => t.key === key)?.title ?? key;
   const delegateOn = switchOn(DELEGATE_TOGGLE.key);
 
+  const modes = [
+    { all: true, label: "All tools", hint: "Everything the chat has, as Settings allows." },
+    { all: false, label: "Only selected", hint: "Just the ones you pick. Settings still has the last word." },
+  ];
+
   return (
-    <div className="space-y-2.5">
-      <FieldHead
-        label="Tools"
-        hint={
-          restricted
-            ? "Only the ones picked here. A tool switched off in Settings stays off."
-            : "Everything the chat would get, as Settings has it: built-ins, MCP servers, skills and sub-agents."
-        }
-        aside={
-          <Segmented
-            label="Tools"
-            value={restricted ? "some" : "all"}
-            options={[["all", "All tools"], ["some", "Only selected"]] as const}
-            onChange={(v) => onChange(v === "all" ? null : (value ?? []))}
-          />
-        }
-      />
+    <div>
+      <div role="radiogroup" aria-label="Tools" className="grid grid-cols-2 gap-3">
+        {modes.map((m) => {
+          const on = m.all !== restricted;
+          return (
+            <button
+              key={m.label}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => onChange(m.all ? null : (value ?? []))}
+              className={cn(
+                "flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                on
+                  ? "border-primary/45 bg-primary/[0.07]"
+                  : "border-foreground/10 bg-foreground/[0.03] hover:bg-foreground/[0.06]",
+              )}
+            >
+              <span
+                className={cn(
+                  "mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border",
+                  on ? "border-primary" : "border-foreground/30",
+                )}
+              >
+                {on && <span className="h-2 w-2 rounded-full bg-primary" />}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium text-foreground/90">{m.label}</span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground/50">{m.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       {restricted && (
-        <div className="space-y-4 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-3.5">
+        <div className={cn(LIST, "mt-3 divide-y divide-foreground/[0.06]")}>
           {builtins === null ? (
-            <p className="flex items-center gap-2 text-[11px] text-foreground/50">
-              <Loader2 className="h-3 w-3 animate-spin" /> Listing tools…
-            </p>
+            <ToolNote busy>Listing tools…</ToolNote>
           ) : (
             <>
               {singleTools.length > 0 && (
@@ -1861,15 +1973,14 @@ function ToolPicker({
           )}
 
           {mcp === null ? (
-            <p className="flex items-center gap-2 text-[11px] text-foreground/50">
-              <Loader2 className="h-3 w-3 animate-spin" /> Listing MCP tools…
-            </p>
+            <ToolNote busy>Listing MCP tools…</ToolNote>
           ) : (
             <>
               {mcpGroups.map(([serverId, g]) => (
                 <ToolGroup
                   key={serverId}
-                  title={`MCP · ${g.name}`}
+                  title={g.name}
+                  note="MCP"
                   ids={g.tools.map((n) => `mcp:${serverId}:${n}`)}
                   selected={selected}
                   onSetMany={setMany}
@@ -1886,9 +1997,9 @@ function ToolPicker({
                 </ToolGroup>
               ))}
               {mcp.errors.map((e) => (
-                <p key={e.server_id} className="text-[11px] text-foreground/50">
-                  MCP · {e.name}: couldn't list its tools ({e.error})
-                </p>
+                <ToolNote key={e.server_id}>
+                  {e.name} (MCP): couldn't list its tools — {e.error}
+                </ToolNote>
               ))}
             </>
           )}
@@ -1898,9 +2009,9 @@ function ToolPicker({
               title="Skills"
               note={
                 !skillsOn
-                  ? "skills are off on the Skills tab"
+                  ? "off in the Skills tab"
                   : preloaded.length > 0
-                    ? "the preloaded ones are always allowed"
+                    ? "preloaded ones are always allowed"
                     : undefined
               }
               ids={skills.skills.filter((s) => !preloaded.includes(s.name)).map((s) => `skill:${s.name}`)}
