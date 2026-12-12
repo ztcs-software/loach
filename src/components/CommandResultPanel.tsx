@@ -24,7 +24,7 @@ export function CommandResultPanel({
         )}
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-foreground/55">
+          <span className="eyebrow text-foreground/55">
             {result.title}
           </span>
           <button
@@ -45,7 +45,7 @@ export function CommandResultPanel({
               >
                 <span className="truncate text-foreground/90">{item.label}</span>
                 {item.detail && (
-                  <span className="shrink-0 text-[11px] text-foreground/50">
+                  <span className="shrink-0 text-xs text-foreground/50">
                     {item.detail}
                   </span>
                 )}

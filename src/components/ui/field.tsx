@@ -18,7 +18,7 @@ export function Field({
 }) {
   return (
     <label className="block space-y-1.5">
-      <span className="text-[11px] font-medium text-foreground/65">
+      <span className="text-xs font-medium text-foreground/65">
         {label}
         {optional && <span className="font-normal text-foreground/45"> (optional)</span>}
       </span>

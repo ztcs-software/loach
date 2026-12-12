@@ -857,7 +857,7 @@ function HeroComposer() {
             <button
               type="button"
               onClick={() => useUIStore.getState().setPillCustomizerSet(suggestionSet)}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-foreground/45 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-foreground/45 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
             >
               <SlidersHorizontal className="h-3 w-3" />
               Customize

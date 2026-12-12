@@ -128,7 +128,7 @@ export function workspaceApproval(
           <>
             <DiffPreview oldText={oldText} newText={newText} />
             {o.replace_all === true && (
-              <p className="mt-1.5 text-[11px] text-foreground/60">
+              <p className="mt-1.5 text-xs text-foreground/60">
                 Replaces <span className="font-medium">every</span> occurrence of the
                 removed text, not just the first.
               </p>
@@ -149,7 +149,7 @@ export function workspaceApproval(
           </>
         ),
         body: (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-foreground/80">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-xs text-foreground/80">
             <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5">
               <Revealed text={from} />
             </span>
@@ -172,7 +172,7 @@ export function workspaceApproval(
           </>
         ),
         body: (
-          <p className="mt-2 flex items-start gap-1.5 text-[11px] text-foreground/70">
+          <p className="mt-2 flex items-start gap-1.5 text-xs text-foreground/70">
             <Trash2 className="mt-px h-3.5 w-3.5 shrink-0 text-red-500" />
             <span>
               Removes <Mono>{path}</Mono> from disk. This can't be undone from Loach —
@@ -214,10 +214,10 @@ function ScriptRun({
           <CodePreview code={run.file_text} label="Script file" fileBytes={run.file_bytes} />
         )
       )}
-      <pre className="max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-[11px] leading-snug text-foreground/80 whitespace-pre-wrap break-words">
+      <pre className="max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-xs leading-snug text-foreground/80 whitespace-pre-wrap break-words">
         <Revealed text={run.command} />
       </pre>
-      <p className="text-[11px] text-foreground/60 [overflow-wrap:anywhere]">
+      <p className="text-xs text-foreground/60 [overflow-wrap:anywhere]">
         {run.cwd === undefined ? (
           <>In a temporary folder holding the code above, deleted afterwards</>
         ) : (
@@ -229,7 +229,7 @@ function ScriptRun({
         {input !== null && <> · with {input.length.toLocaleString()} characters of input</>}
       </p>
       {input !== null && <StdinPreview text={input} />}
-      <p className="flex items-start gap-1.5 text-[11px] text-foreground/70">
+      <p className="flex items-start gap-1.5 text-xs text-foreground/70">
         <Terminal className="mt-px h-3.5 w-3.5 shrink-0 text-amber-500" />
         <span>
           The script runs as you, with your access to every file on this
@@ -262,17 +262,17 @@ function CodePreview({
   const partial = fileBytes !== undefined && fileBytes > MAX_SHOWN_FILE_BYTES;
   return (
     <div>
-      <div className="mb-1 text-[10.5px] uppercase tracking-wider text-foreground/45">
+      <div className="mb-1 eyebrow text-foreground/45">
         {label} · {lines} {lines === 1 ? "line" : "lines"}
         {partial && " shown"}
       </div>
       {partial && (
-        <p className="mb-1 text-[11px] text-amber-600 dark:text-amber-400">
+        <p className="mb-1 text-xs text-amber-600 dark:text-amber-400">
           Only the first {formatBytes(MAX_SHOWN_FILE_BYTES)} of this{" "}
           {formatBytes(fileBytes)} file is shown here — all of it runs.
         </p>
       )}
-      <pre className="max-h-72 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-[11px] leading-snug text-foreground/80 whitespace-pre-wrap break-words">
+      <pre className="max-h-72 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-xs leading-snug text-foreground/80 whitespace-pre-wrap break-words">
         <Revealed text={clipped ? code.slice(0, MAX_PREVIEW_CHARS) : code} />
         {clipped && (
           <span className="block pt-1 italic text-foreground/50">
@@ -291,14 +291,14 @@ function StdinPreview({ text }: { text: string }) {
   const clipped = !showAll && text.length > 2_000;
   return (
     <div>
-      <pre className="max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-[11px] leading-snug text-foreground/80 whitespace-pre-wrap break-words">
+      <pre className="max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-xs leading-snug text-foreground/80 whitespace-pre-wrap break-words">
         <Revealed text={clipped ? text.slice(0, 2_000) : text} />
       </pre>
       {clipped && (
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="mt-1 text-[11px] text-foreground/60 underline-offset-2 hover:underline"
+          className="mt-1 text-xs text-foreground/60 underline-offset-2 hover:underline"
         >
           Show all
         </button>
@@ -326,7 +326,7 @@ export function Revealed({ text }: { text: string }) {
         ) : (
           <span
             key={i}
-            className="mx-px rounded-sm bg-amber-500/25 px-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-200"
+            className="mx-px rounded-sm bg-amber-500/25 px-0.5 font-mono text-2xs text-amber-800 dark:text-amber-200"
             title="An invisible character: it changes how the text around it displays"
           >
             {piece.hidden}
@@ -355,17 +355,17 @@ function WritePreview({
       {/* An overwrite must not read like a new file: say what it replaces.
           `undefined` is a record saved before the backend reported it. */}
       {typeof existingBytes === "number" ? (
-        <div className="mb-1 flex items-center gap-1.5 text-[10.5px] uppercase tracking-wider text-amber-700 dark:text-amber-300">
+        <div className="mb-1 flex items-center gap-1.5 eyebrow text-amber-700 dark:text-amber-300">
           <FileWarning className="h-3 w-3" />
           Replaces the existing file ({formatBytes(existingBytes)}) · new contents {size}
         </div>
       ) : (
-        <div className="mb-1 flex items-center gap-1.5 text-[10.5px] uppercase tracking-wider text-foreground/45">
+        <div className="mb-1 flex items-center gap-1.5 eyebrow text-foreground/45">
           <FilePlus className="h-3 w-3" />
           {existingBytes === null ? "New file" : "New contents"} · {size}
         </div>
       )}
-      <pre className="max-h-72 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-[11px] leading-snug text-foreground/80 whitespace-pre-wrap break-words">
+      <pre className="max-h-72 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-xs leading-snug text-foreground/80 whitespace-pre-wrap break-words">
         <Revealed text={shown} />
         {clipped && (
           <span className="block pt-1 italic text-foreground/50">
@@ -397,13 +397,13 @@ function DiffPreview({ oldText, newText }: { oldText: string; newText: string })
   const restAdded = rest.filter((l) => l.kind === "add").length;
   return (
     <div className="mt-2">
-      <div className="mb-1 flex items-center gap-1.5 text-[10.5px] uppercase tracking-wider text-foreground/45">
+      <div className="mb-1 flex items-center gap-1.5 eyebrow text-foreground/45">
         <Pencil className="h-3 w-3" />
         Change ·{" "}
         <span className="text-red-600 dark:text-red-300">−{removed}</span>{" "}
         <span className="text-emerald-700 dark:text-emerald-300">+{added}</span>
       </div>
-      <pre className="max-h-72 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] py-1 font-mono text-[11px] leading-snug text-foreground/80">
+      <pre className="max-h-72 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] py-1 font-mono text-xs leading-snug text-foreground/80">
         {shown.map((l, i) =>
           l.kind === "fold" ? (
             <div key={i} className="select-none px-2 italic text-foreground/45">

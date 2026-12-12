@@ -295,7 +295,7 @@ export function ToolToggleRow({
             <Icon className="h-3.5 w-3.5 text-foreground/60" />
             {tool.title}
           </Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             {tool.description}
           </p>
         </div>
@@ -325,7 +325,7 @@ export function InstructionsFallbackToggle() {
     <div className="mt-3 ml-5 flex items-start justify-between gap-4 border-l border-foreground/10 pl-3">
       <div className="min-w-0">
         <Label htmlFor="setting-instructions-fallback">Use CLAUDE.md or AGENTS.md</Label>
-        <p className="mt-1 text-[11px] text-foreground/50">
+        <p className="mt-1 text-xs text-foreground/50">
           The model gets the folder's{" "}
           <span className="font-mono">LOACHFILE.md</span> as project
           instructions. If there isn't one, it gets{" "}

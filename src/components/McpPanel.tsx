@@ -100,7 +100,7 @@ export function McpPanel() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-[13px] text-destructive">
           {error}
         </div>
       )}
@@ -157,7 +157,7 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
         <Plug className="h-4 w-4" />
       </div>
       <h2 className="mt-3 text-sm font-medium">No MCP servers yet</h2>
-      <p className="mt-1 max-w-md text-[12px] text-foreground/55">
+      <p className="mt-1 max-w-md text-[13px] text-foreground/55">
         Connect an MCP server to give the assistant access to external tools
         like databases, issue trackers, or custom scripts.
       </p>
@@ -201,19 +201,19 @@ function ServerRow({
         className="flex min-w-0 flex-1 flex-col items-start text-left"
       >
         <span className="flex min-w-0 max-w-full items-center gap-1.5">
-          <span className="truncate text-[13px] font-medium text-foreground/85">
+          <span className="truncate text-sm font-medium text-foreground/85">
             {server.name}
           </span>
           {server.auto_approve && (
             <span
-              className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400"
+              className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-2xs font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400"
               title="Tool calls from this server run without asking"
             >
               Auto-approve
             </span>
           )}
         </span>
-        <span className="max-w-full truncate font-mono text-[11px] text-foreground/50">
+        <span className="max-w-full truncate font-mono text-xs text-foreground/50">
           {connectionLabel(server)}
         </span>
       </button>
@@ -475,7 +475,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
       <div>
         <Label>Transport</Label>
         <TransportSwitch value={transport} onChange={setTransport} />
-        <p className="mt-1.5 text-[11px] text-foreground/50">
+        <p className="mt-1.5 text-xs text-foreground/50">
           {transport === "stdio"
             ? "Loach starts the program and talks to it over its standard input and output. This is how most published MCP servers run (npx, uvx, a local binary)."
             : "Loach sends JSON-RPC requests to a URL. Use this for hosted servers and gateways."}
@@ -495,7 +495,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://mcp.example.com/mcp"
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               The Streamable-HTTP endpoint where JSON-RPC bodies are POSTed.
             </p>
           </div>
@@ -508,7 +508,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
               onChange={setHeadersText}
               placeholder={"Authorization: Bearer sk-…\nX-API-Key: …"}
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               Use <span className="font-mono">Key: value</span> pairs — one per
               line. Typically auth tokens.
             </p>
@@ -525,7 +525,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
               onChange={(e) => setCommand(e.target.value)}
               placeholder="npx"
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               A program on your PATH (<span className="font-mono">npx</span>,{" "}
               <span className="font-mono">uvx</span>,{" "}
               <span className="font-mono">node</span>) or a full path to one.
@@ -545,7 +545,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
               initiallyShown={redactArgs(argsLines(argsText)).join("\n") === argsLines(argsText).join("\n")}
               placeholder={"-y\n@modelcontextprotocol/server-filesystem\nC:\\Users\\you\\Documents"}
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               One argument per line — no shell quoting needed. Spaces inside
               an argument are kept; only the ends of each line are trimmed.
             </p>
@@ -559,14 +559,14 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
               onChange={setEnvText}
               placeholder={"GITHUB_PERSONAL_ACCESS_TOKEN=ghp_…"}
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               <span className="font-mono">NAME=value</span> pairs layered over
               Loach's own environment. This is where most servers take their
               API keys. Left out of backups, like HTTP headers.
             </p>
           </div>
 
-          <div className="flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3 text-[12px] text-foreground/75">
+          <div className="flex gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3 text-[13px] text-foreground/75">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
             <p>
               This runs a program on your computer with your permissions.
@@ -582,7 +582,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
       <div className="flex items-center justify-between gap-4">
         <div>
           <Label htmlFor="mcp-ask-each-call">Ask before each tool call</Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Every call from this server shows what the model wants to run
             and waits for you. Turn this off only for servers whose tools
             can't do harm on their own.
@@ -599,7 +599,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
       {askEachCall && allowedTools.length > 0 && (
         <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[12px] font-medium text-foreground/80">
+            <span className="text-xs font-medium text-foreground/80">
               Always allowed ({allowedTools.length})
             </span>
             <Button
@@ -611,7 +611,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
               Ask again for all
             </Button>
           </div>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Tools you answered “Always allow” for in a chat. They run
             without a prompt until you reset them here.
           </p>
@@ -619,7 +619,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
             {allowedTools.map((t) => (
               <li
                 key={t}
-                className="rounded-md border border-foreground/10 bg-foreground/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-foreground/75"
+                className="rounded-md border border-foreground/10 bg-foreground/[0.04] px-1.5 py-0.5 font-mono text-xs text-foreground/75"
               >
                 {t}
               </li>
@@ -631,7 +631,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
       <div className="flex items-center justify-between gap-4">
         <div>
           <Label htmlFor="mcp-server-enabled">Enabled</Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Disabled servers stay in the config but don't surface to the
             model.
           </p>
@@ -645,7 +645,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
       </div>
 
       {saveError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-[13px] text-destructive">
           {saveError}
         </div>
       )}
@@ -711,7 +711,7 @@ function TransportSwitch({
             aria-pressed={selected}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-medium transition-colors",
+              "flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors",
               selected
                 ? "bg-primary/10 text-foreground shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
                 : "text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground",
@@ -734,7 +734,7 @@ function TestResultCard({ result }: { result: McpTestResult }) {
           <CircleAlert className="h-4 w-4" />
           Connection failed
         </div>
-        <p className="mt-1 text-[12px] text-destructive/90 break-words">
+        <p className="mt-1 text-xs text-destructive/90 break-words">
           {result.error ?? "Unknown error"}
         </p>
       </div>
@@ -746,7 +746,7 @@ function TestResultCard({ result }: { result: McpTestResult }) {
         <CheckCircle2 className="h-4 w-4" />
         Connected
       </div>
-      <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12px] text-foreground/75">
+      <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-foreground/75">
         {result.server_name && (
           <>
             <span className="text-foreground/50">Server</span>
@@ -770,7 +770,7 @@ function TestResultCard({ result }: { result: McpTestResult }) {
           {result.tools.map((t) => (
             <li
               key={t.name}
-              className="truncate font-mono text-[11px] text-foreground/70"
+              className="truncate font-mono text-xs text-foreground/70"
               title={t.description ?? undefined}
             >
               {t.name}

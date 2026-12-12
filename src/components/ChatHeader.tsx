@@ -416,7 +416,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
     <div className="flex h-12 items-center justify-between gap-3 border-b border-foreground/5 px-4">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {session?.archived_at != null && (
-          <span className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-foreground/60">
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2.5 py-0.5 text-xs font-medium text-foreground/60">
             <Archive className="h-3 w-3" />
             Archived
           </span>
@@ -426,7 +426,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
             type="button"
             onClick={openSourceChat}
             title={`Open source chat "${forkedFromTitle}"`}
-            className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+            className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2.5 py-0.5 text-xs font-medium text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
           >
             <GitFork className="h-3 w-3" />
             <span className="max-w-[140px] truncate">
@@ -526,7 +526,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                   {starting ? "Starting Ollama…" : "Start Ollama"}
                 </DropdownMenuItem>
                 {startError && (
-                  <p className="px-2 pb-1 text-[11px] text-destructive">
+                  <p className="px-2 pb-1 text-xs text-destructive">
                     {startError}
                   </p>
                 )}
@@ -556,10 +556,10 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
               <>
                 <DropdownMenuSeparator />
                 <div className="px-2 py-1.5">
-                  <p className="text-[12px] font-medium text-foreground/85">
+                  <p className="text-sm font-medium text-foreground/85">
                     No models yet
                   </p>
-                  <p className="mt-0.5 text-[11px] text-foreground/55">
+                  <p className="mt-0.5 text-xs text-foreground/55">
                     Pick how you want to run models.
                   </p>
                 </div>
@@ -774,7 +774,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
               }
               className="h-72 w-full resize-none rounded-md border border-foreground/10 bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground/85 focus:outline-none focus:ring-1 focus:ring-foreground/20"
             />
-            <div className="mt-2 flex items-center justify-between text-[11px] text-foreground/55">
+            <div className="mt-2 flex items-center justify-between text-xs text-foreground/55">
               <ImportFormatHint preview={importPreview} />
               {importError && (
                 <span className="text-destructive">{importError}</span>
@@ -790,7 +790,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 <EyeOff className="h-3.5 w-3.5 text-foreground/60" />
                 Hide from transcript
               </Label>
-              <p className="mt-1 text-[11px] text-foreground/50">
+              <p className="mt-1 text-xs text-foreground/50">
                 Keep the imported messages folded into a collapsed card instead
                 of showing them inline. Either way they're sent to the model.
               </p>
@@ -843,7 +843,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 <Sparkles className="h-3.5 w-3.5 text-foreground/60" />
                 Compact context
               </Label>
-              <p className="mt-1 text-[11px] text-foreground/50">
+              <p className="mt-1 text-xs text-foreground/50">
                 Summarize older messages into a shorter export. Your chat isn't
                 changed.
               </p>
@@ -871,7 +871,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 onFocus={(e) => e.currentTarget.select()}
               />
             ) : exportError ? (
-              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-[13px] text-destructive">
                 {exportError}
               </div>
             ) : (

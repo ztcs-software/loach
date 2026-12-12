@@ -95,7 +95,7 @@ export function SkillsTab() {
             <Puzzle className="h-3.5 w-3.5 text-foreground/60" />
             Use skills
           </Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             The model picks a skill when your request fits it, or you can load one with{" "}
             <span className="font-mono">/skill</span>. It stays for the rest of the chat; remove its
             chip above the message box to drop it. Every enabled skill's name and description go
@@ -121,7 +121,7 @@ export function SkillsTab() {
             <Terminal className="h-3.5 w-3.5 text-foreground/60" />
             Let skills run scripts
           </Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Lets the model run the Python, bash, Node.js or PowerShell scripts a skill comes with,
             using what's installed on this computer. Every run asks you first and shows the command.
             A script runs as you, so it can reach any file and the network: only allow skills you
@@ -173,7 +173,7 @@ export function SkillsTab() {
             </Button>
           </div>
         </div>
-        <p className="text-[11px] text-foreground/50">
+        <p className="text-xs text-foreground/50">
           Read from Loach's skills folder and from <span className="font-mono">~/.agents/skills</span>,
           the folder other agents share. When both have a skill of the same name, Loach's is used.
         </p>
@@ -185,7 +185,7 @@ export function SkillsTab() {
         )}
 
         {catalog && catalog.skills.length > 0 && !enabled && (
-          <p className="text-[11px] text-foreground/50">
+          <p className="text-xs text-foreground/50">
             Skills are off, so none of these is offered — whatever its switch says.
           </p>
         )}
@@ -201,11 +201,11 @@ export function SkillsTab() {
                       the path, already faint, would turn unreadable. */}
                   <div className={cn("flex flex-wrap items-center gap-1.5", !skill.enabled && "opacity-60")}>
                     <span className="font-mono text-xs font-medium text-foreground/85">{skill.name}</span>
-                    <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] text-foreground/55">
+                    <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-2xs text-foreground/55">
                       {skill.source === "loach" ? "Loach" : "~/.agents"}
                     </span>
                   </div>
-                  <p className={cn("mt-0.5 text-[11px] text-foreground/55", !skill.enabled && "opacity-60")}>
+                  <p className={cn("mt-0.5 text-xs text-foreground/55", !skill.enabled && "opacity-60")}>
                     {skill.description}
                   </p>
                   {/* No width of its own (`w-0 min-w-full`): in the page's
@@ -213,13 +213,13 @@ export function SkillsTab() {
                       page instead of being cut short. Cut at the start, so
                       the skill's own folder stays in view. */}
                   <p
-                    className="mt-0.5 w-0 min-w-full truncate text-left font-mono text-[10px] text-foreground/40 [direction:rtl]"
+                    className="mt-0.5 w-0 min-w-full truncate text-left font-mono text-2xs text-foreground/40 [direction:rtl]"
                     title={skill.path}
                   >
                     <bdi>{skill.path}</bdi>
                   </p>
                   {skill.warnings.map((w) => (
-                    <p key={w} className="mt-0.5 flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-300">
+                    <p key={w} className="mt-0.5 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300">
                       <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
                       {w}
                     </p>
@@ -243,7 +243,7 @@ export function SkillsTab() {
               Not loaded
             </div>
             {catalog.problems.map((p) => (
-              <div key={p.path + p.message} className="text-[11px]">
+              <div key={p.path + p.message} className="text-xs">
                 <div className="font-mono text-foreground/60 [overflow-wrap:anywhere]">{p.path}</div>
                 <div className="text-foreground/70">{p.message}</div>
               </div>

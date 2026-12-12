@@ -42,7 +42,7 @@ function AgentRow({ agent, active }: { agent: AgentView; active: boolean }) {
       <div className="min-w-0 flex-1">
         <div className="truncate">{agent.name}</div>
         {agent.description && (
-          <p className="truncate text-[11px] text-foreground/50">{agent.description}</p>
+          <p className="truncate text-xs text-foreground/50">{agent.description}</p>
         )}
       </div>
       {active && <Check className="ml-2 h-3.5 w-3.5 shrink-0" />}
@@ -90,7 +90,7 @@ export function AgentSubmenu({
         {saved.length > 0 && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-foreground/45">
+            <DropdownMenuLabel className="text-foreground/45">
               Your agents
             </DropdownMenuLabel>
             {saved.map((a) => (
@@ -101,7 +101,7 @@ export function AgentSubmenu({
           </>
         )}
         <DropdownMenuSeparator />
-        <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-foreground/45">
+        <DropdownMenuLabel className="text-foreground/45">
           Built-in
         </DropdownMenuLabel>
         {builtIn.map((a) => (
@@ -145,10 +145,10 @@ export function AgentPalette({
     <div className="absolute bottom-full left-0 right-0 z-30 mb-2" onMouseDown={(e) => e.preventDefault()}>
       <div className="mx-auto w-full max-w-3xl rounded-2xl border border-foreground/10 bg-popover/95 p-1.5 text-popover-foreground shadow-xl backdrop-blur-xl">
         <div className="flex items-baseline justify-between px-3 pb-1 pt-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground/40">
+          <span className="eyebrow text-foreground/40">
             Pick an agent
           </span>
-          <span className="text-[10.5px] text-foreground/40">Tab to pick · Enter sends</span>
+          <span className="text-2xs text-foreground/40">Tab to pick · Enter sends</span>
         </div>
         <div
           ref={listRef}
@@ -178,8 +178,8 @@ export function AgentPalette({
                   <Icon className="h-4 w-4" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13.5px] text-foreground/90">{a.name}</span>
-                  <span className="block truncate text-[11.5px] text-foreground/45">
+                  <span className="block truncate text-sm text-foreground/90">{a.name}</span>
+                  <span className="block truncate text-xs text-foreground/45">
                     {a.builtIn ? `Built-in · ${a.description}` : (a.model ?? "Uses the chat's model")}
                   </span>
                 </span>

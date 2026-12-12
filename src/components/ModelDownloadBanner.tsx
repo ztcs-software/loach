@@ -38,7 +38,7 @@ export function ModelDownloadBanner() {
     return (
       <div className="mb-3 flex items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/[0.06] px-3.5 py-2.5">
         <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
-        <p className="min-w-0 flex-1 text-[12.5px] text-foreground/85">
+        <p className="min-w-0 flex-1 text-[13px] text-foreground/85">
           {failed.finished === "cancelled" ? (
             <>
               Downloading <span className="font-mono">{failed.target}</span> was cancelled.
@@ -67,11 +67,11 @@ export function ModelDownloadBanner() {
       <Download className="h-4 w-4 shrink-0 text-primary" />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <p className="truncate text-[12.5px] text-foreground/85">
+          <p className="truncate text-[13px] text-foreground/85">
             Downloading <span className="font-mono">{pull.target}</span> — ready
             to chat once it finishes.
           </p>
-          <span className="shrink-0 text-[11px] tabular-nums text-foreground/55">
+          <span className="shrink-0 text-xs tabular-nums text-foreground/55">
             {pct === null ? pull.status : `${pct}%`}
           </span>
         </div>

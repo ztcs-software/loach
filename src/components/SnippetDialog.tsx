@@ -233,14 +233,14 @@ function PlaceholderSummary({ prompt }: { prompt: string }) {
 
   if (found.length === 0) {
     return (
-      <p className="text-[11px] text-foreground/45">
+      <p className="text-xs text-foreground/45">
         Add a <span className="font-mono">{"{{NAME}}"}</span> placeholder to be asked for a value
         each time the snippet runs.
       </p>
     );
   }
   return (
-    <div className="space-y-1.5 text-[11px]">
+    <div className="space-y-1.5 text-xs">
       {valid.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           {valid.map((p) => (

@@ -162,7 +162,7 @@ export function SectionHeading({
 }) {
   return (
     <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
-      <h2 className="flex min-w-0 items-baseline gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-foreground/55">
+      <h2 className="flex min-w-0 items-baseline gap-2 eyebrow text-foreground/55">
         {title}
         {count !== undefined && <span className="font-medium tabular-nums tracking-normal text-foreground/35">{count}</span>}
         {hint && <span className="truncate font-normal normal-case tracking-normal text-foreground/40">{hint}</span>}
@@ -177,7 +177,7 @@ export function MetaChip({ children, title }: { children: React.ReactNode; title
   return (
     <span
       title={title}
-      className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-foreground/70"
+      className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-2xs font-medium text-foreground/70"
     >
       {children}
     </span>

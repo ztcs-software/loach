@@ -323,10 +323,10 @@ export function DataPanel() {
             <AlertTriangle className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <h4 className="text-[13.5px] font-semibold text-foreground">
+            <h4 className="text-sm font-semibold text-foreground">
               Erase &amp; Reset
             </h4>
-            <p className="mt-1 text-[12px] leading-relaxed text-foreground/60">
+            <p className="mt-1 text-xs leading-relaxed text-foreground/60">
               Permanently delete your data, or factory-reset the app to its
               default state. This operation cannot be undone. Consider
               performing an export first. Loach compacts its database file
@@ -349,7 +349,7 @@ export function DataPanel() {
         <div
           role="status"
           className={cn(
-            "mt-4 rounded-xl border px-3.5 py-2.5 text-[12.5px]",
+            "mt-4 rounded-xl border px-3.5 py-2.5 text-[13px]",
             message.tone === "error"
               ? "border-destructive/40 bg-destructive/10 text-destructive"
               : "border-foreground/10 bg-foreground/[0.04] text-foreground/75",
@@ -409,8 +409,8 @@ function DataRow({
           {icon}
         </div>
         <div className="min-w-0">
-          <h4 className="text-[13.5px] font-medium text-foreground">{title}</h4>
-          <p className="mt-1 text-[12px] leading-relaxed text-foreground/55">
+          <h4 className="text-sm font-medium text-foreground">{title}</h4>
+          <p className="mt-1 text-xs leading-relaxed text-foreground/55">
             {description}
           </p>
         </div>
@@ -538,11 +538,11 @@ function EraseDialog({
     <Dialog open={open} onOpenChange={busy ? undefined : onOpenChange}>
       <DialogContent className="max-w-lg gap-5">
         <div>
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+          <DialogTitle className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-destructive" />
             Erase &amp; Reset
           </DialogTitle>
-          <DialogDescription className="mt-1.5 text-[13px] text-foreground/60">
+          <DialogDescription className="mt-1.5">
             Choose what to erase. Nothing happens until you type{" "}
             <span className="font-mono font-semibold text-foreground/80">YES</span>{" "}
             and press the red button.
@@ -582,7 +582,7 @@ function EraseDialog({
         </div>
 
         <div>
-          <Label htmlFor="erase-confirm" className="text-[12px]">
+          <Label htmlFor="erase-confirm">
             Type <span className="font-mono font-semibold">YES</span> to confirm
           </Label>
           <Input
@@ -600,13 +600,13 @@ function EraseDialog({
 
         {lockConfigured && (usesPin || usesPassword) && (
           <div className="space-y-2.5 rounded-xl border border-foreground/10 bg-foreground/[0.025] p-3">
-            <p className="text-[12px] text-foreground/65">
+            <p className="text-xs text-foreground/65">
               The app lock is configured — enter your current credentials to
               authorise this destructive action.
             </p>
             {usesPin && (
               <div>
-                <Label htmlFor="erase-verify-pin" className="text-[12px]">Current PIN</Label>
+                <Label htmlFor="erase-verify-pin">Current PIN</Label>
                 <Input
                   id="erase-verify-pin"
                   className="mt-1.5"
@@ -629,7 +629,7 @@ function EraseDialog({
             )}
             {usesPassword && (
               <div>
-                <Label htmlFor="erase-verify-password" className="text-[12px]">Current password</Label>
+                <Label htmlFor="erase-verify-password">Current password</Label>
                 <Input
                   id="erase-verify-password"
                   className="mt-1.5"
@@ -645,7 +645,7 @@ function EraseDialog({
         )}
 
         {error && (
-          <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+          <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
             {error}
           </div>
         )}
@@ -744,7 +744,7 @@ function EraseOption({
         >
           {title}
         </div>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-foreground/60">
+        <p className="mt-0.5 text-xs leading-relaxed text-foreground/60">
           {body}
         </p>
       </div>
@@ -829,11 +829,11 @@ function ImportConfirm({
     <Dialog open={open} onOpenChange={busy ? undefined : onOpenChange}>
       <DialogContent className="max-w-md gap-5">
         <div>
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+          <DialogTitle className="flex items-center gap-2">
             <Upload className="h-4 w-4 text-foreground/70" />
             Import data
           </DialogTitle>
-          <DialogDescription className="mt-1.5 text-[13px] text-foreground/60">
+          <DialogDescription className="mt-1.5">
             Importing will replace ALL chats, Spaces, your Library (texts,
             files, links and datasets), memories, snippets, agents, MCP
             servers, and settings with the contents of the file you select next — a backup
@@ -846,13 +846,13 @@ function ImportConfirm({
 
         {lockConfigured && (usesPin || usesPassword) && (
           <div className="space-y-2.5 rounded-xl border border-foreground/10 bg-foreground/[0.025] p-3">
-            <p className="text-[12px] text-foreground/65">
+            <p className="text-xs text-foreground/65">
               The app lock is configured — enter your current credentials to
               continue.
             </p>
             {usesPin && (
               <div>
-                <Label htmlFor="reset-verify-pin" className="text-[12px]">Current PIN</Label>
+                <Label htmlFor="reset-verify-pin">Current PIN</Label>
                 <Input
                   id="reset-verify-pin"
                   className="mt-1.5"
@@ -875,7 +875,7 @@ function ImportConfirm({
             )}
             {usesPassword && (
               <div>
-                <Label htmlFor="reset-verify-password" className="text-[12px]">Current password</Label>
+                <Label htmlFor="reset-verify-password">Current password</Label>
                 <Input
                   id="reset-verify-password"
                   className="mt-1.5"
@@ -893,7 +893,7 @@ function ImportConfirm({
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+            className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
           >
             {error}
           </div>

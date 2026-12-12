@@ -334,7 +334,7 @@ export function TextEditorDialog() {
                 onChange={(e) => setBody(e.target.value)}
                 disabled={loading || loadFailed}
                 placeholder="Write or paste the text…"
-                className="min-h-[340px] rounded-2xl border-foreground/10 bg-foreground/[0.05] text-[13.5px] leading-relaxed"
+                className="min-h-[340px] rounded-2xl border-foreground/10 bg-foreground/[0.05] text-sm leading-relaxed"
                 onKeyDown={(e) => dialogEnter(e, () => void save(), { ready: canSave })}
               />
               {loading && (
@@ -743,7 +743,7 @@ export function ItemPreviewDialog() {
               className="mx-auto max-h-[60vh] rounded-xl object-contain"
             />
           ) : item.kind === "text" ? (
-            <Markdown content={full.content} className="text-[14px]" />
+            <Markdown content={full.content} className="text-sm" />
           ) : (
             <pre className="whitespace-pre-wrap break-words font-sans text-[13px] leading-relaxed text-foreground/80">
               {full.content}
@@ -756,7 +756,7 @@ export function ItemPreviewDialog() {
             {memberOf.map((d) => (
               <span
                 key={d.id}
-                className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-700 dark:text-violet-300"
+                className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-xs text-violet-700 dark:text-violet-300"
               >
                 {d.name}
               </span>
@@ -765,14 +765,14 @@ export function ItemPreviewDialog() {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-foreground/15 px-2 py-0.5 text-[11px] text-foreground/55 transition-colors hover:border-foreground/30 hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-foreground/15 px-2 py-0.5 text-xs text-foreground/55 transition-colors hover:border-foreground/30 hover:text-foreground"
                 >
                   <Plus className="h-3 w-3" />
                   Add to dataset
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-72 min-w-[200px] overflow-y-auto">
-                <DropdownMenuLabel className="text-xs text-foreground/50">Datasets</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-foreground/50">Datasets</DropdownMenuLabel>
                 {others.length === 0 && (
                   <DropdownMenuItem disabled>
                     {datasets.length === 0 ? "No datasets yet" : "Already in all of them"}

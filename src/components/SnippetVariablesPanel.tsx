@@ -90,11 +90,11 @@ export function SnippetVariablesPanel() {
             Variables
           </h2>
           {variables.length > 0 && (
-            <span className="text-[11px] text-foreground/45">
+            <span className="text-2xs text-foreground/45">
               {variables.length}
             </span>
           )}
-          <span className="ml-2 hidden text-[11px] text-foreground/45 sm:inline">
+          <span className="ml-2 hidden text-xs text-foreground/45 sm:inline">
             Reusable values for {`{{KEY}}`} placeholders inside snippets
           </span>
         </button>
@@ -104,7 +104,7 @@ export function SnippetVariablesPanel() {
           aria-label="New variable"
           className={cn(
             "absolute right-3 top-1/2 -translate-y-1/2",
-            "inline-flex h-7 items-center gap-1 rounded-lg border border-foreground/15 px-2 text-[11px] text-foreground/75 hover:bg-foreground/10",
+            "inline-flex h-7 items-center gap-1 rounded-lg border border-foreground/15 px-2 text-xs text-foreground/75 hover:bg-foreground/10",
           )}
         >
           <Plus className="h-3 w-3" />
@@ -125,9 +125,9 @@ export function SnippetVariablesPanel() {
               {variables.map((v) => (
                 <li
                   key={v.id}
-                  className="flex items-center gap-3 py-2 text-[13px]"
+                  className="flex items-center gap-3 py-2 text-sm"
                 >
-                  <span className="shrink-0 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/75">
+                  <span className="shrink-0 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-xs text-foreground/75">
                     {`{{${v.key}}}`}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-foreground/80">
@@ -138,7 +138,7 @@ export function SnippetVariablesPanel() {
                     )}
                   </span>
                   {v.description && (
-                    <span className="hidden min-w-0 max-w-[40%] truncate text-[11px] text-foreground/45 md:inline">
+                    <span className="hidden min-w-0 max-w-[40%] truncate text-xs text-foreground/45 md:inline">
                       {v.description}
                     </span>
                   )}
@@ -191,13 +191,13 @@ function BuiltInVariables() {
   ];
   return (
     <div className="mt-3 border-t border-foreground/[0.05] pt-3">
-      <h3 className="mb-1 text-[11px] font-medium text-foreground/55">
+      <h3 className="mb-1 text-xs font-medium text-foreground/55">
         Built in — filled in automatically
       </h3>
       <ul className="divide-y divide-foreground/[0.05]">
         {rows.map(([key, value]) => (
-          <li key={key} className="flex items-center gap-3 py-1.5 text-[13px]">
-            <span className="shrink-0 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/75">
+          <li key={key} className="flex items-center gap-3 py-1.5 text-sm">
+            <span className="shrink-0 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-xs text-foreground/75">
               {`{{${key}}}`}
             </span>
             <span className="min-w-0 flex-1 truncate text-foreground/60">

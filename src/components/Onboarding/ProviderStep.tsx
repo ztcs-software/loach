@@ -321,7 +321,7 @@ function ProviderCard({
       )}
     >
       {recommended && (
-        <span className="absolute right-3 top-3 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-primary">
+        <span className="absolute right-3 top-3 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium uppercase tracking-wider text-primary">
           Recommended
         </span>
       )}
@@ -329,12 +329,12 @@ function ProviderCard({
         {icon}
       </span>
       <div>
-        <h3 className="text-[15px] font-semibold">{title}</h3>
-        <p className="text-[11px] uppercase tracking-wider text-foreground/45">
+        <h3 className="text-md font-semibold">{title}</h3>
+        <p className="text-2xs uppercase tracking-wider text-foreground/45">
           {tagline}
         </p>
       </div>
-      <p className="text-[12.5px] leading-relaxed text-foreground/60">
+      <p className="text-[13px] leading-relaxed text-foreground/60">
         {description}
       </p>
     </button>
@@ -537,12 +537,12 @@ function OllamaPath({
             </Button>
           </div>
           {startError && (
-            <p className="mt-2 flex items-start gap-1.5 text-[11.5px] text-destructive">
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-destructive">
               <XCircle className="mt-0.5 h-3 w-3 shrink-0" />
               {startError}
             </p>
           )}
-          <p className="mt-2 flex items-center gap-1.5 text-[11px] text-foreground/45">
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-foreground/45">
             <RefreshCw className="h-3 w-3 animate-spin [animation-duration:3s]" />
             Rechecking automatically — this panel updates itself when Ollama
             comes up.
@@ -571,7 +571,7 @@ function OllamaPath({
 
       {editingUrl && (
         <div className="rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3">
-          <Label htmlFor="onboarding-ollama-url" className="text-[12px]">Ollama base URL</Label>
+          <Label htmlFor="onboarding-ollama-url">Ollama base URL</Label>
           <div className="mt-1.5 flex gap-2">
             <Input
               id="onboarding-ollama-url"
@@ -631,7 +631,7 @@ function StatusPanel({
         ? "border-amber-500/30 bg-amber-500/[0.06] text-amber-800 dark:text-amber-300"
         : "border-foreground/10 bg-foreground/[0.03] text-foreground/75";
   return (
-    <div className={cn("rounded-xl border p-3.5 text-[12.5px] leading-relaxed", palette)}>
+    <div className={cn("rounded-xl border p-3.5 text-[13px] leading-relaxed", palette)}>
       <div className="flex items-start gap-2.5">
         <span className="mt-0.5 shrink-0">{icon}</span>
         <div className="min-w-0 flex-1 text-foreground/85">
@@ -669,7 +669,7 @@ function ProviderSwitch({
   ];
   return (
     <div className="flex items-center gap-2">
-      <span id="provider-switch-label" className="text-[11.5px] text-foreground/50">
+      <span id="provider-switch-label" className="text-xs text-foreground/50">
         Provider
       </span>
       <div
@@ -686,7 +686,7 @@ function ProviderSwitch({
               aria-pressed={active}
               onClick={() => onChange(o.id)}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
                 "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 active
                   ? "bg-foreground/[0.10] text-foreground"
@@ -728,14 +728,14 @@ function OnboardingDefaultPicker({
   const current = models.find((m) => m.id === value);
   return (
     <div className="rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-3">
-      <Label className="text-[12px]">Default model</Label>
+      <Label>Default model</Label>
       <div className="mt-1.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="outline"
               size="sm"
-              className="w-full justify-between gap-2 font-mono text-[12.5px]"
+              className="w-full justify-between gap-2 font-mono text-[13px]"
             >
               <span className="truncate">{current?.label ?? current?.id ?? "Select a model"}</span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
@@ -755,7 +755,7 @@ function OnboardingDefaultPicker({
               <DropdownMenuItem
                 key={m.id}
                 onSelect={() => onSelect(m.id)}
-                className="gap-2 font-mono text-[12.5px]"
+                className="gap-2 font-mono text-[13px]"
               >
                 <Check
                   className={cn(
@@ -769,7 +769,7 @@ function OnboardingDefaultPicker({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p className="mt-1.5 text-[11px] text-foreground/50">{hint}</p>
+      <p className="mt-1.5 text-xs text-foreground/50">{hint}</p>
     </div>
   );
 }
@@ -794,7 +794,7 @@ function FitBadge({ fit }: { fit: FitVerdict | null }) {
   // future badge can't drift. Solid fills read identically in both themes.
   // A tick marks the good verdict; an exclamation marks everything below it.
   const pill =
-    "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium text-black/85";
+    "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium text-black/85";
   const icon = "h-2.5 w-2.5 shrink-0";
 
   if (fit.insufficientDisk) {
@@ -960,14 +960,14 @@ function ModelCatalog({
         <h3 className="text-[13px] font-medium">
           {recommended ? "Download models" : "Recommended models"}
         </h3>
-        <p className="mt-0.5 text-[11.5px] text-foreground/50">
+        <p className="mt-0.5 text-xs text-foreground/50">
           Sizes are approximate download. Badges are based on this machine's
           GPU memory, RAM, and free disk space.
         </p>
         <button
           type="button"
           onClick={jumpToCustomTag}
-          className="mt-1 text-[11.5px] text-primary underline underline-offset-2 hover:text-primary/80"
+          className="mt-1 text-xs text-primary underline underline-offset-2 hover:text-primary/80"
         >
           Have a specific tag in mind?
         </button>
@@ -1012,7 +1012,7 @@ function ModelCatalog({
                     )}
                   />
                   <span className="text-[13px] font-medium">{fam.family}</span>
-                  <span className="text-[11px] text-foreground/45">
+                  <span className="text-xs text-foreground/45">
                     {fam.variants.length}{" "}
                     {fam.variants.length === 1 ? "variant" : "variants"}
                   </span>
@@ -1023,7 +1023,7 @@ function ModelCatalog({
                     e.stopPropagation();
                     void openExternal(fam.url);
                   }}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground"
                 >
                   <ExternalLink className="h-3 w-3" />
                   ollama.com
@@ -1065,8 +1065,8 @@ function ModelCatalog({
       </ul>
 
       <div className="rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-3">
-        <Label htmlFor="onboarding-custom-tag" className="text-[12px]">Pull a custom tag</Label>
-        <p className="mt-0.5 text-[11px] text-foreground/50">
+        <Label htmlFor="onboarding-custom-tag">Pull a custom tag</Label>
+        <p className="mt-0.5 text-xs text-foreground/50">
           Any tag from{" "}
           <button
             type="button"
@@ -1084,7 +1084,7 @@ function ModelCatalog({
             value={customTag}
             onChange={(e) => setCustomTag(e.target.value)}
             placeholder="model:tag"
-            className="h-9 font-mono text-[12.5px]"
+            className="h-9 font-mono text-[13px]"
           />
           <Button
             size="sm"
@@ -1133,14 +1133,14 @@ function RecommendationCard({
 
   return (
     <div className="rounded-xl border border-primary/25 bg-primary/[0.05] p-3.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-primary">
+      <div className="flex items-center gap-1.5 eyebrow text-primary">
         <Sparkles className="h-3 w-3" />
         Recommended for this machine
       </div>
       <div className="mt-2 flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-[13.5px] font-medium">{variant.tag}</p>
-          <p className="mt-0.5 text-[11.5px] text-foreground/60">
+          <p className="font-mono text-sm font-medium">{variant.tag}</p>
+          <p className="mt-0.5 text-xs text-foreground/60">
             ~{formatGb(variant.sizeGb)} download ·{" "}
             {variant.residentGb !== undefined && `~${formatGb(variant.residentGb)} in memory · `}
             {fit.tier === "comfortable"
@@ -1155,12 +1155,12 @@ function RecommendationCard({
           </p>
         </div>
         {done ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-800 dark:text-emerald-300">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-1 text-2xs text-emerald-800 dark:text-emerald-300">
             <Check className="h-3 w-3" />
             Ready
           </span>
         ) : downloading ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-foreground/55">
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-foreground/55">
             <Loader2 className="h-3 w-3 animate-spin" />
             {fmtPct(run!)}
           </span>
@@ -1184,7 +1184,7 @@ function RecommendationCard({
       {/* Name the constraint actually used. Showing a RAM figure to someone
           with a discrete GPU describes the wrong bottleneck — VRAM is what
           decides whether the model runs on the card or spills to the CPU. */}
-      <p className="mt-2 text-[11px] text-foreground/45">
+      <p className="mt-2 text-xs text-foreground/45">
         Based on {formatGb(basis.totalGb)}{" "}
         {basis.kind === "vram" ? `VRAM${gpuName ? ` · ${gpuName}` : ""}` : "RAM"}
         {diskGb !== null && ` · ${formatGb(diskGb)} free on disk`}
@@ -1218,18 +1218,18 @@ function VariantRow({
   const failed = run?.finished === "error";
 
   return (
-    <div className="flex items-center gap-3 px-3.5 py-2 text-[12.5px]">
+    <div className="flex items-center gap-3 px-3.5 py-2 text-[13px]">
       <CircleDot className="h-3 w-3 text-foreground/30" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{label}</span>
-          <span className="text-[11px] text-foreground/45">
+          <span className="text-xs text-foreground/45">
             ~{formatGb(sizeGb)}
             {residentGb !== undefined && ` download · ~${formatGb(residentGb)} in memory`}
           </span>
           <FitBadge fit={fit} />
         </div>
-        <p className="font-mono text-[11px] text-foreground/40">{tag}</p>
+        <p className="font-mono text-xs text-foreground/40">{tag}</p>
         {run && (
           <div className="mt-1.5">
             <ProgressBar run={run} />
@@ -1237,7 +1237,7 @@ function VariantRow({
         )}
       </div>
       {done ? (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-800 dark:text-emerald-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-2xs text-emerald-800 dark:text-emerald-300">
           <Check className="h-3 w-3" />
           Ready
         </span>
@@ -1247,7 +1247,7 @@ function VariantRow({
           Retry
         </Button>
       ) : downloading ? (
-        <span className="inline-flex items-center gap-1 text-[11px] text-foreground/55">
+        <span className="inline-flex items-center gap-1 text-xs text-foreground/55">
           <Loader2 className="h-3 w-3 animate-spin" />
           {fmtPct(run!)}
         </span>
@@ -1271,7 +1271,7 @@ function VariantRow({
 function ProgressBar({ run }: { run: AdminProgress }) {
   if (run.finished === "error") {
     return (
-      <p className="flex items-center gap-1.5 text-[11px] text-destructive">
+      <p className="flex items-center gap-1.5 text-xs text-destructive">
         <XCircle className="h-3 w-3" />
         {run.error ?? "Pull failed"}
       </p>
@@ -1281,7 +1281,7 @@ function ProgressBar({ run }: { run: AdminProgress }) {
   return (
     <div>
       <PullProgress run={run} />
-      <p className="mt-1 text-[10.5px] text-foreground/45">
+      <p className="mt-1 text-xs text-foreground/45">
         {run.status}
         {pct !== null && ` · ${pct}%`}
       </p>
@@ -1450,7 +1450,7 @@ function OpenAIPath({
     <div className="space-y-4">
       <div className="rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-4 space-y-4">
         <div>
-          <Label htmlFor="onboarding-openai-url" className="text-[12px]">Base URL</Label>
+          <Label htmlFor="onboarding-openai-url">Base URL</Label>
           <Input
             id="onboarding-openai-url"
             value={urlDraft}
@@ -1458,14 +1458,14 @@ function OpenAIPath({
             placeholder="https://api.openai.com/v1"
             className="mt-1.5 h-9"
           />
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Override to use vLLM, LM Studio, LiteLLM, or any
             OpenAI-compatible proxy.
           </p>
         </div>
 
         <div>
-          <Label htmlFor="onboarding-openai-key" className="text-[12px]">API key</Label>
+          <Label htmlFor="onboarding-openai-key">API key</Label>
           <div className="mt-1.5 flex gap-2">
             <div className="relative flex-1">
               <Input
@@ -1474,7 +1474,7 @@ function OpenAIPath({
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 placeholder={keySet ? "•••••••• (stored)" : "sk-…"}
-                className="h-9 pr-9 font-mono text-[12.5px]"
+                className="h-9 pr-9 font-mono text-[13px]"
               />
               <button
                 type="button"
@@ -1506,7 +1506,7 @@ function OpenAIPath({
               {busy ? "Verifying" : "Verify & save"}
             </Button>
           </div>
-          <p className="mt-1.5 text-[11px] text-foreground/50">
+          <p className="mt-1.5 text-xs text-foreground/50">
             Local servers like LM Studio usually need no key — leave it blank.
             Keys are stored in your OS credential manager, never written to
             disk in plain text.{" "}
@@ -1523,20 +1523,20 @@ function OpenAIPath({
         </div>
 
         {error && (
-          <p className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[12px] text-destructive">
+          <p className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             {error}
           </p>
         )}
 
         {verified && !error && (
-          <p className="flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[12px] text-emerald-800 dark:text-emerald-300">
+          <p className="flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[13px] text-emerald-800 dark:text-emerald-300">
             <Check className="h-3.5 w-3.5" />
             Connection verified — you're ready to chat.
           </p>
         )}
         {keySet && !verified && !error && (
-          <p className="flex items-center gap-1.5 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-3 py-2 text-[12px] text-foreground/65">
+          <p className="flex items-center gap-1.5 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-3 py-2 text-[13px] text-foreground/65">
             <KeyRound className="h-3.5 w-3.5" />
             Key stored — not verified yet.
           </p>

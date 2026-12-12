@@ -61,7 +61,7 @@ export function CodeView({
 
   return (
     <div className="flex-1 overflow-auto">
-      <div className="flex w-max min-w-full font-mono text-[12.5px] leading-[1.65]">
+      <div className="flex w-max min-w-full font-mono text-[13px] leading-[1.65]">
         <pre
           aria-hidden
           // /40 for the same reason as CodeBlock's gutter — /30 remaps to

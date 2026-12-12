@@ -36,8 +36,8 @@ export function PlanChecklist({ sessionId }: { sessionId: string }) {
     >
       <div className="flex items-center gap-2">
         <ListChecks className="h-4 w-4 shrink-0 text-primary" />
-        <span className="text-[12.5px] font-medium text-foreground/85">Plan</span>
-        <span className="text-[11.5px] text-foreground/50">
+        <span className="text-[13px] font-medium text-foreground/85">Plan</span>
+        <span className="text-xs text-foreground/50">
           {done} of {steps.length} done
         </span>
         <div className="flex-1" />
@@ -65,7 +65,7 @@ export function PlanChecklist({ sessionId }: { sessionId: string }) {
       {!collapsed && (
         <ol className="mt-1.5 max-h-40 space-y-1 overflow-y-auto pr-1">
           {steps.map((s, i) => (
-            <li key={i} className="flex items-start gap-2 text-[12.5px] leading-snug">
+            <li key={i} className="flex items-start gap-2 text-[13px] leading-snug">
               <span
                 aria-label={s.status.replace("_", " ")}
                 className={cn(

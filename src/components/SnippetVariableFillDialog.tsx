@@ -114,7 +114,7 @@ export function SnippetVariableFillDialog() {
         <div className="mt-2 space-y-3">
           {pending.unresolved.map((key, idx) => (
             <label key={key} className="block space-y-1.5">
-              <span className="font-mono text-[11px] text-foreground/65">
+              <span className="font-mono text-xs text-foreground/65">
                 {`{{${key}}}`}
               </span>
               <Input

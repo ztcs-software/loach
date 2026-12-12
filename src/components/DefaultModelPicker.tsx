@@ -62,7 +62,7 @@ export function DefaultModelPicker({
           {pinned ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-foreground/90">{model}</span>
-              <span className="shrink-0 text-[11px] text-foreground/45">{providerName(provider!)}</span>
+              <span className="shrink-0 text-xs text-foreground/45">{providerName(provider!)}</span>
             </span>
           ) : (
             <span className="text-foreground/55">{unpinnedLabel}</span>
@@ -90,7 +90,7 @@ export function DefaultModelPicker({
         <DropdownMenuItem onSelect={() => onChange(null, null)}>
           <Check className={cn("h-4 w-4 shrink-0", pinned && "opacity-0")} />
           {unpinnedLabel}
-          <span className="ml-auto pl-3 text-[11px] text-foreground/45">{unpinnedHint}</span>
+          <span className="ml-auto pl-3 text-xs text-foreground/45">{unpinnedHint}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="flex items-center gap-1.5">

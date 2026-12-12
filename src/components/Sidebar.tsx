@@ -96,7 +96,7 @@ export function Sidebar() {
 
 /** Caption classes shared by the list's section captions and the pinned
  *  copy `ChatScroller` lays over the top of the list. */
-const CAPTION = "px-3 pt-1 pb-1 select-none text-[10px] font-semibold uppercase tracking-[0.12em] text-foreground/40";
+const CAPTION = "px-3 pt-1 pb-1 select-none eyebrow text-foreground/40";
 
 /**
  * The chat list's scroller. Once a section's caption scrolls off the top, a
@@ -767,7 +767,7 @@ function FolderSection({
 }) {
   return (
     <div>
-      <div data-caption="Folders" className="px-3 pb-1 select-none text-[10px] font-semibold uppercase tracking-[0.12em] text-foreground/40">
+      <div data-caption="Folders" className="px-3 pb-1 select-none eyebrow text-foreground/40">
         Folders
       </div>
       <ul className="space-y-0.5">
@@ -867,7 +867,7 @@ function FolderRow({
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] tabular-nums text-foreground/40 transition-opacity",
+            "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-2xs tabular-nums text-foreground/40 transition-opacity",
             menuOpen ? "opacity-0" : "opacity-100 group-hover/row:opacity-0",
           )}
         >
@@ -1317,7 +1317,7 @@ function SidebarFooter() {
         >
           <Archive className="h-4 w-4 text-foreground/55" />
           <span>Archived</span>
-          <span className="ml-auto text-[11px] text-foreground/45">
+          <span className="ml-auto text-2xs text-foreground/45">
             {archivedCount}
           </span>
         </button>

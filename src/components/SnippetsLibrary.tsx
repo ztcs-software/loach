@@ -222,7 +222,7 @@ function SnippetCard({
       />
       {/* Title + actions menu */}
       <header className="flex items-start justify-between gap-2">
-        <h3 className="line-clamp-1 flex-1 text-[15px] font-semibold text-foreground/90">
+        <h3 className="line-clamp-1 flex-1 text-md font-semibold text-foreground/90">
           {snippet.title}
         </h3>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -261,7 +261,7 @@ function SnippetCard({
       </header>
 
       {/* Prompt body — fenced look so it reads as code/template, not chrome. */}
-      <p className="mt-3 line-clamp-4 whitespace-pre-wrap text-[12.5px] leading-relaxed text-foreground/60">
+      <p className="mt-3 line-clamp-4 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/60">
         {snippet.prompt}
       </p>
 
@@ -271,7 +271,7 @@ function SnippetCard({
 
       {/* Footer: meta on the left, Run on the right */}
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-foreground/45">
+        <div className="flex min-w-0 items-center gap-2 text-2xs text-foreground/45">
           {snippet.provider && snippet.model ? (
             <span
               className="inline-flex max-w-[16ch] items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2 py-0.5 text-foreground/65"

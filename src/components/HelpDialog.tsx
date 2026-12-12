@@ -56,7 +56,7 @@ export function HelpDialog() {
               key={groupName}
               className={cn(gi > 0 && "mt-4")}
             >
-              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-foreground/45">
+              <div className="mb-1.5 eyebrow text-foreground/45">
                 {groupName}
               </div>
               <ul className="space-y-0.5">
@@ -72,7 +72,7 @@ export function HelpDialog() {
                       )}
                     </span>
                     {cmd.subcommands && cmd.subcommands.length > 0 && !cmd.usage && (
-                      <span className="font-mono text-[12px] text-foreground/45">
+                      <span className="font-mono text-xs text-foreground/45">
                         {cmd.subcommands.join(" | ")}
                       </span>
                     )}

@@ -338,7 +338,7 @@ function PickerBody({
                     aria-pressed={tab === t}
                     onClick={() => setTab(t)}
                     className={cn(
-                      "rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors",
+                      "rounded-full px-3 py-1 text-xs font-medium transition-colors",
                       tab === t
                         ? "bg-foreground/[0.10] text-foreground"
                         : "text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground",
@@ -396,11 +396,11 @@ function PickerBody({
                           </span>
                           {r.icon}
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13.5px] text-foreground/90">{r.title}</span>
-                            <span className="block truncate text-[11.5px] text-foreground/45">{r.sub}</span>
+                            <span className="block truncate text-sm text-foreground/90">{r.title}</span>
+                            <span className="block truncate text-xs text-foreground/45">{r.sub}</span>
                           </span>
                           {r.locked && (
-                            <span className="shrink-0 text-[11px] text-foreground/45">{r.locked}</span>
+                            <span className="shrink-0 text-xs text-foreground/45">{r.locked}</span>
                           )}
                         </button>
                       </li>
@@ -411,7 +411,7 @@ function PickerBody({
             </div>
 
             {error && (
-              <p role="alert" className="mx-6 mt-3 text-[12px] text-destructive [overflow-wrap:anywhere]">
+              <p role="alert" className="mx-6 mt-3 text-xs text-destructive [overflow-wrap:anywhere]">
                 {error}
               </p>
             )}

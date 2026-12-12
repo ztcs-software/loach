@@ -255,7 +255,7 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
         // Revealed: this card is the only consent for an MCP tool, and a
         // payload hidden in invisible characters (tag characters, bidi
         // controls) read here as text that looks harmless.
-        <pre className="mt-2 max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-[11px] leading-snug text-foreground/80 whitespace-pre-wrap break-words">
+        <pre className="mt-2 max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-xs leading-snug text-foreground/80 whitespace-pre-wrap break-words">
           <Revealed text={formatArgs(call.arguments) || "{}"} />
         </pre>
       )}
@@ -300,7 +300,7 @@ function LiveText({ live, folded }: { live: NonNullable<ToolCallRecord["live"]>;
   return (
     <p
       className={cn(
-        "whitespace-pre-wrap text-[11px] leading-snug text-foreground/55 [overflow-wrap:anywhere]",
+        "whitespace-pre-wrap text-xs leading-snug text-foreground/55 [overflow-wrap:anywhere]",
         folded && "ml-5 mt-1",
         !folded && "max-h-40 overflow-auto",
         live.thinking && "italic",
@@ -375,14 +375,14 @@ function ToolCallItem({
         </span>
         {call.via && !nested && (
           <span
-            className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] text-foreground/55"
+            className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-px text-2xs text-foreground/55"
             title={`Called by the ${call.via} agent, working on a task handed to it`}
           >
             via {call.via}
           </span>
         )}
         {(denied || interrupted) && (
-          <span className="ml-auto shrink-0 text-[10.5px] uppercase tracking-wider text-foreground/45">
+          <span className="ml-auto shrink-0 eyebrow text-foreground/45">
             {denied ? (call.timed_out ? "No answer" : "Denied") : "Interrupted"}
           </span>
         )}
@@ -394,24 +394,24 @@ function ToolCallItem({
               {/* Not uppercased: the title carries a path, and `README.md`
                   and `readme.md` are different files on a case-sensitive
                   filesystem. */}
-              <div className="text-[10.5px] text-foreground/45 [overflow-wrap:anywhere]">
+              <div className="text-xs text-foreground/45 [overflow-wrap:anywhere]">
                 {preview.title}
               </div>
               {preview.body}
             </div>
           ) : (
             <div>
-              <div className="mb-0.5 text-[10.5px] uppercase tracking-wider text-foreground/40">
+              <div className="mb-0.5 eyebrow text-foreground/40">
                 Arguments
               </div>
-              <pre className="max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-[11px] leading-snug text-foreground/80 whitespace-pre-wrap break-words">
+              <pre className="max-h-40 overflow-auto rounded border border-foreground/10 bg-foreground/[0.04] px-2 py-1.5 font-mono text-xs leading-snug text-foreground/80 whitespace-pre-wrap break-words">
                 <Revealed text={argsText || "{}"} />
               </pre>
             </div>
           )}
           {subCalls && subCalls.length > 0 && (
             <div>
-              <div className="mb-0.5 text-[10.5px] uppercase tracking-wider text-foreground/40">
+              <div className="mb-0.5 eyebrow text-foreground/40">
                 {delegatedTo(call) ? `${delegatedTo(call)}'s tool calls` : "Tool calls"}
               </div>
               <div className="space-y-1.5">
@@ -424,12 +424,12 @@ function ToolCallItem({
           {pending && call.live && <LiveText live={call.live} />}
           {!pending && (
             <div>
-              <div className="mb-0.5 text-[10.5px] uppercase tracking-wider text-foreground/40">
+              <div className="mb-0.5 eyebrow text-foreground/40">
                 {denied ? "Not run" : interrupted ? "Interrupted" : failed ? "Error" : "Result"}
               </div>
               <pre
                 className={cn(
-                  "max-h-64 overflow-auto rounded border px-2 py-1.5 font-mono text-[11px] leading-snug whitespace-pre-wrap break-words",
+                  "max-h-64 overflow-auto rounded border px-2 py-1.5 font-mono text-xs leading-snug whitespace-pre-wrap break-words",
                   failed
                     ? "border-red-500/30 bg-red-500/[0.06] text-red-700 dark:text-red-200"
                     : "border-foreground/10 bg-foreground/[0.04] text-foreground/80",
@@ -440,7 +440,7 @@ function ToolCallItem({
             </div>
           )}
           {pending && (
-            <div className="text-[11px] italic text-foreground/50">
+            <div className="text-xs italic text-foreground/50">
               {call.awaiting_approval ? "Waiting for your approval…" : "Running…"}
             </div>
           )}
@@ -570,7 +570,7 @@ function ExpandableUserText({ content }: { content: string }) {
         ref={ref}
         data-prompt-text
         className={cn(
-          "whitespace-pre-wrap text-sm leading-relaxed",
+          "whitespace-pre-wrap text-md leading-relaxed",
           // `line-clamp-[10]` falls back gracefully when the content is
           // shorter than the limit (no visible clamp, no toggle rendered).
           !expanded && "line-clamp-[10]",
@@ -582,7 +582,7 @@ function ExpandableUserText({ content }: { content: string }) {
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-medium text-foreground/55 transition-colors hover:text-foreground"
+          className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-foreground/55 transition-colors hover:text-foreground"
         >
           {expanded ? (
             <>
@@ -1106,7 +1106,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
           )
         ) : !hasText && !isStreaming && !message.thinking && toolCalls.length === 0 ? (
           // Stopped before anything arrived: say so, not an empty gap.
-          <p className="py-1 text-[12px] italic text-muted-foreground">Stopped before replying.</p>
+          <p className="py-1 text-xs italic text-muted-foreground">Stopped before replying.</p>
         ) : (
           <div ref={bodyRef} data-search-root>
             <MarkdownSourceProvider value={markdownSource}>
@@ -1115,9 +1115,9 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                   done, fall back to the plain whole-message render so the
                   settled view (and its full highlighting) is unchanged. */}
               {isStreaming ? (
-                <StreamingMarkdown content={message.content} math />
+                <StreamingMarkdown content={message.content} math className="text-md" />
               ) : (
-                <Markdown content={message.content} math />
+                <Markdown content={message.content} math className="text-md" />
               )}
             </MarkdownSourceProvider>
           </div>
@@ -1259,14 +1259,14 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
             {isPinned && (
               <span
                 title="Pinned — unpin from the ⋯ menu"
-                className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[10.5px] font-medium text-foreground/60"
+                className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-2xs font-medium text-foreground/60"
               >
                 <Pin className="h-3 w-3" />
                 Pinned
               </span>
             )}
             {showMetrics && (
-              <span className="text-[11px] font-mono text-muted-foreground">
+              <span className="text-2xs font-mono text-muted-foreground">
                 ⏱ {showMetrics.tokens_per_second.toFixed(1)} tok/s ·{" "}
                 {showMetrics.tokens} tok ·{" "}
                 {(showMetrics.elapsed_ms / 1000).toFixed(2)}s

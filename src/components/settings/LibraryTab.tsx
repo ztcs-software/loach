@@ -305,8 +305,8 @@ export function LibraryTab() {
             return (
               <li key={s.tag} className="flex items-center gap-3 px-3.5 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-[12.5px] text-foreground/85">{s.tag}</div>
-                  <div className="truncate text-[11.5px] text-foreground/45">{s.note}</div>
+                  <div className="truncate font-mono text-sm text-foreground/85">{s.tag}</div>
+                  <div className="truncate text-xs text-foreground/45">{s.note}</div>
                 </div>
                 {active ? (
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">

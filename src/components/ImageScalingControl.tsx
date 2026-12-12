@@ -79,7 +79,7 @@ export function ImageScalingControl({
         ))}
       </div>
       {value?.enabled && <SizeRow value={value} onChange={onChange} />}
-      <p className="text-[11px] leading-snug text-foreground/50">{hint}</p>
+      <p className="text-xs leading-snug text-foreground/50">{hint}</p>
     </div>
   );
 }

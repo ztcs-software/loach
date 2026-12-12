@@ -99,7 +99,7 @@ function Customizer({ setIndex, onDone }: { setIndex: number; onDone: () => void
         aria-label="Preview"
         className="rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-5 pb-4 pt-3"
       >
-        <p className="mb-3 text-[10.5px] font-medium uppercase tracking-wider text-foreground/40">
+        <p className="mb-3 eyebrow text-foreground/40">
           Preview
         </p>
         <div
@@ -127,14 +127,14 @@ function Customizer({ setIndex, onDone }: { setIndex: number; onDone: () => void
                   selected && "ring-2 ring-primary/70 ring-offset-2 ring-offset-background",
                 )}
               >
-                <span className="text-[10px] tabular-nums text-foreground/40">{i + 1}</span>
+                <span className="text-2xs tabular-nums text-foreground/40">{i + 1}</span>
                 {id && <SquareTerminal className="h-3 w-3 shrink-0 opacity-60" />}
                 <span className={cn("truncate", !id && !live.suggestions && "italic")}>{label}</span>
               </button>
             );
           })}
         </div>
-        <p className="mt-3 text-center text-[11px] text-foreground/40">
+        <p className="mt-3 text-center text-xs text-foreground/40">
           {live.suggestions
             ? "Dashed pills are suggestions and change with each new chat."
             : "Empty slots aren't shown — the other pills close up."}
@@ -283,10 +283,10 @@ function Option({
       <span className="shrink-0 text-foreground/50">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-foreground/90">{title}</span>
-        <span className="block truncate text-[11.5px] text-foreground/45">{detail}</span>
+        <span className="block truncate text-xs text-foreground/45">{detail}</span>
       </span>
       {badge && (
-        <span className="shrink-0 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[10.5px] text-foreground/55">
+        <span className="shrink-0 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-2xs text-foreground/55">
           {badge}
         </span>
       )}

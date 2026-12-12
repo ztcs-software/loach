@@ -72,7 +72,7 @@ export function FinalStep({ onClose }: { onClose: () => void }) {
         <h1 className="text-2xl font-semibold tracking-tight">
           {noModel ? "Your download didn't finish" : downloading ? "Setup complete" : "You're all set"}
         </h1>
-        <p className="mt-2.5 max-w-sm text-[13.5px] leading-relaxed text-foreground/60">
+        <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-foreground/60">
           {noModel ? (
             <>
               There's no model to chat with yet. Go back to pick or pull one —
@@ -93,12 +93,12 @@ export function FinalStep({ onClose }: { onClose: () => void }) {
 
         {noModel ? (
           <div className="mt-8 flex items-center gap-2">
-            <Button variant="ghost" onClick={() => void handleStart()} className="px-5 py-5 text-[14px]">
+            <Button variant="ghost" onClick={() => void handleStart()} className="px-5 py-5">
               Finish anyway
             </Button>
             <Button
               onClick={() => useOnboardingStore.setState({ step: "provider" })}
-              className="gap-2 px-6 py-5 text-[14px]"
+              className="gap-2 px-6 py-5"
             >
               Pick a model
             </Button>
@@ -106,7 +106,7 @@ export function FinalStep({ onClose }: { onClose: () => void }) {
         ) : (
           <Button
             onClick={() => void handleStart()}
-            className="mt-8 gap-2 px-6 py-5 text-[14px]"
+            className="mt-8 gap-2 px-6 py-5"
           >
             {downloading ? "Explore Loach" : "Start chatting"}
           </Button>

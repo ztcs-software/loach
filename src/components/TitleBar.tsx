@@ -180,7 +180,7 @@ export function TitleBar() {
           className="inline-block self-center"
         />
         <span className="text-xs font-medium tracking-wide text-foreground/80">Loach</span>
-        <span className="font-mono text-[10px] text-foreground/45" aria-label={`version ${__APP_VERSION__}`}>
+        <span className="font-mono text-2xs text-foreground/45" aria-label={`version ${__APP_VERSION__}`}>
           v{__APP_VERSION__}
         </span>
       </div>
@@ -218,7 +218,7 @@ export function TitleBar() {
             <span className="min-w-0 flex-1 truncate text-left text-xs">
               Search chats, messages, Spaces…
             </span>
-            <kbd className="rounded border border-foreground/10 bg-foreground/[0.05] px-1 py-px font-mono text-[10px] tracking-wider text-foreground/40">
+            <kbd className="rounded border border-foreground/10 bg-foreground/[0.05] px-1 py-px font-mono text-2xs tracking-wider text-foreground/40">
               {SEARCH_SHORTCUT}
             </kbd>
           </button>

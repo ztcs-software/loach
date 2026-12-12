@@ -88,10 +88,10 @@ export function WorkspaceNotice({
         </button>
       </span>
       {instructions && (
-        <span className="shrink-0 text-[10px] tracking-wide opacity-80">{instructions.file}</span>
+        <span className="shrink-0 text-2xs tracking-wide opacity-80">{instructions.file}</span>
       )}
       {!toolsEnabled && (
-        <span className="shrink-0 text-[10px] uppercase tracking-wider opacity-80">tools off</span>
+        <span className="shrink-0 text-2xs uppercase tracking-wider opacity-80">tools off</span>
       )}
       <ChipRemove label="Remove workspace directory" onClick={onRemove} disabled={locked} />
       {/* The `title` above is a mouse-only tooltip; this is the same

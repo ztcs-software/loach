@@ -245,7 +245,7 @@ export function CodeCanvas() {
           <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground/85">
             {heading}
           </h2>
-          <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground/55">
+          <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 font-mono text-2xs uppercase tracking-wider text-foreground/55">
             {badgeLabel}
           </span>
         </div>
@@ -254,7 +254,7 @@ export function CodeCanvas() {
             variant="ghost"
             size="sm"
             onClick={() => void onOpenInVscode()}
-            className="h-7 gap-1 rounded-md px-2 text-[11px] text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+            className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
             title="Open in VS Code"
           >
             <VsCodeIcon className="h-3.5 w-3.5" /> VS Code
@@ -263,7 +263,7 @@ export function CodeCanvas() {
             variant="ghost"
             size="sm"
             onClick={() => void onCopy()}
-            className="h-7 gap-1 rounded-md px-2 text-[11px] text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+            className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
             title="Copy code"
           >
             {copied ? (
@@ -280,7 +280,7 @@ export function CodeCanvas() {
             variant="ghost"
             size="sm"
             onClick={onExport}
-            className="h-7 gap-1 rounded-md px-2 text-[11px] text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+            className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
             title={`Export to ${defaultFilename(displayLanguage)}`}
           >
             <Download className="h-3.5 w-3.5" /> Export
@@ -292,10 +292,10 @@ export function CodeCanvas() {
         <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-foreground/[0.06] px-3">
           <Tabs value={view} onValueChange={(v) => setView(v as CanvasView)}>
             <TabsList className="h-7 rounded-lg p-0.5">
-              <TabsTrigger value="code" className="rounded-md px-2.5 py-0.5 text-[11px]">
+              <TabsTrigger value="code" className="rounded-md px-2.5 py-0.5 text-xs">
                 Code
               </TabsTrigger>
-              <TabsTrigger value="preview" className="rounded-md px-2.5 py-0.5 text-[11px]">
+              <TabsTrigger value="preview" className="rounded-md px-2.5 py-0.5 text-xs">
                 Preview
               </TabsTrigger>
             </TabsList>
@@ -303,7 +303,7 @@ export function CodeCanvas() {
           {showPreview && (
             <div className="flex min-w-0 items-center gap-1">
               <span
-                className="truncate text-[11px] text-foreground/45"
+                className="truncate text-xs text-foreground/45"
                 title="Previews run sandboxed and offline: scripts, stylesheets, images and fonts from the web don't load, and the page can't reach Loach or your files."
               >
                 {runScripts ? "Offline sandbox" : "Offline sandbox · scripts off"}
@@ -313,7 +313,7 @@ export function CodeCanvas() {
                 size="sm"
                 onClick={() => setScriptsFor(runScripts ? null : displayCode)}
                 disabled={bindingStreaming}
-                className="h-7 shrink-0 gap-1 rounded-md px-2 text-[11px] text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+                className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
                 title={
                   runScripts
                     ? "Show the page with its scripts off"
@@ -330,7 +330,7 @@ export function CodeCanvas() {
                 size="sm"
                 onClick={() => setReloadNonce((n) => n + 1)}
                 disabled={bindingStreaming}
-                className="h-7 shrink-0 gap-1 rounded-md px-2 text-[11px] text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+                className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
                 title="Reload preview"
               >
                 <RotateCw className="h-3.5 w-3.5" /> Reload

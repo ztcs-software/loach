@@ -14,10 +14,12 @@ import { cn } from "@/lib/utils";
  * reads `--font-scale`.
  * ─────────────────────────────────────────────────────────────────── */
 
+// Each preview is 16px times that option's `--font-scale` in globals.css
+// (0.85 / 0.93 / 1.05), so the "Aa" shows the size the option really gives.
 const FONT_SIZE_OPTIONS: { value: FontSize; label: string; previewPx: number }[] = [
-  { value: "small",  label: "Small",  previewPx: 12 },
-  { value: "normal", label: "Normal", previewPx: 14 },
-  { value: "large",  label: "Large",  previewPx: 16 },
+  { value: "small",  label: "Small",  previewPx: 13.6 },
+  { value: "normal", label: "Normal", previewPx: 14.9 },
+  { value: "large",  label: "Large",  previewPx: 16.8 },
 ];
 
 const KEEP_ALIVE_OPTIONS: { value: OllamaKeepAlive; label: string }[] = [
@@ -53,7 +55,7 @@ export function KeepAliveSwitch({
             aria-pressed={selected}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "flex items-center justify-center rounded-xl px-3 py-2 text-[12px] font-medium transition-colors",
+              "flex items-center justify-center rounded-xl px-3 py-2 text-xs font-medium transition-colors",
               selected
                 ? "bg-primary/10 text-foreground shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
                 : "text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground",
@@ -93,7 +95,7 @@ export function ContextLengthSwitch({
             aria-pressed={selected}
             onClick={() => onChange(opt)}
             className={cn(
-              "flex items-center justify-center rounded-xl px-2 py-2 text-[12px] font-medium tabular-nums transition-colors",
+              "flex items-center justify-center rounded-xl px-2 py-2 text-xs font-medium tabular-nums transition-colors",
               selected
                 ? "bg-primary/10 text-foreground shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
                 : "text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground",
@@ -141,7 +143,7 @@ export function FontSizeSwitch({
             >
               Aa
             </span>
-            <span className="text-[11px] text-foreground/65">{opt.label}</span>
+            <span className="text-xs text-foreground/65">{opt.label}</span>
           </button>
         );
       })}

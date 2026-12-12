@@ -69,7 +69,7 @@ export function WelcomeStep({ onClose }: { onClose: () => void }) {
         <h1 className="text-5xl font-semibold tracking-tight">
           Welcome to Loach
         </h1>
-        <p className="mt-3 max-w-sm text-[13.5px] leading-relaxed text-foreground/60">
+        <p className="mt-3 max-w-sm text-sm leading-relaxed text-foreground/60">
           A private, local-first AI workspace.
         </p>
 
@@ -79,7 +79,7 @@ export function WelcomeStep({ onClose }: { onClose: () => void }) {
               carries a different meaning inside the wizard — "we suggest this"
               (the best-fit badge, the recommended model, the example prompt) —
               so spending it on plain navigation blunted both. */}
-          <Button onClick={goNext} className="gap-2 px-6 py-5 text-[14px]">
+          <Button onClick={goNext} className="gap-2 px-6 py-5">
             Get started
             <ArrowRight className="h-4 w-4" />
           </Button>
@@ -87,7 +87,7 @@ export function WelcomeStep({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={handleRestore}
             disabled={busy}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] text-foreground/55 transition-colors hover:text-foreground disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs text-foreground/55 transition-colors hover:text-foreground disabled:opacity-60"
           >
             {busy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -655,7 +655,7 @@ function ChatsTab({
     <div className="space-y-6">
       {groups.map((g) => (
         <div key={g.label}>
-          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-foreground/40">
+          <h3 className="mb-2 eyebrow text-foreground/40">
             {g.label}
           </h3>
           <ul className="space-y-1">
@@ -788,7 +788,7 @@ function ChatRow({
         </span>
         <span
           className={cn(
-            "shrink-0 text-[11px] text-foreground/35 transition-opacity",
+            "shrink-0 text-xs text-foreground/35 transition-opacity",
             menuOpen ? "opacity-0" : "opacity-100 group-hover:opacity-0",
           )}
         >
@@ -917,7 +917,7 @@ function InstructionsTab({
         placeholder="e.g. Reply concisely and in the voice of a senior engineer reviewing a PR."
         className="min-h-[200px] rounded-xl border-foreground/10 bg-foreground/[0.03] text-sm leading-relaxed"
       />
-      <div className="flex items-center justify-between text-[11px] text-foreground/40">
+      <div className="flex items-center justify-between text-xs text-foreground/40">
         <span>{val.length.toLocaleString()} characters</span>
         {dirty && <span className="text-foreground/55">Saves when you click away</span>}
       </div>

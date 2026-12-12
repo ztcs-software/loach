@@ -383,7 +383,7 @@ function AgentCard({
           <Icon className="h-[18px] w-[18px]" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="line-clamp-1 text-[15px] font-semibold text-foreground/90">{agent.name}</h3>
+          <h3 className="line-clamp-1 text-md font-semibold text-foreground/90">{agent.name}</h3>
         </div>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
@@ -426,7 +426,7 @@ function AgentCard({
         </DropdownMenu>
       </header>
 
-      <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-[12.5px] leading-relaxed text-foreground/60">
+      <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/60">
         {agent.description || agent.instructions.trim() || "No instructions."}
       </p>
 
@@ -435,7 +435,7 @@ function AgentCard({
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
         {/* Above the stretched button, so the chips' tooltips show; a click
             on them still opens the agent. */}
-        <div onClick={onOpen} className="relative flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5 text-[10.5px]">
+        <div onClick={onOpen} className="relative flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5 text-2xs">
           <MetaChip icon={<Cpu className="h-2.5 w-2.5 shrink-0" />} title={agent.model ? `${agent.provider} · ${agent.model}` : undefined}>
             {agent.model ?? CHATS_MODEL_LABEL}
           </MetaChip>
@@ -665,7 +665,7 @@ const EDITOR_TABS: { value: EditorTab; label: string; icon: LucideIcon; blurb: s
 
 /** The editor's framed lists (starter prompts, sources, the folder). */
 const LIST = "overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.03]";
-const HINT = "mt-1 text-[11px] leading-relaxed text-foreground/50";
+const HINT = "mt-1 text-xs leading-relaxed text-foreground/50";
 
 /** One of the editor's pages: its title and line, then its fields. */
 function EditorPage({ value, children }: { value: EditorTab; children: React.ReactNode }) {
@@ -732,7 +732,7 @@ function AddRow({ onClick, disabled, children }: { onClick: () => void; disabled
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[13px] text-foreground/60 transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:bg-foreground/[0.05] focus-visible:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+      className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-sm text-foreground/60 transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:bg-foreground/[0.05] focus-visible:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
     >
       <Plus className="h-3.5 w-3.5" />
       {children}
@@ -777,7 +777,7 @@ function Segmented<T extends string>({
           aria-checked={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-[12px] transition-colors",
+            "rounded-md px-2.5 py-1 text-xs transition-colors",
             value === v ? "bg-foreground/[0.10] text-foreground" : "text-foreground/60 hover:text-foreground",
           )}
         >
@@ -1050,11 +1050,11 @@ function AgentEditorDialog() {
                 <div className="min-w-0">
                   <DialogTitle
                     title={name.trim() || undefined}
-                    className={cn("truncate text-[15px] tracking-tight", !name.trim() && "text-foreground/45")}
+                    className={cn("truncate text-base tracking-tight", !name.trim() && "text-foreground/45")}
                   >
                     {name.trim() || "Untitled agent"}
                   </DialogTitle>
-                  <DialogDescription className="text-[11px] text-foreground/50">
+                  <DialogDescription className="text-xs text-foreground/50">
                     {editing ? "Agent" : "New agent"}
                   </DialogDescription>
                 </div>
@@ -1083,7 +1083,7 @@ function AgentEditorDialog() {
               <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
                 <EditorPage value="general">
                   {editor?.notes && editor.notes.length > 0 && (
-                    <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3 text-[12px] text-foreground/70">
+                    <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3 text-[13px] text-foreground/70">
                       <p className="font-medium text-foreground/85">Imported — check it before you save</p>
                       <ul className="mt-1 list-disc space-y-0.5 pl-4">
                         {editor.notes.map((n) => (
@@ -1154,7 +1154,7 @@ function AgentEditorDialog() {
                       unpinnedLabel={CHATS_MODEL_LABEL}
                       unpinnedHint="whatever the chat has"
                     />
-                    <p className="mt-2 text-[11px] leading-relaxed text-foreground/50">
+                    <p className="mt-2 text-xs leading-relaxed text-foreground/50">
                       {CHATS_MODEL_LABEL} leaves each chat on the model it has.
                     </p>
                   </div>
@@ -1182,7 +1182,7 @@ function AgentEditorDialog() {
                         onChange={(e) => setRounds(e.target.value)}
                         className="w-28"
                       />
-                      <span className="text-[12px] text-foreground/50">per reply · default {DEFAULT_MAX_ROUNDS}</span>
+                      <span className="text-xs text-foreground/50">per reply · default {DEFAULT_MAX_ROUNDS}</span>
                     </div>
                   </EditorField>
                 </EditorPage>
@@ -1212,7 +1212,7 @@ function AgentEditorDialog() {
                 <p
                   role={error ? "alert" : undefined}
                   className={cn(
-                    "mr-auto flex min-w-0 items-center gap-2 text-[12px]",
+                    "mr-auto flex min-w-0 items-center gap-2 text-xs",
                     error ? "text-destructive" : "text-foreground/50",
                   )}
                 >
@@ -1268,7 +1268,7 @@ function BuiltInAgentView({
         </span>
         <div className="min-w-0 pt-0.5">
           <DialogTitle className="text-lg tracking-tight">{agent.name}</DialogTitle>
-          <DialogDescription className="mt-0.5 text-[13px] text-foreground/60">{agent.description}</DialogDescription>
+          <DialogDescription className="mt-0.5">{agent.description}</DialogDescription>
         </div>
       </div>
       <div>
@@ -1276,7 +1276,7 @@ function BuiltInAgentView({
         <div className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/80">
           {agent.instructions}
         </div>
-        <p className="mt-2 text-[11px] leading-relaxed text-foreground/50">
+        <p className="mt-2 text-xs leading-relaxed text-foreground/50">
           Built in, so it can't be changed. It uses the chat's model and every tool. Customize makes a copy you can
           edit.
         </p>
@@ -1351,7 +1351,7 @@ function TonePicker({ value, onChange }: { value: string | null; onChange: (v: s
     <DropdownMenuItem key={id ?? "none"} onSelect={() => onChange(id)} className="gap-2.5">
       <Icon className="h-4 w-4 shrink-0 text-foreground/55" />
       <span>{label}</span>
-      <span className="ml-auto pl-4 text-[11px] text-foreground/45">{hint}</span>
+      <span className="ml-auto pl-4 text-xs text-foreground/45">{hint}</span>
       <Check className={cn("h-4 w-4 shrink-0 text-primary", (current?.id ?? null) !== id && "invisible")} />
     </DropdownMenuItem>
   );
@@ -1369,7 +1369,7 @@ function TonePicker({ value, onChange }: { value: string | null; onChange: (v: s
               <span className={current ? "text-foreground/90" : "text-foreground/60"}>
                 {current?.label ?? CHATS_TONE_LABEL}
               </span>
-              <span className="truncate text-[12px] text-foreground/45">
+              <span className="truncate text-xs text-foreground/45">
                 {current?.shortDescription ?? CHATS_TONE_HINT}
               </span>
             </span>
@@ -1409,7 +1409,7 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
               aria-label={`Starter prompt ${i + 1}`}
               placeholder="e.g. Find where this project handles login"
               autoFocus={i === added}
-              className="h-10 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-foreground/35"
+              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/35"
             />
             <RemoveButton label="Remove starter prompt" onClick={() => onChange(value.filter((_, j) => j !== i))} />
           </div>
@@ -1453,7 +1453,7 @@ function AgentFolder({ value, onChange }: { value: FolderDraft; onChange: (folde
         </span>
         {value.path ? (
           // Cut short at the start, keeping the folder's own name.
-          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px] text-foreground/80 [direction:rtl]" title={value.path}>
+          <span className="min-w-0 flex-1 truncate text-left font-mono text-[13px] text-foreground/80 [direction:rtl]" title={value.path}>
             <bdi>{value.path}</bdi>
           </span>
         ) : (
@@ -1501,7 +1501,7 @@ function AgentSources({
     <EditorField label="Library sources" hint="Datasets, texts, files and links its chats draw on, beside their own.">
       <ul className={cn(LIST, "divide-y divide-foreground/[0.06]")}>
         {loading ? (
-          <li className="flex items-center gap-2 px-3.5 py-3 text-[12px] text-foreground/50">
+          <li className="flex items-center gap-2 px-3.5 py-3 text-xs text-foreground/50">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Listing sources…
           </li>
         ) : (
@@ -1518,10 +1518,10 @@ function AgentSources({
               <li key={s.id ?? `${s.itemId ?? ""}:${s.datasetId ?? ""}`} className="group flex items-center gap-3 py-2 pl-3.5 pr-1.5">
                 {item ? <ItemIcon item={item} size="sm" /> : <DatasetIcon size="sm" />}
                 <div className="min-w-0 flex-1">
-                  <p className={cn("truncate text-[13px]", s.enabled ? "text-foreground/90" : "text-foreground/45")}>
+                  <p className={cn("truncate text-sm", s.enabled ? "text-foreground/90" : "text-foreground/45")}>
                     {name}
                   </p>
-                  <p className="truncate text-[11px] text-foreground/45">
+                  <p className="truncate text-xs text-foreground/45">
                     {kind}
                     {!s.enabled && " · Off"}
                   </p>
@@ -1586,7 +1586,7 @@ function ParamsEditor({
         <div className="grid grid-cols-4 gap-3">
           {PARAM_FIELDS.map(({ key, label, min, max, step }) => (
             <label key={key} className="block">
-              <span className="text-[12px] text-foreground/65">{label}</span>
+              <span className="text-xs text-foreground/65">{label}</span>
               <NumberInput
                 id={`${idPrefix}-${key}`}
                 min={min}
@@ -1654,11 +1654,11 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
       }
     >
       {catalog === null ? (
-        <p className="flex items-center gap-2 text-[12px] text-foreground/50">
+        <p className="flex items-center gap-2 text-xs text-foreground/50">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Listing skills…
         </p>
       ) : installed.length === 0 && missing.length === 0 ? (
-        <p className="text-[12px] text-foreground/50">No skills installed yet — add one in the Skills tab.</p>
+        <p className="text-xs text-foreground/50">No skills installed yet — add one in the Skills tab.</p>
       ) : (
         <div className="flex flex-wrap gap-1.5">
           {installed.map((s) => (
@@ -1678,12 +1678,12 @@ function SkillPicker({ value, onChange }: { value: string[]; onChange: (v: strin
         </div>
       )}
       {missing.length > 0 && (
-        <p className="mt-2 text-[11px] text-foreground/50">
+        <p className="mt-2 text-xs text-foreground/50">
           {missing.join(", ")} {missing.length === 1 ? "isn't" : "aren't"} installed here — kept, in case{" "}
           {missing.length === 1 ? "it comes" : "they come"} back.
         </p>
       )}
-      {full && <p className="mt-2 text-[11px] text-foreground/50">An agent can preload up to {MAX_AGENT_SKILLS} skills.</p>}
+      {full && <p className="mt-2 text-xs text-foreground/50">An agent can preload up to {MAX_AGENT_SKILLS} skills.</p>}
     </EditorField>
   );
 }
@@ -1716,7 +1716,7 @@ function ToolToggle({
       onClick={() => onToggle(id)}
       title={hint}
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-3 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default",
+        "inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default",
         selected
           ? "border-primary/40 bg-primary/10 text-foreground"
           : "border-foreground/10 bg-foreground/[0.03] pl-3 text-foreground/65 hover:border-foreground/25 hover:text-foreground",
@@ -1750,7 +1750,7 @@ function ToolGroup({
   return (
     <div className="space-y-2.5 px-4 py-3.5">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="min-w-0 text-[12px] font-medium text-foreground/80">
+        <p className="min-w-0 text-xs font-medium text-foreground/80">
           {title}
           {note && <span className="ml-1.5 font-normal text-foreground/45">{note}</span>}
         </p>
@@ -1758,7 +1758,7 @@ function ToolGroup({
           <button
             type="button"
             onClick={() => onSetMany(ids, !allOn)}
-            className="shrink-0 text-[11px] text-foreground/50 transition-colors hover:text-foreground"
+            className="shrink-0 text-xs text-foreground/50 transition-colors hover:text-foreground"
           >
             {allOn ? "Clear" : "Select all"}
           </button>
@@ -1772,7 +1772,7 @@ function ToolGroup({
 /** A tool list row while something loads, or says why it can't. */
 function ToolNote({ busy = false, children }: { busy?: boolean; children: React.ReactNode }) {
   return (
-    <p className="flex items-center gap-2 px-4 py-3 text-[12px] text-foreground/50">
+    <p className="flex items-center gap-2 px-4 py-3 text-xs text-foreground/50">
       {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
       {children}
     </p>
@@ -1909,8 +1909,8 @@ function ToolPicker({
                 {on && <span className="h-2 w-2 rounded-full bg-primary" />}
               </span>
               <span className="min-w-0">
-                <span className="block text-[13px] font-medium text-foreground/90">{m.label}</span>
-                <span className="mt-0.5 block text-[11px] leading-relaxed text-foreground/50">{m.hint}</span>
+                <span className="block text-sm font-medium text-foreground/90">{m.label}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-foreground/50">{m.hint}</span>
               </span>
             </button>
           );

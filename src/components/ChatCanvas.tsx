@@ -658,7 +658,7 @@ export function ChatCanvas() {
                   variant="ghost"
                   size="sm"
                   onClick={showEarlierMessages}
-                  className="h-7 gap-1.5 rounded-full bg-foreground/[0.04] px-3 text-[11px] font-medium text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+                  className="h-7 gap-1.5 rounded-full bg-foreground/[0.04] px-3 text-xs font-medium text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
                   title="Reveal older messages in this chat"
                 >
                   <ChevronUp className="h-3 w-3" />
@@ -777,9 +777,9 @@ export function ChatCanvas() {
                 onKeyDown={onSearchKeyDown}
                 placeholder="Find in this chat…"
                 spellCheck={false}
-                className="h-7 w-56 min-w-0 bg-transparent px-1 text-[12.5px] text-foreground placeholder:text-foreground/40 focus:outline-none"
+                className="h-7 w-56 min-w-0 bg-transparent px-1 text-[13px] text-foreground placeholder:text-foreground/40 focus:outline-none"
               />
-              <span className="px-1 font-mono text-[10.5px] tabular-nums text-foreground/55">
+              <span className="px-1 font-mono text-2xs tabular-nums text-foreground/55">
                 {matchIds.length === 0
                   ? searchQuery.trim()
                     ? "0/0"
@@ -886,7 +886,7 @@ const PinnedChip = memo(function PinnedChipImpl({
       // The chip is a one-line summary; the tooltip gives enough of the
       // response to tell two similar pins apart before clicking.
       title={preview.slice(0, 300)}
-      className="block max-w-[240px] shrink-0 truncate rounded-full border border-foreground/10 bg-foreground/[0.05] px-2.5 py-0.5 text-[11.5px] text-foreground/70 transition-colors hover:border-foreground/20 hover:bg-foreground/10 hover:text-foreground"
+      className="block max-w-[240px] shrink-0 truncate rounded-full border border-foreground/10 bg-foreground/[0.05] px-2.5 py-0.5 text-xs text-foreground/70 transition-colors hover:border-foreground/20 hover:bg-foreground/10 hover:text-foreground"
     >
       {preview || "Response"}
     </button>
@@ -902,7 +902,7 @@ function PinnedBar({
 }) {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-foreground/5 bg-foreground/[0.04] px-4 py-1.5 backdrop-blur-xl">
-      <span className="flex shrink-0 items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-foreground/45">
+      <span className="flex shrink-0 items-center gap-1 eyebrow text-foreground/45">
         <Pin className="h-3 w-3" />
         Pinned
       </span>
@@ -1048,7 +1048,7 @@ function WaitingForOtherChats({
                 variant="ghost"
                 size="sm"
                 onClick={onOpenApproval}
-                className="h-7 gap-1.5 rounded-full bg-foreground/[0.06] px-3 text-[11px] font-medium text-foreground/75 hover:bg-foreground/10 hover:text-foreground"
+                className="h-7 gap-1.5 rounded-full bg-foreground/[0.06] px-3 text-xs font-medium text-foreground/75 hover:bg-foreground/10 hover:text-foreground"
                 title="Open the chat that is waiting for your approval"
               >
                 <ShieldAlert className="h-3 w-3" />
@@ -1060,7 +1060,7 @@ function WaitingForOtherChats({
               variant="ghost"
               size="sm"
               onClick={onRespondNow}
-              className="h-7 gap-1.5 rounded-full bg-foreground/[0.06] px-3 text-[11px] font-medium text-foreground/75 hover:bg-foreground/10 hover:text-foreground"
+              className="h-7 gap-1.5 rounded-full bg-foreground/[0.06] px-3 text-xs font-medium text-foreground/75 hover:bg-foreground/10 hover:text-foreground"
               title="Interrupt the chat currently generating and jump this chat to the front of the queue"
             >
               <Zap className="h-3 w-3" />
@@ -1071,7 +1071,7 @@ function WaitingForOtherChats({
               variant="ghost"
               size="sm"
               onClick={onCancel}
-              className="h-7 gap-1.5 rounded-full px-3 text-[11px] font-medium text-foreground/55 hover:bg-foreground/10 hover:text-destructive"
+              className="h-7 gap-1.5 rounded-full px-3 text-xs font-medium text-foreground/55 hover:bg-foreground/10 hover:text-destructive"
               title="Drop this prompt from the queue"
             >
               <X className="h-3 w-3" />
@@ -1105,7 +1105,7 @@ function CompactionMarker({ summary }: { summary: string }) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         title={open ? "Hide summary" : "Show summary of compacted messages"}
-        className="group flex w-full items-center gap-2 rounded-full px-2 py-1 text-[11px] text-foreground/55 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
+        className="group flex w-full items-center gap-2 rounded-full px-2 py-1 text-xs text-foreground/55 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
       >
         <span
           aria-hidden
@@ -1113,7 +1113,7 @@ function CompactionMarker({ summary }: { summary: string }) {
         />
         <span className="inline-flex items-center gap-1.5">
           <Sparkles className="h-3 w-3 text-primary/70" />
-          <span className="font-medium tracking-wide uppercase text-[10px]">
+          <span className="eyebrow">
             Earlier messages compacted
           </span>
           <ChevronDown
@@ -1129,14 +1129,14 @@ function CompactionMarker({ summary }: { summary: string }) {
         />
       </button>
       {open && (
-        <div className="mt-2 rounded-2xl border border-foreground/[0.10] bg-foreground/[0.03] px-4 py-3 text-[12.5px] leading-relaxed text-foreground/75 backdrop-blur-md">
-          <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-foreground/45">
+        <div className="mt-2 rounded-2xl border border-foreground/[0.10] bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/75 backdrop-blur-md">
+          <div className="mb-1.5 eyebrow text-foreground/45">
             Summary stored in system prompt
           </div>
           {/* The summary is plain bullet text from the model — render as
               whitespace-preserved so the bullets keep their formatting
               without pulling in the full Markdown pipeline. */}
-          <pre className="whitespace-pre-wrap font-sans text-[12.5px] leading-relaxed">
+          <pre className="whitespace-pre-wrap font-sans text-[13px] leading-relaxed">
             {summary}
           </pre>
         </div>
@@ -1164,7 +1164,7 @@ function ImportedContextGroup({
   const count = messages.length;
   return (
     <div className="py-4">
-      <div className="flex items-center gap-2 text-[11px] text-foreground/55">
+      <div className="flex items-center gap-2 text-xs text-foreground/55">
         <span
           aria-hidden
           className="h-px flex-1 bg-gradient-to-r from-transparent to-foreground/15"
@@ -1177,7 +1177,7 @@ function ImportedContextGroup({
           className="group inline-flex items-center gap-1.5 rounded-full px-2 py-1 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
         >
           <Import className="h-3 w-3 text-primary/70" />
-          <span className="font-medium tracking-wide uppercase text-[10px]">
+          <span className="eyebrow">
             Imported context · {count} message{count === 1 ? "" : "s"}
           </span>
           <ChevronDown
@@ -1199,7 +1199,7 @@ function ImportedContextGroup({
       </div>
       {open && (
         <div className="mt-2 rounded-2xl border border-foreground/[0.10] bg-foreground/[0.03] px-2 pb-1 backdrop-blur-md">
-          <div className="px-2 pt-2 pb-1 text-[10px] font-medium uppercase tracking-wide text-foreground/45">
+          <div className="px-2 pt-2 pb-1 eyebrow text-foreground/45">
             Hidden from the transcript — still sent to the model
           </div>
           {messages.map((m) => (

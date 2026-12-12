@@ -688,8 +688,8 @@ function DatasetCard({
       <header className="flex items-start gap-3">
         <DatasetIcon />
         <div className="min-w-0 flex-1">
-          <h3 className="line-clamp-1 text-[15px] font-semibold text-foreground/90">{dataset.name}</h3>
-          <p className="mt-0.5 text-[11.5px] text-foreground/45">{mixLabel(members)}</p>
+          <h3 className="line-clamp-1 text-md font-semibold text-foreground/90">{dataset.name}</h3>
+          <p className="mt-0.5 text-xs text-foreground/45">{mixLabel(members)}</p>
         </div>
         <SelectBox checked={selected} visible={selecting} onToggle={onToggle} label={`Select ${dataset.name}`} />
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -744,13 +744,13 @@ function DatasetCard({
       {members.length > 0 && (
         <ul className="mt-3 space-y-1.5">
           {members.slice(0, 3).map((m) => (
-            <li key={m.id} className="flex items-center gap-2 text-[12px] text-foreground/60">
+            <li key={m.id} className="flex items-center gap-2 text-xs text-foreground/60">
               <ItemIcon item={m} size="sm" />
               <span className="truncate">{m.title}</span>
             </li>
           ))}
           {members.length > 3 && (
-            <li className="pl-9 text-[11.5px] text-foreground/40">+{members.length - 3} more</li>
+            <li className="pl-9 text-xs text-foreground/40">+{members.length - 3} more</li>
           )}
         </ul>
       )}
@@ -758,7 +758,7 @@ function DatasetCard({
       <div className="flex-1" />
 
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-foreground/45">
+        <div className="flex min-w-0 items-center gap-2 text-2xs text-foreground/45">
           <span className="tabular-nums">~{formatTokens(tokens)} tokens</span>
           <span aria-hidden className="text-foreground/25">·</span>
           <span className="truncate" title={new Date(dataset.updated_at).toLocaleString()}>
@@ -915,7 +915,7 @@ function DatasetMenuItems({ item }: { item: LibraryItemMeta }) {
           >
             <DatasetIcon size="sm" />
             <span className="truncate">{d.name}</span>
-            {inIt && <span className="ml-auto text-[11px] text-foreground/45">Added</span>}
+            {inIt && <span className="ml-auto text-xs text-foreground/45">Added</span>}
           </DropdownMenuItem>
         );
       })}
@@ -1027,7 +1027,7 @@ function TextCard({
     >
       <header className="flex items-start gap-3">
         <ItemIcon item={item} />
-        <h3 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold text-foreground/90">{item.title}</h3>
+        <h3 className="line-clamp-2 min-w-0 flex-1 text-md font-semibold text-foreground/90">{item.title}</h3>
         <SelectBox checked={selected} visible={selecting} onToggle={onToggle} label={`Select ${item.title}`} />
         <ItemMenu item={item} />
       </header>
@@ -1038,7 +1038,7 @@ function TextCard({
       {/* Footer laid out like every other card's: meta left, the card's
           action right — here, as on a dataset card, a new chat with it. */}
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-foreground/45">
+        <div className="flex min-w-0 items-center gap-2 text-2xs text-foreground/45">
           <span className="tabular-nums">~{formatTokens(itemTokens(item))} tokens</span>
           <span aria-hidden className="text-foreground/25">·</span>
           <span title={new Date(item.updated_at).toLocaleString()}>{relativeTime(item.updated_at)}</span>
@@ -1110,18 +1110,18 @@ function ItemRow({
       <ItemIcon item={item} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="truncate text-[13.5px] font-medium text-foreground/90">{item.title}</span>
+          <span className="truncate text-sm font-medium text-foreground/90">{item.title}</span>
           <IndexBadge item={item} />
         </div>
-        <div className="truncate text-[11.5px] text-foreground/45">
+        <div className="truncate text-xs text-foreground/45">
           {sub.filter(Boolean).join(" · ")}
         </div>
       </div>
-      <span className="hidden shrink-0 text-[11.5px] tabular-nums text-foreground/45 sm:inline">
+      <span className="hidden shrink-0 text-xs tabular-nums text-foreground/45 sm:inline">
         {item.media === "text" ? `~${formatTokens(itemTokens(item))} tokens` : "image"}
       </span>
       <span
-        className="hidden w-20 shrink-0 text-right text-[11.5px] text-foreground/40 md:inline"
+        className="hidden w-20 shrink-0 text-right text-xs text-foreground/40 md:inline"
         title={new Date(item.created_at).toLocaleString()}
       >
         {relativeTime(item.created_at)}
@@ -1226,7 +1226,7 @@ function SelectionBar({
             </DropdownMenuItem>
             {datasets.length > 0 && <DropdownMenuSeparator />}
             {datasets.length > 0 && (
-              <DropdownMenuLabel className="text-xs text-foreground/50">Existing</DropdownMenuLabel>
+              <DropdownMenuLabel className="text-foreground/50">Existing</DropdownMenuLabel>
             )}
             {datasets.map((d) => (
               <DropdownMenuItem key={d.id} onSelect={() => onAddTo(d.id)}>
@@ -1273,7 +1273,7 @@ function SelectionBar({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="center" side="top" className="max-h-72 min-w-[200px] overflow-y-auto">
-              <DropdownMenuLabel className="text-xs text-foreground/50">New chat in Space</DropdownMenuLabel>
+              <DropdownMenuLabel className="text-foreground/50">New chat in Space</DropdownMenuLabel>
               {spaces.length === 0 && <DropdownMenuItem disabled>No Spaces yet</DropdownMenuItem>}
               {spaces.map((sp) => (
                 <DropdownMenuItem key={sp.id} onSelect={() => onChatInSpace(sp.id)}>

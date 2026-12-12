@@ -141,7 +141,7 @@ export function ModelsLibrary() {
           visible without a modal. Enter to confirm, Esc to cancel. */}
       {pullOpen && (
         <div className="mb-6 rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-4">
-          <label className="text-[10px] font-semibold uppercase tracking-[0.12em] text-foreground/45">
+          <label className="eyebrow text-foreground/45">
             Model tag
           </label>
           <div className="mt-1.5 flex gap-2">
@@ -179,7 +179,7 @@ export function ModelsLibrary() {
               Cancel
             </Button>
           </div>
-          <p className="mt-2 text-[11px] text-foreground/45">
+          <p className="mt-2 text-xs text-foreground/45">
             Browse tags at{" "}
             <span className="font-mono">ollama.com/library</span>
           </p>
@@ -202,7 +202,7 @@ export function ModelsLibrary() {
 
       {/* Error banner */}
       {error && (
-        <div className="mb-4 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[12px] text-destructive">
+        <div className="mb-4 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -282,7 +282,7 @@ export function ModelsLibrary() {
             {openaiModels.map((m) => (
               <div
                 key={`openai-${m.id}`}
-                className="flex items-center gap-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2 text-[13px] text-foreground/75"
+                className="flex items-center gap-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2 text-sm text-foreground/75"
                 title="OpenAI-compatible models are read-only"
               >
                 <Cpu className="h-3.5 w-3.5 shrink-0 text-foreground/40" />
@@ -344,7 +344,7 @@ function ModelTile({
       <header className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <Cpu className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
-          <h3 className="line-clamp-1 text-[14px] font-semibold text-foreground/90">
+          <h3 className="line-clamp-1 text-md font-semibold text-foreground/90">
             {model.id}
           </h3>
         </div>
@@ -384,12 +384,12 @@ function ModelTile({
 
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {model.family && (
-          <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-foreground/65">
+          <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-2xs font-medium text-foreground/65">
             {model.family}
           </span>
         )}
         {sizeLabel && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-foreground/65">
+          <span className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-2xs font-medium text-foreground/65">
             <HardDrive className="h-2.5 w-2.5" />
             {sizeLabel}
           </span>
@@ -437,7 +437,7 @@ function RunChip({
   return (
     <div
       className={cn(
-        "rounded-xl border px-3 py-2.5 text-[12px]",
+        "rounded-xl border px-3 py-2.5 text-[13px]",
         terminal === "error"
           ? "border-destructive/30 bg-destructive/[0.06] text-destructive"
           : "border-foreground/10 bg-foreground/[0.04] text-foreground/75",
@@ -472,7 +472,7 @@ function RunChip({
         </button>
       </div>
       {/* Truncated to one line: the whole of a long Ollama error on hover. */}
-      <div className="mt-1 truncate text-[11px] text-foreground/55" title={run.error ?? undefined}>
+      <div className="mt-1 truncate text-xs text-foreground/55" title={run.error ?? undefined}>
         {run.error ?? run.status}
       </div>
       {terminal === null && <PullProgress run={run} className="mt-2" />}

@@ -210,7 +210,7 @@ function SpaceCard({
     >
       {/* Title + actions menu */}
       <header className="flex items-start justify-between gap-2">
-        <h3 className="line-clamp-1 flex-1 text-[15px] font-semibold text-foreground/90">
+        <h3 className="line-clamp-1 flex-1 text-md font-semibold text-foreground/90">
           {space.name}
         </h3>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -259,7 +259,7 @@ function SpaceCard({
 
       {/* Footer: meta on the left, Open on the right */}
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-foreground/45">
+        <div className="flex min-w-0 items-center gap-2 text-2xs text-foreground/45">
           <span
             className="inline-flex items-center gap-1 truncate"
             title={`${chatCount} live chat${chatCount === 1 ? "" : "s"} in this Space`}

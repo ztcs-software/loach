@@ -115,10 +115,10 @@ export function LockScreen() {
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-foreground/[0.06] shadow-[0_0_30px_rgba(255,120,60,0.18)]">
             <Lock className="h-6 w-6 text-foreground/70" />
           </div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             Loach is locked
           </h1>
-          <p className="mt-1.5 text-[13px] text-foreground/55">
+          <p className="mt-1.5 text-sm text-foreground/55">
             {status.method === "both"
               ? "Enter your PIN and password to continue."
               : usesPin
@@ -188,7 +188,7 @@ export function LockScreen() {
               // screen reader said nothing about why.
               role="alert"
               className={cn(
-                "rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[12px] text-destructive",
+                "rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive",
               )}
             >
               {error}
@@ -213,13 +213,13 @@ export function LockScreen() {
               <button
                 type="button"
                 onClick={() => void handleShowHint()}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground/85 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground/85 transition-colors"
               >
                 <Eye className="h-3.5 w-3.5" />
                 {showingHint ? "Hide hint" : "Show hint"}
               </button>
               {showingHint && hint && (
-                <p className="max-w-full break-words text-center text-[12.5px] italic text-foreground/65">
+                <p className="max-w-full break-words text-center text-[13px] italic text-foreground/65">
                   {hint}
                 </p>
               )}

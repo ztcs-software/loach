@@ -162,7 +162,7 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
             <p className="text-[13px] font-medium text-foreground/85">
               MCP servers
             </p>
-            <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/55">
+            <p className="mt-0.5 text-xs leading-relaxed text-foreground/55">
               Connect external Model Context Protocol servers to give the model
               your own tools — filesystem access, databases, anything with an
               MCP adapter. Set them up in Settings → MCP when you're ready.
@@ -177,7 +177,7 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-medium">Tools</p>
-              <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/55">
+              <p className="mt-0.5 text-xs leading-relaxed text-foreground/55">
                 Exact answers for the things language models reliably get wrong
                 — arithmetic, dates, hashes, unit conversion, JSON, diffs —
                 plus PDF documents and files in a folder you pick.
@@ -194,10 +194,10 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
                   <div key={t.key} className="flex items-center gap-2.5 py-2">
                     <Icon className="h-4 w-4 shrink-0 text-foreground/55" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12.5px] text-foreground/85">
+                      <p className="truncate text-sm text-foreground/85">
                         {t.title}
                       </p>
-                      <p className="truncate text-[11px] text-foreground/45">
+                      <p className="truncate text-xs text-foreground/45">
                         {t.blurb}
                       </p>
                     </div>
@@ -219,7 +219,7 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
             type="button"
             aria-expanded={utilitiesOpen}
             onClick={() => setUtilitiesOpen((v) => !v)}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 border-t border-foreground/[0.06] pt-2.5 text-[11.5px] text-foreground/55 transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="mt-3 flex w-full items-center justify-center gap-1.5 border-t border-foreground/[0.06] pt-2.5 text-xs text-foreground/55 transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             <ChevronDown
               className={cn(
@@ -263,7 +263,7 @@ function PresetPicker({
             aria-pressed={isActive}
             onClick={() => onPick(o.id)}
             className={cn(
-              "rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors",
+              "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
               "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               isActive
                 ? "bg-foreground/[0.10] text-foreground"
@@ -298,7 +298,7 @@ function ToolRow({
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium">{title}</p>
-        <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/55">
+        <p className="mt-0.5 text-xs leading-relaxed text-foreground/55">
           {description}
         </p>
       </div>

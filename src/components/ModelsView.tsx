@@ -271,7 +271,7 @@ export function ModelsView() {
       )}
 
       {loadError && (
-        <div className="rounded-2xl border border-destructive/30 bg-destructive/[0.06] px-4 py-3 text-sm text-destructive">
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/[0.06] px-4 py-3 text-[13px] text-destructive">
           {loadError}
         </div>
       )}
@@ -348,7 +348,7 @@ export function ModelsView() {
               )}
             </div>
             {showPreview && (
-              <pre className="mt-4 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-relaxed text-foreground/80">
+              <pre className="mt-4 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-xs leading-relaxed text-foreground/80">
                 {previewText}
               </pre>
             )}
@@ -369,7 +369,7 @@ export function ModelsView() {
               }
               placeholder="You are a helpful assistant…"
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               Baked into the model via the{" "}
               <span className="font-mono">SYSTEM</span> directive. Per-chat
               overrides still win at runtime.
@@ -388,7 +388,7 @@ export function ModelsView() {
               }
               placeholder="{{ if .System }}<|system|>{{ .System }}<|end|>{{ end }}…"
             />
-            <p className="mt-1.5 text-[11px] text-foreground/50">
+            <p className="mt-1.5 text-xs text-foreground/50">
               Go-template syntax. Leave blank to inherit the base model's
               template.
             </p>
@@ -431,7 +431,7 @@ export function ModelsView() {
             <button
               type="button"
               onClick={() => setShowRaw((v) => !v)}
-              className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-foreground/45 transition-colors hover:text-foreground/70"
+              className="flex items-center gap-1.5 eyebrow text-foreground/45 transition-colors hover:text-foreground/70"
             >
               {showRaw ? (
                 <EyeOff className="h-3 w-3" />
@@ -441,7 +441,7 @@ export function ModelsView() {
               {showRaw ? "Hide" : "Show"} live Modelfile
             </button>
             {showRaw && (
-              <pre className="mt-3 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-relaxed text-foreground/80">
+              <pre className="mt-3 max-h-80 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.04] p-3 font-mono text-xs leading-relaxed text-foreground/80">
                 {details?.modelfile?.trim() ||
                   "# (daemon returned no Modelfile for this model)"}
               </pre>
@@ -758,7 +758,7 @@ function ThinkingSection({
   return (
     <div className={!supports || loading ? "opacity-65" : undefined}>
       <div className="flex items-center justify-between gap-3">
-        <Label className="text-sm">
+        <Label>
           {supports ? "Allow thinking step" : "Thinking — not supported"}
         </Label>
         <div className="flex items-center gap-2">
@@ -766,7 +766,7 @@ function ThinkingSection({
             <button
               type="button"
               onClick={() => onChange(null)}
-              className="rounded-md px-2 py-0.5 text-[11px] font-medium text-foreground/55 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+              className="rounded-md px-2 py-0.5 text-xs font-medium text-foreground/55 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
               title="Clear the override and follow the app-wide Thinking default"
             >
               Reset
@@ -899,10 +899,10 @@ function ParamRow({
     <div className="flex items-center gap-6 px-4 py-3">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <label htmlFor={fieldId} className="text-[13px] font-medium text-foreground/90">
+          <label htmlFor={fieldId} className="text-sm font-medium text-foreground/90">
             {label}
           </label>
-          <code className="font-mono text-[11px] text-foreground/40">{key}</code>
+          <code className="font-mono text-xs text-foreground/40">{key}</code>
         </div>
         <p className="mt-0.5 text-xs leading-relaxed text-foreground/50">{about}</p>
       </div>
@@ -967,7 +967,7 @@ function StopEditor({
             {values.map((v, idx) => (
               <span
                 key={`${v}-${idx}`}
-                className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.08] py-1 pl-2.5 pr-1.5 font-mono text-[11px] text-foreground/80"
+                className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.08] py-1 pl-2.5 pr-1.5 font-mono text-xs text-foreground/80"
               >
                 {escapeStop(v)}
                 <button
