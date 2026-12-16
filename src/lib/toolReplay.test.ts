@@ -52,8 +52,35 @@ describe("replayToolCalls", () => {
     expect(latest[0]!.result.length).toBeLessThan(LATEST_RESULT_CHARS + 60);
     expect(older[0]!.result.length).toBeLessThan(OLDER_RESULT_CHARS + 60);
     // Unique across the request: the message's place, then the call's.
-    expect(latest[0]!.id).toBe("h3_0");
-    expect(older[0]!.id).toBe("h1_0");
+    expect(latest[0]!.id).toBe("h00000300");
+    expect(older[0]!.id).toBe("h00000100");
+  });
+
+  // Mistral's API answers 400 to a tool call id that isn't nine letters and
+  // digits, and a reply's calls go back with every later message: one tool
+  // use ended the chat there.
+  it("gives each call an id of nine letters and digits", () => {
+    const calls = Array.from({ length: 24 }, (_, j) => call(`t${j}`, "x"));
+    const msgs = [...Array.from({ length: 40 }, () => msg("user")), msg("assistant", calls)];
+    const ids = replayToolCalls(msgs).get(msgs.at(-1)!.id)!.map((c) => c.id);
+    expect(ids.every((id) => /^[a-zA-Z0-9]{9}$/.test(id))).toBe(true);
+    expect(new Set(ids).size).toBe(24);
+  });
+
+  // Half an emoji fails the IPC's JSON decode, and with it the send — and
+  // every send after it, since a failed reply never pushes this one out.
+  it("cuts a result or an argument beside an emoji, never through it", () => {
+    const straddling = (at: number) => `${"x".repeat(at - 1)}😀${"y".repeat(50)}`;
+    const msgs = [
+      msg("assistant", [call("old", straddling(OLDER_RESULT_CHARS), { content: straddling(400) })]),
+      msg("assistant", [call("new", straddling(LATEST_RESULT_CHARS))]),
+    ];
+    const sent = [...replayToolCalls(msgs).values()].flat();
+    const texts = sent.flatMap((c) => [c.result, ...Object.values(c.arguments as Record<string, string>)]);
+    expect(texts).toHaveLength(3);
+    // `encodeURIComponent` throws on a lone surrogate.
+    expect(() => texts.forEach((t) => encodeURIComponent(t))).not.toThrow();
+    expect(texts.join("")).not.toContain("😀");
   });
 
   it("stops after the newest few replies that used tools", () => {
@@ -107,5 +134,9 @@ describe("shorten", () => {
   it("leaves short text alone and says how much it cut", () => {
     expect(shorten("abc", 5)).toBe("abc");
     expect(shorten("abcdefgh", 3)).toBe("abc\n[… 5 more characters not kept]");
+  });
+
+  it("stops before an emoji the cut would split", () => {
+    expect(shorten("ab😀cd", 3)).toBe("ab\n[… 4 more characters not kept]");
   });
 });

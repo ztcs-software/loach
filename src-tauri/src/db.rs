@@ -5501,7 +5501,9 @@ mod tests {
         db.set_session_agent(&db.create_session("c", "ollama", "m", None, None).unwrap().id, Some("builtin:translator"))
             .unwrap();
         let mut usage = db.agent_usage().unwrap();
-        usage.sort_by(|x, y| x.agent_id.cmp(&y.agent_id));
+        // The saved agent first. Not by id: its random one sorts after
+        // `builtin:` a quarter of the time (a first digit of c–f).
+        usage.sort_by_key(|u| u.agent_id.starts_with("builtin:"));
         assert_eq!(
             usage,
             [
@@ -5525,6 +5527,8 @@ mod tests {
             }, None)
             .unwrap();
         db.add_library_sources(library::SourceOwner::Agent, &agent.id, std::slice::from_ref(&item.id), &[]).unwrap();
+        // Deleting the item says the agent would lose it.
+        assert_eq!(db.library_usage(std::slice::from_ref(&item.id), &[]).unwrap().agents, ["Reader"]);
         // Saving the agent's fields leaves its folder alone.
         db.update_agent(&agent.id, &fields).unwrap();
         let stored = db.get_agent(&agent.id).unwrap().unwrap();

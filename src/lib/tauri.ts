@@ -1164,7 +1164,7 @@ export function libraryUsage(args: {
   itemIds: string[];
   datasetIds: string[];
 }): Promise<LibraryUsage> {
-  if (!isTauri) return notInTauri({ spaces: [], chats: 0 });
+  if (!isTauri) return notInTauri({ spaces: [], chats: 0, agents: [] });
   return invoke("library_usage", args);
 }
 

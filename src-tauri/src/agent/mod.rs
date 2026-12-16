@@ -367,7 +367,7 @@ async fn user_delegation<W: Wire>(
         name: delegate::TOOL_NAME.to_string(),
         wire_arguments: wire.wire_arguments(&arguments),
         arguments,
-        wire_id: delegate::USER_CALL_ID.to_string(),
+        wire_id: delegate::USER_WIRE_ID.to_string(),
     };
     let Some(content) = delegate(wire, r, d, delegate::USER_CALL_ID, &call).await else {
         return false;

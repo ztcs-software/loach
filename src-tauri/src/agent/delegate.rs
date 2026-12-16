@@ -59,6 +59,10 @@ const SUMMARY_CHARS: usize = super::policy::MAX_DESCRIPTION_CHARS;
 /// and the call's in the history. Never one of the loop's `call_<round>_<n>`.
 pub const USER_CALL_ID: &str = "call_user";
 
+/// That call's id as the provider is sent it: nine letters and digits, the
+/// only shape Mistral's API (and servers that follow it) takes one in.
+pub const USER_WIRE_ID: &str = "userdeleg";
+
 /// A delegation the user asked for (`/delegate`), sent with the request: the
 /// agent, by the name `delegate` knows it by, and the task.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -630,5 +634,13 @@ mod tests {
         assert_eq!(sub.params.top_p, Some(0.9), "not set on the agent: the reply's");
         assert_eq!(sub.params.num_ctx, Some(16384), "another context length would reload the model");
         assert_eq!(sub.max_rounds, 4);
+    }
+
+    /// Mistral's API answers 400 to any other shape, on the first round of
+    /// a `/delegate` reply.
+    #[test]
+    fn the_users_delegation_goes_to_the_provider_under_nine_letters_and_digits() {
+        assert_eq!(USER_WIRE_ID.len(), 9);
+        assert!(USER_WIRE_ID.chars().all(|c| c.is_ascii_alphanumeric()));
     }
 }

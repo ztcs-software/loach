@@ -37,11 +37,18 @@ pub(crate) fn replay<S: Shape>(shape: &S, m: &ChatMessageIn, structured: bool) -
     let requests: Vec<ToolRequest> = m
         .tool_calls
         .iter()
-        .map(|c| ToolRequest {
-            name: c.name.clone(),
-            arguments: c.arguments.clone(),
-            wire_id: c.id.clone(),
-            wire_arguments: shape.wire_arguments(&c.arguments),
+        .map(|c| {
+            // Arguments the model wrote that weren't JSON are kept as the
+            // text it sent. Sent back that way, a server that reads the
+            // history's arguments (Ollama wants an object) refuses the whole
+            // request — this one and every later one in the chat.
+            let arguments = if c.arguments.is_object() { c.arguments.clone() } else { Value::Object(Default::default()) };
+            ToolRequest {
+                name: c.name.clone(),
+                wire_id: c.id.clone(),
+                wire_arguments: shape.wire_arguments(&arguments),
+                arguments,
+            }
         })
         .collect();
     let mut turns = vec![shape.assistant_turn("", &requests)];
@@ -105,6 +112,14 @@ mod tests {
         assert_eq!(r.turns[0]["tool_calls"][0]["function"]["arguments"], r#"{"expr":"2+2"}"#);
         assert_eq!(r.turns[2], json!({ "role": "tool", "tool_call_id": "h0_1", "content": "5" }));
         assert_eq!(r.text, "It's 4.");
+    }
+
+    #[test]
+    fn arguments_that_werent_json_go_back_as_none() {
+        let mut bad = call("h0_0", "error: arguments must be an object");
+        bad.arguments = json!("{city: Oslo}");
+        let r = replay(&OpenAiLike, &reply(vec![bad]), true);
+        assert_eq!(r.turns[0]["tool_calls"][0]["function"]["arguments"], "{}");
     }
 
     #[test]

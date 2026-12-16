@@ -708,7 +708,8 @@ export function layerParams(l: {
     // per-chat setting still wins.
     ...(isOllama ? { think: l.thinkingDefault } : {}),
     // An OpenAI-compatible model has no Modelfile; its stand-in default is
-    // the assumed window, which only sizes sources (the provider ignores it).
+    // the assumed window. The provider ignores it, but sources are sized by
+    // it and a reply's earlier tool results trimmed to it (`agent/context.rs`).
     ...(isOllama
       ? (l.modelDefaults ?? {})
       : l.provider === "openai"

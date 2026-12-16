@@ -538,6 +538,17 @@ async function runDelegate(rest: string): Promise<CommandResult> {
   );
   const parsed = parseDelegation(rest, subAgents);
   if ("error" in parsed) throw new Error(parsed.error);
+  // `sendUserMessage` drops a send to a busy chat without a word, and the
+  // composer then cleared the task as though it had gone.
+  if (sessionId) {
+    const state = useChatStore.getState();
+    if (state.runningTask?.sessionId === sessionId || state.queue.some((t) => t.sessionId === sessionId)) {
+      throw new Error("This chat is busy — wait for the current reply to finish.");
+    }
+    if (isPreparingSend(sessionId)) {
+      throw new Error("A reply is still being prepared — wait for it to start.");
+    }
+  }
   await useChatStore.getState().sendUserMessage(parsed.task, [], { delegateTo: parsed.agent });
   return { kind: "noop" };
 }

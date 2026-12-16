@@ -200,6 +200,19 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
             fields.skills_json = skill_list(&v, &mut notes);
         }
     }
+    // `tools` written that way too. A list the reader skipped must not
+    // leave the agent with no list at all, which is every tool: one that
+    // can't be read is no tools, and a note says so.
+    let has_tools_key = header.lines().any(|l| l.strip_prefix("tools").is_some_and(|r| r.starts_with(':')));
+    if fields.tools_json.is_none() && has_tools_key {
+        fields.tools_json = Some(match yaml_list(header, "tools") {
+            Some(v) => tool_list(&v, &mut notes),
+            None => {
+                notes.push("Its tool list couldn't be read, so it starts with no tools.".into());
+                "[]".into()
+            }
+        });
+    }
     if fields.name.is_empty() {
         fields.name = capped(fallback_name.trim(), MAX_NAME_CHARS, "name", &mut notes);
     }
@@ -243,11 +256,17 @@ fn yaml_list(header: &str, key: &str) -> Option<String> {
     (!items.is_empty()).then(|| items.join(", "))
 }
 
-/// A header's `tools`, as a tool list: Loach's own ids as they are, else
-/// Claude Code's tool names mapped to Loach's — the ones it has no match
-/// for are left out, and a note says which.
+/// A header's `tools` — comma-separated, or a flow list (`[a, b]`) — as a
+/// tool list: Loach's own ids as they are, else Claude Code's tool names
+/// mapped to Loach's — the ones it has no match for are left out, and a
+/// note says which.
 fn tool_list(value: &str, notes: &mut Vec<String>) -> String {
-    let names: Vec<&str> = value.split(',').map(str::trim).filter(|n| !n.is_empty() && *n != "none").collect();
+    let value = value.trim().trim_start_matches('[').trim_end_matches(']');
+    let names: Vec<&str> = value
+        .split(',')
+        .map(|n| n.trim().trim_matches(['"', '\'']))
+        .filter(|n| !n.is_empty() && *n != "none")
+        .collect();
     let mut ids: Vec<String> = Vec::new();
     let mut missing: Vec<&str> = Vec::new();
     for name in names {
@@ -341,6 +360,22 @@ mod tests {
         assert_eq!(got.fields.instructions, "You review code.");
         assert!(got.notes.iter().any(|n| n.contains("Bash")), "{:?}", got.notes);
         assert!(got.notes.iter().any(|n| n.contains("sonnet")), "{:?}", got.notes);
+    }
+
+    /// A list the header reader skipped left the agent with every tool, and
+    /// no note: a file written to be read-only imported unrestricted.
+    #[test]
+    fn a_tool_list_written_as_a_yaml_list_still_narrows_the_agent() {
+        let tools = |text: &str| parse(text, "x").unwrap().fields.tools_json;
+        let want = Some(r#"["builtin:read_file","builtin:search_files"]"#);
+        assert_eq!(tools("---\nname: a\ntools:\n  - Read\n  - Grep\n---\n").as_deref(), want);
+        assert_eq!(tools("---\nname: a\ntools:\n- Read\n- Grep\n---\n").as_deref(), want);
+        assert_eq!(tools("---\nname: a\ntools: [Read, \"Grep\"]\n---\n").as_deref(), want);
+        assert_eq!(tools("---\nname: a\n---\n"), None, "no line is still every tool");
+        // One that can't be read is no tools, and said — never every tool.
+        let got = parse("---\nname: a\ntools:\n  read: true\n---\n", "x").unwrap();
+        assert_eq!(got.fields.tools_json.as_deref(), Some("[]"));
+        assert!(got.notes.iter().any(|n| n.contains("tool list")), "{:?}", got.notes);
     }
 
     #[test]

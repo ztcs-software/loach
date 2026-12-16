@@ -74,8 +74,10 @@ plus vLLM, LM Studio, LiteLLM, OpenRouter, Groq, and other proxies.
   `max_tokens`, or without the temperature.
 - **Context window** — these servers don't report their window and ignore
   `num_ctx`, so Loach assumes **32k** (32,768 tokens) unless the chat sets
-  a context length (§8). The figure only sizes Library sources (§4.4) and
-  the context usage bar (§2.10).
+  a context length (§8). The figure sizes Library sources (§4.4), the
+  context usage bar (§2.10) and how much of a reply's earlier tool results
+  is kept as it goes on (§9), so with a larger model set the chat's
+  context length to its real window.
 
 ### 1.3 Model picker
 
@@ -747,8 +749,8 @@ before storing it twice.
   act on them together: **Add to dataset** (a new or an existing one), **Add
   to Space**, **New chat** (its ▾ starts it in a Space), **Delete**.
   Datasets can be ticked too, but not added to another dataset.
-- **Delete** asks first and names the datasets, Spaces and chats that use the
-  item, directly or through a dataset; it's removed from all of them.
+- **Delete** asks first and names the datasets, Spaces, agents and chats that
+  use the item, directly or through a dataset; it's removed from all of them.
   Deleting a dataset keeps its items.
 - **Save to Library** from elsewhere: a reply's `…` menu saves the reply as a
   text, a user message's menu saves its attachments, and a file uploaded to
@@ -1044,8 +1046,9 @@ its **⋯** menu has:
   you press **Create** — and says what didn't come across. Agent files
   written for Claude Code import too: their `name`, `description` and
   instructions, and the tools Loach has under other names (`Read`, `Grep`,
-  `Glob`, `LS`, `Write`, `Edit`); their model and other tools are left
-  out.
+  `Glob`, `LS`, `Write`, `Edit`), listed on one line or as a YAML list;
+  their model and other tools are left out. A tool list Loach can't read
+  imports as no tools, never as every tool.
 
 Deleting an agent sends its chats and Spaces back to no agent — the
 confirmation says how many. Agents aren't available in Private Chat

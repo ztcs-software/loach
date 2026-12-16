@@ -1,4 +1,5 @@
 import type { HistoryToolCall, Message, ToolCallRecord } from "@/types";
+import { cutText } from "./files";
 import { NOTICE_TOOL, PAUSED_TOOL } from "./notices";
 import { PLAN_TOOL } from "./plan";
 
@@ -51,10 +52,13 @@ export function isModelToolCall(c: ToolCallRecord): boolean {
   return !NOT_MODEL_CALLS.has(c.tool) && typeof c.result === "string" && !c.via;
 }
 
-/** `text` cut to `max` characters, saying how much was left out. */
+/** `text` cut to `max` characters, saying how much was left out. Never
+ *  through an emoji (`cutText`): half of one fails the IPC that sends it,
+ *  and a reply's calls go back with every later message in the chat. */
 export function shorten(text: string, max: number): string {
   if (text.length <= max) return text;
-  return `${text.slice(0, max)}\n[… ${text.length - max} more characters not kept]`;
+  const kept = cutText(text, max);
+  return `${kept}\n[… ${text.length - kept.length} more characters not kept]`;
 }
 
 /** Arguments with long strings cut, keeping their shape — Ollama wants an
@@ -78,6 +82,13 @@ function callsOf(m: Message): ToolCallRecord[] {
   }
 }
 
+/** A replayed call's id: the message's place, then the call's, as nine
+ *  letters and digits — the only shape Mistral's API (and servers that
+ *  follow it) takes a tool call id in. */
+function replayId(message: number, call: number): string {
+  return `h${message.toString(36).padStart(6, "0")}${call.toString(36).padStart(2, "0")}`;
+}
+
 /** The tool calls each of `messages` sends back, by message id: the
  *  {@link REPLAYED_REPLIES} newest replies that made any, the newest with
  *  {@link LATEST_RESULT_CHARS} of each result, the rest with
@@ -92,7 +103,7 @@ export function replayToolCalls(messages: readonly Message[]): Map<string, Histo
     out.set(
       m.id,
       calls.map((c, j) => ({
-        id: `h${i}_${j}`,
+        id: replayId(i, j),
         name: c.tool,
         arguments: shrinkArguments(c.arguments ?? {}),
         result: shorten(c.result ?? "", max),

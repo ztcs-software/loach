@@ -502,7 +502,8 @@ export interface GenerationParams {
  *  `num_ctx` itself. Those servers don't report their window and ignore
  *  `num_ctx`, so it only sizes Library sources and the context bar — where
  *  the Ollama default (8192 then) made a 128k model read as nearly full after a few
- *  turns and pushed its sources down to excerpts. */
+ *  turns and pushed its sources down to excerpts — and is what a reply's
+ *  earlier tool results are trimmed to fit (`agent/context.rs`). */
 export const OPENAI_COMPAT_NUM_CTX = 32768;
 
 export const DEFAULT_PARAMS: GenerationParams = {
@@ -1247,6 +1248,8 @@ export interface LibraryUsage {
   spaces: string[];
   /** Chats linking them directly. */
   chats: number;
+  /** Names of agents linking them. */
+  agents: string[];
 }
 
 /** Progress of the background retrieval indexer (`library://index`). */

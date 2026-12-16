@@ -251,6 +251,6 @@ describe("the agent loop on the chat", () => {
     const reply = sent.find((m) => m.role === "assistant")!;
     // The note Loach added for the user doesn't go back; the calls do.
     expect(reply.content).toBe("So far: 4.");
-    expect(reply.tool_calls).toEqual([{ id: "h1_0", name: "calculate", arguments: { expr: "2+2" }, result: "4" }]);
+    expect(reply.tool_calls).toEqual([{ id: "h00000100", name: "calculate", arguments: { expr: "2+2" }, result: "4" }]);
   });
 });

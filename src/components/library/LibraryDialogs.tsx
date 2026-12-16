@@ -34,7 +34,7 @@ import { safeImageMime } from "@/lib/files";
 import { sourceTokens } from "@/lib/sources";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useToastStore } from "@/stores/toastStore";
-import type { LibraryItem } from "@/types";
+import type { LibraryItem, LibraryUsage } from "@/types";
 import {
   DatasetIcon,
   IndexBadge,
@@ -58,7 +58,7 @@ export function useDeleteLibraryItems() {
     const { items, datasets } = useLibraryStore.getState();
     const names = items.filter((i) => ids.includes(i.id)).map((i) => i.title);
     const inDatasets = datasets.filter((d) => d.item_ids.some((id) => ids.includes(id)));
-    let usage = { spaces: [] as string[], chats: 0 };
+    let usage: LibraryUsage = NO_USAGE;
     try {
       // Through its datasets too: a Space or chat that links a dataset loses
       // the item just the same.
@@ -82,13 +82,17 @@ export function useDeleteLibraryItems() {
   };
 }
 
-/** Where a Library delete reaches, for its confirmation: the Spaces by name
- *  and a count of chats. Shared by the three delete flows below. */
-function usagePlaces(usage: { spaces: string[]; chats: number }): string[] {
+const NO_USAGE: LibraryUsage = { spaces: [], chats: 0, agents: [] };
+
+/** Where a Library delete reaches, for its confirmation: the Spaces and
+ *  agents by name and a count of chats. Shared by the three delete flows. */
+function usagePlaces(usage: LibraryUsage): string[] {
   const where: string[] = [];
-  if (usage.spaces.length) {
-    where.push(`Space${usage.spaces.length === 1 ? "" : "s"} ${usage.spaces.map((s) => `“${s}”`).join(", ")}`);
-  }
+  const named = (what: string, names: string[]) => {
+    if (names.length) where.push(`${what}${names.length === 1 ? "" : "s"} ${names.map((n) => `“${n}”`).join(", ")}`);
+  };
+  named("Space", usage.spaces);
+  named("agent", usage.agents);
   if (usage.chats) where.push(`${usage.chats} chat${usage.chats === 1 ? "" : "s"}`);
   return where;
 }
@@ -100,7 +104,7 @@ export function useDeleteDataset() {
   return async (id: string) => {
     const ds = useLibraryStore.getState().datasets.find((d) => d.id === id);
     if (!ds) return false;
-    let usage = { spaces: [] as string[], chats: 0 };
+    let usage: LibraryUsage = NO_USAGE;
     try {
       usage = await libraryUsage({ itemIds: [], datasetIds: [id] });
     } catch {
@@ -137,7 +141,7 @@ export function useDeleteSelection() {
     // Through the datasets the items are in too, as for items alone.
     const reach = new Set(datasetIds);
     for (const d of datasets) if (d.item_ids.some((id) => itemIds.includes(id))) reach.add(d.id);
-    let usage = { spaces: [] as string[], chats: 0 };
+    let usage: LibraryUsage = NO_USAGE;
     try {
       usage = await libraryUsage({ itemIds, datasetIds: [...reach] });
     } catch {
