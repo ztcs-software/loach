@@ -23,23 +23,20 @@ export const PAGE_GRID = "grid gap-4 sm:grid-cols-2 xl:grid-cols-3";
 export const PAGE_COLUMN = "mx-auto w-full max-w-5xl px-8 pb-16 pt-8";
 
 /** A full page: its scrolling column, and `after` for what sits outside the
- *  scroll (a dialog, a bar pinned to the bottom). `scrollKey` starts a new
- *  scroll at the top when it changes. */
+ *  scroll (a dialog, a bar pinned to the bottom). */
 export function Page({
   children,
-  scrollKey,
   after,
   className,
   contentClassName,
   ...props
 }: React.HTMLAttributes<HTMLElement> & {
-  scrollKey?: string;
   after?: React.ReactNode;
   contentClassName?: string;
 }) {
   return (
     <main className={cn("relative flex min-w-0 flex-1 flex-col", className)} {...props}>
-      <ScrollArea key={scrollKey} className="flex-1">
+      <ScrollArea className="flex-1">
         <div className={cn(PAGE_COLUMN, contentClassName)}>{children}</div>
       </ScrollArea>
       {after}
@@ -148,25 +145,29 @@ export function NoResults({ children }: { children: React.ReactNode }) {
 }
 
 /** The heading over a group on a page ("Your agents", "Ollama"), with how
- *  many it holds, a note, and an action at the end of its row. */
+ *  many it holds, a note, and an action at the end of its row. `level` 3
+ *  for a group inside a section that has a heading of its own. */
 export function SectionHeading({
   title,
   count,
   hint,
   action,
+  level = 2,
 }: {
   title: string;
   count?: number;
   hint?: string;
   action?: React.ReactNode;
+  level?: 2 | 3;
 }) {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
-      <h2 className="flex min-w-0 items-baseline gap-2 eyebrow text-foreground/55">
+      <Heading className="flex min-w-0 items-baseline gap-2 eyebrow text-foreground/55">
         {title}
         {count !== undefined && <span className="font-medium tabular-nums tracking-normal text-foreground/35">{count}</span>}
         {hint && <span className="truncate font-normal normal-case tracking-normal text-foreground/40">{hint}</span>}
-      </h2>
+      </Heading>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>
   );

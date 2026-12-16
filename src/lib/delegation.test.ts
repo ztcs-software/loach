@@ -3,6 +3,7 @@ import type { ToolCallRecord } from "@/types";
 import {
   LIVE_TEXT_CHARS,
   USER_CALL_ID,
+  delegationNames,
   liveTail,
   nestCalls,
   parseDelegation,
@@ -59,6 +60,24 @@ describe("/delegate", () => {
     expect(parseDelegation("Coder fix it", agents)).toMatchObject({ error: expect.stringContaining("Writer") });
     expect(parseDelegation("Writer", agents)).toMatchObject({ error: expect.stringContaining("should do") });
     expect(parseDelegation("Writer go", [])).toMatchObject({ error: expect.stringContaining("Sub-agent") });
+  });
+
+  // The backend offers two agents of one name as "Reader" and "Reader (2)"
+  // (`Delegation::new`). Matched by their own names, the second couldn't be
+  // typed, and a third agent really called "Reader (2)" got its task.
+  it("goes by the names the model is shown, so agents sharing one can each be reached", () => {
+    const named = delegationNames([
+      { name: "Reader", created_at: 2 },
+      { name: "reader", created_at: 1 },
+      { name: "Reader (2)", created_at: 3 },
+      { name: "Writer", created_at: 4 },
+    ]);
+    expect(named.map((n) => n.name)).toEqual(["reader", "Reader (2)", "Reader (2) (2)", "Writer"]);
+    expect(named[1]!.agent.created_at).toBe(2);
+    expect(parseDelegation("Reader (2) find the parser", named)).toEqual({
+      agent: "Reader (2)",
+      task: "find the parser",
+    });
   });
 
   it("is run again when its reply is regenerated", () => {

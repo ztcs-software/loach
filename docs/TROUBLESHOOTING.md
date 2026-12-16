@@ -1139,10 +1139,11 @@ by **Settings → Data → Export data**. The per-chat **Export context**
 Markdown is not an import source; paste it into another chat with
 **Import context** instead.
 
-An "unsupported export schema 'loach/v2'" error means the backup was made
-by Loach 1.6 or later and you're restoring it into 1.5 or older, which
-can't hold the Library. Update Loach first; newer versions still restore
-older backups.
+An "unsupported export schema" error means the backup was made by a newer
+Loach than the one restoring it: `'loach/v3'` by 1.8 or later, which an
+older version can't restore with its agents, and `'loach/v2'` by 1.6 or
+later, which 1.5 and older can't restore with its Library. Update Loach
+first; newer versions still restore older backups.
 
 ### "Remove my data" didn't remove my OpenAI key
 

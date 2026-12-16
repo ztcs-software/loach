@@ -382,26 +382,40 @@ pub async fn clear_agent_workspace(state: State<'_, AppState>, agent_id: String)
 /// agent by the token it was handed (`claim_agent_workspace`). As with a
 /// chat's, the path only ever comes from the dialog: the renderer gets it
 /// back to show, but hands back the token alone. One at a time, as there's
-/// one agent editor; a later pick replaces it.
+/// one agent editor; a later pick replaces it, and an editor that closes
+/// without saving drops it (`discard_agent_workspace`).
 #[derive(Default)]
-pub struct PendingAgentFolder(parking_lot::Mutex<Option<(String, String)>>);
+pub struct PendingAgentFolder(parking_lot::Mutex<Option<PendingFolder>>);
+
+struct PendingFolder {
+    token: String,
+    path: String,
+    /// The saved agent whose editor picked it. `None` for a new agent's,
+    /// which has no id until Save creates it.
+    agent_id: Option<String>,
+}
 
 impl PendingAgentFolder {
-    /// Hold `path`; returns its token.
-    fn put(&self, path: String) -> String {
+    /// Hold `path` for `agent_id`; returns its token.
+    fn put(&self, path: String, agent_id: Option<String>) -> String {
         let token = uuid::Uuid::new_v4().to_string();
-        *self.0.lock() = Some((token.clone(), path));
+        *self.0.lock() = Some(PendingFolder { token: token.clone(), path, agent_id });
         token
     }
 
-    /// The path held under `token`, taken: it's claimed once.
-    fn take(&self, token: &str) -> Option<String> {
+    /// The path held under `token`, taken: it's claimed once, and only for
+    /// the agent it was picked for.
+    fn take(&self, token: &str, agent_id: &str) -> Option<String> {
         let mut slot = self.0.lock();
-        if slot.as_ref().is_some_and(|(t, _)| t == token) {
-            slot.take().map(|(_, path)| path)
-        } else {
-            None
+        let held = slot.as_ref()?;
+        if held.token != token || held.agent_id.as_deref().is_some_and(|id| id != agent_id) {
+            return None;
         }
+        slot.take().map(|held| held.path)
+    }
+
+    fn discard(&self) {
+        *self.0.lock() = None;
     }
 }
 
@@ -415,17 +429,27 @@ pub struct PickedAgentFolder {
 
 /// Open the native folder picker for an agent's folder — the one a chat
 /// picking the agent gets when it has none of its own. The folder is held
-/// (`PendingAgentFolder`) until the editor's Save claims it.
+/// (`PendingAgentFolder`) until the editor's Save claims it: for `agent_id`,
+/// or for the agent Save creates when the editor is a new one's.
 #[tauri::command]
 pub async fn pick_agent_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
+    agent_id: Option<String>,
 ) -> Result<Option<PickedAgentFolder>, String> {
     let Some(path) = pick_project_folder(app).await? else {
         return Ok(None);
     };
-    let token = state.pending_agent_folder.put(path.clone());
+    let token = state.pending_agent_folder.put(path.clone(), agent_id);
     Ok(Some(PickedAgentFolder { token, path }))
+}
+
+/// Let go of the folder picked in an agent's editor that closed without
+/// saving, so it can't be claimed afterwards.
+#[tauri::command]
+pub async fn discard_agent_workspace(state: State<'_, AppState>) -> Result<(), String> {
+    state.pending_agent_folder.discard();
+    Ok(())
 }
 
 /// Give the agent the folder picked in its editor, on Save. Returns the
@@ -438,7 +462,7 @@ pub async fn claim_agent_workspace(
 ) -> Result<String, String> {
     let path = state
         .pending_agent_folder
-        .take(&token)
+        .take(&token, &agent_id)
         .ok_or("The folder you chose is no longer held. Choose it again in the agent's editor.")?;
     if !state.db.set_agent_workspace_root(&agent_id, Some(&path)).map_err(err)? {
         return Err("That agent no longer exists.".into());
@@ -4429,7 +4453,7 @@ pub async fn import_data_with_dialog(
                 .map_err(|e| format!("file doesn't look like a Loach export: {e}"))?;
             if !crate::db::is_supported_snapshot_schema(&snap.schema) {
                 return Err(format!(
-                    "unsupported export schema '{}' — this build reads 'loach/v1' and '{}'",
+                    "unsupported export schema '{}' — this build reads 'loach/v1' to '{}'",
                     snap.schema,
                     crate::db::SNAPSHOT_SCHEMA
                 ));
@@ -5051,12 +5075,23 @@ mod tests {
     #[test]
     fn a_new_agents_folder_is_claimed_once_by_its_own_token() {
         let pending = PendingAgentFolder::default();
-        let first = pending.put("C:\\one".into());
-        let second = pending.put("C:\\two".into());
-        assert_eq!(pending.take(&first), None, "a later pick replaces an earlier one");
-        assert_eq!(pending.take("a guess"), None);
-        assert_eq!(pending.take(&second).as_deref(), Some("C:\\two"));
-        assert_eq!(pending.take(&second), None, "claimed once");
+        let first = pending.put("C:\\one".into(), None);
+        let second = pending.put("C:\\two".into(), None);
+        assert_eq!(pending.take(&first, "a-1"), None, "a later pick replaces an earlier one");
+        assert_eq!(pending.take("a guess", "a-1"), None);
+        assert_eq!(pending.take(&second, "a-1").as_deref(), Some("C:\\two"));
+        assert_eq!(pending.take(&second, "a-1"), None, "claimed once");
+    }
+
+    #[test]
+    fn a_folder_picked_for_one_agent_is_no_other_agents_nor_anyones_once_the_editor_closes() {
+        let pending = PendingAgentFolder::default();
+        let token = pending.put("C:\\one".into(), Some("a-1".into()));
+        assert_eq!(pending.take(&token, "a-2"), None);
+        assert_eq!(pending.take(&token, "a-1").as_deref(), Some("C:\\one"), "still there for its own");
+        let token = pending.put("C:\\two".into(), Some("a-1".into()));
+        pending.discard();
+        assert_eq!(pending.take(&token, "a-1"), None);
     }
 
     fn base_url_rows(settings: &[(String, String)]) -> Vec<&str> {

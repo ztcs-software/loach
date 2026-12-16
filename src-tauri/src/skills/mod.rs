@@ -223,13 +223,18 @@ pub fn screen_disabled(value: &str) -> Option<String> {
 /// name (`con`, `nul`, `com1`…): imported, it became a folder Explorer can't
 /// open or delete.
 pub fn is_valid_name(name: &str) -> bool {
-    let device = matches!(name, "con" | "prn" | "aux" | "nul")
-        || (name.len() == 4
-            && (name.starts_with("com") || name.starts_with("lpt"))
-            && name.as_bytes()[3].is_ascii_digit());
     !name.is_empty()
         && name.chars().all(|c| c == '-' || c.is_ascii_lowercase() || c.is_ascii_digit())
-        && !device
+        && !is_device_name(name)
+}
+
+/// A Windows device name, in lower case: no file or folder can take one,
+/// with an extension either.
+pub(crate) fn is_device_name(name: &str) -> bool {
+    matches!(name, "con" | "prn" | "aux" | "nul")
+        || (name.len() == 4
+            && (name.starts_with("com") || name.starts_with("lpt"))
+            && name.as_bytes()[3].is_ascii_digit())
 }
 
 /// Every skill in `roots`, plus the folders that couldn't be loaded.
@@ -364,7 +369,10 @@ fn load(dir: &Path, source: Source, data_dir: Option<&Path>) -> Result<Option<Sk
         path: display(&canon),
         source,
         enabled: true,
-        instructions_chars: body.trim().chars().count().min(MAX_BODY_BYTES),
+        // Of what one turn sends: cut by bytes as `skill_content` cuts it,
+        // then counted — a count capped at the byte limit read three times
+        // too high for a long skill in Chinese.
+        instructions_chars: cap(body.trim(), MAX_BODY_BYTES, "").trim_end().chars().count(),
         warnings,
         dir: canon,
     }))

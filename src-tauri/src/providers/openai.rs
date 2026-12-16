@@ -787,14 +787,13 @@ async fn run_one_turn(
         let Some(field) = refused_field(&body, &text).filter(|f| !refused.contains(f)) else {
             // A 400 about something else. The body is already consumed, so
             // report it here rather than falling through to the block below.
-            let _ = app.emit(
-                channel,
-                StreamEvent::Error {
-                    message: format!("OpenAI HTTP 400 Bad Request: {text}"),
-                },
-            );
+            // The error says what the event does: a sub-agent's event goes
+            // to a channel nothing listens on, and its `delegate` card shows
+            // the error instead. (`text` has the key taken out.)
+            let message = format!("OpenAI HTTP 400 Bad Request: {text}");
+            let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
             registry.finish_own(stream_id, cancel);
-            return Err(anyhow!("openai http error"));
+            return Err(anyhow!(message));
         };
         tracing::warn!("server refused `{field}`; retrying without it");
         apply_refusal(&mut body, &field);
@@ -832,14 +831,10 @@ async fn run_one_turn(
         // an OpenAI-compatible endpoint is otherwise indistinguishable from
         // a wrong key.
         let suffix = withheld_key_note(Some(status), bearer_withheld);
-        let _ = app.emit(
-            channel,
-            StreamEvent::Error {
-                message: format!("OpenAI HTTP {status}: {text}{suffix}"),
-            },
-        );
+        let message = format!("OpenAI HTTP {status}: {text}{suffix}");
+        let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
         registry.finish_own(stream_id, cancel);
-        return Err(anyhow!("openai http error"));
+        return Err(anyhow!(message));
     }
 
     let mut byte_stream = resp.bytes_stream();

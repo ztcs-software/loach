@@ -541,6 +541,7 @@ pub fn run() {
             commands::delete_agent,
             commands::agent_usage,
             commands::pick_agent_workspace,
+            commands::discard_agent_workspace,
             commands::clear_agent_workspace,
             commands::claim_agent_workspace,
             commands::export_agent,

@@ -804,23 +804,36 @@ function ParamsGrid({
   onChange: (patch: Partial<ModelfileParams>) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const shown = (f: (typeof NUMERIC_FIELDS)[number]) => showAll || !f.advanced || params[f.key] != null;
+  // Specialist rows emptied while folded stay until it's folded or unfolded
+  // again: gone at once, a row took the keyboard focus with it and read as
+  // the setting having been lost.
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+  const shown = (f: (typeof NUMERIC_FIELDS)[number]) =>
+    showAll || !f.advanced || params[f.key] != null || kept.has(f.key);
   const hidden = NUMERIC_FIELDS.filter((f) => !shown(f)).length;
   return (
     <section>
       <div className="mb-5 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground/85">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground/85">
             <Sliders className="h-4 w-4 text-foreground/60" />
             Parameters
-          </h3>
+          </h2>
           <p className="mt-1 text-xs leading-relaxed text-foreground/55">
             Each becomes a <span className="font-mono">PARAMETER</span> line in the Modelfile. Empty ones keep
             the base model's value.
           </p>
         </div>
         {(showAll || hidden > 0) && (
-          <Button variant="ghost" size="sm" onClick={() => setShowAll((v) => !v)} className="shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setShowAll((v) => !v);
+              setKept(new Set());
+            }}
+            className="shrink-0"
+          >
             {showAll ? "Show fewer" : `Show ${hidden} more`}
             <ChevronDown className={cn("transition-transform", showAll && "rotate-180")} />
           </Button>
@@ -833,14 +846,17 @@ function ParamsGrid({
           if (fields.length === 0) return null;
           return (
             <div key={group}>
-              <SectionHeading title={group} />
+              <SectionHeading title={group} level={3} />
               <div className={PARAM_LIST}>
                 {fields.map((f) => (
                   <ParamRow
                     key={f.key}
                     field={f}
                     value={params[f.key] ?? null}
-                    onChange={(v) => onChange({ [f.key]: v } as Partial<ModelfileParams>)}
+                    onChange={(v) => {
+                      if (v === null && f.advanced) setKept((k) => new Set(k).add(f.key));
+                      onChange({ [f.key]: v } as Partial<ModelfileParams>);
+                    }}
                   />
                 ))}
               </div>
@@ -910,7 +926,11 @@ function ParamRow({
         {value !== null && (
           <button
             type="button"
-            onClick={() => onChange(null)}
+            onClick={() => {
+              onChange(null);
+              // This button goes with the value: the focus moves to the field.
+              document.getElementById(fieldId)?.focus();
+            }}
             aria-label={`Clear ${label}`}
             title="Clear — keep the base model's value"
             className="rounded-md p-1.5 text-foreground/40 transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -960,7 +980,7 @@ function StopEditor({
   };
   return (
     <div>
-      <SectionHeading title="Stop sequences" />
+      <SectionHeading title="Stop sequences" level={3} />
       <div className={cn(PARAM_LIST, "focus-within:border-foreground/25")}>
         {values.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">

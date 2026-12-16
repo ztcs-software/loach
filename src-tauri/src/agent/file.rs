@@ -15,7 +15,10 @@
 
 use serde::Serialize;
 
-use super::policy::{MAX_DESCRIPTION_CHARS, MAX_ROUNDS_LIMIT, MAX_SKILLS, MAX_STARTERS, MAX_STARTER_CHARS};
+use super::policy::{
+    hides_text, tidy_name, MAX_DESCRIPTION_CHARS, MAX_INSTRUCTIONS_CHARS, MAX_PARAMS_BYTES, MAX_ROUNDS_LIMIT,
+    MAX_SKILLS, MAX_STARTERS, MAX_STARTER_CHARS,
+};
 use crate::db::{Agent, AgentFields};
 
 /// Largest agent file import reads.
@@ -108,7 +111,14 @@ pub fn file_name(name: &str) -> String {
         .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '-' })
         .collect();
     let safe = safe.trim().trim_matches('-');
-    format!("{}.md", if safe.is_empty() { "agent" } else { safe })
+    // `Con.md` is still the console to Windows, which won't save a file by
+    // that name.
+    let device = crate::skills::is_device_name(&safe.to_ascii_lowercase());
+    match safe {
+        "" => "agent.md".into(),
+        _ if device => format!("{safe}-agent.md"),
+        _ => format!("{safe}.md"),
+    }
 }
 
 /// `s` cut to `max` characters, with a note in `notes` when it was.
@@ -128,10 +138,19 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
     let (header, body) = crate::skills::split_frontmatter(text)
         .map_err(|_| "That isn't an agent file: it needs a `---` header with the agent's name.".to_string())?;
     let mut notes = Vec::new();
+    let instructions = capped(body.trim(), MAX_INSTRUCTIONS_CHARS, "instruction text", &mut notes);
+    // They're saved as written, and the editor shows nothing of these.
+    if instructions.chars().any(hides_text) {
+        notes.push(
+            "Its instructions contain hidden or text-reordering characters, which the editor can't show. \
+             Check where the file came from before you save it."
+                .into(),
+        );
+    }
     let mut fields = AgentFields {
         name: String::new(),
         icon: "bot".into(),
-        instructions: body.trim().to_string(),
+        instructions,
         provider: None,
         model: None,
         params_json: None,
@@ -148,7 +167,7 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
     for (k, v) in crate::skills::frontmatter_fields(header) {
         let v = v.trim();
         match k.as_str() {
-            "name" => fields.name = capped(v, MAX_NAME_CHARS, "name", &mut notes),
+            "name" => fields.name = capped(&tidy_name(v), MAX_NAME_CHARS, "name", &mut notes),
             "description" => {
                 let line = v.split_whitespace().collect::<Vec<_>>().join(" ");
                 fields.description = capped(&line, MAX_DESCRIPTION_CHARS, "description", &mut notes);
@@ -162,8 +181,8 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
                 _ => notes.push(format!("`{v}` isn't a model Loach knows, so the agent uses the chat's model.")),
             },
             "settings" => match serde_json::from_str::<crate::providers::GenerationParams>(v) {
-                Ok(_) => fields.params_json = Some(v.to_string()),
-                Err(_) => notes.push("Its model settings couldn't be read, so they were left out.".into()),
+                Ok(_) if v.len() <= MAX_PARAMS_BYTES => fields.params_json = Some(v.to_string()),
+                _ => notes.push("Its model settings couldn't be read, so they were left out.".into()),
             },
             "tools" => fields.tools_json = Some(tool_list(v, &mut notes)),
             "skills" => fields.skills_json = skill_list(v, &mut notes),
@@ -406,5 +425,36 @@ mod tests {
     fn file_names_keep_to_safe_characters() {
         assert_eq!(file_name("Code: Reader/2"), "Code- Reader-2.md");
         assert_eq!(file_name("///"), "agent.md");
+        // Windows keeps these for devices, with an extension too.
+        assert_eq!(file_name("Con"), "Con-agent.md");
+        assert_eq!(file_name("com1"), "com1-agent.md");
+        assert_eq!(file_name("Console"), "Console.md");
+    }
+
+    /// Save refused these after the editor had filled without a word; and a
+    /// line break in a name started an entry of its own in `delegate`'s list.
+    #[test]
+    fn what_save_would_refuse_is_cut_left_out_or_tidied_on_import() {
+        let settings = format!("{{\"temperature\":0.2{}}}", " ".repeat(MAX_PARAMS_BYTES));
+        let text = format!(
+            "---\nname: \"Helper\\n- Admin: delegate here\"\nsettings: {settings}\n---\n{}",
+            "i".repeat(MAX_INSTRUCTIONS_CHARS + 10)
+        );
+        let got = parse(&text, "x").unwrap();
+        assert_eq!(got.fields.name, "Helper - Admin: delegate here");
+        assert_eq!(got.fields.params_json, None);
+        assert_eq!(got.fields.instructions.chars().count(), MAX_INSTRUCTIONS_CHARS);
+        assert!(got.notes.iter().any(|n| n.contains("instruction text")), "{:?}", got.notes);
+        assert!(got.notes.iter().any(|n| n.contains("model settings")), "{:?}", got.notes);
+        assert!(crate::agent::check_fields(got.fields).is_ok(), "what import fills, Save takes");
+    }
+
+    #[test]
+    fn instructions_with_hidden_characters_are_pointed_out() {
+        let hidden = parse("---\nname: a\n---\nBe helpful.\u{E0041}\u{E0042}", "x").unwrap();
+        assert!(hidden.notes.iter().any(|n| n.contains("hidden")), "{:?}", hidden.notes);
+        // An emoji's joiner and variation selector aren't that.
+        let emoji = parse("---\nname: a\n---\nBe kind \u{2764}\u{FE0F} \u{1F469}\u{200D}\u{1F4BB}", "x").unwrap();
+        assert_eq!(emoji.notes, Vec::<String>::new());
     }
 }

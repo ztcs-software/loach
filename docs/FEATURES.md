@@ -1014,14 +1014,15 @@ to **Skills** (§9.5).
   message box.
 - **Memory** — on by default. Off, its chats neither see what's remembered
   (global or Space memory) nor have their replies read for new facts.
-- **Folder** — chosen in the native folder dialog once the agent is saved.
+- **Folder** — chosen in the native folder dialog in its editor, and the
+  agent's once you save: a new agent can take one before it's created.
   A chat that picks the agent and has no folder of its own gets it (for
   the workspace file tools, §9.4); one that already has a folder keeps it,
   and so do chats that got it when the agent's folder changes or goes.
   Never in an export, as a chat's isn't.
-- **Library sources** (§4) — linked in its editor once it's saved: its
-  chats draw on them beside the chat's own and its Space's, the chat's own
-  first when they don't all fit.
+- **Library sources** (§4) — linked in its editor, a new agent's too, and
+  its own once you save: its chats draw on them beside the chat's own and
+  its Space's, the chat's own first when they don't all fit.
 - **A Space's default agent** (its **Settings** tab) is the one new chats
   there start as, unless you pick another — or **No agent** — first. An
   agent's model wins over the Space's default model.
@@ -1036,9 +1037,10 @@ to **Skills** (§9.5).
 On the page each card shows how many chats and Spaces use the agent, and
 its **⋯** menu has:
 
-- **Duplicate** — a new agent with the same settings and Library
-  sources (not its folder), named as a copy. On a built-in agent it's
-  **Customise**: the way to change one.
+- **Duplicate** — a new agent with the same settings and the Library
+  sources switched on for the original (not its folder), named as a copy;
+  the sources are listed in its editor, to take off before it's created.
+  On a built-in agent it's **Customise**: the way to change one.
 - **Export** — saves it as a Markdown file: a `---` header with its
   settings, then its instructions. Not its folder or Library sources,
   which only mean something on this machine. **Import** at the top of the
@@ -1192,8 +1194,10 @@ context — which helps small local models most. Limits:
   as usual — the card names the agent. While it works the tool block
   reads *Working with …*, with the last of what it's writing or thinking
   under it (the card shows more); that text isn't kept once it answers.
-- One level only: a sub-agent can't delegate. It doesn't get `update_plan`
-  or skills either.
+- One level only: a sub-agent can't delegate, and it doesn't get
+  `update_plan`. Of the skills the chat may use it gets the ones its own
+  agent allows, with the ones that agent preloads already loaded; a skill
+  it loads lasts for its task and isn't added to the chat.
 - Its rounds count toward the reply's round limit, less one kept back for
   the reply to answer with, and it gets at most its own agent's round
   limit of them. When they run out, the sub-agent's answer says it was cut
@@ -1214,10 +1218,12 @@ context — which helps small local models most. Limits:
 sent as your message, the sub-agent works on it first, and the chat's
 model replies with its answer. Regenerating that reply hands it over
 again. It needs the same as the model's own delegating, but not other
-tools in the chat.
+tools in the chat. Two sub-agents with one name are offered as *Name* and
+*Name (2)*, to the model and here alike.
 
 On by default in **Settings → Tools → Sub-agents**, but only offered in a
-chat that has other tools and when you have an agent marked as a
+chat that has other tools — or whose agent ticks sub-agents in its tool
+list, which is asking for it — and when you have an agent marked as a
 sub-agent the chat may delegate to.
 
 ### 9.1 Web fetch
@@ -1921,9 +1927,11 @@ Below it sit the actions:
   secrets passed as arguments and an HTTP server URL's credentials and
   query values (§9.2); chats leave out their workspace folder
   (§9.4). The save dialog and the file write happen in Rust; the panel
-  confirms the path it saved to. Exports are tagged `loach/v2`: Loach 1.5
-  and older refuse them rather than restore them without the Library,
-  while this version still restores the `loach/v1` backups those made.
+  confirms the path it saved to. Exports are tagged `loach/v3`: Loach 1.7
+  and older refuse them rather than restore them without agents (as 1.5
+  and older refuse a `loach/v2` one, which they'd restore without the
+  Library), while this version still restores `loach/v1` and `loach/v2`
+  backups.
 - **Import data** — open a previously exported JSON. It **replaces**
   everything in the database — the Library and memories included; a backup
   from before the Library existed leaves it empty — shows a count

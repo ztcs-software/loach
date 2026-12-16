@@ -22,7 +22,7 @@ import {
   findAgent,
   type AgentView,
 } from "@/lib/agents";
-import { parseDelegation } from "@/lib/delegation";
+import { delegationNames, parseDelegation } from "@/lib/delegation";
 import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
@@ -521,6 +521,16 @@ async function runAgent(rest: string): Promise<CommandResult> {
   return ok("Switched agent", agent.name);
 }
 
+/** The agent a chat started from the composer now would run as: the one
+ *  picked there, else the default of the Space it would be in. */
+function newChatAgentId(): string | null {
+  const pending = useUIStore.getState().pendingAgent;
+  if (pending) return pending.id;
+  const { spaces, viewingSpaceId, activeSpaceId } = useSpaceStore.getState();
+  const spaceId = viewingSpaceId ?? activeSpaceId;
+  return spaces.find((s) => s.id === spaceId)?.default_agent_id ?? null;
+}
+
 /** `/delegate <agent> <task>`: send the task as a message, handed first to
  *  that sub-agent — out of the ones this chat's agent may hand tasks to — so
  *  the chat's model replies with its answer. The backend checks it again. */
@@ -529,14 +539,22 @@ async function runDelegate(rest: string): Promise<CommandResult> {
     throw new Error("Sub-agents are off. Turn them on in Settings → Tools → Sub-agents.");
   }
   const sessionId = composerSessionId();
-  const session = sessionId ? useChatStore.getState().sessions.find((s) => s.id === sessionId) : undefined;
   const saved = await useAgentStore.getState().ensureLoaded();
-  const chatAgent = session ? findAgent(session.agent_id, saved) : null;
+  // The agent the chat runs as. Before there's a chat, the one it will
+  // start as (`newSession`): the one picked in this composer, else the
+  // Space's default — checked against no agent, a task for a sub-agent that
+  // one doesn't tick was sent, and the new chat opened on the refusal.
+  const chatAgent = findAgent(
+    sessionId
+      ? useChatStore.getState().sessions.find((s) => s.id === sessionId)?.agent_id
+      : newChatAgentId(),
+    saved,
+  );
   const allowed = chatAgent && !chatAgent.builtIn ? agentToolIds(chatAgent) : null;
   const subAgents = saved.filter(
     (a) => a.delegatable && a.id !== chatAgent?.id && (allowed === null || allowed.includes(`agent:${a.id}`)),
   );
-  const parsed = parseDelegation(rest, subAgents);
+  const parsed = parseDelegation(rest, delegationNames(subAgents));
   if ("error" in parsed) throw new Error(parsed.error);
   // `sendUserMessage` drops a send to a busy chat without a word, and the
   // composer then cleared the task as though it had gone.

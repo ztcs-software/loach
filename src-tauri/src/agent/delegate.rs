@@ -32,7 +32,8 @@
 //! chat's agent has a tool list, only the ones it names (`agent:<id>`).
 //! Built-in agents allow every tool, so they'd be no narrower than this one.
 //! On unless switched off in Settings → Tools, and offered only beside other
-//! tools and when there is an agent to delegate to.
+//! tools — or to a chat whose agent ticks sub-agents in its tool list — and
+//! when there is an agent to delegate to.
 //!
 //! The user can start one too: a request's [`UserDelegation`] runs as the
 //! reply's first tool call, before the model's first round.
@@ -338,9 +339,10 @@ fn summary(agent: &Agent) -> String {
 }
 
 /// Offer `delegate` in a turn's `tools` when it's switched on, the turn
-/// offers other tools — or the user asked for a delegation (`asked`) — and
-/// there's an agent the chat's agent (`policy`) may delegate to. Returns
-/// what the loop needs to run a sub-agent.
+/// offers other tools — or the user asked for a delegation (`asked`), or the
+/// chat's agent ticks sub-agents in its tool list — and there's an agent the
+/// chat's agent (`policy`) may delegate to. Returns what the loop needs to
+/// run a sub-agent.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn offer(
     db: &Database,
@@ -352,7 +354,7 @@ pub(crate) fn offer(
     template: &PromptTemplate,
     asked: bool,
 ) -> Option<Delegation> {
-    if (tools.is_empty() && !asked) || !enabled(db) {
+    if (tools.is_empty() && !asked && !policy.lists_agents()) || !enabled(db) {
         return None;
     }
     let agents = db.list_agents().unwrap_or_else(|e| {
@@ -543,6 +545,14 @@ mod tests {
         let mut alone = Vec::new();
         let offered = offer(&db, &mut alone, None, &open, None, &params, &PromptTemplate::default(), true);
         assert!(offered.is_some() && alone.len() == 1);
+
+        // Nor does it for an agent whose tool list is its sub-agents alone:
+        // ticking them is asking for it.
+        let reader = db.list_agents().unwrap().into_iter().find(|a| a.name == "Reader").unwrap();
+        let orchestrator = Policy::of(&agent(&db, "Orchestrator", Some(&format!(r#"["agent:{}"]"#, reader.id))));
+        let mut alone = Vec::new();
+        let offered = offer(&db, &mut alone, None, &orchestrator, None, &params, &PromptTemplate::default(), false);
+        assert!(offered.is_some_and(|d| d.has_target("Reader")) && alone.len() == 1);
 
         db.set_setting(SETTING_KEY, "false").unwrap();
         let mut tools = vec![def(BUILTIN_SERVER_ID, "read_file")];

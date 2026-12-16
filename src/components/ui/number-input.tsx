@@ -34,10 +34,13 @@ export type NumberInputProps = Omit<InputProps, "type" | "min" | "max" | "step">
  * A number field with up/down buttons of its own in place of the browser's
  * spinner, a grey native box on the glass fields. The buttons and the arrow
  * keys step within `min`–`max`; with a `min` of 0 or more a minus can't be
- * typed. `className` sizes the field (height, width, margins).
+ * typed. Text it can't read as a number ("1e", a lone "-") goes when the
+ * field is left: the browser reports that as an empty value, so the field
+ * looked set while what it stood for had been cleared.
+ * `className` sizes the field (height, width, margins).
  */
 const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
-  ({ className, min, max, step = 1, disabled, onKeyDown, ...props }, ref) => {
+  ({ className, min, max, step = 1, disabled, onKeyDown, onBlur, ...props }, ref) => {
     const inner = React.useRef<HTMLInputElement>(null);
     React.useImperativeHandle(ref, () => inner.current!);
 
@@ -62,6 +65,12 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           max={max}
           step={step}
           disabled={disabled}
+          onBlur={(e) => {
+            // Shows what it holds, which by now is nothing. (Not refused as
+            // it's typed: a "-" or "." on its way to a number is this too.)
+            if (e.target.validity.badInput) e.target.value = "";
+            onBlur?.(e);
+          }}
           onKeyDown={(e) => {
             onKeyDown?.(e);
             if (e.defaultPrevented) return;

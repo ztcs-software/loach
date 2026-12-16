@@ -222,6 +222,22 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     savedAgents,
   );
 
+  // An agent picked here before a chat exists (`applyAgent`) is for the chat
+  // this composer starts. When the composer turns to something else first —
+  // a chat is opened, another Space's page — the pick goes with it: left
+  // set, the next New chat anywhere started as that agent. Only this
+  // composer's own pick: "Chat with it" sets one on its way to a new chat.
+  const pickedHere = useRef<{ id: string | null } | null>(null);
+  const newChatScope = composerSessionId ? null : (newChatSpace?.id ?? "");
+  useEffect(
+    () => () => {
+      const ui = useUIStore.getState();
+      if (pickedHere.current && ui.pendingAgent === pickedHere.current) ui.setPendingAgent(null);
+      pickedHere.current = null;
+    },
+    [newChatScope],
+  );
+
   // Tone chip. A tone can arrive from two places — a per-chat
   // override or the global `default_tone_id` — and the global case is the one
   // that used to run invisibly, so the chip keys off the *effective* tone and
@@ -700,8 +716,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // exists it parks in `pendingAgent` until newSession adopts it — "No
   // agent" too, so it can override the Space's default.
   function applyAgent(agentId: string | null) {
-    if (composerSessionId) void setSessionAgent(composerSessionId, agentId);
-    else setPendingAgent({ id: agentId });
+    if (composerSessionId) {
+      void setSessionAgent(composerSessionId, agentId);
+    } else {
+      pickedHere.current = { id: agentId };
+      setPendingAgent(pickedHere.current);
+    }
   }
 
   // Clearing writes "default" as a per-chat override rather than unsetting

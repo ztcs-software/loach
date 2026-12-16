@@ -3909,10 +3909,14 @@ impl Database {
             )?;
         }
 
-        // Screened like the commands screen them: a model only with a known
-        // provider, a round limit in range, and preloaded skills by
-        // well-formed names, as a chat's are. A `tools_json` that doesn't
-        // parse reads as "no tools" (see `agent::Policy`), never as all.
+        // Screened where a bad value would change what the agent may do or
+        // run: a model only with a known provider, a round limit in range,
+        // and preloaded skills by well-formed names, as a chat's are. A
+        // `tools_json` that doesn't parse reads as "no tools" (see
+        // `agent::Policy`), never as all. The rest goes in as the backup has
+        // it — Loach writes only what `check_fields` passed, and an icon or
+        // tone edited by hand into something else is put right the next time
+        // the agent is saved.
         for a in &d.agents {
             let model = a
                 .model
@@ -4309,13 +4313,15 @@ fn clear_dangling_refs(tx: &Connection) -> Result<usize> {
 /// The wire-format tag every export is written with. v2 (1.6) added the
 /// Library tables, `retrieval_mode` and `space_files.enabled`: a 1.5 build
 /// accepts only v1, so the bump makes it refuse a 1.6 export instead of
-/// wiping everything and restoring it without the Library.
-pub const SNAPSHOT_SCHEMA: &str = "loach/v2";
+/// wiping everything and restoring it without the Library. v3 (1.8) added
+/// agents, and is there for the same reason: a 1.7 build took a v2 export
+/// with agents in it, wiped everything and restored it without them.
+pub const SNAPSHOT_SCHEMA: &str = "loach/v3";
 
-/// Whether this build can restore an export tagged `schema`. v1 exports
-/// load with the 1.6 fields at their serde defaults.
+/// Whether this build can restore an export tagged `schema`. Older exports
+/// load with the later fields at their serde defaults.
 pub fn is_supported_snapshot_schema(schema: &str) -> bool {
-    matches!(schema, "loach/v1" | SNAPSHOT_SCHEMA)
+    matches!(schema, "loach/v1" | "loach/v2" | SNAPSHOT_SCHEMA)
 }
 
 thread_local! {
@@ -5359,12 +5365,13 @@ mod tests {
     /// refuses them instead of restoring them without the Library); this
     /// build still reads v1.
     #[test]
-    fn snapshots_are_tagged_v2_and_v1_still_restores() {
+    fn snapshots_are_tagged_v3_and_older_ones_still_restore() {
         let (db, _dir) = fresh_db();
-        assert_eq!(db.snapshot().expect("snapshot").schema, "loach/v2");
+        assert_eq!(db.snapshot().expect("snapshot").schema, "loach/v3");
         assert!(is_supported_snapshot_schema("loach/v1"));
         assert!(is_supported_snapshot_schema("loach/v2"));
-        assert!(!is_supported_snapshot_schema("loach/v3"));
+        assert!(is_supported_snapshot_schema("loach/v3"));
+        assert!(!is_supported_snapshot_schema("loach/v4"));
         assert!(!is_supported_snapshot_schema(""));
     }
 

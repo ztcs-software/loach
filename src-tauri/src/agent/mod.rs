@@ -426,9 +426,20 @@ async fn delegate<W: Wire>(
         sub_agent_limit(r.rounds.used(), r.rounds.max, sub.max_rounds, !sub.tools.is_empty())
             .map(|limit| (sub, task, limit))
             .ok_or_else(|| {
-                "Too few rounds are left in this reply for a sub-agent to work. Answer with what \
-                 you have, or tell the user to press Continue."
-                    .to_string()
+                if event_id == delegate::USER_CALL_ID {
+                    // The user's own `/delegate`, before any round has run:
+                    // it's the round limit itself that's too low, and the
+                    // reply won't be paused, so there's no Continue to press.
+                    format!(
+                        "This chat's round limit ({}) leaves a sub-agent too few rounds to work. \
+                         Tell the user to raise Max tool rounds in the chat's agent and try again.",
+                        r.rounds.max
+                    )
+                } else {
+                    "Too few rounds are left in this reply for a sub-agent to work. Answer with \
+                     what you have, or tell the user to press Continue."
+                        .to_string()
+                }
             })
     });
     let (content, is_error) = match prepared {

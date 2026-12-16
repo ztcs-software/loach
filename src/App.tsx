@@ -764,7 +764,7 @@ function HeroComposer() {
 
   const chips = useMemo(() => {
     if (starters.length > 0) {
-      return starters.map((p) => ({ key: p, label: p, title: p, snippet: false, run: () => insertDraft(p) }));
+      return starters.map((p, i) => ({ key: `${i}:${p}`, label: p, title: p, snippet: false, run: () => insertDraft(p) }));
     }
     const layout = parsePillLayout(homePills);
     // A pinned slot would show its suggestion until the snippets load.

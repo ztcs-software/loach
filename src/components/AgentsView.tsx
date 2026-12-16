@@ -87,6 +87,7 @@ import {
   exportAgent,
   importAgent,
   mcpTools,
+  discardAgentWorkspace,
   pickAgentWorkspace,
 } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -884,16 +885,21 @@ function AgentEditorDialog() {
         .ensureSources("agent", editor.copyOf)
         .then((links) => {
           if (stale) return;
-          setSourcesDraft(
-            links
-              .filter((l) => l.enabled)
-              .map((l) => ({ id: null, itemId: l.item_id, datasetId: l.dataset_id, enabled: true })),
-          );
+          const copied: SourceDraft[] = links
+            .filter((l) => l.enabled)
+            .map((l) => ({ id: null, itemId: l.item_id, datasetId: l.dataset_id, enabled: true }));
+          // Ahead of anything added while they loaded, not over it.
+          setSourcesDraft((picked) => [
+            ...copied.filter((c) => !picked?.some((p) => p.itemId === c.itemId && p.datasetId === c.datasetId)),
+            ...(picked ?? []),
+          ]);
         })
         .catch((e) => toastError("Couldn't list the original's Library sources", e));
     }
     return () => {
       stale = true;
+      // A folder picked here and not saved is no longer held for anyone.
+      void discardAgentWorkspace().catch(() => {});
     };
   }, [editor]);
 
@@ -909,7 +915,9 @@ function AgentEditorDialog() {
         field: roundsId,
       };
     }
-    const p = paramsJsonOf(editing?.params_json ?? null, params);
+    // From the copy's or the file's for a new one: the editor shows five
+    // settings, and the rest (top_k, seed…) went missing on Create.
+    const p = paramsJsonOf(editing?.params_json ?? editor?.draft?.params_json ?? null, params);
     if ("error" in p) return { message: p.error, tab: "model", field: `${paramsId}-${p.key}` };
     return {
       name: n,
@@ -934,6 +942,9 @@ function AgentEditorDialog() {
 
   // A copy or an imported file counts as unsaved from the start: closing it
   // asks first, as a new agent with something typed does.
+  // Tools and skills in one order on both sides: unticking one and ticking
+  // it again moves it to the end, which isn't a change.
+  const sorted = (ids: string[] | null) => ids && [...ids].sort();
   const baseline = JSON.stringify({
     name: editing?.name ?? "",
     icon: editing?.icon ?? DEFAULT_AGENT_ICON,
@@ -941,14 +952,14 @@ function AgentEditorDialog() {
     provider: editing?.provider ?? null,
     model: editing?.model ?? null,
     params: draftOf(editing?.params_json ?? null),
-    tools: editing ? agentToolIds(editing) : null,
+    tools: sorted(editing ? agentToolIds(editing) : null),
     rounds: String(editing?.max_rounds ?? DEFAULT_MAX_ROUNDS),
     description: editing?.description ?? "",
     delegatable: editing?.delegatable ?? false,
     tone: editing?.tone_id ?? null,
     starters: agentStarters(editing),
     memory: editing?.memory ?? true,
-    skills: agentSkills(editing),
+    skills: sorted(agentSkills(editing)),
   });
   const dirty =
     !readOnly &&
@@ -959,14 +970,14 @@ function AgentEditorDialog() {
       provider,
       model,
       params,
-      tools,
+      tools: sorted(tools),
       rounds,
       description,
       delegatable,
       tone,
       starters: starters.map((s) => s.trim()).filter(Boolean),
       memory,
-      skills,
+      skills: sorted(skills),
     }) !== baseline ||
       folder.path !== savedFolder ||
       hasSourceChanges(sourceEdits));
@@ -974,6 +985,10 @@ function AgentEditorDialog() {
   // Escape, the backdrop, ✕, Cancel and the Library picker's Open Library
   // all come through here. Resolves to whether the editor closed.
   const requestClose = async (): Promise<boolean> => {
+    // Not while a save is on its way: "Discard" there discarded nothing —
+    // the agent was saved all the same — and the save's own close then shut
+    // whichever editor had been opened next.
+    if (saving) return false;
     if (
       dirty &&
       !(await confirm({
@@ -1195,7 +1210,7 @@ function AgentEditorDialog() {
                     onChange={setSourcesDraft}
                     beforeOpenLibrary={requestClose}
                   />
-                  <AgentFolder value={folder} onChange={setFolder} />
+                  <AgentFolder agentId={editing?.id ?? null} value={folder} onChange={setFolder} />
                   <Separator />
                   <SettingRow
                     label="Memory"
@@ -1432,11 +1447,20 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
 /** The folder a chat picking the agent gets when it has none of its own.
  *  Picked in the native dialog, which the app holds on to (`token`) until
  *  Save gives it to the agent. */
-function AgentFolder({ value, onChange }: { value: FolderDraft; onChange: (folder: FolderDraft) => void }) {
+function AgentFolder({
+  agentId,
+  value,
+  onChange,
+}: {
+  /** The saved agent being edited; null for a new one. */
+  agentId: string | null;
+  value: FolderDraft;
+  onChange: (folder: FolderDraft) => void;
+}) {
   const filesOn = useSettingsStore((s) => s.workspace_tool_enabled);
   const pick = async () => {
     try {
-      const folder = await pickAgentWorkspace();
+      const folder = await pickAgentWorkspace(agentId);
       if (folder) onChange(folder);
     } catch (e) {
       toastError("Couldn't set the folder", e);

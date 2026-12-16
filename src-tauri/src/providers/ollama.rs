@@ -1170,28 +1170,23 @@ async fn run_one_turn(
                 }
             };
         } else {
-            let _ = app.emit(
-                channel,
-                StreamEvent::Error {
-                    message: format!("Ollama HTTP {status}: {text}"),
-                },
-            );
+            // The error says what the event does: a sub-agent's event goes
+            // to a channel nothing listens on, and its `delegate` card shows
+            // the error instead.
+            let message = format!("Ollama HTTP {status}: {text}");
+            let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
             registry.finish_own(stream_id, cancel);
-            return Err(anyhow!("ollama http error"));
+            return Err(anyhow!(message));
         }
     }
 
     if !resp.status().is_success() {
         let status = resp.status();
         let text = super::error_body(resp).await;
-        let _ = app.emit(
-            channel,
-            StreamEvent::Error {
-                message: format!("Ollama HTTP {status}: {text}"),
-            },
-        );
+        let message = format!("Ollama HTTP {status}: {text}");
+        let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
         registry.finish_own(stream_id, cancel);
-        return Err(anyhow!("ollama http error"));
+        return Err(anyhow!(message));
     }
 
     let mut byte_stream = resp.bytes_stream();

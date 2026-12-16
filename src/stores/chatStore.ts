@@ -402,6 +402,9 @@ let dispatching = false;
  *  something the UI renders. Set via `setQueueHeld`. */
 let queueHeld = false;
 
+/** Least time between two showings of a sub-agent's live text. */
+const LIVE_TEXT_INTERVAL_MS = 100;
+
 /** Buffers for the task currently being streamed. Held at module scope so
  *  `cancelForSession` (triggered by a button click, outside the stream
  *  closure) can still read the accumulated content and persist it before
@@ -419,6 +422,8 @@ let runningBuffers: {
    *  goes through it too, so the calls made so far are saved with the
    *  partial reply. */
   toolCalls: ToolCallRecord[];
+  /** When a sub-agent's live text was last put on screen (`sub_text`). */
+  liveShownAt: number;
   /** Attachments produced by built-in tools mid-turn (today only `pdf`).
    *  Accumulated across `tool_result` events with non-empty `attachments`
    *  and persisted onto the assistant message's `attachments_json` at
@@ -1781,6 +1786,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     thinking: "",
     metrics: null,
     toolCalls: [...preCalls],
+    liveShownAt: -Infinity,
     attachments: [],
   };
 
@@ -1830,8 +1836,16 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           const call = buf.toolCalls.find((c) => c.id === ev.id);
           if (call && call.result === null) {
             call.live = withLive(call.live, ev.delta, ev.thinking);
-            pendingDirty.toolCalls = true;
-            scheduleFlush(get, set);
+            // Shown ten times a second at most. A flush writes the reply's
+            // whole tool list out again — results of up to 32K each — for
+            // the message to parse; one per token did that every frame.
+            // What's held back shows with the next text, call or result.
+            const now = performance.now();
+            if (now - buf.liveShownAt >= LIVE_TEXT_INTERVAL_MS) {
+              buf.liveShownAt = now;
+              pendingDirty.toolCalls = true;
+              scheduleFlush(get, set);
+            }
           }
         } else if (ev.kind === "notice") {
           buf.toolCalls.push(noticeRecord(ev.text));

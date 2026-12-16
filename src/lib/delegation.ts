@@ -13,6 +13,30 @@ export function userDelegationOf(calls: readonly ToolCallRecord[]): UserDelegati
     : null;
 }
 
+/** The names `delegate` offers `subAgents` under, as the backend makes them
+ *  (`Delegation::new`): each its own, or with " (2)", " (3)"… when one
+ *  before it — by name, then by age, as the backend lists them — has that
+ *  name already. `/delegate` matches these, so two agents of one name can
+ *  both be reached, and by the names the model is shown. */
+export function delegationNames<A extends Pick<Agent, "name" | "created_at">>(
+  subAgents: readonly A[],
+): { agent: A; name: string }[] {
+  // SQLite's NOCASE, which the list is ordered by, folds ASCII only.
+  const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const ordered = [...subAgents].sort((a, b) => {
+    const [x, y] = [fold(a.name), fold(b.name)];
+    return x < y ? -1 : x > y ? 1 : a.created_at - b.created_at;
+  });
+  const taken = new Set<string>();
+  return ordered.map((agent) => {
+    const own = agent.name.trim();
+    let name = own;
+    for (let n = 2; taken.has(fold(name)); n++) name = `${own} (${n})`;
+    taken.add(fold(name));
+    return { agent, name };
+  });
+}
+
 /** `/delegate <agent> <task>`: the sub-agent whose name the text starts with
  *  — the longest such name, so "Code Reader" wins over "Code" — and the task
  *  after it (a colon after the name is fine). An error to show otherwise. */

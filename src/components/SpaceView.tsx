@@ -1136,11 +1136,6 @@ function MemoryTab({
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Small pill used in the meta strip under the title. Pulled out as its own
- * component so every chip shares the same surface tokens — bumping the
- * styling here updates all of them in lockstep.
- */
 // Drop the `:tag` suffix on Ollama model ids (`llama3.1:8b` → `llama3.1`)
 // for compact display in chat-row meta. Falls through for
 // OpenAI-style ids (no colon).

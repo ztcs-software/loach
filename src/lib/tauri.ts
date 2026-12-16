@@ -364,9 +364,16 @@ export function agentUsage(): Promise<AgentUsage[]> {
  *  it until Save claims it for the agent by `token`; `path` is to show.
  *  Null if they cancelled. As with a chat's, there's no way to name the
  *  folder from here. */
-export function pickAgentWorkspace(): Promise<{ token: string; path: string } | null> {
+export function pickAgentWorkspace(agentId: string | null): Promise<{ token: string; path: string } | null> {
   if (!isTauri) return notInTauri(null);
-  return invoke("pick_agent_workspace");
+  return invoke("pick_agent_workspace", { agentId });
+}
+
+/** Let go of a folder picked in an agent's editor that closed without
+ *  saving. */
+export function discardAgentWorkspace(): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("discard_agent_workspace");
 }
 
 /** Give an agent, on Save, the folder picked in its editor. Resolves to the
