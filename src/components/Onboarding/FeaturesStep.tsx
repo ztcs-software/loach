@@ -106,7 +106,7 @@ export function FeaturesStep({ onClose }: { onClose: () => void }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-medium">Default context length</p>
-            <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/55">
+            <p className="mt-0.5 text-xs leading-relaxed text-foreground/55">
               How much of the conversation the model can see at once. Bigger remembers more but
               uses more VRAM, and replies slow down once it no longer fits. Ollama only.
             </p>
@@ -141,7 +141,7 @@ function FeatureRow({
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium">{title}</p>
-        <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/55">
+        <p className="mt-0.5 text-xs leading-relaxed text-foreground/55">
           {description}
         </p>
       </div>

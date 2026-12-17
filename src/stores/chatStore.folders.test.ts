@@ -56,6 +56,7 @@ function session(id: string, folderId: string | null = null): Session {
     workspace_root: null,
     retrieval_mode: null,
     image_scaling_json: null,
+    agent_id: null,
     created_at: 0,
     updated_at: 0,
   };

@@ -93,13 +93,20 @@ pub enum StreamEvent {
     /// words, and read by the memory extractor.
     Notice { text: String },
     Thinking { delta: String },
+    /// What a sub-agent writes — or thinks (`thinking`) — as it works, for
+    /// the card of the `delegate` call `id` it works under. Never part of
+    /// the reply: only its final answer reaches the model, as that call's
+    /// result.
+    SubText { id: String, delta: String, thinking: bool },
     /// Stream ended normally (provider emitted EOF / `[DONE]`). Carries
     /// the same closing semantics as the prior version of this enum.
     ///
     /// `cut_off`: the model stopped at a length limit (Ollama's
     /// `done_reason: "length"`, OpenAI's `finish_reason: "length"`), not
     /// because it was done — the UI says so, and which limit, where the cut
-    /// used to pass for a finished reply. Left out of the event when `None`.
+    /// used to pass for a finished reply — or paused at the chat's round
+    /// limit (`Rounds`), when the UI offers Continue. Left out of the event
+    /// when `None`.
     ///
     /// `tools`: the request carried tool definitions — for the note on a
     /// full window, which suggests switching unused ones off only then. Left
@@ -110,6 +117,9 @@ pub enum StreamEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tools: bool,
     },
+    /// The model's plan for the task (`update_plan`), the whole list, each
+    /// time it changes. The chat pins it above the message box.
+    Plan { steps: Vec<crate::tools::plan::PlanStep> },
     /// Stream was cancelled by the user (or by another command stopping
     /// the runner). Distinct from `Done` so the frontend can avoid
     /// pretending an interrupted generation finished naturally — useful
@@ -157,6 +167,15 @@ pub enum StreamEvent {
         // Boxed: a preview is most of this variant's size, and every event
         // was as big as the largest one.
         script_run: Option<Box<crate::skills::script::Preview>>,
+        /// The sub-agent that made the call (`delegate`), by name — its
+        /// card says so, and the call stays out of what later messages
+        /// send back. `None` for the reply's own calls.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+        /// The `delegate` call a sub-agent's call was made under — its card
+        /// sits inside that one's. `None` for the reply's own calls.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     /// Outcome of a `ToolCall`. `is_error` mirrors the MCP `isError` flag;
     /// `content` is the concatenated text content (or a stringified
@@ -196,6 +215,10 @@ pub enum CutOff {
     MaxTokens,
     /// The prompt and the reply together filled the context window first.
     Context,
+    /// The reply used up the chat's tool rounds: the last one went out
+    /// without tools, so the model may have stopped short of the task. Its
+    /// work is kept, and the chat offers Continue.
+    Rounds,
 }
 
 impl CutOff {
@@ -319,6 +342,25 @@ pub fn event_channel(stream_id: &str) -> String {
     format!("chat://{stream_id}")
 }
 
+/// Where a sub-agent's streamed text goes: the reply's channel, as
+/// [`StreamEvent::SubText`] for the `delegate` call it works under.
+#[derive(Debug, Clone)]
+pub struct SubTextTo {
+    pub channel: String,
+    pub call_id: String,
+}
+
+/// A round's streamed text: the reply's own — `Token`, or `Thinking` — on
+/// `channel`, or a sub-agent's, where `sub` says.
+pub fn emit_text(app: &tauri::AppHandle, channel: &str, sub: Option<&SubTextTo>, delta: String, thinking: bool) {
+    use tauri::Emitter;
+    let _ = match sub {
+        Some(to) => app.emit(&to.channel, StreamEvent::SubText { id: to.call_id.clone(), delta, thinking }),
+        None if thinking => app.emit(channel, StreamEvent::Thinking { delta }),
+        None => app.emit(channel, StreamEvent::Token { delta }),
+    };
+}
+
 /// Event channel used by long-running model-admin operations (pull / create).
 /// Kept separate from the chat channel so the UI can listen for progress
 /// updates without colliding with a concurrent chat stream that happens to
@@ -358,6 +400,32 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::time::timeout;
+
+    /// A sub-agent's text and calls reach the frontend in the shape
+    /// `src/types.ts` reads: `sub_text`, and `parent` only on its calls.
+    #[test]
+    fn a_sub_agents_events_carry_the_delegate_call_they_belong_to() {
+        let text = StreamEvent::SubText { id: "call_0_0".into(), delta: "hi".into(), thinking: false };
+        assert_eq!(
+            serde_json::to_value(text).unwrap(),
+            serde_json::json!({ "kind": "sub_text", "id": "call_0_0", "delta": "hi", "thinking": false })
+        );
+        let call = |parent: Option<&str>| StreamEvent::ToolCall {
+            id: "call_1_0".into(),
+            server_id: "builtin".into(),
+            server_name: "Built-in".into(),
+            tool: "read_file".into(),
+            tool_name: "read_file".into(),
+            arguments: serde_json::json!({}),
+            approval_required: false,
+            existing_bytes: None,
+            script_run: None,
+            via: parent.map(|_| "Reader".to_string()),
+            parent: parent.map(str::to_owned),
+        };
+        assert_eq!(serde_json::to_value(call(Some("call_0_0"))).unwrap()["parent"], "call_0_0");
+        assert!(serde_json::to_value(call(None)).unwrap().get("parent").is_none());
+    }
 
     /// A `length` stop short of the cap ran out of window (an 8K window, a
     /// 7.8K prompt and Max Tokens at 32K stopped at 401 tokens); one at the

@@ -113,6 +113,7 @@ function session(id: string, spaceId: string | null): Session {
     workspace_root: null,
     retrieval_mode: null,
     image_scaling_json: null,
+    agent_id: null,
     created_at: 0,
     updated_at: 0,
   };
@@ -129,6 +130,7 @@ const space = {
   memory_enabled: true,
   retrieval_mode: "auto",
   image_scaling_json: null,
+  default_agent_id: null,
   created_at: 0,
   updated_at: 0,
 } satisfies Space;

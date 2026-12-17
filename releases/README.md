@@ -31,10 +31,14 @@ The macOS install / Gatekeeper-bypass instructions live in the top-level
    tag already exists, the workflow silently skips — normal merges don't
    trigger anything. If the three version strings disagree, it fails
    instead.
-4. Wait for every `build` leg and the `verify-updater-json` job after them
-   to go green (that job fails if a platform is missing from `latest.json`,
-   signed for another version, or the plain Linux key isn't the AppImage;
-   re-run the failed platform's leg). Then inspect the **draft** release on
+4. Wait for every `build` leg, then `publish` (which signs the bundles,
+   drafts the release and writes `latest.json`) and the
+   `verify-updater-json` job after it, to go green (that last job fails if
+   a platform is missing from `latest.json`, signed for another version, or
+   the plain Linux key isn't the AppImage). **Re-run failed jobs** on the
+   run re-runs just what failed — a platform's leg, or `publish` on its own
+   while the build artifacts last (7 days). Then inspect the **draft**
+   release on
    GitHub and check its body matches `releases/X.Y.Z.md`. Open
    `latest.json` from the assets and check every platform entry points at the
    right artifact, each with a non-empty base64 `signature`. The `url`s are

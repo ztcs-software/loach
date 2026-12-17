@@ -146,7 +146,7 @@ export function UpdateAvailableDialog() {
 
         {info.notes && (
           <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-4">
-            <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-foreground/55">
+            <div className="mb-2 eyebrow text-foreground/55">
               Release notes
             </div>
             <div className="max-h-56 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
@@ -169,7 +169,7 @@ export function UpdateAvailableDialog() {
               Downloading Loach v{install.info.version}…
             </div>
             <UpdateProgressBar progress={install.progress} />
-            <p className="text-[11px] text-foreground/55">
+            <p className="text-xs text-foreground/55">
               The app will restart automatically once the update is installed.
             </p>
           </div>

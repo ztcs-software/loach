@@ -8,7 +8,7 @@ use crate::db::library::{
     SourceOwner,
 };
 use crate::db::{
-    DatabaseSnapshot, Folder, GlobalMemory, ImportStats, McpServer, Message, MessageHit, Session,
+    Agent, AgentFields, DatabaseSnapshot, Folder, GlobalMemory, ImportStats, McpServer, Message, MessageHit, Session,
     Snippet, SnippetFillValue, SnippetVariable, Space, SpaceFile, SpaceMemory, StorageStats,
 };
 use crate::rag::{self, indexer::IndexStatus};
@@ -38,6 +38,9 @@ pub struct CreateSessionArgs {
     pub model: String,
     pub system_prompt: Option<String>,
     pub space_id: Option<String>,
+    /// Agent the chat starts as (see `set_session_agent`).
+    #[serde(default)]
+    pub agent_id: Option<String>,
 }
 
 #[tauri::command]
@@ -46,8 +49,9 @@ pub async fn create_session(
     args: CreateSessionArgs,
 ) -> Result<Session, String> {
     validate_provider(&args.provider)?;
+    crate::agent::check_ref(&state.db, args.agent_id.as_deref())?;
     let title = args.title.unwrap_or_else(|| "New chat".to_string());
-    state
+    let mut session = state
         .db
         .create_session(
             &title,
@@ -56,7 +60,92 @@ pub async fn create_session(
             args.system_prompt.as_deref(),
             args.space_id.as_deref(),
         )
-        .map_err(err)
+        .map_err(err)?;
+    if let Some(agent_id) = args.agent_id {
+        state.db.set_session_agent(&session.id, Some(&agent_id)).map_err(err)?;
+        session.workspace_root = adopt_agent_workspace(&state, &session.id, Some(&agent_id))?;
+        session.agent_id = Some(agent_id);
+    }
+    Ok(session)
+}
+
+/// Run the chat as `agent_id`, or as no agent with `None`. Only the id is
+/// stored: the frontend switches the chat's model and settings to the
+/// agent's itself, and `chat_stream` reads its tools and round limit from
+/// the agent every turn. A chat without a folder gets the agent's, if it has
+/// one — returned, so the chat on screen can show it.
+#[tauri::command]
+pub async fn set_session_agent(
+    state: State<'_, AppState>,
+    id: String,
+    agent_id: Option<String>,
+) -> Result<Option<String>, String> {
+    crate::agent::check_ref(&state.db, agent_id.as_deref())?;
+    state.db.set_session_agent(&id, agent_id.as_deref()).map_err(err)?;
+    adopt_agent_workspace(&state, &id, agent_id.as_deref())
+}
+
+/// Save agent `id` as a Markdown file where the user picks (`agent::file`).
+/// Returns the path, or `None` when they cancel.
+#[tauri::command]
+pub async fn export_agent(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let agent = state.db.get_agent(&id).map_err(err)?.ok_or("That agent no longer exists.")?;
+    let text = crate::agent::file::render(&agent);
+    let file_name = crate::agent::file::file_name(&agent.name);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_file_name(&file_name).add_filter("Agent", &["md"]).blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("save dialog task failed: {e}"))?;
+    let Some(chosen) = picked else { return Ok(None) };
+    let path = chosen.into_path().map_err(|e| format!("invalid path returned from dialog: {e}"))?;
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write as _;
+        write_replacing(&path, |out| out.write_all(text.as_bytes()))
+            .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("write task panicked: {e}"))?
+}
+
+/// Read an agent file the user picks into fields for a new agent's editor
+/// — nothing is saved until they save it there. `None` when they cancel.
+#[tauri::command]
+pub async fn import_agent(app: AppHandle) -> Result<Option<crate::agent::file::ImportedAgent>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().add_filter("Agent", &["md", "markdown"]).blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("open dialog task failed: {e}"))?;
+    let Some(chosen) = picked else { return Ok(None) };
+    let path = chosen.into_path().map_err(|e| format!("invalid path returned from dialog: {e}"))?;
+    let (text, stem) = tokio::task::spawn_blocking(move || -> Result<(String, String), String> {
+        use std::io::Read as _;
+        let file = std::fs::File::open(&path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(crate::agent::file::MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+        if bytes.len() as u64 > crate::agent::file::MAX_FILE_BYTES {
+            return Err("That file is larger than 256 KB — too big for an agent.".into());
+        }
+        let text = String::from_utf8(bytes).map_err(|_| "That file isn't UTF-8 text.".to_string())?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        Ok((text, stem))
+    })
+    .await
+    .map_err(|e| format!("read task panicked: {e}"))??;
+    crate::agent::file::parse(&text, &stem).map(Some)
+}
+
+/// How many chats and Spaces name each agent, for its card and the delete
+/// confirmation.
+#[tauri::command]
+pub async fn agent_usage(state: State<'_, AppState>) -> Result<Vec<crate::db::AgentUsage>, String> {
+    state.db.agent_usage().map_err(err)
 }
 
 #[tauri::command]
@@ -264,12 +353,150 @@ pub async fn pick_session_workspace(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<Option<String>, String> {
-    use tauri::Manager;
-    use tauri_plugin_dialog::DialogExt;
-
     if state.db.get_session(&session_id).map_err(err)?.is_none() {
         return Err("this chat no longer exists".into());
     }
+    let Some(stored) = pick_project_folder(app).await? else {
+        return Ok(None);
+    };
+    let updated = state
+        .db
+        .set_session_workspace_root(&session_id, Some(&stored))
+        .map_err(err)?;
+    if !updated {
+        return Err("this chat no longer exists".into());
+    }
+    // Any "allow … for this chat" was given for the previous folder; the
+    // new one starts from asking again.
+    state.approvals.revoke_session(&session_id);
+    Ok(Some(stored))
+}
+
+/// Take an agent's folder away. Chats that already got it keep it.
+#[tauri::command]
+pub async fn clear_agent_workspace(state: State<'_, AppState>, agent_id: String) -> Result<(), String> {
+    state.db.set_agent_workspace_root(&agent_id, None).map_err(err).map(|_| ())
+}
+
+/// A folder picked in an agent's editor, held until Save claims it for the
+/// agent by the token it was handed (`claim_agent_workspace`). As with a
+/// chat's, the path only ever comes from the dialog: the renderer gets it
+/// back to show, but hands back the token alone. One at a time, as there's
+/// one agent editor; a later pick replaces it, and an editor that closes
+/// without saving drops it (`discard_agent_workspace`).
+#[derive(Default)]
+pub struct PendingAgentFolder(parking_lot::Mutex<Option<PendingFolder>>);
+
+struct PendingFolder {
+    token: String,
+    path: String,
+    /// The saved agent whose editor picked it. `None` for a new agent's,
+    /// which has no id until Save creates it.
+    agent_id: Option<String>,
+}
+
+impl PendingAgentFolder {
+    /// Hold `path` for `agent_id`; returns its token.
+    fn put(&self, path: String, agent_id: Option<String>) -> String {
+        let token = uuid::Uuid::new_v4().to_string();
+        *self.0.lock() = Some(PendingFolder { token: token.clone(), path, agent_id });
+        token
+    }
+
+    /// The path held under `token`, taken: it's claimed once, and only for
+    /// the agent it was picked for.
+    fn take(&self, token: &str, agent_id: &str) -> Option<String> {
+        let mut slot = self.0.lock();
+        let held = slot.as_ref()?;
+        if held.token != token || held.agent_id.as_deref().is_some_and(|id| id != agent_id) {
+            return None;
+        }
+        slot.take().map(|held| held.path)
+    }
+
+    fn discard(&self) {
+        *self.0.lock() = None;
+    }
+}
+
+/// A folder picked in an agent's editor: the path to show, the token to
+/// claim it by.
+#[derive(Serialize)]
+pub struct PickedAgentFolder {
+    token: String,
+    path: String,
+}
+
+/// Open the native folder picker for an agent's folder — the one a chat
+/// picking the agent gets when it has none of its own. The folder is held
+/// (`PendingAgentFolder`) until the editor's Save claims it: for `agent_id`,
+/// or for the agent Save creates when the editor is a new one's.
+#[tauri::command]
+pub async fn pick_agent_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    agent_id: Option<String>,
+) -> Result<Option<PickedAgentFolder>, String> {
+    let Some(path) = pick_project_folder(app).await? else {
+        return Ok(None);
+    };
+    let token = state.pending_agent_folder.put(path.clone(), agent_id);
+    Ok(Some(PickedAgentFolder { token, path }))
+}
+
+/// Let go of the folder picked in an agent's editor that closed without
+/// saving, so it can't be claimed afterwards.
+#[tauri::command]
+pub async fn discard_agent_workspace(state: State<'_, AppState>) -> Result<(), String> {
+    state.pending_agent_folder.discard();
+    Ok(())
+}
+
+/// Give the agent the folder picked in its editor, on Save. Returns the
+/// folder.
+#[tauri::command]
+pub async fn claim_agent_workspace(
+    state: State<'_, AppState>,
+    agent_id: String,
+    token: String,
+) -> Result<String, String> {
+    let path = state
+        .pending_agent_folder
+        .take(&token, &agent_id)
+        .ok_or("The folder you chose is no longer held. Choose it again in the agent's editor.")?;
+    if !state.db.set_agent_workspace_root(&agent_id, Some(&path)).map_err(err)? {
+        return Err("That agent no longer exists.".into());
+    }
+    Ok(path)
+}
+
+/// Give chat `session_id` the folder of the agent it now runs as, when the
+/// agent has one and the chat has none — what picking an agent brings, like
+/// its model. Copied here, from the agent's row (which only the native
+/// dialog sets), never from anything the renderer sent. Returns the folder
+/// the chat got.
+fn adopt_agent_workspace(state: &AppState, session_id: &str, agent_id: Option<&str>) -> Result<Option<String>, String> {
+    let Some(agent_id) = agent_id else { return Ok(None) };
+    let Some(root) = state.db.get_agent(agent_id).map_err(err)?.and_then(|a| a.workspace_root) else {
+        return Ok(None);
+    };
+    let session = state.db.get_session(session_id).map_err(err)?.ok_or("this chat no longer exists")?;
+    if session.workspace_root.is_some() {
+        return Ok(None);
+    }
+    state.db.set_session_workspace_root(session_id, Some(&root)).map_err(err)?;
+    // As when a folder is picked: nothing granted before carries over.
+    state.approvals.revoke_session(session_id);
+    Ok(Some(root))
+}
+
+/// The native folder picker, checked: a real directory, not a whole drive
+/// nor Loach's own data folder. Returns the path to store, or `None` when
+/// the user cancels.
+async fn pick_project_folder(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+
     // Loach's own data folder, whose `loach.db` holds every chat: reading
     // needs no approval, so it's no place to point the tools.
     let data_dir = app.path().app_data_dir().ok();
@@ -308,18 +535,7 @@ pub async fn pick_session_workspace(
     // verbatim prefix. The sandbox needs the canonical form, so
     // `chat_stream` canonicalizes this string again every turn; the
     // display form is what a person recognises as their folder.
-    let stored = crate::tools::fs::display_path(&canonical);
-    let updated = state
-        .db
-        .set_session_workspace_root(&session_id, Some(&stored))
-        .map_err(err)?;
-    if !updated {
-        return Err("this chat no longer exists".into());
-    }
-    // Any "allow … for this chat" was given for the previous folder; the
-    // new one starts from asking again.
-    state.approvals.revoke_session(&session_id);
-    Ok(Some(stored))
+    Ok(Some(crate::tools::fs::display_path(&canonical)))
 }
 
 /// Take the workspace directory away from a chat. The filesystem tools
@@ -451,10 +667,18 @@ pub async fn chat_tools_size(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<ChatToolsSize, String> {
-    let mut tools = mcp::cached_tools(&state.mcp_tools_cache).await.unwrap_or_default();
+    let policy = crate::agent::Policy::for_session(&state.db, &session_id);
+    let chat_agent = state.db.get_session(&session_id).ok().flatten().and_then(|s| s.agent_id);
+    let mut tools = if policy.allows_mcp() {
+        mcp::cached_tools(&state.mcp_tools_cache).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     // As the send reads it: the folder counts only while Workspace files is
-    // on and it still resolves to a directory.
-    let workspace_tools_on = state
+    // on, the chat's agent has a file tool, and it still resolves to a
+    // directory.
+    let workspace_tools_on = policy.allows_workspace()
+        && state
         .db
         .get_setting(crate::tools::fs::SETTING_KEY)
         .ok()
@@ -476,7 +700,20 @@ pub async fn chat_tools_size(
     .await
     .map_err(|e| format!("tools size task panicked: {e}"))?;
     tools.extend(local_tool_defs(&state.db, has_workspace, false));
+    policy.retain(&mut tools);
     tools.extend(skills.tools);
+    crate::tools::plan::offer(&state.db, &mut tools, |t| policy.allows(t));
+    // Its definition lists the agents; the sizes don't depend on the rest.
+    crate::agent::delegate::offer(
+        &state.db,
+        &mut tools,
+        chat_agent.as_deref(),
+        &policy,
+        None,
+        &providers::GenerationParams::default(),
+        &providers::PromptTemplate::default(),
+        false,
+    );
     Ok(ChatToolsSize {
         skills_chars: skills.prompt.map_or(0, |p| p.chars().count()),
         ..tools_size(&tools)
@@ -491,6 +728,72 @@ fn instructions_fallback_on(db: &crate::db::Database) -> bool {
         .flatten()
         .as_deref()
         != Some("false")
+}
+
+// ---------- agents ----------
+
+#[tauri::command]
+pub async fn list_agents(state: State<'_, AppState>) -> Result<Vec<Agent>, String> {
+    state.db.list_agents().map_err(err)
+}
+
+#[tauri::command]
+pub async fn create_agent(state: State<'_, AppState>, fields: AgentFields) -> Result<Agent, String> {
+    let fields = crate::agent::check_fields(fields)?;
+    state.db.create_agent(&fields).map_err(err)
+}
+
+#[tauri::command]
+pub async fn update_agent(
+    state: State<'_, AppState>,
+    id: String,
+    fields: AgentFields,
+) -> Result<(), String> {
+    let fields = crate::agent::check_fields(fields)?;
+    if state.db.update_agent(&id, &fields).map_err(err)? {
+        Ok(())
+    } else {
+        Err("That agent no longer exists.".into())
+    }
+}
+
+/// Delete an agent. Its chats and Spaces go back to no agent.
+#[tauri::command]
+pub async fn delete_agent(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_agent(&id).map_err(err)
+}
+
+/// Start new chats in the Space as `agent_id`, or as no agent with `None`.
+#[tauri::command]
+pub async fn set_space_default_agent(
+    state: State<'_, AppState>,
+    id: String,
+    agent_id: Option<String>,
+) -> Result<(), String> {
+    crate::agent::check_ref(&state.db, agent_id.as_deref())?;
+    state.db.set_space_default_agent(&id, agent_id.as_deref()).map_err(err)
+}
+
+/// A built-in tool an agent's tool list can name.
+#[derive(Debug, Serialize)]
+pub struct BuiltinToolInfo {
+    pub name: &'static str,
+    /// The Settings → Tools switch it's under — the editor groups by it.
+    pub setting_key: &'static str,
+}
+
+/// Every built-in tool, `run_script` and `update_plan` included, in
+/// catalogue order. Not `delegate`: a tool list names the agents it may hand
+/// tasks to instead (`agent:<id>`).
+#[tauri::command]
+pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
+    crate::tools::builtin::names_and_settings()
+        .chain([
+            (crate::tools::run_script::TOOL_NAME, crate::tools::run_script::SETTING_KEY),
+            (crate::tools::plan::TOOL_NAME, crate::tools::plan::SETTING_KEY),
+        ])
+        .map(|(name, setting_key)| BuiltinToolInfo { name, setting_key })
+        .collect()
 }
 
 // ---------- skills ----------
@@ -1001,6 +1304,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "lock_idle_timeout",
     "lock_on_hide",
     "recent_commands",
+    "home_pills",
     "embedding_provider",
     "embedding_model",
     "image_scaling",
@@ -1009,6 +1313,8 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "skills_enabled",
     "skill_scripts_enabled",
     "run_script_enabled",
+    "plan_checklist_enabled",
+    "delegate_enabled",
 ];
 
 /// Whether `key` is a setting the app is allowed to write. Built-in tool
@@ -2946,6 +3252,26 @@ pub async fn chat_stream(
     tauri::async_runtime::spawn(async move {
         let channel = crate::stream::event_channel(&request.stream_id);
 
+        // What the chat's agent lets this turn use, and how many tool rounds
+        // it gets. Read from the chat's row, like the workspace below: the
+        // renderer names the chat, never the agent. Private Chat and
+        // background tasks have no agent and no tools.
+        let policy = request
+            .session_id
+            .as_deref()
+            .filter(|_| !request.private && !request.no_tools)
+            .map(|sid| crate::agent::Policy::for_session(&db, sid))
+            .unwrap_or_default();
+        request.max_tool_rounds = policy.max_rounds;
+        // The chat's own agent, left out of those `delegate` can hand work to.
+        let chat_agent = request
+            .session_id
+            .as_deref()
+            .and_then(|sid| db.get_session(sid).ok().flatten())
+            .and_then(|s| s.agent_id);
+        // The note about the chat's folder, for a sub-agent with file tools.
+        let mut workspace_note: Option<String> = None;
+
         // Cancel-aware MCP aggregation. A slow / wedged server can keep
         // tools/list busy for the full 30 s timeout; the user must be
         // able to stop us during that wait.
@@ -2956,7 +3282,7 @@ pub async fn chat_stream(
         // the overlay makes. Empty `tools` short-circuits the catalogue so
         // the model never sees a function it could call. Background tasks
         // (`no_tools`) skip it for the reason given on the field.
-        let (tools, errors) = if request.private || request.no_tools {
+        let (tools, errors) = if request.private || request.no_tools || !policy.allows_mcp() {
             (Vec::new(), Vec::new())
         } else {
             let agg_fut = crate::mcp::aggregate_tools_cached(&db, &mcp_cache);
@@ -3070,10 +3396,11 @@ pub async fn chat_stream(
             .flatten()
             .as_deref()
             == Some("true");
+        // An agent without any of the file tools leaves the folder out too.
         let stored_root = request
             .session_id
             .as_deref()
-            .filter(|_| !request.private && workspace_tools_on)
+            .filter(|_| !request.private && workspace_tools_on && policy.allows_workspace())
             .and_then(|sid| db.get_session(sid).ok().flatten())
             .and_then(|s| s.workspace_root);
         // The disk work — resolving the root, reading its instructions —
@@ -3164,6 +3491,7 @@ pub async fn chat_stream(
                      user asks for that too.{borrowed}\n\n{text}\n{end}"
                 ));
             }
+            workspace_note = Some(note.clone());
             // Ahead of the user's own system prompt, so the user's
             // instructions come last — where a model weighs them most.
             request.system_prompt = Some(match request.system_prompt.take() {
@@ -3190,7 +3518,35 @@ pub async fn chat_stream(
                 request.private,
             ));
         }
+        // The agent's tool list, over MCP and built-ins alike. Tool calls
+        // resolve against `request.tools`, so a tool dropped here can't be
+        // called either. The skill tools were narrowed by `prepare_turn`.
+        policy.retain(&mut request.tools);
         request.tools.extend(skill_tools);
+        // The plan checklist, beside any other tools (`tools::plan`).
+        crate::tools::plan::offer(&db, &mut request.tools, |t| policy.allows(t));
+        // Sub-agents, beside other tools too (`agent::delegate`) — or on
+        // their own, when the user asked for one (`/delegate`).
+        let asked = request.delegate_first.is_some() && !request.private && !request.no_tools;
+        request.delegation = crate::agent::delegate::offer(
+            &db,
+            &mut request.tools,
+            chat_agent.as_deref(),
+            &policy,
+            workspace_note,
+            &request.params,
+            &request.prompt_template,
+            asked,
+        )
+        .map(std::sync::Arc::new);
+        // It can name only an agent the chat could delegate to anyway.
+        if let Some(asked) = request.delegate_first.as_ref() {
+            if let Err(why) = crate::agent::delegate::check_user_delegation(request.delegation.as_deref(), asked) {
+                let _ = app.emit(&channel, crate::stream::StreamEvent::Error { message: why });
+                registry.finish_own(&request.stream_id, &cancel);
+                return;
+            }
+        }
 
         // A panic in a provider (a tool dispatch, an MCP client path) ended
         // the task with no terminal frame: the reply spun on, and the stream
@@ -4097,7 +4453,7 @@ pub async fn import_data_with_dialog(
                 .map_err(|e| format!("file doesn't look like a Loach export: {e}"))?;
             if !crate::db::is_supported_snapshot_schema(&snap.schema) {
                 return Err(format!(
-                    "unsupported export schema '{}' — this build reads 'loach/v1' and '{}'",
+                    "unsupported export schema '{}' — this build reads 'loach/v1' to '{}'",
                     snap.schema,
                     crate::db::SNAPSHOT_SCHEMA
                 ));
@@ -4715,6 +5071,28 @@ pub fn updater_supported() -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_new_agents_folder_is_claimed_once_by_its_own_token() {
+        let pending = PendingAgentFolder::default();
+        let first = pending.put("C:\\one".into(), None);
+        let second = pending.put("C:\\two".into(), None);
+        assert_eq!(pending.take(&first, "a-1"), None, "a later pick replaces an earlier one");
+        assert_eq!(pending.take("a guess", "a-1"), None);
+        assert_eq!(pending.take(&second, "a-1").as_deref(), Some("C:\\two"));
+        assert_eq!(pending.take(&second, "a-1"), None, "claimed once");
+    }
+
+    #[test]
+    fn a_folder_picked_for_one_agent_is_no_other_agents_nor_anyones_once_the_editor_closes() {
+        let pending = PendingAgentFolder::default();
+        let token = pending.put("C:\\one".into(), Some("a-1".into()));
+        assert_eq!(pending.take(&token, "a-2"), None);
+        assert_eq!(pending.take(&token, "a-1").as_deref(), Some("C:\\one"), "still there for its own");
+        let token = pending.put("C:\\two".into(), Some("a-1".into()));
+        pending.discard();
+        assert_eq!(pending.take(&token, "a-1"), None);
+    }
 
     fn base_url_rows(settings: &[(String, String)]) -> Vec<&str> {
         settings

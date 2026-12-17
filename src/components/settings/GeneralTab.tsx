@@ -36,7 +36,7 @@ export function GeneralTab({ open }: { open: boolean }) {
                     onBlur={userNameField.onBlur}
                     placeholder="Your name"
                   />
-                  <p className="mt-1.5 text-[11px] text-foreground/50">
+                  <p className="mt-1.5 text-xs text-foreground/50">
                     Optional. Available as the{" "}
                     <span className="font-mono">{"{{USER_NAME}}"}</span> variable in custom instructions.
                   </p>
@@ -46,13 +46,13 @@ export function GeneralTab({ open }: { open: boolean }) {
 
                 <div>
                   <Label>Default model</Label>
-                  <p className="mt-1 text-[11px] text-foreground/50">
+                  <p className="mt-1 text-xs text-foreground/50">
                     Which model new chats start in. "Use most recent" is
                     usually the right pick — it just picks up wherever you
                     left off.
                   </p>
                   <DefaultModelPicker className="mt-2.5" />
-                  <DefaultModelPreloadToggle className="mt-3" />
+                  <DefaultModelPreloadToggle className="mt-6" />
                 </div>
 
                 <Separator />
@@ -70,7 +70,7 @@ export function GeneralTab({ open }: { open: boolean }) {
                     onBlur={systemPromptField.onBlur}
                     placeholder="You are a helpful assistant…"
                   />
-                  <p className="mt-1.5 text-[11px] text-foreground/50">
+                  <p className="mt-1.5 text-xs text-foreground/50">
                     Applied to every new chat. Individual chats can override
                     this from per-chat or per-Space settings.
                   </p>
@@ -80,7 +80,7 @@ export function GeneralTab({ open }: { open: boolean }) {
 
                 <div>
                   <Label>Default tone</Label>
-                  <p className="mt-1 mb-2.5 text-[11px] text-foreground/50">
+                  <p className="mt-1 mb-2.5 text-xs text-foreground/50">
                     Style modifier appended to the system prompt of every new
                     chat. Override per chat from the parameters sidebar.
                   </p>
@@ -99,7 +99,7 @@ export function GeneralTab({ open }: { open: boolean }) {
                           }
                           title={t.description}
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition-colors",
+                            "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors",
                             active
                               ? "border-primary/50 bg-primary/10 font-semibold text-foreground"
                               : "border-foreground/10 bg-foreground/[0.04] font-medium text-foreground/75 hover:border-foreground/25 hover:bg-foreground/[0.08] hover:text-foreground",
@@ -111,7 +111,7 @@ export function GeneralTab({ open }: { open: boolean }) {
                       );
                     })}
                   </div>
-                  <div className="mt-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11px] leading-relaxed text-foreground/60">
+                  <div className="mt-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3 text-xs leading-relaxed text-foreground/60">
                     <button
                       type="button"
                       onClick={() => setTonesInfoOpen((v) => !v)}

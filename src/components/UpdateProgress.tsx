@@ -34,7 +34,7 @@ export function UpdateProgressBar({ progress }: { progress: DownloadProgress }) 
           style={{ width: pct === null ? "30%" : `${pct}%` }}
         />
       </div>
-      <div className="text-[11px] tabular-nums text-foreground/55">
+      <div className="text-xs tabular-nums text-foreground/55">
         {pct === null
           ? `${formatBytes(downloaded)} downloaded`
           : `${formatBytes(downloaded)} / ${formatBytes(total!)} (${pct.toFixed(0)}%)`}

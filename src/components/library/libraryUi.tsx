@@ -162,7 +162,7 @@ export function IndexBadge({ item }: { item: LibraryItemMeta }) {
   if (item.truncated) {
     return (
       <span
-        className="rounded-full bg-amber-500/[0.12] px-1.5 py-px text-[10px] font-medium text-amber-700 dark:text-amber-300"
+        className="rounded-full bg-amber-500/[0.12] px-1.5 py-px text-2xs font-medium text-amber-700 dark:text-amber-300"
         title="Only the first part of this item was kept — it hit the 200,000-character limit."
       >
         Truncated
@@ -172,7 +172,7 @@ export function IndexBadge({ item }: { item: LibraryItemMeta }) {
   if (model && !failing && item.media === "text" && item.chunks > item.embedded) {
     return (
       <span
-        className="inline-flex items-center gap-1 text-[10.5px] text-foreground/45"
+        className="inline-flex items-center gap-1 text-2xs text-foreground/45"
         title="Being indexed for search by meaning. It's already searchable by keyword."
       >
         <Loader2 className="h-3 w-3 animate-spin" />
@@ -184,14 +184,15 @@ export function IndexBadge({ item }: { item: LibraryItemMeta }) {
 }
 
 /** Where the retrieval index stands, as a button that opens Settings →
- *  Library, worded like that page's status. Drawn as the header's secondary
+ *  Library, worded like that page's status once an embedding model is set
+ *  (before that it names where it goes). Drawn as the header's secondary
  *  button (the Models page's Refresh) beside its primary action: as a
  *  rounded, tinted pill it read as a search field. */
 export function IndexStatusButton() {
   const status = useLibraryStore((s) => s.indexStatus);
   const openSettingsTab = useUIStore((s) => s.openSettingsTab);
   let icon = <SlidersHorizontal className="h-4 w-4" />;
-  let label = "Keyword search only";
+  let label = "Search settings";
   let title =
     "Large sources are searched by keyword. Set an embedding model in Settings → Library to also search by meaning.";
   let tone = "";

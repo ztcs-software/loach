@@ -103,11 +103,11 @@ export function StepShell({
         <div className="flex w-full max-w-2xl flex-col">
           {!hideHeader && (
             <header className="mb-6 text-center">
-              <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
+              <h2 className="text-2xl font-semibold tracking-tight text-foreground">
                 {title}
               </h2>
               {subtitle && (
-                <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-foreground/55">
+                <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-foreground/55">
                   {subtitle}
                 </p>
               )}
@@ -128,7 +128,6 @@ export function StepShell({
             {canGoBack && (
               <Button
                 variant="ghost"
-                size="sm"
                 onClick={onBack}
                 className="gap-1.5 text-foreground/70"
               >
@@ -139,14 +138,13 @@ export function StepShell({
           </div>
           <div className="flex items-center gap-2">
             {primaryDisabled && primaryHint && (
-              <p className="text-right text-[11px] leading-snug text-foreground/45">
+              <p className="text-right text-xs leading-snug text-foreground/45">
                 {primaryHint}
               </p>
             )}
             {skippable && (
               <Button
                 variant="ghost"
-                size="sm"
                 onClick={onSkip}
                 className="text-foreground/55 hover:text-foreground"
               >

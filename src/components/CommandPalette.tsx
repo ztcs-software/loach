@@ -109,7 +109,7 @@ export function CommandPalette({
                   <div
                     aria-hidden
                     className={cn(
-                      "px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-foreground/40",
+                      "px-3 pb-1 eyebrow text-foreground/40",
                       gi === 0 ? "pt-1.5" : "pt-2.5",
                     )}
                   >
@@ -120,7 +120,7 @@ export function CommandPalette({
               ))
             : groups.flatMap((g) => g.items).map(option)}
         </div>
-        <div className="mt-1 border-t border-foreground/10 px-3 py-1.5 text-[11px] text-foreground/40">
+        <div className="mt-1 border-t border-foreground/10 px-3 py-1.5 text-2xs text-foreground/40">
           <kbd className="font-mono">↑↓</kbd> navigate ·{" "}
           <kbd className="font-mono">Tab</kbd> /{" "}
           <kbd className="font-mono">Enter</kbd> select ·{" "}

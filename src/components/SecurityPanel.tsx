@@ -156,10 +156,10 @@ function RemoveConfirm({
             <Trash2 className="h-5 w-5 text-destructive" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-foreground/90">
+            <h3 className="text-sm font-medium text-foreground/90">
               Confirm removal
             </h3>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-foreground/65">
+            <p className="mt-1 text-xs leading-relaxed text-foreground/65">
               Enter your current credentials to remove the app lock. Anyone
               with access to this machine will then be able to open Loach
               without authentication.
@@ -201,7 +201,7 @@ function RemoveConfirm({
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[12px] text-destructive">
+        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -255,8 +255,8 @@ function AutoLockCard() {
   return (
     <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-5 space-y-4">
       <div>
-        <h3 className="text-sm font-semibold text-foreground/90">Auto-lock</h3>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-foreground/60">
+        <h3 className="text-sm font-medium text-foreground/90">Auto-lock</h3>
+        <p className="mt-1 text-xs leading-relaxed text-foreground/60">
           Without a trigger below, unlocking once lasts until you quit Loach.
         </p>
       </div>
@@ -266,7 +266,7 @@ function AutoLockCard() {
           <Timer className="h-3.5 w-3.5 text-foreground/60" />
           Lock after inactivity
         </Label>
-        <p className="mt-1 text-[11px] text-foreground/50">
+        <p className="mt-1 text-xs text-foreground/50">
           Locks when there has been no typing, clicking or scrolling for this
           long. Anything already streaming keeps running behind the lock
           screen.
@@ -286,7 +286,7 @@ function AutoLockCard() {
                 aria-pressed={selected}
                 onClick={() => void update("lock_idle_timeout", opt.value)}
                 className={cn(
-                  "flex items-center justify-center rounded-xl px-2 py-2 text-[12px] font-medium transition-colors",
+                  "flex items-center justify-center rounded-xl px-2 py-2 text-xs font-medium transition-colors",
                   selected
                     ? "bg-primary/10 text-foreground shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
                     : "text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground",
@@ -307,7 +307,7 @@ function AutoLockCard() {
             <MonitorOff className="h-3.5 w-3.5 text-foreground/60" />
             Lock when minimized
           </Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Locks as soon as the window is minimized or hidden. Save and file
             dialogs don't count, so exporting or attaching a file won't lock
             you out mid-task. Minimized from outside Loach (Win+D, ⌘M, the
@@ -327,9 +327,9 @@ function AutoLockCard() {
       </div>
 
       {lockShortcut && (
-        <p className="text-[11px] text-foreground/45">
+        <p className="text-xs text-foreground/45">
           Press{" "}
-          <kbd className="inline-flex h-5 items-center rounded-md border border-foreground/15 bg-foreground/[0.06] px-1.5 font-mono text-[10.5px] font-medium tracking-wide text-foreground/70">
+          <kbd className="inline-flex h-5 items-center rounded-md border border-foreground/15 bg-foreground/[0.06] px-1.5 font-mono text-2xs font-medium tracking-wide text-foreground/70">
             {lockShortcut}
           </kbd>{" "}
           to lock right now.
@@ -351,10 +351,10 @@ function UnconfiguredCard({ onSetup }: { onSetup: () => void }) {
           <Lock className="h-5 w-5 text-foreground/55" />
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-foreground/90">
+          <h3 className="text-sm font-medium text-foreground/90">
             App lock is off
           </h3>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-foreground/60">
+          <p className="mt-1 text-xs leading-relaxed text-foreground/60">
             Anyone with access to this device can open Loach and read your
             chats. Set up a PIN or password to require authentication on
             launch.
@@ -401,10 +401,10 @@ function ConfiguredCard({
             <ShieldCheck className="h-5 w-5 text-emerald-500" />
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold text-foreground/90">
+            <h3 className="text-sm font-medium text-foreground/90">
               App lock is on
             </h3>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-foreground/65">
+            <p className="mt-1 text-xs leading-relaxed text-foreground/65">
               Required at launch:{" "}
               <span className="font-medium text-foreground/85">{summary}</span>
               {hasHint && " · hint configured"}
@@ -577,10 +577,10 @@ function SetupWizard({
               <ShieldCheck className="h-5 w-5 text-amber-500" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-foreground/90">
+              <h3 className="text-sm font-medium text-foreground/90">
                 Confirm current credentials
               </h3>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-foreground/65">
+              <p className="mt-1 text-xs leading-relaxed text-foreground/65">
                 Enter your current lock to authorise replacing it.
               </p>
             </div>
@@ -757,7 +757,7 @@ function SetupWizard({
             placeholder="e.g. street I grew up on"
             maxLength={120}
           />
-          <p className="mt-1.5 text-[11px] text-foreground/50">
+          <p className="mt-1.5 text-xs text-foreground/50">
             Shown on the lock screen via "Show hint". Don't put the actual
             secret in here.
           </p>
@@ -765,14 +765,14 @@ function SetupWizard({
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[12px] text-destructive">
+        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       <div className="flex items-center justify-between">
-        <p className="text-[11.5px] text-foreground/45">
+        <p className="text-xs text-foreground/45">
           Lost credentials cannot be recovered — only the hint can help.
         </p>
         <div className="flex gap-2">
@@ -824,7 +824,7 @@ function MethodTile({
       >
         {title}
       </span>
-      <span className="text-[11px] text-foreground/50">{hint}</span>
+      <span className="text-xs text-foreground/50">{hint}</span>
     </button>
   );
 }

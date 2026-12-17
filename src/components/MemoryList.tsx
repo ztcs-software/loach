@@ -267,7 +267,7 @@ export function MemoryList({
                           {m.content}
                         </button>
                       )}
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-foreground/45">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-foreground/45">
                         <span>{formatDate(m.created_at)}</span>
                         {!inPrompt.has(m.id) && (
                           <span

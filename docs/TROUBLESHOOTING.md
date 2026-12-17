@@ -190,13 +190,17 @@ Tokens** and **Repeat Penalty** only appear in its **Advanced** view:
   **Context Length** instead: the prompt and the reply share the window,
   and Max Tokens can't raise it. Every enabled tool's definition goes out
   with each request — with many of them on, they alone can take most of an
-  8K window. Raise Context Length, or switch off the tools you don't use in
-  **Settings → Tools**.
+  8K window. Raise Context Length — on an OpenAI-compatible chat, raise the
+  model's context length on its server instead, since the server decides
+  it — or switch off the tools you don't use in **Settings → Tools**.
 - Raise **Context Length** if the model is forgetting earlier turns. A
   longer context uses more VRAM.
 - Increase **Repeat Penalty** (default 1.1; try up to 1.3) if the model
-  loops. On an OpenAI-compatible chat, Context Length and Repeat Penalty
-  are ignored — use **Frequency Penalty** for loops instead.
+  loops. On an OpenAI-compatible chat Repeat Penalty is ignored — use
+  **Frequency Penalty** for loops instead — and Context Length isn't sent
+  to the server, which decides its own window; Loach still sizes Library
+  sources, the context bar and how much earlier tool output a reply keeps
+  by it, so set it to your model's window.
 - Click **Reset to defaults** (or **Reset to model defaults**) below the
   sliders to discard per-chat overrides and fall back to the Space's and
   model's defaults.
@@ -514,7 +518,9 @@ an error.
 6. Loach connects directly, never through a proxy — a server reachable
    only through one won't answer.
 7. Chats reuse each server's tool list, and its last error, for about
-   5 minutes. If **Test connection** now works but a chat still reports
+   5 minutes, and the first message after that still gets the old one
+   while Loach fetches a fresh list. If **Test connection** now works but
+   a chat still reports
    the old error or misses a new tool, save the server in **Settings →
    MCP** (or switch it off and on) to refresh straight away.
 
@@ -563,7 +569,8 @@ composer, or when you send a message with it enabled.)
    starts it afresh on the next call; to restart it sooner, disable and
    re-enable it.
 8. Chats reuse each server's tool list, and its last error, for about
-   5 minutes — so after a fix (step 4's warm-up included), a chat can
+   5 minutes, and for one more message after that while Loach fetches a
+   fresh list — so after a fix (step 4's warm-up included), a chat can
    report the old error even though **Test connection** works. Save the
    server in **Settings → MCP** (or switch it off and on) to refresh
    straight away.
@@ -581,13 +588,18 @@ unless their host couldn't be looked up during the import (offline, off
 the VPN), in which case they arrive switched off too; turn them on once
 the host is reachable again. So does a server whose address is
 link-local (`169.254.x.x`, `fe80::`): Loach never connects to those, so it
-stays off until you point it at another address.
+stays off until you point it at another address. And so does any server
+whose URL or arguments had a credential replaced by `REDACTED` (below):
+left on, it would run with the placeholder as its key.
 
 Backups never contain MCP headers or environment variables, and a URL's
 credentials, the value after a `--token`-style argument and a credential
 passed as `NAME=value` come back as `REDACTED` — as does every query value
 in an HTTP server's URL — so after an import, re-enter any `Authorization`
-header, API-key variable, URL or redacted argument a server needs.
+header, API-key variable, URL or redacted argument a server needs. An
+imported server also goes back to asking before each tool call — its
+auto-approve and **Always allow** answers aren't restored — unless this
+install already has that server pointed at the same program or address.
 
 A server whose name breaks the naming rules (from a backup made before
 them) is imported under a fixed-up name rather than failing the import.
@@ -612,20 +624,55 @@ it in **Settings → MCP** and turn off **Ask before
 each tool call**; to re-enable prompts for tools you answered "Always
 allow" for, use **Ask again for all** in the same editor and save.
 
-### "Stopped after 10 tool-use turns"
+### "Paused at this chat's limit of tool rounds"
 
-**Problem.** A reply ends with this error while the model is still calling
-tools.
+**Problem.** A reply ends with this note and a **Continue** button while
+the task isn't finished.
 
 **Solution.** Each reply gets at most 10 rounds with the model, so a
 model stuck in a loop can't run forever: tools can run in the first nine,
-and the tenth is sent without tools so the model can wrap up; this error
-means it asked for them anyway, and those calls weren't run. Either it was stuck, or the task
-needs more steps than that. Send a follow-up ("continue") to give it
-another 10 rounds, or break the task into smaller requests. With the
+and the tenth is sent without tools, with a note asking the model to say what it found, did and has left, so it wraps up with what it
+has. The reply keeps everything it did. Press **Continue** to let it carry
+on — the reply's tool calls and results go back with that message, so it
+doesn't start over — or break the task into smaller requests. If it
+pauses again on the same step, it's probably stuck: ask it what's going
+wrong instead. A chat that runs as an agent gets the agent's round limit
+instead of 10, and you can raise it to as many as 50 in the agent's
+editor (**Agents & Skills → Agents**). (Loach 1.7 and earlier ended such a
+reply with *Stopped after 10 tool-use turns* instead.) With the
 workspace tools, pointing it at the right files up front (or putting that
 in the folder's `LOACHFILE.md`, or the `CLAUDE.md` or `AGENTS.md` Loach
 falls back to) saves rounds spent searching.
+
+### The model doesn't delegate, or a sub-agent can't do the task
+
+**Problem.** The model never uses `delegate`, or a sub-agent answers that
+it couldn't do something.
+
+**Solution.**
+
+- `delegate` is only offered when **Settings → Tools → Sub-agents** is on,
+  the chat has other tools (or its agent ticks a sub-agent in its tool
+  list, or you use `/delegate`), and one of your agents other than the
+  chat's
+  own has **Sub-agent** switched on in its editor (**Agents & Skills →
+  Agents**) — built-in agents aren't offered. If the chat runs as an agent
+  with a tool list, tick the sub-agent under **Sub-agents** in that
+  agent's editor. `/delegate <agent> <task>` hands it a task yourself.
+- The model picks a sub-agent by its description: give each a line that
+  says what it's for.
+- A sub-agent gets only the tools this chat has *and* its own list
+  allows. A sub-agent meant to read files needs the workspace tools on, a
+  folder added to the chat, and `read_file` (and friends) ticked in its
+  editor.
+- Its rounds come out of the reply's limit, and it gets at most its own
+  agent's round limit of them. If the answer says it ran out of rounds,
+  raise the round limit of the chat's agent (and of the sub-agent's), or
+  press **Continue** when the reply pauses. With too few rounds left for it
+  to use a tool and then answer, the model is told so instead of
+  delegating.
+- Small models can be slow to delegate on their own; asking for it
+  ("have the Explorer agent find where X is defined") helps.
 
 ### The model can't use a file or folder name on Windows
 
@@ -665,10 +712,10 @@ of the script's output.
 - *Running scripts is switched off in Loach's settings.* — turn on **Run
   scripts** in **Settings → Tools**. For scripts that come with a skill the
   message is *Running skill scripts is switched off…*; turn on **Let skills
-  run scripts** in **Settings → Skills**.
+  run scripts** in **Agents & Skills → Skills**.
 - *This chat has no workspace folder, so there's no script file to run.* —
   a script file can only come from the chat's folder, and only while
-  **Workspace files** is on. Choose **Add directory** in the composer's
+  **Workspace files** is on. Choose **Work in directory** in the composer's
   **+** menu, or let the model send the code instead.
 
 Scripts never run in Private Chat. The **Run scripts** button in the code
@@ -682,9 +729,9 @@ with an error.
 
 **Solution.**
 
-- Turn on **Use skills** in **Settings → Skills**, and the skill's own
+- Turn on **Use skills** in **Agents & Skills → Skills**, and the skill's own
   switch in the list. `/skill` says *Skills are off. Turn them on in
-  Settings → Skills.* while the first is off, and *No enabled skill matches
+  Agents & Skills → Skills.* while the first is off, and *No enabled skill matches
   "…". Type /skill to list them.* when no enabled skill has that name.
 - A skill missing from the list may be in the **Not loaded** box below it,
   with the reason — for example *Skipped: SKILL.md has no `description`, so
@@ -1003,8 +1050,10 @@ directives.
 
 - The **base tag** must only contain letters, digits, `.`, `_`, `/`, or
   `-`, plus one `:` before the tag (so `llama3.1:8b` and a Hugging Face
-  pull such as `hf.co/user/repo:Q4_K_M` are fine). No spaces, no quotes,
-  and no empty path segments (`a//b`, or a leading or trailing `/`).
+  pull such as `hf.co/user/repo:Q4_K_M` are fine); a private registry's
+  `host:port/` prefix is accepted too. No spaces, no quotes, no empty path
+  segments (`a//b`, or a leading or trailing `/`), and 255 characters at
+  most.
 - The **SYSTEM** and **TEMPLATE** bodies cannot contain `"""`. If you need
   a triple-quote in your system prompt, rephrase.
 - **Save as new model** writes under the tag you type. If a model with that
@@ -1106,10 +1155,11 @@ by **Settings → Data → Export data**. The per-chat **Export context**
 Markdown is not an import source; paste it into another chat with
 **Import context** instead.
 
-An "unsupported export schema 'loach/v2'" error means the backup was made
-by Loach 1.6 or later and you're restoring it into 1.5 or older, which
-can't hold the Library. Update Loach first; newer versions still restore
-older backups.
+An "unsupported export schema" error means the backup was made by a newer
+Loach than the one restoring it: `'loach/v3'` by 1.8 or later, which an
+older version can't restore with its agents, and `'loach/v2'` by 1.6 or
+later, which 1.5 and older can't restore with its Library. Update Loach
+first; newer versions still restore older backups.
 
 ### "Remove my data" didn't remove my OpenAI key
 
@@ -1118,12 +1168,12 @@ older backups.
 **Solution.** By design. **Remove my data** (under **Settings → Data →
 Erase & Reset**) removes chats (with the skills loaded in them), folders,
 Spaces (with their sources and memories), your Library, global memories,
-snippets, snippet variables and MCP servers, but keeps app settings and
+snippets, snippet variables, agents and MCP servers, but keeps app settings and
 your stored API key. To clear settings, the key and the app lock as well,
 use **Factory reset** instead.
 
 Neither removes skill folders, which live on disk outside the database
-(delete Loach's own from **Open folder** in **Settings → Skills**), nor the
+(delete Loach's own from **Open folder** in **Agents & Skills → Skills**), nor the
 copies of canvas code **Open in VS Code** wrote to the `canvas` folder in
 Loach's cache directory.
 
@@ -1147,9 +1197,9 @@ integrated GPUs and remote desktop sessions don't always cope with.
 
 **Solution.** Native dialogs (file pickers, the MCP consent prompt) follow
 the OS font scale, not Loach's; everything Loach draws itself, including
-the title bar, follows the in-app setting, apart from a few fixed sizes —
-the onboarding step titles, the percentage in the context-usage popover,
-and the "Aa" previews in the font-size picker itself. Adjust your system
+the title bar, follows the in-app setting, apart from the "Aa" previews in
+the font-size picker itself, which stay at the sizes they stand for.
+Adjust your system
 display scaling alongside the in-app setting if you need everything
 uniform.
 

@@ -9,7 +9,8 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { selectMemoriesForPrompt } from "@/lib/memoryRules";
-import { estimateChatSources } from "@/lib/sources";
+import { agentSourcesId, estimateChatSources } from "@/lib/sources";
+import { useAgentStore } from "@/stores/agentStore";
 import { chatToolsSize } from "@/lib/tauri";
 import {
   DEFAULT_PARAMS,
@@ -102,13 +103,18 @@ export function ContextUsageBar() {
   const spaceMemories = useSpaceStore((s) =>
     session?.space_id ? s.spaceMemories[session.space_id] : undefined,
   );
+  // None when the chat's agent has memory off, as on send.
+  const agentMemoryOff = useAgentStore(
+    (s) => !!session?.agent_id && s.agents.find((a) => a.id === session.agent_id)?.memory === false,
+  );
   const memoryText = useMemo(() => {
+    if (agentMemoryOff) return null;
     const rows = [
       ...(globalMemoryOn && globalMemories ? selectMemoriesForPrompt(globalMemories) : []),
       ...(spaceMemories ? selectMemoriesForPrompt(spaceMemories) : []),
     ];
     return rows.length > 0 ? rows.map((m) => `- ${m.content}`).join("\n") : null;
-  }, [globalMemoryOn, globalMemories, spaceMemories]);
+  }, [agentMemoryOff, globalMemoryOn, globalMemories, spaceMemories]);
   // Sources: the Space's own uploads and the Library items linked to the
   // Space or to this chat. Loaded here if nothing else has yet, so the bar
   // counts them from the first render of a chat.
@@ -122,13 +128,15 @@ export function ContextUsageBar() {
   const ensureSources = useLibraryStore((s) => s.ensureSources);
   const spaceId = session?.space_id ?? null;
   const sessionId = session?.id ?? null;
+  const agentId = session ? agentSourcesId(session) : null;
   useEffect(() => {
     if (spaceId && !useSpaceStore.getState().spaceFiles[spaceId]) {
       void loadSpaceFiles(spaceId).catch(() => undefined);
     }
     if (spaceId) void ensureSources("space", spaceId).catch(() => undefined);
     if (sessionId) void ensureSources("session", sessionId).catch(() => undefined);
-  }, [spaceId, sessionId, loadSpaceFiles, ensureSources]);
+    if (agentId) void ensureSources("agent", agentId).catch(() => undefined);
+  }, [spaceId, sessionId, agentId, loadSpaceFiles, ensureSources]);
   // The tool definitions every request carries, sized by the backend — it
   // alone builds the catalogue. Asked again when the chat, its folder or any
   // setting changes (most tools are a Settings switch), and once a turn in
@@ -314,7 +322,7 @@ export function ContextUsageBar() {
         aria-label={`Context usage: ${formatTokens(usage.used)} of ${formatTokens(usage.total)} tokens. Click for details.`}
         title="Context usage — click to see breakdown"
         className={cn(
-          "group flex w-full items-center gap-2 rounded-full px-2 py-1 text-[10.5px] transition-colors",
+          "group flex w-full items-center gap-2 rounded-full px-2 py-1 text-2xs transition-colors",
           "hover:bg-foreground/[0.05]",
           "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40",
         )}
@@ -462,10 +470,10 @@ const ContextUsagePopover = ({
 
       <div className="mt-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[20px] font-semibold tabular-nums tracking-tight">
+          <span className="text-xl font-semibold tabular-nums tracking-tight">
             {pct}%
           </span>
-          <span className="text-[11px] tabular-nums text-foreground/55">
+          <span className="text-xs tabular-nums text-foreground/55">
             {formatTokens(usage.used)} / {formatTokens(usage.total)} tokens
           </span>
         </div>
@@ -484,7 +492,7 @@ const ContextUsagePopover = ({
         </div>
       </div>
 
-      <dl className="mt-3 space-y-1 text-[11.5px]">
+      <dl className="mt-3 space-y-1 text-xs">
         <Row
           label="System prompt"
           value={formatTokens(usage.systemPromptTokens)}
@@ -523,7 +531,7 @@ const ContextUsagePopover = ({
         <Row label="Remaining" value={formatTokens(Math.max(0, usage.total - usage.used))} muted />
       </dl>
 
-      <p className="mt-2.5 text-[10.5px] leading-relaxed text-foreground/45">
+      <p className="mt-2.5 text-xs leading-relaxed text-foreground/45">
         Estimate based on ~4 characters per token (~1 for Chinese, Japanese
         and Korean). Actual counts vary by model.
       </p>
@@ -533,7 +541,7 @@ const ContextUsagePopover = ({
         onClick={onCompact}
         disabled={compacting || !canCompact}
         className={cn(
-          "mt-3 flex w-full items-center justify-center gap-2 rounded-full px-3 py-2 text-[12px] font-medium transition-colors",
+          "mt-3 flex w-full items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-medium transition-colors",
           "bg-primary text-primary-foreground",
           "shadow-[0_4px_18px_-6px_rgb(var(--primary-glow)/0.55)]",
           "hover:bg-primary/90",
@@ -553,7 +561,7 @@ const ContextUsagePopover = ({
           </>
         )}
       </button>
-      <p className="mt-1.5 text-[10.5px] leading-relaxed text-foreground/45">
+      <p className="mt-1.5 text-xs leading-relaxed text-foreground/45">
         {compacting
           ? "Summarizing earlier turns with the chat's model. This may take a moment."
           : canCompact
@@ -570,7 +578,7 @@ const ContextUsagePopover = ({
             onClick={onExpand}
             disabled={compacting}
             className={cn(
-              "flex w-full items-center justify-center gap-2 rounded-full px-3 py-2 text-[12px] font-medium transition-colors",
+              "flex w-full items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-medium transition-colors",
               "bg-foreground/[0.08] text-foreground/85",
               "hover:bg-foreground/[0.14] hover:text-foreground",
               "disabled:opacity-50 disabled:cursor-not-allowed",
@@ -580,7 +588,7 @@ const ContextUsagePopover = ({
             <Maximize2 className="h-3.5 w-3.5" />
             Expand context window
           </button>
-          <p className="mt-1.5 text-[10.5px] leading-relaxed text-foreground/45">
+          <p className="mt-1.5 text-xs leading-relaxed text-foreground/45">
             {expandedSize === usage.total * 2 ? "Doubles" : "Raises"} the window from{" "}
             {formatTokens(usage.total)} to {formatTokens(expandedSize)} tokens
             {expandedSize === usage.total * 2 ? "." : ", the most this model takes."}

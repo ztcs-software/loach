@@ -33,6 +33,7 @@ import {
   toolApprovalRespond,
   updateMessage,
   updateSessionLabel,
+  setSessionAgent as persistSessionAgent,
   updateSessionModel as persistSessionModel,
   updateSessionParams as persistSessionParams,
   updateSessionSystemPrompt as persistSessionSystemPrompt,
@@ -63,15 +64,23 @@ import {
 } from "@/lib/contextUsage";
 import {
   CUT_OFF_NOTE,
+  ROUNDS_NOTE,
   contextFullNote,
   formatProviderError,
   replayableReply,
 } from "@/lib/providerErrors";
 import { defaultNumCtx, isU32 } from "@/lib/modelParams";
 import { decodeModelChoice, fullOllamaTag } from "@/lib/modelChoice";
-import { getPersona } from "@/lib/personas";
+import { findAgent, type AgentView } from "@/lib/agents";
+import { userDelegationOf, withLive } from "@/lib/delegation";
 import { getTone } from "@/lib/tones";
-import { applyTemporalAwareness } from "@/lib/temporal";
+import {
+  applyTemporalAwareness,
+  promptUsesTemporalVars,
+  substituteTemporalVars,
+  temporalPreamble,
+  temporalVars,
+} from "@/lib/temporal";
 import { chatImageScaling, cutText, resolveSources } from "@/lib/sources";
 import {
   buildFetchToolRecords,
@@ -91,13 +100,16 @@ import {
   type Message,
   type MessageMetrics,
   type ModelInfo,
+  type PromptTemplate,
   type ProviderId,
   type Session,
   type SpaceContext,
   type ToolApprovalDecision,
   type ToolCallRecord,
+  type UserDelegation,
   type WorkspaceInstructions,
 } from "@/types";
+import { useAgentStore } from "./agentStore";
 import { useSettingsStore } from "./settingsStore";
 import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
@@ -105,7 +117,9 @@ import { useLibraryStore } from "./libraryStore";
 import { useModelsStore } from "./modelsStore";
 import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
-import { noticeRecord } from "@/lib/notices";
+import { noticeRecord, pausedRecord } from "@/lib/notices";
+import { withPlan } from "@/lib/plan";
+import { replayToolCalls, shorten, STORED_RESULT_CHARS } from "@/lib/toolReplay";
 
 interface ActiveStream {
   /** Backend stream id — the key `tool_approval_respond` needs. */
@@ -134,6 +148,9 @@ interface QueueTask {
     system_prompt: string | null;
     messages: ChatMessageIn[];
     params: GenerationParams;
+    prompt_template: PromptTemplate;
+    /** A delegation the user asked for (`/delegate`), run first. */
+    delegate_first?: UserDelegation;
   };
   /** Pre-stream tool-call records that should appear on the assistant
    *  bubble alongside any MCP / calculator calls the model itself makes
@@ -160,6 +177,8 @@ interface QueueTask {
    *  its reply waits or streams; the turn belongs with the Space whose
    *  instructions and memory its request was built from. */
   memoryScope: MemoryScope;
+  /** The chat's agent has memory off: the turn is never read for facts. */
+  noMemory?: true;
 }
 
 /** The memory scope of a turn sent from `session` (see `QueueTask`). */
@@ -268,7 +287,20 @@ interface ChatState {
    *  session is added to the store, its messages are loaded, and it is
    *  selected as the active chat. Returns the new session. */
   fork: (sourceId: string, upToMessageId?: string) => Promise<Session>;
-  setSessionModel: (id: string, provider: ProviderId, model: string) => Promise<void>;
+  /** Switch the chat's model. `remember: false` keeps it from becoming the
+   *  model new chats default to — for a model an agent brings, which is the
+   *  agent's, as a Space's pin is the Space's. */
+  setSessionModel: (
+    id: string,
+    provider: ProviderId,
+    model: string,
+    opts?: { remember?: boolean },
+  ) => Promise<void>;
+  /** Run the chat as `agentId`, or as no agent with `null`. An agent with a
+   *  model switches the chat to it, and one with settings replaces the
+   *  chat's; the chat can still change either afterwards. Toasts its own
+   *  failure. */
+  setSessionAgent: (id: string, agentId: string | null) => Promise<void>;
   setSessionSystemPrompt: (id: string, prompt: string) => Promise<void>;
   /** Set per-session generation parameters. Pass `null` to remove the
    *  override entirely so the session falls back to (model defaults +
@@ -299,15 +331,25 @@ interface ChatState {
     pinned: boolean,
   ) => Promise<void>;
 
-  sendUserMessage: (content: string, attachments: Attachment[]) => Promise<void>;
+  /** `opts.delegateTo`: hand the message to that sub-agent, by name, as the
+   *  reply's first tool call (`/delegate`). */
+  sendUserMessage: (
+    content: string,
+    attachments: Attachment[],
+    opts?: { delegateTo?: string },
+  ) => Promise<void>;
   /** Drop the trailing assistant message in `sessionId` and re-stream a
    *  fresh reply from the same preceding user turn. No-op if the chat is
    *  already busy (running or queued), if the last message isn't an
    *  assistant turn, or if there's no preceding user turn to regenerate
-   *  from. The current persona / tone / temporal settings apply — a
+   *  from. The current agent / tone / temporal settings apply — a
    *  regenerated reply uses today's settings, not the settings active
    *  when the original was produced. */
   regenerateLast: (sessionId: string) => Promise<void>;
+  /** Carry on a reply that paused at the chat's round limit: send a short
+   *  "continue" message, which takes the paused reply's tool calls and
+   *  results back to the model with it. Only for the open chat. */
+  continueReply: (sessionId: string) => Promise<void>;
   /** Interrupts whatever is happening for `sessionId`:
    *   - If that session is the currently running one → stops the stream,
    *     persists the partial reply, promotes the next waiter.
@@ -360,6 +402,9 @@ let dispatching = false;
  *  something the UI renders. Set via `setQueueHeld`. */
 let queueHeld = false;
 
+/** Least time between two showings of a sub-agent's live text. */
+const LIVE_TEXT_INTERVAL_MS = 100;
+
 /** Buffers for the task currently being streamed. Held at module scope so
  *  `cancelForSession` (triggered by a button click, outside the stream
  *  closure) can still read the accumulated content and persist it before
@@ -377,6 +422,8 @@ let runningBuffers: {
    *  goes through it too, so the calls made so far are saved with the
    *  partial reply. */
   toolCalls: ToolCallRecord[];
+  /** When a sub-agent's live text was last put on screen (`sub_text`). */
+  liveShownAt: number;
   /** Attachments produced by built-in tools mid-turn (today only `pdf`).
    *  Accumulated across `tool_result` events with non-empty `attachments`
    *  and persisted onto the assistant message's `attachments_json` at
@@ -412,7 +459,8 @@ const pendingDirty = {
  *  reply stopped finishes on disk regardless — and loses its pending prompt,
  *  or the transcript shows a spinner or a consent card nobody can answer. */
 function settledCall(c: ToolCallRecord): ToolCallRecord {
-  const { awaiting_approval, ...rest } = c;
+  // A sub-agent's live text is only for its card while it works.
+  const { awaiting_approval, live: _live, ...rest } = c;
   if (c.result !== null) return rest;
   return {
     ...rest,
@@ -665,7 +713,8 @@ export function layerParams(l: {
     // per-chat setting still wins.
     ...(isOllama ? { think: l.thinkingDefault } : {}),
     // An OpenAI-compatible model has no Modelfile; its stand-in default is
-    // the assumed window, which only sizes sources (the provider ignores it).
+    // the assumed window. The provider ignores it, but sources are sized by
+    // it and a reply's earlier tool results trimmed to it (`agent/context.rs`).
     ...(isOllama
       ? (l.modelDefaults ?? {})
       : l.provider === "openai"
@@ -768,6 +817,9 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   await ollamaPreloadModel(baseUrl, session.model, num_ctx, num_gpu).catch(() => {});
 }
 
+/** What Continue sends after a reply paused at the round limit. */
+export const CONTINUE_PROMPT = "Continue where you left off.";
+
 function chatHistory(messages: Message[], userText: string, images: string[]): ChatMessageIn[] {
   // Compacted messages stay visible to the user but must NOT reach the
   // model — the running auto-summary (in `session.system_prompt`) is the
@@ -776,15 +828,22 @@ function chatHistory(messages: Message[], userText: string, images: string[]): C
   // because they're sent via the dedicated `system_prompt` field, not as
   // chat turns. A reply goes back without the notes Loach added for the
   // user (an error, an interruption), and one with nothing else in it — a
-  // failed turn, a Stop before the first token — doesn't go at all.
-  const history: ChatMessageIn[] = messages
-    .filter((m) => m.role !== "system" && m.compacted_at == null)
-    .map((m) => ({
-      role: m.role,
-      content: m.role === "assistant" ? replayableReply(m.content) : m.content,
-      images: [],
-    }))
-    .filter((m) => m.role !== "assistant" || m.content !== "");
+  // failed turn, a Stop before the first token — doesn't go at all. It goes
+  // back with the tool calls it made and what they returned, shortened
+  // (`lib/toolReplay.ts`), so the model remembers them.
+  const sent = messages.filter((m) => m.role !== "system" && m.compacted_at == null);
+  const replayed = replayToolCalls(sent);
+  const history: ChatMessageIn[] = sent
+    .map((m) => {
+      const calls = replayed.get(m.id);
+      return {
+        role: m.role,
+        content: m.role === "assistant" ? replayableReply(m.content) : m.content,
+        images: [],
+        ...(calls ? { tool_calls: calls } : {}),
+      };
+    })
+    .filter((m) => m.role !== "assistant" || m.content !== "" || !!m.tool_calls);
   history.push({ role: "user", content: userText, images });
   return history;
 }
@@ -982,11 +1041,27 @@ ${transcript}
   return cleanSummary;
 }
 
+/** A chat's own settings (`chatParams`, its `params_json`) with the ones its
+ *  agent sets over them — the rest stay as the chat has them — or null when
+ *  the agent sets none (or they don't parse — the backend checked them on
+ *  save). */
+function withAgentParams(chatParams: string | null, agent: AgentView | null): GenerationParams | null {
+  if (!agent?.params_json) return null;
+  try {
+    const parsed: unknown = JSON.parse(agent.params_json);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? { ...parseOverrides(chatParams), ...(parsed as GenerationParams) }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Build the provider-bound `ChatRequest` shape for a session, given the
  * trailing user turn that triggers it. Resolves the effective system
  * prompt (Space instructions + memory + files, fallback chain, USER_NAME
- * substitution, temporal preamble, persona prefix, tone suffix) and folds
+ * substitution, temporal preamble, agent prefix, tone suffix) and folds
  * Space-level image attachments into the trailing user turn.
  *
  * Used by both `sendUserMessage` (with a freshly-persisted user turn) and
@@ -1002,7 +1077,7 @@ async function buildTaskRequest(
   history: Message[],
   triggerContent: string,
   triggerAttachments: Attachment[],
-): Promise<{ request: QueueTask["request"]; preToolCalls: ToolCallRecord[] }> {
+): Promise<{ request: QueueTask["request"]; preToolCalls: ToolCallRecord[]; memory: boolean }> {
   const settings = useSettingsStore.getState();
   const baseUrl =
     session.provider === "ollama"
@@ -1117,8 +1192,15 @@ async function buildTaskRequest(
 
   const withUserName = (text: string) =>
     text.replace(/\{\{\s*USER_NAME\s*\}\}/g, settings.user_name ?? "");
+  // The chat's agent. Its tools and round limit are the backend's to apply
+  // (it reads the agent from the chat's row); its model is already the
+  // chat's.
+  const agent = findAgent(session.agent_id, await useAgentStore.getState().ensureLoaded());
+  const agentText = agent?.instructions.trim() ?? "";
+  const vars = temporalVars();
   // 1. The instructions, templated: `{{USER_NAME}}`, the temporal
-  //    placeholders, and the date line when they don't place it themselves.
+  //    placeholders, and the date line when they — or the agent's — don't
+  //    place it themselves.
   // 2. Full-text sources, untouched: they're the user's material, so a
   //    `{{USER_NAME}}` or `{{CURRENT_DATE}}` inside one is text, not a
   //    placeholder (templated, a source got rewritten — and one with
@@ -1128,23 +1210,30 @@ async function buildTaskRequest(
   //    sources sit before them and stay in its prompt cache.
   let effectiveSystemPrompt: string | null =
     [
-      applyTemporalAwareness(instructions ? withUserName(instructions) : null, settings.temporal_awareness),
+      applyTemporalAwareness(
+        instructions ? withUserName(instructions) : null,
+        settings.temporal_awareness && !promptUsesTemporalVars(agentText),
+      ),
       sources.systemBlock,
-      ...memoryBlocks.map(withUserName),
+      // None for an agent with memory off.
+      ...(agent?.memory === false ? [] : memoryBlocks.map(withUserName)),
     ]
       .filter(Boolean)
       .join("\n\n") || null;
 
-  const personaId = useUIStore.getState().personaIdBySession[sessionId];
-  const persona = getPersona(personaId);
-  if (persona && persona.systemPrompt.length > 0) {
+  // The agent's instructions head the prompt, where a persona's did,
+  // templated as the chat's own are.
+  const agentInstructions = substituteTemporalVars(withUserName(agentText), vars);
+  if (agentInstructions) {
     effectiveSystemPrompt = effectiveSystemPrompt
-      ? `${persona.systemPrompt}\n\n${effectiveSystemPrompt}`
-      : persona.systemPrompt;
+      ? `${agentInstructions}\n\n${effectiveSystemPrompt}`
+      : agentInstructions;
   }
 
+  // This chat's own tone, else its agent's, else the default.
   const toneId =
     useUIStore.getState().toneIdBySession[sessionId] ??
+    agent?.tone_id ??
     settings.default_tone_id;
   const tone = getTone(toneId);
   if (tone && tone.systemPrompt.length > 0) {
@@ -1177,8 +1266,14 @@ async function buildTaskRequest(
       system_prompt: effectiveSystemPrompt,
       messages: chatMessages,
       params,
+      // For a sub-agent's instructions, which the backend builds.
+      prompt_template: {
+        vars: { USER_NAME: settings.user_name ?? "", ...vars },
+        date_line: settings.temporal_awareness ? temporalPreamble(vars) : null,
+      },
     },
     preToolCalls: sources.record ? [sources.record] : [],
+    memory: agent?.memory !== false,
   };
 }
 
@@ -1371,6 +1466,8 @@ function finishRunning(
   const memorySnapshot = (() => {
     if (reason !== "done") return null;
     if (!running || !buf || !producedContent) return null;
+    // The chat's agent has memory off.
+    if (running.noMemory) return null;
     if (!finishedId) return null;
     // Pull the user message that triggered this turn so the extractor sees
     // both halves of the exchange. `userMsgId` was captured when the task
@@ -1689,6 +1786,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     thinking: "",
     metrics: null,
     toolCalls: [...preCalls],
+    liveShownAt: -Infinity,
     attachments: [],
   };
 
@@ -1704,6 +1802,8 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
         system_prompt: task.request.system_prompt,
         messages: task.request.messages,
         params: task.request.params,
+        prompt_template: task.request.prompt_template,
+        ...(task.request.delegate_first ? { delegate_first: task.request.delegate_first } : {}),
         // Lets the backend find this chat's workspace directory. Only the
         // id travels — the path is read from the session row in Rust, so
         // nothing here can widen what the filesystem tools may touch.
@@ -1730,10 +1830,35 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           pendingDirty.content = true;
           scheduleFlush(get, set);
           saveReplySoFar(get, true);
+        } else if (ev.kind === "sub_text") {
+          // Shown on the `delegate` card while its sub-agent works; never
+          // saved (`settledCall`).
+          const call = buf.toolCalls.find((c) => c.id === ev.id);
+          if (call && call.result === null) {
+            call.live = withLive(call.live, ev.delta, ev.thinking);
+            // Shown ten times a second at most. A flush writes the reply's
+            // whole tool list out again — results of up to 32K each — for
+            // the message to parse; one per token did that every frame.
+            // What's held back shows with the next text, call or result.
+            const now = performance.now();
+            if (now - buf.liveShownAt >= LIVE_TEXT_INTERVAL_MS) {
+              buf.liveShownAt = now;
+              pendingDirty.toolCalls = true;
+              scheduleFlush(get, set);
+            }
+          }
         } else if (ev.kind === "notice") {
           buf.toolCalls.push(noticeRecord(ev.text));
           pendingDirty.toolCalls = true;
           scheduleFlush(get, set);
+        } else if (ev.kind === "plan") {
+          // Kept on the reply, replacing its last plan: the checklist above
+          // the message box reads it from there, live and after a restart.
+          buf.toolCalls = withPlan(buf.toolCalls, ev.steps);
+          pendingDirty.toolCalls = true;
+          scheduleFlush(get, set);
+          interimDirty.toolCalls = true;
+          saveReplySoFar(get);
         } else if (ev.kind === "metrics") {
           buf.metrics = {
             tokens: ev.tokens,
@@ -1755,7 +1880,14 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             ...(ev.approval_required ? { awaiting_approval: true } : {}),
             ...(ev.existing_bytes !== undefined ? { existing_bytes: ev.existing_bytes } : {}),
             ...(ev.script_run ? { script_run: ev.script_run } : {}),
+            ...(ev.via ? { via: ev.via } : {}),
+            ...(ev.parent ? { parent: ev.parent } : {}),
           });
+          // The sub-agent reached for a tool: what it wrote before is done.
+          if (ev.parent) {
+            const parent = buf.toolCalls.find((c) => c.id === ev.parent);
+            if (parent) delete parent.live;
+          }
           pendingDirty.toolCalls = true;
           scheduleFlush(get, set);
           // On record at once: a pre-approved write runs right after this.
@@ -1764,11 +1896,15 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           if (ev.approval_required) announceApprovalElsewhere(task.sessionId, get);
         } else if (ev.kind === "tool_result") {
           const existing = buf.toolCalls.find((c) => c.id === ev.id);
+          // Capped as stored: the model saw no more than this of it, and
+          // the whole of it would go through every later send.
+          const result = shorten(ev.content, STORED_RESULT_CHARS);
           if (existing) {
-            existing.result = ev.content;
+            existing.result = result;
             existing.is_error = ev.is_error;
             // A result — including a denial — ends the wait either way.
             delete existing.awaiting_approval;
+            delete existing.live;
             if (ev.denied) existing.denied = true;
             if (ev.timed_out) existing.timed_out = true;
             // The model loaded a skill: the backend recorded it against the
@@ -1790,7 +1926,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
               server_name: "",
               tool: "(unknown)",
               arguments: {},
-              result: ev.content,
+              result,
               is_error: ev.is_error,
             });
           }
@@ -1835,9 +1971,16 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             const note =
               ev.cut_off === "context"
                 ? contextFullNote({ provider: task.request.provider, tools: !!ev.tools })
-                : CUT_OFF_NOTE;
+                : ev.cut_off === "rounds"
+                  ? ROUNDS_NOTE
+                  : CUT_OFF_NOTE;
             buf.content += `\n\n${note}`;
             pendingDirty.content = true;
+            // Paused at the round limit: the reply offers Continue.
+            if (ev.cut_off === "rounds") {
+              buf.toolCalls.push(pausedRecord());
+              pendingDirty.toolCalls = true;
+            }
             flushPendingFrame(get, set);
           }
           finishRunning(get, set, ev.cut_off ? "cut_off" : "done", task.id);
@@ -2261,7 +2404,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       space?.default_provider && space?.default_model
         ? { provider: space.default_provider, model: space.default_model }
         : null;
+    // The agent the chat starts as: the one picked on the welcome screen or
+    // a Space's page (even "No agent"), else the Space's default. Its model,
+    // if it has one, wins over the Space's — a model the caller names (a
+    // snippet's, the Models page's) still wins over both.
+    const pendingAgent = useUIStore.getState().consumePendingAgent();
+    const agentId = pendingAgent ? pendingAgent.id : (space?.default_agent_id ?? null);
+    const agent = agentId
+      ? findAgent(agentId, await useAgentStore.getState().ensureLoaded())
+      : null;
+    const fromAgent =
+      agent?.provider && agent.model ? { provider: agent.provider, model: agent.model } : null;
     const resolved =
+      fromAgent ??
       fromSpace ??
       resolveDefaultModelChoice(
         settings.default_model_choice,
@@ -2272,26 +2427,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
       );
     const p: ProviderId = opts?.provider ?? resolved.provider;
     const m = canonicalModel(p, opts?.model ?? resolved.model);
-    // If the user picked a persona on the welcome screen (where no session
-    // existed yet), `pendingPersonaId` carries the id across — but persona
-    // text is now layered in at send time, not seeded into `system_prompt`.
-    // The session's `system_prompt` stays for free-form per-chat instructions
-    // the user types into the parameters panel.
-    const pendingPersonaId = useUIStore.getState().consumePendingPersona();
+    // The agent's text is layered in at send time, not seeded into
+    // `system_prompt`, which stays for the chat's own instructions.
     const session = await createSession({
       provider: p,
       model: m,
       system_prompt: settings.global_system_prompt || null,
       space_id: spaceId,
+      agent_id: agent?.id ?? null,
     });
     set((s) => ({
       sessions: [session, ...s.sessions],
       activeSessionId: session.id,
       messages: { ...s.messages, [session.id]: [] },
     }));
-    if (pendingPersonaId) {
-      useUIStore.getState().setSessionPersona(session.id, pendingPersonaId);
-    }
+    const agentParams = withAgentParams(session.params_json, agent);
+    if (agentParams) await get().setSessionParams(session.id, agentParams);
     // A model picked for this chat (the Models page, a snippet, a search
     // result) is the most recent one, as a header switch is: only those used
     // to count, so "Use most recent" kept opening chats — and preloading — a
@@ -2589,7 +2740,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return n;
   },
 
-  setSessionModel: async (id, provider, picked) => {
+  setSessionModel: async (id, provider, picked, opts) => {
     const prev = get().sessions.find((x) => x.id === id);
     if (!prev) return;
     const model = canonicalModel(provider, picked);
@@ -2617,10 +2768,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     // Remember the last-used provider/model so future "New chat" sessions
     // default to it.
-    useSettingsStore
-      .getState()
-      .setProviderDefault(provider, model)
-      .catch(() => {});
+    if (opts?.remember !== false) {
+      useSettingsStore
+        .getState()
+        .setProviderDefault(provider, model)
+        .catch(() => {});
+    }
 
     // Unload the previous Ollama model from VRAM to free resources.
     // Not while a reply — running or waiting, in any chat — is on it: Ollama
@@ -2644,6 +2797,49 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (provider === "ollama" && model) {
       void useModelsStore.getState().loadModelDefaults(model);
     }
+  },
+
+  setSessionAgent: async (id, agentId) => {
+    const prev = get().sessions.find((x) => x.id === id);
+    if (!prev) return;
+    const agent = agentId
+      ? findAgent(agentId, await useAgentStore.getState().ensureLoaded())
+      : null;
+    const toastError = (body: string) =>
+      useToastStore.getState().push({ kind: "error", title: "Couldn't change agent", body });
+    if (agentId && !agent) {
+      toastError("That agent no longer exists.");
+      return;
+    }
+    // A chat without a folder gets the agent's, if it has one — set by the
+    // backend, from the agent's row; this mirrors it.
+    let folder: string | null;
+    try {
+      folder = await persistSessionAgent(id, agent?.id ?? null);
+    } catch (e) {
+      toastError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    set((s) => ({
+      sessions: s.sessions.map((x) =>
+        x.id === id
+          ? { ...x, agent_id: agent?.id ?? null, ...(folder ? { workspace_root: folder } : {}) }
+          : x,
+      ),
+    }));
+    // An agent with a tone brings it, as it brings its model: the chat's own
+    // pick gives way. The chat can pick again afterwards.
+    if (agent?.tone_id) useUIStore.getState().clearSessionTone(id);
+    if (
+      agent?.provider &&
+      agent.model &&
+      (agent.provider !== prev.provider ||
+        canonicalModel(agent.provider, agent.model) !== canonicalModel(prev.provider, prev.model))
+    ) {
+      await get().setSessionModel(id, agent.provider, agent.model, { remember: false });
+    }
+    const params = withAgentParams(get().sessions.find((x) => x.id === id)?.params_json ?? null, agent);
+    if (params) await get().setSessionParams(id, params);
   },
 
   setSessionSystemPrompt: async (id, prompt) => {
@@ -2753,7 +2949,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
-  sendUserMessage: async (rawContent, attachments) => {
+  sendUserMessage: async (rawContent, attachments, opts) => {
     // Abort any in-flight memory extraction so it stops competing with this
     // turn for the model's generation slot (best-effort; no-op when idle).
     cancelMemoryExtraction();
@@ -2951,13 +3147,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // Drop the just-inserted user message from the ambient history; we'll
       // re-add it as the trailing chat message so `images` is attached.
       const trimmed = history.filter((m) => m.id !== userMsg.id);
-      const { request, preToolCalls: sourceRecords } = await buildTaskRequest(
+      const { request, preToolCalls: sourceRecords, memory } = await buildTaskRequest(
         session,
         sessionId,
         trimmed,
         inlinedContent,
         attachments,
       );
+      if (opts?.delegateTo) request.delegate_first = { agent: opts.delegateTo, task: inlinedContent };
       const preToolCalls = [...fetchToolRecords, ...sourceRecords];
 
       const task: QueueTask = {
@@ -2967,6 +3164,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         request,
         preToolCalls: preToolCalls.length > 0 ? preToolCalls : undefined,
         memoryScope: memoryScopeOf(session),
+        ...(memory ? {} : { noMemory: true as const }),
       };
 
       // 3. Dispatch. If nothing is running (or mid-start) globally, start
@@ -2987,6 +3185,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // the send bailed), so there is never a gap where neither the
       // reservation nor the queue accounts for this session.
       sendingSessions.delete(sessionId);
+    }
+  },
+
+  continueReply: async (sessionId) => {
+    if (get().activeSessionId !== sessionId) return;
+    // The composer shows a send's failure under the message box; Continue
+    // has no box of its own, so it says so in a toast — a refused send (no
+    // model picked, say) was an unhandled rejection.
+    try {
+      await get().sendUserMessage(CONTINUE_PROMPT, []);
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't continue",
+        body: e instanceof Error ? e.message : String(e),
+      });
     }
   },
 
@@ -3046,26 +3260,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const history = (get().messages[sessionId] ?? []).filter(
         (m) => m.id !== userMsg.id && m.id !== last.id,
       );
-      const { request, preToolCalls: sourceRecords } = await buildTaskRequest(
+      const { request, preToolCalls: sourceRecords, memory } = await buildTaskRequest(
         session,
         sessionId,
         history,
         userMsg.content,
         triggerAttachments,
       );
-      // The pages fetched for the first answer are still in the user turn
-      // and reach the model again: the new reply keeps their chips, ahead of
-      // the source records as a send orders them.
-      const fetchRecords = ((): ToolCallRecord[] => {
+      const lastCalls = ((): ToolCallRecord[] => {
         try {
           const v: unknown = JSON.parse(last.tool_calls_json ?? "[]");
-          return Array.isArray(v)
-            ? (v as ToolCallRecord[]).filter((r) => r?.server_id === "__builtin__" && r?.tool === "web_fetch")
-            : [];
+          return Array.isArray(v) ? (v as ToolCallRecord[]).filter((r) => r && typeof r === "object") : [];
         } catch {
           return [];
         }
       })();
+      // The pages fetched for the first answer are still in the user turn
+      // and reach the model again: the new reply keeps their chips, ahead of
+      // the source records as a send orders them.
+      const fetchRecords = lastCalls.filter((r) => r.server_id === "__builtin__" && r.tool === "web_fetch");
+      // A reply the user handed to a sub-agent (`/delegate`) is handed to it
+      // again.
+      const delegated = userDelegationOf(lastCalls);
+      if (delegated) request.delegate_first = delegated;
       const preToolCalls = [...fetchRecords, ...sourceRecords];
 
       const task: QueueTask = {
@@ -3079,6 +3296,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         carryPin: last.pinned_at != null,
         replacesMessageId: last.id,
         memoryScope: memoryScopeOf(session),
+        ...(memory ? {} : { noMemory: true as const }),
       };
 
       // Cancelled while the request was built — as on a send.

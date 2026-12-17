@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
-  ChevronRight,
   Database,
   ExternalLink,
   Eye,
@@ -20,6 +19,18 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingGrid,
+  MetaChip,
+  PAGE_COLUMN,
+  PAGE_GRID,
+  PageHeader,
+  PageMenu,
+  PageToolbar,
+  SectionHeading,
+} from "@/components/ui/page";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   DropdownMenu,
@@ -380,7 +391,7 @@ export function LibraryView() {
           top, as moving between the Spaces grid and a Space does. */}
       <ScrollArea key={openDataset?.id ?? "list"} className="flex-1">
         {openDataset ? (
-          <div className="mx-auto w-full max-w-3xl px-4 pb-12 pt-8">
+          <div className={PAGE_COLUMN}>
             <DatasetDetail
               dataset={openDataset}
               items={items}
@@ -395,30 +406,23 @@ export function LibraryView() {
             {uploadingNote}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-6xl px-8 py-8 pb-28">
-            <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-              <div className="min-w-0">
-                <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight text-foreground">
-                  <Library className="h-6 w-6 text-foreground/60" />
-                  Library
-                </h1>
-                <p className="mt-2 max-w-xl text-sm text-foreground/55">
-                  Texts, files and links you give your models — saved once, used anywhere. Attach them
-                  to a chat with <span className="font-medium text-foreground/80">+ → From Library</span>{" "}
-                  or <span className="font-medium text-foreground/80">#</span>, or add them to a Space's
-                  sources.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <IndexStatusButton />
-                <Button onClick={primary.onClick} className="gap-1.5 rounded-xl">
-                  {primary.icon}
-                  {primary.label}
-                </Button>
-              </div>
-            </header>
+          <div className={cn(PAGE_COLUMN, "pb-28")}>
+            <PageHeader
+              icon={Library}
+              title="Library"
+              description="Texts, files and links you give your models — saved once, used anywhere. Attach them to a chat from the composer's + menu or by typing #, or add them to a Space's sources."
+              actions={
+                <>
+                  <IndexStatusButton />
+                  <Button onClick={primary.onClick}>
+                    {primary.icon}
+                    {primary.label}
+                  </Button>
+                </>
+              }
+            />
 
-            <div className="mb-5">
+            <PageToolbar>
               {/* Pressed buttons, not tabs: a tablist owes arrow keys and
                   tabpanels, which these never had. */}
               <div
@@ -444,34 +448,27 @@ export function LibraryView() {
                   </button>
                 ))}
               </div>
-            </div>
+            </PageToolbar>
 
             {!hydrated ? (
               <LoadingGrid />
             ) : loadError ? (
-              <div className="mx-auto mt-10 flex max-w-md flex-col items-center rounded-3xl border border-dashed border-destructive/25 bg-destructive/[0.04] px-8 py-14 text-center">
-                <h2 className="text-base font-semibold text-foreground/85">Couldn't load the Library</h2>
-                <p className="mt-2 text-sm text-foreground/55">{loadError}</p>
-                <Button onClick={() => void hydrate()} variant="outline" size="sm" className="mt-5 gap-1.5">
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Retry
-                </Button>
-              </div>
+              <ErrorState title="Couldn't load the Library" message={loadError} onRetry={() => void hydrate()} />
             ) : tab === "datasets" ? (
               datasets.length === 0 ? (
                 <EmptyState
                   icon={<DatasetIcon size="lg" />}
                   title="No datasets yet"
                   description="Group texts, files and links into a dataset, then attach the whole set to a chat or Space in one click."
-                  cta={
-                    <Button onClick={() => setDatasetDialog({})} className="gap-1.5 rounded-xl">
+                  action={
+                    <Button onClick={() => setDatasetDialog({})}>
                       <Plus className="h-4 w-4" />
                       New dataset
                     </Button>
                   }
                 />
               ) : (
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <div className={PAGE_GRID}>
                   {datasets.map((d) => (
                     <DatasetCard
                       key={d.id}
@@ -490,7 +487,7 @@ export function LibraryView() {
               <EmptyTab tab={tab} action={primary} />
             ) : tab === "texts" ? (
               <>
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <div className={PAGE_GRID}>
                   {visibleItems.slice(0, shownItems.count).map((i) => (
                     <TextCard
                       key={i.id}
@@ -685,8 +682,8 @@ function DatasetCard({
       <header className="flex items-start gap-3">
         <DatasetIcon />
         <div className="min-w-0 flex-1">
-          <h3 className="line-clamp-1 text-[15px] font-semibold text-foreground/90">{dataset.name}</h3>
-          <p className="mt-0.5 text-[11.5px] text-foreground/45">{mixLabel(members)}</p>
+          <h3 className="line-clamp-1 text-md font-semibold text-foreground/90">{dataset.name}</h3>
+          <p className="mt-0.5 text-xs text-foreground/45">{mixLabel(members)}</p>
         </div>
         <SelectBox checked={selected} visible={selecting} onToggle={onToggle} label={`Select ${dataset.name}`} />
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -741,13 +738,13 @@ function DatasetCard({
       {members.length > 0 && (
         <ul className="mt-3 space-y-1.5">
           {members.slice(0, 3).map((m) => (
-            <li key={m.id} className="flex items-center gap-2 text-[12px] text-foreground/60">
+            <li key={m.id} className="flex items-center gap-2 text-xs text-foreground/60">
               <ItemIcon item={m} size="sm" />
               <span className="truncate">{m.title}</span>
             </li>
           ))}
           {members.length > 3 && (
-            <li className="pl-9 text-[11.5px] text-foreground/40">+{members.length - 3} more</li>
+            <li className="pl-9 text-xs text-foreground/40">+{members.length - 3} more</li>
           )}
         </ul>
       )}
@@ -755,7 +752,7 @@ function DatasetCard({
       <div className="flex-1" />
 
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-foreground/45">
+        <div className="flex min-w-0 items-center gap-2 text-2xs text-foreground/45">
           <span className="tabular-nums">~{formatTokens(tokens)} tokens</span>
           <span aria-hidden className="text-foreground/25">·</span>
           <span className="truncate" title={new Date(dataset.updated_at).toLocaleString()}>
@@ -807,38 +804,25 @@ function DatasetDetail({
         body: e instanceof Error ? e.message : String(e),
       }),
     );
-  // Laid out like SpaceView — breadcrumb, title row with its actions menu,
-  // description and meta chips — so opening a dataset feels like opening a
-  // Space.
+  // The shared page header, as a Space's and a model's page have.
   return (
     <section>
-      <button
-        type="button"
-        onClick={onBack}
-        className="mb-6 inline-flex items-center gap-1.5 text-xs text-foreground/45 transition-colors hover:text-foreground/75"
-      >
-        <span>Library</span>
-        <ChevronRight className="h-3 w-3" />
-        <span className="text-foreground/55">{dataset.name}</span>
-      </button>
-
-      <div className="flex items-center gap-3">
-        <Database className="h-7 w-7 shrink-0 text-foreground/65" strokeWidth={1.75} />
-        <h1 className="flex-1 truncate text-3xl font-semibold tracking-tight text-foreground">
-          {dataset.name}
-        </h1>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Dataset actions"
-              className="rounded-xl text-foreground/55 hover:bg-foreground/10 hover:text-foreground"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[180px]">
+      <PageHeader
+        back={{ label: "Library", onClick: onBack }}
+        icon={Database}
+        title={dataset.name}
+        description={
+          dataset.description || <span className="italic text-foreground/35">No description</span>
+        }
+        meta={
+          <>
+            <MetaChip>{mixLabel(members)}</MetaChip>
+            {members.length > 0 && <MetaChip>~{formatTokens(tokens)} tokens</MetaChip>}
+            <MetaChip>Updated {relativeTime(dataset.updated_at)}</MetaChip>
+          </>
+        }
+        actions={
+          <PageMenu label="Dataset actions">
             <DropdownMenuItem onSelect={onEdit}>
               <Pencil className="h-4 w-4" /> Edit details
             </DropdownMenuItem>
@@ -854,55 +838,44 @@ function DatasetDetail({
             >
               <Trash2 className="h-4 w-4" /> Delete dataset
             </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      <div className="ml-10 mt-1.5">
-        <p className={cn("text-sm", dataset.description ? "text-foreground/55" : "italic text-foreground/30")}>
-          {dataset.description || "No description"}
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <MetaChip>{mixLabel(members)}</MetaChip>
-          {members.length > 0 && <MetaChip>~{formatTokens(tokens)} tokens</MetaChip>}
-          <MetaChip>Updated {relativeTime(dataset.updated_at)}</MetaChip>
-        </div>
-      </div>
+          </PageMenu>
+        }
+      />
 
       {members.length === 0 ? (
-        <div className="mt-10">
-          <EmptyState
-            icon={<DatasetIcon size="lg" />}
-            title="This dataset is empty"
-            description="Add texts, files and links from your Library, or drop files here to upload them straight into it."
-            cta={
-              <Button onClick={onAddItems} className="gap-1.5 rounded-xl">
-                <Plus className="h-4 w-4" />
-                Add items
-              </Button>
-            }
-          />
-        </div>
+        <EmptyState
+          icon={<DatasetIcon size="lg" />}
+          title="This dataset is empty"
+          description="Add texts, files and links from your Library, or drop files here to upload them straight into it."
+          action={
+            <Button onClick={onAddItems}>
+              <Plus />
+              Add items
+            </Button>
+          }
+        />
       ) : (
         <>
-          <div className="mb-3 mt-10 flex items-center justify-between gap-3">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-foreground/40">Items</h2>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5 rounded-lg"
-                onClick={() => void startChatWith({ itemIds: [], datasetIds: [dataset.id] })}
-              >
-                <SquarePen className="h-3.5 w-3.5" />
-                New chat
-              </Button>
-              <Button size="sm" className="gap-1.5 rounded-lg" onClick={onAddItems}>
-                <Plus className="h-3.5 w-3.5" />
-                Add items
-              </Button>
-            </div>
-          </div>
+          <SectionHeading
+            title="Items"
+            count={members.length}
+            action={
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void startChatWith({ itemIds: [], datasetIds: [dataset.id] })}
+                >
+                  <SquarePen />
+                  New chat
+                </Button>
+                <Button size="sm" onClick={onAddItems}>
+                  <Plus />
+                  Add items
+                </Button>
+              </>
+            }
+          />
           <ul className="divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
             {members.map((m) => (
               <ItemRow key={m.id} item={m} onRemoveFromDataset={() => remove(m.id)} />
@@ -911,15 +884,6 @@ function DatasetDetail({
         </>
       )}
     </section>
-  );
-}
-
-/** Pill in the meta strip under the dataset title — SpaceView's `MetaChip`. */
-function MetaChip({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-foreground/70">
-      {children}
-    </span>
   );
 }
 
@@ -945,7 +909,7 @@ function DatasetMenuItems({ item }: { item: LibraryItemMeta }) {
           >
             <DatasetIcon size="sm" />
             <span className="truncate">{d.name}</span>
-            {inIt && <span className="ml-auto text-[11px] text-foreground/45">Added</span>}
+            {inIt && <span className="ml-auto text-xs text-foreground/45">Added</span>}
           </DropdownMenuItem>
         );
       })}
@@ -1057,7 +1021,7 @@ function TextCard({
     >
       <header className="flex items-start gap-3">
         <ItemIcon item={item} />
-        <h3 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold text-foreground/90">{item.title}</h3>
+        <h3 className="line-clamp-2 min-w-0 flex-1 text-md font-semibold text-foreground/90">{item.title}</h3>
         <SelectBox checked={selected} visible={selecting} onToggle={onToggle} label={`Select ${item.title}`} />
         <ItemMenu item={item} />
       </header>
@@ -1068,7 +1032,7 @@ function TextCard({
       {/* Footer laid out like every other card's: meta left, the card's
           action right — here, as on a dataset card, a new chat with it. */}
       <footer className="mt-4 flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 items-center gap-2 text-[10.5px] text-foreground/45">
+        <div className="flex min-w-0 items-center gap-2 text-2xs text-foreground/45">
           <span className="tabular-nums">~{formatTokens(itemTokens(item))} tokens</span>
           <span aria-hidden className="text-foreground/25">·</span>
           <span title={new Date(item.updated_at).toLocaleString()}>{relativeTime(item.updated_at)}</span>
@@ -1140,18 +1104,18 @@ function ItemRow({
       <ItemIcon item={item} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="truncate text-[13.5px] font-medium text-foreground/90">{item.title}</span>
+          <span className="truncate text-sm font-medium text-foreground/90">{item.title}</span>
           <IndexBadge item={item} />
         </div>
-        <div className="truncate text-[11.5px] text-foreground/45">
+        <div className="truncate text-xs text-foreground/45">
           {sub.filter(Boolean).join(" · ")}
         </div>
       </div>
-      <span className="hidden shrink-0 text-[11.5px] tabular-nums text-foreground/45 sm:inline">
+      <span className="hidden shrink-0 text-xs tabular-nums text-foreground/45 sm:inline">
         {item.media === "text" ? `~${formatTokens(itemTokens(item))} tokens` : "image"}
       </span>
       <span
-        className="hidden w-20 shrink-0 text-right text-[11.5px] text-foreground/40 md:inline"
+        className="hidden w-20 shrink-0 text-right text-xs text-foreground/40 md:inline"
         title={new Date(item.created_at).toLocaleString()}
       >
         {relativeTime(item.created_at)}
@@ -1256,7 +1220,7 @@ function SelectionBar({
             </DropdownMenuItem>
             {datasets.length > 0 && <DropdownMenuSeparator />}
             {datasets.length > 0 && (
-              <DropdownMenuLabel className="text-xs text-foreground/50">Existing</DropdownMenuLabel>
+              <DropdownMenuLabel className="text-foreground/50">Existing</DropdownMenuLabel>
             )}
             {datasets.map((d) => (
               <DropdownMenuItem key={d.id} onSelect={() => onAddTo(d.id)}>
@@ -1303,7 +1267,7 @@ function SelectionBar({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="center" side="top" className="max-h-72 min-w-[200px] overflow-y-auto">
-              <DropdownMenuLabel className="text-xs text-foreground/50">New chat in Space</DropdownMenuLabel>
+              <DropdownMenuLabel className="text-foreground/50">New chat in Space</DropdownMenuLabel>
               {spaces.length === 0 && <DropdownMenuItem disabled>No Spaces yet</DropdownMenuItem>}
               {spaces.map((sp) => (
                 <DropdownMenuItem key={sp.id} onSelect={() => onChatInSpace(sp.id)}>
@@ -1373,8 +1337,8 @@ function EmptyTab({
       icon={c.icon}
       title={c.title}
       description={c.body}
-      cta={
-        <Button onClick={action.onClick} className="gap-1.5 rounded-xl">
+      action={
+        <Button onClick={action.onClick}>
           {action.icon}
           {action.label}
         </Button>
@@ -1383,38 +1347,3 @@ function EmptyTab({
   );
 }
 
-function EmptyState({
-  icon,
-  title,
-  description,
-  cta,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  cta?: React.ReactNode;
-}) {
-  return (
-    <div className="mx-auto mt-6 flex max-w-md flex-col items-center justify-center rounded-3xl border border-dashed border-foreground/10 bg-foreground/[0.015] px-8 py-14 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-foreground/[0.05]">
-        {icon}
-      </div>
-      <h2 className="text-base font-semibold text-foreground/85">{title}</h2>
-      <p className="mt-2 text-sm leading-relaxed text-foreground/55">{description}</p>
-      {cta && <div className="mt-5">{cta}</div>}
-    </div>
-  );
-}
-
-function LoadingGrid() {
-  return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-busy aria-label="Loading">
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div
-          key={i}
-          className="h-36 animate-pulse rounded-2xl border border-foreground/10 bg-foreground/[0.03]"
-        />
-      ))}
-    </div>
-  );
-}

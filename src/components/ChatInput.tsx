@@ -17,6 +17,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
@@ -45,8 +46,10 @@ import { logger } from "@/lib/logger";
 import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
 import { openSessionWorkspace } from "@/lib/tauri";
 import { chatRetrievalMode } from "@/lib/sources";
-import { ChipDivider, PersonaChip, SkillChip, ToneChip } from "./ComposerChip";
+import { AgentChip, ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
+import { AgentPalette, AgentSubmenu } from "./AgentPicker";
 import { WorkspaceNotice } from "./WorkspaceNotice";
+import { PlanChecklist } from "./PlanChecklist";
 import { LibraryPicker, type LibrarySelection } from "./library/LibraryPicker";
 import {
   ChatSourceChips,
@@ -60,9 +63,15 @@ import {
 } from "./library/ChatSources";
 import { useLibraryStore } from "@/stores/libraryStore";
 import {
-  DEFAULT_PERSONA_ID,
-  getPersona,
-} from "@/lib/personas";
+  agentMentionAt,
+  agentSkills,
+  allAgents,
+  agentToneOf,
+  findAgent,
+  matchAgents,
+  type AgentView,
+} from "@/lib/agents";
+import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, getTone } from "@/lib/tones";
 import { dispatch as dispatchCommand } from "@/lib/commands/dispatch";
 import {
@@ -79,6 +88,9 @@ import { type Attachment } from "@/types";
 
 interface ChatInputProps {
   centered?: boolean;
+  /** Fill the parent's width rather than the centred reading column: on a
+   *  Space's page, whose column is the page's own. */
+  fill?: boolean;
 }
 
 /** Composer drafts by chat — `space:<id>` for the composer on a Space's page
@@ -89,10 +101,11 @@ interface ChatInputProps {
  *  one chat with the next chat's message. Kept out here, in memory only. */
 const drafts = new Map<string, { text: string; attachments: Attachment[] }>();
 
-/** The slash-command and `#` palettes' listbox ids (see the textarea's
+/** The slash-command, `#` and `@` palettes' listbox ids (see the textarea's
  *  `aria-activedescendant`). One composer is mounted at a time. */
 const COMMAND_LIST_ID = "composer-commands";
 const MENTION_LIST_ID = "composer-mentions";
+const AGENT_LIST_ID = "composer-agents";
 
 /** The `composerInsertSeq` last applied. One composer is mounted at a time,
  *  so a newer one at mount is a primer (a snippet's Run, a failed send put
@@ -110,7 +123,7 @@ useChatStore.subscribe((state, prev) => {
   }
 });
 
-export function ChatInput({ centered = false }: ChatInputProps) {
+export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // "Streaming in this chat" means the global runner is currently producing
   // tokens for the active session. "Waiting in this chat" means this chat
   // has a task parked in the cross-chat queue. Either state counts as "busy"
@@ -171,10 +184,10 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const composerDraft = useUIStore((s) => s.composerDraft);
   const composerAttachments = useUIStore((s) => s.composerAttachments);
   const composerInsertSeq = useUIStore((s) => s.composerInsertSeq);
-  const personaIdBySession = useUIStore((s) => s.personaIdBySession);
-  const pendingPersonaId = useUIStore((s) => s.pendingPersonaId);
-  const setSessionPersona = useUIStore((s) => s.setSessionPersona);
-  const setPendingPersona = useUIStore((s) => s.setPendingPersona);
+  const pendingAgent = useUIStore((s) => s.pendingAgent);
+  const setPendingAgent = useUIStore((s) => s.setPendingAgent);
+  const savedAgents = useAgentStore((s) => s.agents);
+  const setSessionAgent = useChatStore((s) => s.setSessionAgent);
   const toneIdBySession = useUIStore((s) => s.toneIdBySession);
   const setSessionTone = useUIStore((s) => s.setSessionTone);
   const defaultToneId = useSettingsStore((s) => s.default_tone_id);
@@ -185,35 +198,63 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   // the resolver into dispatch().
   const { confirm } = useConfirm();
 
-  // Active persona resolves to whichever scope owns the picker right now:
-  // an open chat reads from `personaIdBySession`; the welcome screen (no
-  // session yet) falls back to `pendingPersonaId`, which chatStore.newSession
-  // consumes when it materialises the session.
-  const activePersonaId = composerSessionId
-    ? personaIdBySession[composerSessionId]
-    : pendingPersonaId;
-  // The chip only renders for a *real* persona — "default" (None) is the
-  // absence of a persona, not a thing to advertise above the composer.
-  const activePersona =
-    activePersonaId && activePersonaId !== DEFAULT_PERSONA_ID
-      ? getPersona(activePersonaId)
-      : null;
+  // The agent resolves to whichever scope owns the picker right now: an open
+  // chat's own; before a chat exists (the welcome screen, a Space's page),
+  // the one picked here, else the Space's default — what
+  // chatStore.newSession will start the chat as.
+  const sessionAgentId = useChatStore((s) =>
+    composerSessionId
+      ? (s.sessions.find((x) => x.id === composerSessionId)?.agent_id ?? null)
+      : null,
+  );
+  const newChatSpace = useSpaceStore((s) => {
+    const id = s.viewingSpaceId ?? s.activeSpaceId;
+    return id ? s.spaces.find((x) => x.id === id) : undefined;
+  });
+  const agentFromSpace =
+    !composerSessionId && !pendingAgent && !!newChatSpace?.default_agent_id;
+  const activeAgent = findAgent(
+    composerSessionId
+      ? sessionAgentId
+      : pendingAgent
+        ? pendingAgent.id
+        : (newChatSpace?.default_agent_id ?? null),
+    savedAgents,
+  );
 
-  // Tone chip. Unlike persona, a tone can arrive from two places — a per-chat
+  // An agent picked here before a chat exists (`applyAgent`) is for the chat
+  // this composer starts. When the composer turns to something else first —
+  // a chat is opened, another Space's page — the pick goes with it: left
+  // set, the next New chat anywhere started as that agent. Only this
+  // composer's own pick: "Chat with it" sets one on its way to a new chat.
+  const pickedHere = useRef<{ id: string | null } | null>(null);
+  const newChatScope = composerSessionId ? null : (newChatSpace?.id ?? "");
+  useEffect(
+    () => () => {
+      const ui = useUIStore.getState();
+      if (pickedHere.current && ui.pendingAgent === pickedHere.current) ui.setPendingAgent(null);
+      pickedHere.current = null;
+    },
+    [newChatScope],
+  );
+
+  // Tone chip. A tone can arrive from two places — a per-chat
   // override or the global `default_tone_id` — and the global case is the one
   // that used to run invisibly, so the chip keys off the *effective* tone and
   // says which scope it came from. Scoped to a real session: the welcome
-  // composer has no chat to override yet (persona parks in `pendingPersonaId`;
+  // composer has no chat to override yet (the agent parks in `pendingAgent`;
   // tone has no such slot), so the chip appears from the first send onward.
   const sessionToneId = composerSessionId
     ? toneIdBySession[composerSessionId]
     : undefined;
-  const effectiveToneId = sessionToneId ?? defaultToneId ?? DEFAULT_TONE_ID;
+  // Between the two: the tone of the chat's agent, when it sets one.
+  const agentToneId = composerSessionId ? agentToneOf(sessionAgentId, savedAgents) : null;
+  const effectiveToneId = sessionToneId ?? agentToneId ?? defaultToneId ?? DEFAULT_TONE_ID;
   const activeTone =
     composerSessionId && effectiveToneId !== DEFAULT_TONE_ID
       ? getTone(effectiveToneId)
       : null;
-  const toneFromGlobal = !sessionToneId;
+  const toneSource = sessionToneId ? "chat" : agentToneId ? "agent" : "global";
 
   const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
   const [attachments, setAttachments] = useState<Attachment[]>(
@@ -273,7 +314,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [paletteDismissed, setPaletteDismissed] = useState(false);
   const [commandResult, setCommandResult] = useState<CommandResult | null>(null);
-  // Library: the "+ → From Library" picker, and the `#` mention list. The
+  // Library: the "+ → Add from Library" picker, and the `#` mention list. The
   // caret is tracked so the mention follows the token being typed, not the
   // end of the text.
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
@@ -284,6 +325,10 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   // isn't swallowed by a Library match. Tab always picks.
   const [mentionNavigated, setMentionNavigated] = useState(false);
   const [mentionDismissedAt, setMentionDismissedAt] = useState<number | null>(null);
+  // The `@` agent list: the same rules as the `#` one above.
+  const [agentIndex, setAgentIndex] = useState(0);
+  const [agentNavigated, setAgentNavigated] = useState(false);
+  const [agentDismissedAt, setAgentDismissedAt] = useState<number | null>(null);
   const activeSession = useChatStore((s) =>
     s.activeSessionId ? s.sessions.find((x) => x.id === s.activeSessionId) : undefined,
   );
@@ -296,24 +341,28 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   );
   const chatSources = useChatSources(composerSessionId, sourcesSpaceId);
   const hasChatSources = chatSources.chips.length > 0 || chatSources.spaceCount > 0;
-  // Skills loaded in this chat. Shown only while skills are on, and only
-  // those still enabled once the catalogue is known: the rest aren't sent.
+  // Skills loaded in this chat, after those its agent preloads. Shown only
+  // while skills are on, and only those still enabled once the catalogue is
+  // known: the rest aren't sent.
   const skillsOn = useSettingsStore((s) => s.skills_enabled);
   const recordedSkills = useSkillStore((s) =>
     composerSessionId ? s.bySession[composerSessionId] : undefined,
   );
   const skillCatalog = useSkillStore((s) => s.catalog);
+  const agentPreloads = agentSkills(activeAgent);
+  const hasAgentSkills = agentPreloads.length > 0;
   useEffect(() => {
-    if (!skillsOn || !composerSessionId) return;
+    if (!skillsOn || (!composerSessionId && !hasAgentSkills)) return;
     const skills = useSkillStore.getState();
-    void skills.loadSession(composerSessionId).catch(() => {});
+    if (composerSessionId) void skills.loadSession(composerSessionId).catch(() => {});
     if (!skills.catalog) void skills.loadCatalog().catch(() => {});
-  }, [skillsOn, composerSessionId]);
+  }, [skillsOn, composerSessionId, hasAgentSkills]);
+  const sentSkill = (name: string) =>
+    !skillCatalog || skillCatalog.skills.some((s) => s.name === name && s.enabled);
+  const preloadedSkills = skillsOn ? agentPreloads.filter(sentSkill) : [];
   const chatSkills = !skillsOn
     ? []
-    : (recordedSkills ?? []).filter(
-        (name) => !skillCatalog || skillCatalog.skills.some((s) => s.name === name && s.enabled),
-      );
+    : (recordedSkills ?? []).filter((name) => !preloadedSkills.includes(name) && sentSkill(name));
   const removeSkill = (name: string) => {
     if (!composerSessionId) return;
     void useSkillStore
@@ -338,7 +387,8 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const libraryDatasets = useLibraryStore((s) => s.datasets);
   const addLibrarySources = useLibraryStore((s) => s.addSources);
   const addPendingSources = useLibraryStore((s) => s.addPending);
-  // Names the palette completes after `/model `, `/space ` and `/snippet `.
+  // Names the palette completes after `/model `, `/agent `, `/space ` and
+  // `/snippet `.
   // They live in stores, which the commands layer doesn't import.
   const models = useModelsStore((s) => s.models);
   const spaces = useSpaceStore((s) => s.spaces);
@@ -346,10 +396,11 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const argSources: ArgSources = useMemo(
     () => ({
       model: modelArgValues(models),
+      agent: allAgents(savedAgents).map((a) => a.name),
       space: spaces.map((s) => s.name),
       snippet: snippets.map((s) => s.title),
     }),
-    [models, spaces, snippets],
+    [models, savedAgents, spaces, snippets],
   );
   // Recency is applied HERE rather than inside the palette: `paletteIndex`
   // indexes into this array, and both the keyboard handler and the palette
@@ -391,6 +442,20 @@ export function ChatInput({ centered = false }: ChatInputProps) {
     setMentionNavigated(false);
   }, [mention?.query, mention?.start]);
 
+  const agentMention = paletteOpen || mentionOpen ? null : agentMentionAt(text, caret);
+  const agentQuery = agentMention?.query;
+  const agentEntries: AgentView[] = useMemo(
+    () => (agentQuery === undefined ? [] : matchAgents(agentQuery, allAgents(savedAgents))),
+    [agentQuery, savedAgents],
+  );
+  const agentOpen =
+    !!agentMention && agentEntries.length > 0 && agentDismissedAt !== agentMention.start;
+
+  useEffect(() => {
+    setAgentIndex(0);
+    setAgentNavigated(false);
+  }, [agentMention?.query, agentMention?.start]);
+
   /** Link Library items / datasets to this chat — or park them until the
    *  chat exists, when sending from the welcome screen. */
   const attachFromLibrary = async (sel: LibrarySelection) => {
@@ -410,6 +475,22 @@ export function ChatInput({ centered = false }: ChatInputProps) {
         ? { itemIds: [], datasetIds: [entry.id] }
         : { itemIds: [entry.id], datasetIds: [] },
     ).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+      setCaret(before.length);
+    });
+  };
+
+  const acceptAgent = (agent: AgentView) => {
+    if (!agentMention) return;
+    // Drop the `@query` token itself; the chip above says which agent it is.
+    const before = text.slice(0, agentMention.start);
+    const after = text.slice(caret).replace(/^ /, "");
+    setText(before + after);
+    applyAgent(agent.id);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
@@ -629,22 +710,19 @@ export function ChatInput({ centered = false }: ChatInputProps) {
     if (next.length) setAttachments((a) => [...a, ...next]);
   };
 
-  // Apply a persona by id. The persona's text is layered into the system
-  // prompt at send time (chatStore), so applying just records the picked id.
-  // The textarea below the pickers stays untouched — it's the user's own
-  // additional instructions, not the persona's. With a session, the id lives
-  // on `personaIdBySession`; on the welcome screen it parks in
-  // `pendingPersonaId` until newSession adopts it.
-  const applyPersona = (personaId: string) => {
-    if (!getPersona(personaId)) return;
+  // Pick the agent (or none). Its instructions are layered into the system
+  // prompt at send time (chatStore). With a chat, the id is stored on it and
+  // the agent's model and settings applied (`setSessionAgent`); before one
+  // exists it parks in `pendingAgent` until newSession adopts it — "No
+  // agent" too, so it can override the Space's default.
+  function applyAgent(agentId: string | null) {
     if (composerSessionId) {
-      setSessionPersona(composerSessionId, personaId);
+      void setSessionAgent(composerSessionId, agentId);
     } else {
-      setPendingPersona(personaId === DEFAULT_PERSONA_ID ? null : personaId);
+      pickedHere.current = { id: agentId };
+      setPendingAgent(pickedHere.current);
     }
-  };
-
-  const clearPersona = () => applyPersona(DEFAULT_PERSONA_ID);
+  }
 
   // Clearing writes "default" as a per-chat override rather than unsetting
   // the session entry — unsetting would fall straight back through to the
@@ -653,6 +731,14 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   const clearTone = () => {
     if (composerSessionId) setSessionTone(composerSessionId, DEFAULT_TONE_ID);
   };
+
+  // Why "+ → Work in directory" is greyed out, shown under it; null while
+  // it's available.
+  const workspaceBlockedReason = !composerSessionId
+    ? "Send a message first to start this chat"
+    : streamingThisChat && workspaceRoot
+      ? "Wait for the reply to finish"
+      : null;
 
   const chooseWorkspace = async () => {
     if (!composerSessionId) return;
@@ -1143,38 +1229,46 @@ export function ChatInput({ centered = false }: ChatInputProps) {
   return (
     <div
       className={cn(
-        "relative px-4",
+        "relative",
+        !fill && "px-4",
         centered ? "py-0" : "pb-5 pt-3",
       )}
     >
-      <div className="relative mx-auto w-full max-w-3xl">
+      <div className={cn("relative mx-auto w-full", !fill && "max-w-3xl")}>
         <ModelDownloadBanner />
+        {composerSessionId && <PlanChecklist sessionId={composerSessionId} />}
         {commandResult && commandResult.kind === "list" && (
           <CommandResultPanel
             result={commandResult}
             onDismiss={() => setCommandResult(null)}
           />
         )}
-        {(attachments.length > 0 || activePersona || activeTone || hasChatSources || chatSkills.length > 0) && (
+        {(attachments.length > 0 || activeAgent || activeTone || hasChatSources || chatSkills.length > 0) && (
           // Config chips first, then payload. The divider marks the lifetime
           // boundary — everything left of it survives the send, everything
           // right of it goes with the message.
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {activePersona && (
-              <PersonaChip persona={activePersona} onRemove={clearPersona} />
+            {activeAgent && (
+              <AgentChip
+                agent={activeAgent}
+                fromSpace={agentFromSpace}
+                onRemove={() => applyAgent(null)}
+              />
             )}
             {activeTone && (
               <ToneChip
                 tone={activeTone}
-                fromGlobal={toneFromGlobal}
+                source={toneSource}
                 onRemove={clearTone}
               />
             )}
+            {activeAgent &&
+              preloadedSkills.map((name) => <SkillChip key={`agent:${name}`} name={name} agent={activeAgent.name} />)}
             {chatSkills.map((name) => (
               <SkillChip key={name} name={name} onRemove={() => removeSkill(name)} />
             ))}
             <ChatSourceChips sessionId={composerSessionId} spaceId={sourcesSpaceId} />
-            {(activePersona || activeTone || hasChatSources || chatSkills.length > 0) &&
+            {(activeAgent || activeTone || hasChatSources || chatSkills.length > 0) &&
               attachments.length > 0 && <ChipDivider />}
             {attachments.map((a, i) => (
               <FileChip
@@ -1184,6 +1278,15 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               />
             ))}
           </div>
+        )}
+        {agentOpen && (
+          <AgentPalette
+            entries={agentEntries}
+            highlightIndex={agentIndex}
+            onHighlightChange={setAgentIndex}
+            onSelect={acceptAgent}
+            listId={AGENT_LIST_ID}
+          />
         )}
         {mentionOpen && (
           <MentionPalette
@@ -1239,19 +1342,20 @@ export function ChatInput({ centered = false }: ChatInputProps) {
 
           <div className="flex items-end gap-2">
             {/* Composer "+" menu. Two ways to bring material into a chat, and
-                they are not variants of each other: "Add files" copies the
-                contents into this one message, while "Add directory" grants
-                the model tools over a folder for the rest of the chat. The
-                menu copy leans on that difference — picking the wrong one
-                silently does something quite unlike what was intended. */}
+                they are not variants of each other: "Attach files" copies the
+                contents into this one message, while "Work in directory"
+                grants the model tools over a folder for the rest of the chat.
+                The labels lean on that difference — picking the wrong one
+                silently does something quite unlike what was intended. The
+                agent, a setting rather than material, sits below a divider. */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="Add files, Library sources or a directory"
-                  title="Add files, Library sources or a directory"
+                  aria-label="Add files, Library sources, a directory or an agent"
+                  title="Add files, Library sources, a directory or an agent"
                   className="rounded-full text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
                 >
                   <Plus className="h-4 w-4" />
@@ -1260,21 +1364,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               <DropdownMenuContent align="start" className="min-w-[248px]">
                 <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
                   <FileUp className="mr-2 h-4 w-4" />
-                  <div className="min-w-0">
-                    <div>Add files</div>
-                    <p className="text-[11px] text-foreground/50">
-                      Attach their contents to this message
-                    </p>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setLibraryPickerOpen(true)}>
-                  <Library className="mr-2 h-4 w-4" />
-                  <div className="min-w-0">
-                    <div>From Library</div>
-                    <p className="text-[11px] text-foreground/50">
-                      Use saved sources in this chat · or type #
-                    </p>
-                  </div>
+                  Attach files
                 </DropdownMenuItem>
                 {/* Changing the folder waits for a running reply to end: that
                     turn keeps the folder it started with (see WorkspaceNotice's
@@ -1282,22 +1372,22 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                     simply applies from the next turn. */}
                 <DropdownMenuItem
                   onSelect={() => void chooseWorkspace()}
-                  disabled={
-                    !composerSessionId || pickingWorkspace || (streamingThisChat && !!workspaceRoot)
-                  }
+                  disabled={!!workspaceBlockedReason || pickingWorkspace}
                 >
                   <FolderOpen className="mr-2 h-4 w-4" />
                   <div className="min-w-0">
-                    <div>{workspaceRoot ? "Change directory" : "Add directory"}</div>
-                    <p className="text-[11px] text-foreground/50">
-                      {!composerSessionId
-                        ? "Send a message first to start this chat"
-                        : streamingThisChat && workspaceRoot
-                          ? "Wait for the reply to finish"
-                          : "Let the model read and edit files in a folder"}
-                    </p>
+                    <div>{workspaceRoot ? "Change directory" : "Work in directory"}</div>
+                    {workspaceBlockedReason && (
+                      <p className="text-xs text-foreground/50">{workspaceBlockedReason}</p>
+                    )}
                   </div>
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setLibraryPickerOpen(true)}>
+                  <Library className="mr-2 h-4 w-4" />
+                  Add from Library
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <AgentSubmenu activeId={activeAgent?.id ?? null} onPick={applyAgent} />
               </DropdownMenuContent>
             </DropdownMenu>
             <input
@@ -1322,14 +1412,24 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               // The open palette and its highlighted entry, for screen
               // readers: arrowing through it said nothing. The caret stays
               // here, so the entry is named through the textbox.
-              aria-autocomplete={paletteOpen || mentionOpen ? "list" : undefined}
-              aria-controls={paletteOpen ? COMMAND_LIST_ID : mentionOpen ? MENTION_LIST_ID : undefined}
+              aria-autocomplete={paletteOpen || mentionOpen || agentOpen ? "list" : undefined}
+              aria-controls={
+                paletteOpen
+                  ? COMMAND_LIST_ID
+                  : mentionOpen
+                    ? MENTION_LIST_ID
+                    : agentOpen
+                      ? AGENT_LIST_ID
+                      : undefined
+              }
               aria-activedescendant={
                 paletteOpen
                   ? `${COMMAND_LIST_ID}-${paletteIndex}`
                   : mentionOpen
                     ? `${MENTION_LIST_ID}-${mentionIndex}`
-                    : undefined
+                    : agentOpen
+                      ? `${AGENT_LIST_ID}-${agentIndex}`
+                      : undefined
               }
               value={text}
               onChange={(e) => {
@@ -1366,6 +1466,33 @@ export function ChatInput({ centered = false }: ChatInputProps) {
                   if (e.key === "Escape") {
                     e.preventDefault();
                     setMentionDismissedAt(mention.start);
+                    return;
+                  }
+                }
+                // The `@` list, by the `#` list's rules: Enter picks only once
+                // the arrows have moved, so a message ending in `@name` sends.
+                if (agentOpen && agentMention) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setAgentIndex((i) => (i + 1) % agentEntries.length);
+                    setAgentNavigated(true);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setAgentIndex((i) => (i - 1 + agentEntries.length) % agentEntries.length);
+                    setAgentNavigated(true);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && agentNavigated)) {
+                    e.preventDefault();
+                    const entry = agentEntries[agentIndex];
+                    if (entry) acceptAgent(entry);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setAgentDismissedAt(agentMention.start);
                     return;
                   }
                 }
@@ -1435,7 +1562,7 @@ export function ChatInput({ centered = false }: ChatInputProps) {
               }}
               placeholder={placeholder}
               className={cn(
-                "min-h-[28px] max-h-[220px] flex-1 resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-[15px] leading-relaxed text-foreground placeholder:text-foreground/40 shadow-none ring-0 outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:outline-none focus-visible:bg-transparent rounded-none scrollbar-hidden transition-opacity",
+                "min-h-[28px] max-h-[220px] flex-1 resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-md leading-relaxed text-foreground placeholder:text-foreground/40 shadow-none ring-0 outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:outline-none focus-visible:bg-transparent rounded-none scrollbar-hidden transition-opacity",
                 dragging && "opacity-0",
               )}
               rows={1}

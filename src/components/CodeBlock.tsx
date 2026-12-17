@@ -121,7 +121,7 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
           "border-b border-foreground/[0.08] bg-foreground/[0.04]",
         )}
       >
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+        <span className="text-2xs font-mono uppercase tracking-wider text-muted-foreground">
           {language || "text"}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -166,7 +166,7 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
         </div>
       </div>
 
-      <div className="flex font-mono text-[12.5px] leading-relaxed">
+      <div className="flex font-mono text-[13px] leading-relaxed">
         <pre
           aria-hidden
           // /40 (not /30): the gutter still reads as secondary next to the
@@ -207,7 +207,7 @@ function ToolbarButton({
       aria-label={label}
       title={label}
       className={cn(
-        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]",
+        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs",
         "text-muted-foreground transition-colors",
         "hover:bg-foreground/10 hover:text-foreground",
       )}

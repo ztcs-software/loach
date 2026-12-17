@@ -117,11 +117,11 @@ export function ConnTestResult({
           <CircleAlert className="h-4 w-4" />
           Connection failed
         </div>
-        <p className="mt-1 text-[12px] text-destructive/90 break-words">
+        <p className="mt-1 text-xs text-destructive/90 break-words">
           {result.error || "Unknown error"}
         </p>
         {hint && (
-          <p className="mt-1.5 text-[12px] text-destructive/75 break-words">
+          <p className="mt-1.5 text-xs text-destructive/75 break-words">
             {hint}
           </p>
         )}
@@ -139,7 +139,7 @@ export function ConnTestResult({
         <CheckCircle2 className="h-4 w-4" />
         Connected
       </div>
-      <p className="mt-1 text-[12px] text-foreground/75">
+      <p className="mt-1 text-xs text-foreground/75">
         {providerLabel} reachable · {result.modelCount}{" "}
         {result.modelCount === 1 ? "model" : "models"} available.
       </p>

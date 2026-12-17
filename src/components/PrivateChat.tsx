@@ -487,14 +487,14 @@ function PrivateMessageBubble({
   if (message.role === "user") {
     return (
       <div className="mb-4 flex justify-end">
-        <div className="max-w-[78%] rounded-3xl rounded-tr-lg border border-white/[0.06] bg-white/[0.06] px-4 py-2.5 text-sm text-zinc-100">
+        <div className="max-w-[78%] rounded-3xl rounded-tr-lg border border-white/[0.06] bg-white/[0.06] px-4 py-2.5 text-md text-zinc-100">
           <div className="whitespace-pre-wrap break-words">{message.content}</div>
           {message.attachments && message.attachments.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {message.attachments.map((a, i) => (
                 <span
                   key={`${a.name}-${i}`}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] text-zinc-300"
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-2xs text-zinc-300"
                 >
                   {a.name}
                 </span>
@@ -530,17 +530,17 @@ function PrivateMessageBubble({
           <StreamingMarkdown
             content={message.content}
             math
-            className="prose prose-invert prose-sm max-w-none text-zinc-100"
+            className="prose prose-invert prose-sm max-w-none text-md text-zinc-100"
           />
         ) : (
           <Markdown
             content={message.content}
             math
-            className="prose prose-invert prose-sm max-w-none text-zinc-100"
+            className="prose prose-invert prose-sm max-w-none text-md text-zinc-100"
           />
         )}
         {message.metrics && !isStreaming && (
-          <div className="mt-1 text-[11px] text-zinc-400">
+          <div className="mt-1 text-2xs text-zinc-400">
             {message.metrics.tokens} tokens ·{" "}
             {Math.round(message.metrics.tokens_per_second)} tok/s
           </div>
@@ -683,7 +683,7 @@ function PrivateParamsPanel() {
 
       <div className="scrollbar-hidden relative flex-1 overflow-y-auto px-4 pb-6 pt-1">
         <div className="space-y-6">
-          <div className="flex items-start gap-1.5 rounded-lg bg-white/[0.04] px-2.5 py-2 text-[11px] text-zinc-300">
+          <div className="flex items-start gap-1.5 rounded-lg bg-white/[0.04] px-2.5 py-2 text-xs text-zinc-300">
             <Info className="mt-0.5 h-3 w-3 shrink-0 text-zinc-500" />
             <span className="leading-snug">{sourceLabel}</span>
           </div>
@@ -724,7 +724,7 @@ function PrivateParamsPanel() {
               size="sm"
               onClick={resetParams}
               disabled={!hasOverrides}
-              className="h-8 w-full gap-1.5 rounded-lg border-white/15 bg-white/[0.04] px-3 text-[11px] font-semibold text-zinc-200 hover:border-white/25 hover:bg-white/10 hover:text-zinc-50 disabled:opacity-40"
+              className="h-8 w-full gap-1.5 rounded-lg border-white/15 bg-white/[0.04] px-3 text-xs font-semibold text-zinc-200 hover:border-white/25 hover:bg-white/10 hover:text-zinc-50 disabled:opacity-40"
               title={
                 hasModelDefaults
                   ? "Drop overrides and follow this model's Modelfile defaults."
@@ -739,7 +739,7 @@ function PrivateParamsPanel() {
           <div className="h-px bg-white/[0.08]" />
 
           <div>
-            <Label className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-300">
+            <Label className="text-sm font-semibold normal-case tracking-normal text-zinc-200">
               Persona
             </Label>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -758,13 +758,13 @@ function PrivateParamsPanel() {
                 />
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
               Defines the assistant's role. Layered into the system prompt at send time.
             </p>
           </div>
 
           <div>
-            <Label className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-300">
+            <Label className="text-sm font-semibold normal-case tracking-normal text-zinc-200">
               Tone
             </Label>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -781,7 +781,7 @@ function PrivateParamsPanel() {
                 />
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
               Style modifier appended after the system prompt. Falls back to your global default in Settings → General when not set here.
             </p>
           </div>
@@ -789,7 +789,7 @@ function PrivateParamsPanel() {
           <div>
             <Label
               htmlFor="private-system-prompt"
-              className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-300"
+              className="text-sm font-semibold normal-case tracking-normal text-zinc-200"
             >
               Additional instructions (this chat)
             </Label>
@@ -801,7 +801,7 @@ function PrivateParamsPanel() {
               value={additional}
               onChange={(e) => setAdditional(e.target.value)}
             />
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
               Free-form per-chat instructions. Wiped along with everything else when the chat closes.
             </p>
           </div>
@@ -828,7 +828,7 @@ function Section({
 }) {
   return (
     <div className="space-y-4">
-      <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-300">
+      <h4 className="text-sm font-semibold text-zinc-200">
         {title}
       </h4>
       <div className="space-y-4">{children}</div>
@@ -852,7 +852,7 @@ function ThinkingRow({
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <Brain className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
-          <Label className="text-[11px] font-semibold uppercase tracking-[0.1em] text-zinc-300">
+          <Label className="text-zinc-300">
             Thinking
           </Label>
         </div>
@@ -863,7 +863,7 @@ function ThinkingRow({
           aria-label="Thinking"
         />
       </div>
-      <p className="mt-1.5 text-[10.5px] leading-snug text-zinc-400">
+      <p className="mt-1.5 text-xs leading-snug text-zinc-400">
         {disabled
           ? disabledHint
           : "Let the model reason step-by-step before replying. Adds latency for long answers but may improve quality on complex prompts."}
@@ -906,7 +906,7 @@ function SliderRow({
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
-        <Label className="text-[11px] font-semibold uppercase tracking-[0.1em] text-zinc-300">
+        <Label className="text-zinc-300">
           {label}
         </Label>
         <span className="font-mono text-xs tabular-nums text-zinc-100">
@@ -923,7 +923,7 @@ function SliderRow({
         onValueChange={(v) => onChange(stops[v[0]])}
       />
       {hint && (
-        <p className="mt-1.5 text-[10.5px] leading-snug text-zinc-400">
+        <p className="mt-1.5 text-xs leading-snug text-zinc-400">
           {hint}
         </p>
       )}
@@ -947,7 +947,7 @@ function PersonaPill({
       onClick={onClick}
       title={persona.description}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition-colors",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors",
         active
           ? "border-primary/50 bg-primary/10 font-semibold text-zinc-50"
           : "border-white/10 bg-white/[0.04] font-medium text-zinc-300 hover:border-white/25 hover:bg-white/10 hover:text-zinc-50",
@@ -975,7 +975,7 @@ function TonePill({
       onClick={onClick}
       title={tone.description}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition-colors",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors",
         active
           ? "border-primary/50 bg-primary/10 font-semibold text-zinc-50"
           : "border-white/10 bg-white/[0.04] font-medium text-zinc-300 hover:border-white/25 hover:bg-white/10 hover:text-zinc-50",
@@ -1109,7 +1109,7 @@ function PrivateChatComposer() {
             {activeTone && (
               <ToneChip
                 tone={activeTone}
-                fromGlobal={!toneId}
+                source={toneId ? "chat" : "global"}
                 onRemove={() => setTone(DEFAULT_TONE_ID)}
               />
             )}
@@ -1178,7 +1178,7 @@ function PrivateChatComposer() {
             // unless explicitly nulled. Without these overrides, focusing
             // the field flashed a translucent inner panel inside our
             // flat pill. Mirrors the regular ChatInput's overrides.
-            className="min-h-[28px] max-h-[220px] flex-1 resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-[15px] leading-relaxed text-zinc-100 placeholder:text-zinc-400 shadow-none outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:bg-transparent focus-visible:outline-none"
+            className="min-h-[28px] max-h-[220px] flex-1 resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-md leading-relaxed text-zinc-100 placeholder:text-zinc-400 shadow-none outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:bg-transparent focus-visible:outline-none"
             rows={1}
           />
           {/* No voice-dictation button here, deliberately: the regular

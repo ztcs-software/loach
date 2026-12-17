@@ -73,7 +73,7 @@ export function ShortcutListDialog({
             if (items.length === 0) return null;
             return (
               <section key={group} className="space-y-1.5">
-                <h3 className="text-[10px] font-medium uppercase tracking-wider text-foreground/45">
+                <h3 className="eyebrow text-foreground/45">
                   {group}
                 </h3>
                 <ul className="overflow-hidden rounded-xl border border-foreground/[0.08] bg-foreground/[0.02]">
@@ -112,7 +112,7 @@ function ShortcutKbd({ spec }: { spec: (typeof SHORTCUTS)[number] }) {
         <KbdChip>
           {formatShortcut({ ...spec, keys: [spec.keys[0]] })}
         </KbdChip>
-        <span className="text-[10px] text-foreground/35">or</span>
+        <span className="text-2xs text-foreground/35">or</span>
         <KbdChip>
           {formatShortcut({ ...spec, keys: [spec.keys[1]] })}
         </KbdChip>
@@ -124,7 +124,7 @@ function ShortcutKbd({ spec }: { spec: (typeof SHORTCUTS)[number] }) {
 
 function KbdChip({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="inline-flex h-6 shrink-0 items-center rounded-md border border-foreground/15 bg-foreground/[0.06] px-2 font-mono text-[11px] font-medium tracking-wide text-foreground/70 shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset]">
+    <kbd className="inline-flex h-6 shrink-0 items-center rounded-md border border-foreground/15 bg-foreground/[0.06] px-2 font-mono text-2xs font-medium tracking-wide text-foreground/70 shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset]">
       {children}
     </kbd>
   );

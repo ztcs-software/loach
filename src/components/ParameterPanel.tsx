@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ImageScalingControl } from "@/components/ImageScalingControl";
 import { layerParams, parseOverrides, useChatStore } from "@/stores/chatStore";
+import { useAgentStore } from "@/stores/agentStore";
+import { agentToneOf } from "@/lib/agents";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -17,12 +19,6 @@ import { useUIStore } from "@/stores/uiStore";
 import { parseImageScaling, resolveImageScaling } from "@/lib/imageScaling";
 import { isU32 } from "@/lib/modelParams";
 import { setSessionImageScaling } from "@/lib/tauri";
-import {
-  DEFAULT_PERSONA_ID,
-  PERSONAS,
-  getPersona,
-  type Persona,
-} from "@/lib/personas";
 import { canonicalToneId, DEFAULT_TONE_ID, type Tone, TONES } from "@/lib/tones";
 import { cn } from "@/lib/utils";
 import { type GenerationParams, type ImageScaling, type Session } from "@/types";
@@ -51,16 +47,6 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   const setSessionParams = useChatStore((s) => s.setSessionParams);
   const setSessionSystemPrompt = useChatStore((s) => s.setSessionSystemPrompt);
   const loadModelDefaults = useModelsStore((s) => s.loadModelDefaults);
-  // Persona id for the active chat. The picker writes the seed text into the
-  // session's `system_prompt` AND stamps the id here so the active pill stays
-  // visible on subsequent panel opens. If the user then manually edits the
-  // textarea below, the id clears (handled in the textarea onBlur) so the
-  // pill row never shows a stale "Active" badge for a prompt that no longer
-  // matches.
-  const activePersonaId = useUIStore((s) =>
-    session ? s.personaIdBySession[session.id] : undefined,
-  );
-  const setSessionPersona = useUIStore((s) => s.setSessionPersona);
   // Tone — per-chat override; falls back to settings.default_tone_id when
   // the user hasn't picked one for this chat. The pill row reflects the
   // *effective* tone so the user always sees what the next send will use.
@@ -69,7 +55,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   );
   const setSessionTone = useUIStore((s) => s.setSessionTone);
   const defaultToneId = useSettingsStore((s) => s.default_tone_id);
-  const effectiveToneId = canonicalToneId(activeToneId ?? defaultToneId ?? DEFAULT_TONE_ID);
+  // The chat's agent's tone sits between the chat's own and the default.
+  const agentToneId = useAgentStore((s) => agentToneOf(session?.agent_id, s.agents));
+  const effectiveToneId = canonicalToneId(activeToneId ?? agentToneId ?? defaultToneId ?? DEFAULT_TONE_ID);
 
   // Subscribe to the per-model patch so this component re-renders the moment
   // the lazy fetch lands. The selector returns the raw object reference, so
@@ -257,19 +245,14 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
     setSessionParams(session.id, next);
   };
 
-  // Quick-pick handlers — both just record the picked id. Their text is
-  // layered into the system prompt at send time (chatStore), so the textarea
-  // below stays purely user-authored. Switching personas or tones never
-  // touches the textarea, and editing the textarea never drifts the pickers.
+  // The tone quick-pick just records the picked id. Its text is layered into
+  // the system prompt at send time (chatStore), so the textarea below stays
+  // purely user-authored. Switching tones never touches the textarea, and
+  // editing the textarea never drifts the picker. (The agent — once the
+  // persona — is picked in the composer.)
   const pickTone = (toneId: string) => {
     if (!session) return;
     setSessionTone(session.id, toneId);
-  };
-
-  const pickPersona = (personaId: string) => {
-    if (!session) return;
-    if (!getPersona(personaId)) return;
-    setSessionPersona(session.id, personaId);
   };
 
   // Reset clears the override entirely so the session falls back to (space
@@ -352,23 +335,23 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
               value={viewMode}
               onValueChange={(v) => setViewMode(v as "simple" | "advanced")}
             >
-              <TabsList className="grid h-8 w-full grid-cols-2 rounded-xl p-0.5 text-[11px]">
+              <TabsList className="grid h-8 w-full grid-cols-2 rounded-xl p-0.5 text-xs">
                 <TabsTrigger
                   value="simple"
-                  className="rounded-lg px-2 py-1 text-[11px] font-medium"
+                  className="rounded-lg px-2 py-1 text-xs font-medium"
                 >
                   Simple
                 </TabsTrigger>
                 <TabsTrigger
                   value="advanced"
-                  className="rounded-lg px-2 py-1 text-[11px] font-medium"
+                  className="rounded-lg px-2 py-1 text-xs font-medium"
                 >
                   Advanced
                 </TabsTrigger>
               </TabsList>
             </Tabs>
 
-            <div className="flex items-start gap-1.5 rounded-lg bg-foreground/[0.04] px-2.5 py-2 text-[11px] text-foreground/65">
+            <div className="flex items-start gap-1.5 rounded-lg bg-foreground/[0.04] px-2.5 py-2 text-xs text-foreground/65">
               <Info className="mt-0.5 h-3 w-3 shrink-0 text-foreground/45" />
               <span className="leading-snug">{sourceLabel}</span>
             </div>
@@ -464,7 +447,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 format={formatK}
                 hint={
                   isOpenAI
-                    ? "How much conversation history the model can see at once. Not sent to OpenAI providers — the server decides — but Loach sizes Library sources and the context bar by it, so set it to your model's window."
+                    ? "How much conversation history the model can see at once. Not sent to OpenAI providers — the server decides — but Loach sizes Library sources, the context bar and how much earlier tool output a reply keeps by it, so set it to your model's window."
                     : "How much conversation history the model can see at once. Larger windows remember more but use more VRAM. A chat that hasn't set its own uses the default context length in Settings → Features."
                 }
               />
@@ -549,7 +532,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 size="sm"
                 onClick={resetParams}
                 disabled={!hasOverrides}
-                className="h-8 w-full gap-1.5 rounded-lg border-foreground/20 bg-foreground/[0.04] px-3 text-[11px] font-semibold text-foreground/90 hover:border-foreground/30 hover:bg-foreground/[0.10] hover:text-foreground disabled:opacity-40"
+                className="h-8 w-full gap-1.5 rounded-lg border-foreground/20 bg-foreground/[0.04] px-3 text-xs font-semibold text-foreground/90 hover:border-foreground/30 hover:bg-foreground/[0.10] hover:text-foreground disabled:opacity-40"
                 title={
                   hasModelDefaults
                     ? "Drop your overrides and follow this model's Modelfile defaults again."
@@ -573,30 +556,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
             </Section>
 
             <div>
-              <Label id="params-persona-label" className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70">
-                Persona
-              </Label>
-              <div role="group" aria-labelledby="params-persona-label" className="mt-2 flex flex-wrap gap-1.5">
-                {PERSONAS.map((p) => (
-                  <PersonaPill
-                    key={p.id}
-                    persona={p}
-                    active={
-                      activePersonaId
-                        ? activePersonaId === p.id
-                        : p.id === DEFAULT_PERSONA_ID
-                    }
-                    onClick={() => pickPersona(p.id)}
-                  />
-                ))}
-              </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/50">
-                Defines the assistant's role. Layered into the system prompt at send time.
-              </p>
-            </div>
-
-            <div>
-              <Label id="params-tone-label" className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70">
+              <Label id="params-tone-label" className="text-sm font-semibold normal-case tracking-normal text-foreground/85">
                 Tone
               </Label>
               <div role="group" aria-labelledby="params-tone-label" className="mt-2 flex flex-wrap gap-1.5">
@@ -609,7 +569,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                   />
                 ))}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/50">
+              <p className="mt-1.5 text-xs leading-relaxed text-foreground/50">
                 Style modifier appended after the system prompt. Falls back to your global default in Settings → General when not set here.
               </p>
             </div>
@@ -617,14 +577,14 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
             <div>
               <Label
                 htmlFor="session-system-prompt"
-                className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70"
+                className="text-sm font-semibold normal-case tracking-normal text-foreground/85"
               >
                 Additional instructions (this chat)
               </Label>
               <Textarea
                 id="session-system-prompt"
                 rows={5}
-                placeholder="Extra instructions for this chat — sit between the persona and the tone…"
+                placeholder="Extra instructions for this chat — sit between the agent and the tone…"
                 className="mt-2 resize-none border-foreground/10 bg-foreground/[0.04] text-sm focus-visible:border-foreground/25"
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
@@ -638,8 +598,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                   setSessionSystemPrompt(session.id, systemPrompt);
                 }}
               />
-              <p className="mt-1.5 text-[11px] leading-relaxed text-foreground/50">
-                Free-form per-chat instructions. Layered between persona and tone — leave empty to fall back to the global custom instructions.
+              <p className="mt-1.5 text-xs leading-relaxed text-foreground/50">
+                Free-form per-chat instructions. Layered between the agent's instructions and the tone — leave empty to fall back to the global custom instructions.
               </p>
             </div>
           </div>
@@ -649,42 +609,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   );
 }
 
-// Compact persona quick-pick pill. The active state carries the same
-// `--primary` tint as the composer's PersonaChip so the two surfaces agree —
-// a user who picks "Code Reviewer" here and then glances at the composer
-// sees the same accent on the chip above the textarea.
-function PersonaPill({
-  persona,
-  active,
-  onClick,
-}: {
-  persona: Persona;
-  active: boolean;
-  onClick: () => void;
-}) {
-  const Icon = persona.icon;
-  return (
-    <button
-      type="button"
-      // The active one was only a tint: the next send's persona, unsaid.
-      aria-pressed={active}
-      onClick={onClick}
-      title={persona.description}
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition-colors",
-        active
-          ? "border-primary/50 bg-primary/10 font-semibold text-foreground"
-          : "border-foreground/10 bg-foreground/[0.04] font-medium text-foreground/75 hover:border-foreground/25 hover:bg-foreground/[0.08] hover:text-foreground",
-      )}
-    >
-      <Icon className="h-3 w-3" />
-      {persona.label}
-    </button>
-  );
-}
-
-// Tone reuses the persona pill shape and accent so the two sections feel
-// part of the same picker family — same shape, same active tint.
+// Compact tone quick-pick pill. The active state carries the same
+// `--primary` tint as the composer's config chips so the two surfaces agree.
 function TonePill({
   tone,
   active,
@@ -702,7 +628,7 @@ function TonePill({
       onClick={onClick}
       title={tone.description}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition-colors",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors",
         active
           ? "border-primary/50 bg-primary/10 font-semibold text-foreground"
           : "border-foreground/10 bg-foreground/[0.04] font-medium text-foreground/75 hover:border-foreground/25 hover:bg-foreground/[0.08] hover:text-foreground",
@@ -723,7 +649,7 @@ function Section({
 }) {
   return (
     <div className="space-y-4">
-      <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground/70">
+      <h4 className="text-sm font-semibold text-foreground/85">
         {title}
       </h4>
       <div className="space-y-4">{children}</div>
@@ -753,7 +679,7 @@ function ThinkingRow({
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <Brain className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
-          <Label className="text-[11px] font-semibold uppercase tracking-[0.1em] text-foreground/70">
+          <Label>
             Thinking
           </Label>
         </div>
@@ -764,7 +690,7 @@ function ThinkingRow({
           aria-label="Thinking"
         />
       </div>
-      <p className="mt-1.5 text-[10.5px] leading-snug text-foreground/50">
+      <p className="mt-1.5 text-xs leading-snug text-foreground/50">
         {disabled
           ? disabledHint
           : "Let the model reason step-by-step before replying. Adds latency for long answers but may improve quality on complex prompts."}
@@ -840,7 +766,7 @@ function SliderRow({
   return (
     <div className={dimmed ? "opacity-55" : undefined}>
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
-        <Label className="text-[11px] font-semibold uppercase tracking-[0.1em] text-foreground/70">
+        <Label>
           {label}
         </Label>
         <span className="font-mono text-xs tabular-nums text-foreground/85">
@@ -877,7 +803,7 @@ function SliderRow({
         />
       )}
       {hint && (
-        <p className="mt-1.5 text-[10.5px] leading-snug text-foreground/50">
+        <p className="mt-1.5 text-xs leading-snug text-foreground/50">
           {hint}
         </p>
       )}
@@ -943,12 +869,12 @@ function GpuLayersRow({
       <div className="mb-1.5 flex items-baseline justify-between">
         <Label
           htmlFor={fieldId}
-          className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-foreground/70"
+          className="flex items-center gap-1.5 eyebrow text-foreground/55"
         >
           <Layers className="h-3.5 w-3.5 shrink-0 text-foreground/70" />
           GPU Layers
         </Label>
-        <span className="font-mono text-[10px] text-foreground/45">
+        <span className="font-mono text-2xs text-foreground/45">
           {readout}
         </span>
       </div>
@@ -990,7 +916,7 @@ function GpuLayersRow({
           </Button>
         )}
       </div>
-      <p className="mt-1.5 text-[10.5px] leading-snug text-foreground/50">
+      <p className="mt-1.5 text-xs leading-snug text-foreground/50">
         {isOpenAI
           ? "Ignored by OpenAI providers — server-side decision."
           : inherited === null
@@ -1035,10 +961,10 @@ function SeedRow({
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between">
-        <Label htmlFor={fieldId} className="text-[11px] font-semibold uppercase tracking-[0.1em] text-foreground/70">
+        <Label htmlFor={fieldId}>
           Seed
         </Label>
-        <span className="font-mono text-[10px] text-foreground/45">
+        <span className="font-mono text-2xs text-foreground/45">
           {value === null ? "random" : "fixed"}
         </span>
       </div>
@@ -1093,7 +1019,7 @@ function SeedRow({
           </Button>
         )}
       </div>
-      <p className="mt-1.5 text-[10.5px] leading-snug text-foreground/50">
+      <p className="mt-1.5 text-xs leading-snug text-foreground/50">
         Use a fixed integer to make the model's output reproducible; leave empty for a fresh random seed each run.
       </p>
     </div>

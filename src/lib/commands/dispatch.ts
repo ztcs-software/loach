@@ -13,7 +13,17 @@ import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { CHAT_LABELS } from "@/lib/labels";
 import { logger } from "@/lib/logger";
-import { DEFAULT_PERSONA_ID, PERSONAS, getPersona } from "@/lib/personas";
+import {
+  agentSkills,
+  agentToneOf,
+  agentToolIds,
+  allAgents,
+  BUILT_IN_PREFIX,
+  findAgent,
+  type AgentView,
+} from "@/lib/agents";
+import { delegationNames, parseDelegation } from "@/lib/delegation";
+import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
 import {
@@ -210,8 +220,10 @@ async function run(
       return runExport();
     case "model":
       return runModel(rest);
-    case "persona":
-      return runPersona(rest);
+    case "agent":
+      return runAgent(rest);
+    case "delegate":
+      return runDelegate(rest);
     case "list":
       return runList(rest);
     case "instructions":
@@ -455,48 +467,113 @@ async function runModel(rest: string): Promise<CommandResult> {
   return ok("Switched model", `${picked.id} (${provider})`);
 }
 
-async function runPersona(rest: string): Promise<CommandResult> {
+/** A built-in agent's id without its prefix (`code-reviewer`), which
+ *  `/agent` takes as well as the name — the ids `/persona` used to take. */
+function builtInKey(agent: AgentView): string | null {
+  return agent.builtIn ? agent.id.slice(BUILT_IN_PREFIX.length) : null;
+}
+
+function agentItem(agent: AgentView): CommandResultItem {
+  return {
+    label: agent.name,
+    detail: agent.builtIn ? "built-in" : (agent.model ?? undefined),
+    hint: agent.description || undefined,
+  };
+}
+
+/** Bare `/agent` reports the chat's agent; `/agent <name>` runs the chat as
+ *  the agent with that name — exactly, else the one name containing it —
+ *  and `/agent none` as no agent. */
+async function runAgent(rest: string): Promise<CommandResult> {
   const query = rest.trim();
   const session = requireSession();
+  const saved = await useAgentStore.getState().ensureLoaded();
   if (!query) {
-    // Bare `/persona` reports the current one, like bare `/instructions`.
-    const current = getPersona(useUIStore.getState().personaIdBySession[session.id]);
-    if (!current || current.id === DEFAULT_PERSONA_ID) {
-      return ok("No persona set", "Apply one with /persona <name>.");
-    }
-    return ok("Current persona", current.label);
+    // Bare `/agent` reports the current one, like bare `/instructions`.
+    const current = findAgent(session.agent_id, saved);
+    if (!current) return ok("No agent", "Pick one with /agent <name>, or type @ in the message box.");
+    return ok("Current agent", current.name);
   }
   const lower = query.toLowerCase();
-  const exact = PERSONAS.find(
-    (p) => p.id.toLowerCase() === lower || p.label.toLowerCase() === lower,
-  );
-  const matches = exact
-    ? [exact]
-    : PERSONAS.filter(
-        (p) =>
-          p.id.toLowerCase().includes(lower) ||
-          p.label.toLowerCase().includes(lower),
-      );
+  if (lower === "none") {
+    await useChatStore.getState().setSessionAgent(session.id, null);
+    if (!sessionHas(session.id, (s) => s.agent_id === null)) return { kind: "noop" };
+    return ok("Cleared agent", "This chat runs without an agent now.");
+  }
+  const agents = allAgents(saved);
+  const exact = agents.filter((a) => a.name.toLowerCase() === lower || builtInKey(a) === lower);
+  const matches =
+    exact.length > 0
+      ? exact
+      : agents.filter(
+          (a) => a.name.toLowerCase().includes(lower) || (builtInKey(a)?.includes(lower) ?? false),
+        );
   if (matches.length === 0) {
-    throw new Error(`No persona matches "${query}". Try /list personas.`);
+    throw new Error(`No agent matches "${query}". Try /list agents.`);
   }
   if (matches.length > 1) {
-    return listItems(
-      `Multiple personas match "${query}"`,
-      matches.map((p) => ({ label: p.label, detail: p.id, hint: p.description })),
-    );
+    return listItems(`Multiple agents match "${query}"`, matches.map(agentItem));
   }
-  const persona = matches[0]!;
-  useUIStore.getState().setSessionPersona(session.id, persona.id);
-  return ok(
-    persona.id === DEFAULT_PERSONA_ID ? "Cleared persona" : "Applied persona",
-    persona.label,
+  const agent = matches[0]!;
+  await useChatStore.getState().setSessionAgent(session.id, agent.id);
+  // `setSessionAgent` toasts its own failure and leaves the chat as it was.
+  if (!sessionHas(session.id, (s) => s.agent_id === agent.id)) return { kind: "noop" };
+  return ok("Switched agent", agent.name);
+}
+
+/** The agent a chat started from the composer now would run as: the one
+ *  picked there, else the default of the Space it would be in. */
+function newChatAgentId(): string | null {
+  const pending = useUIStore.getState().pendingAgent;
+  if (pending) return pending.id;
+  const { spaces, viewingSpaceId, activeSpaceId } = useSpaceStore.getState();
+  const spaceId = viewingSpaceId ?? activeSpaceId;
+  return spaces.find((s) => s.id === spaceId)?.default_agent_id ?? null;
+}
+
+/** `/delegate <agent> <task>`: send the task as a message, handed first to
+ *  that sub-agent — out of the ones this chat's agent may hand tasks to — so
+ *  the chat's model replies with its answer. The backend checks it again. */
+async function runDelegate(rest: string): Promise<CommandResult> {
+  if (!useSettingsStore.getState().delegate_enabled) {
+    throw new Error("Sub-agents are off. Turn them on in Settings → Tools → Sub-agents.");
+  }
+  const sessionId = composerSessionId();
+  const saved = await useAgentStore.getState().ensureLoaded();
+  // The agent the chat runs as. Before there's a chat, the one it will
+  // start as (`newSession`): the one picked in this composer, else the
+  // Space's default — checked against no agent, a task for a sub-agent that
+  // one doesn't tick was sent, and the new chat opened on the refusal.
+  const chatAgent = findAgent(
+    sessionId
+      ? useChatStore.getState().sessions.find((s) => s.id === sessionId)?.agent_id
+      : newChatAgentId(),
+    saved,
   );
+  const allowed = chatAgent && !chatAgent.builtIn ? agentToolIds(chatAgent) : null;
+  const subAgents = saved.filter(
+    (a) => a.delegatable && a.id !== chatAgent?.id && (allowed === null || allowed.includes(`agent:${a.id}`)),
+  );
+  const parsed = parseDelegation(rest, delegationNames(subAgents));
+  if ("error" in parsed) throw new Error(parsed.error);
+  // `sendUserMessage` drops a send to a busy chat without a word, and the
+  // composer then cleared the task as though it had gone.
+  if (sessionId) {
+    const state = useChatStore.getState();
+    if (state.runningTask?.sessionId === sessionId || state.queue.some((t) => t.sessionId === sessionId)) {
+      throw new Error("This chat is busy — wait for the current reply to finish.");
+    }
+    if (isPreparingSend(sessionId)) {
+      throw new Error("A reply is still being prepared — wait for it to start.");
+    }
+  }
+  await useChatStore.getState().sendUserMessage(parsed.task, [], { delegateTo: parsed.agent });
+  return { kind: "noop" };
 }
 
 async function runList(rest: string): Promise<CommandResult> {
   const target = rest.trim().toLowerCase();
-  if (!target) throw new Error("Usage: /list <models|personas|spaces|snippets|mcp|providers|memories>");
+  if (!target) throw new Error("Usage: /list <models|agents|spaces|snippets|mcp|providers|memories>");
   switch (target) {
     case "models": {
       const models = useModelsStore.getState().models;
@@ -512,11 +589,8 @@ async function runList(rest: string): Promise<CommandResult> {
         })),
       );
     }
-    case "personas":
-      return listItems(
-        "Personas",
-        PERSONAS.map((p) => ({ label: p.label, detail: p.id, hint: p.description })),
-      );
+    case "agents":
+      return listItems("Agents", allAgents(await useAgentStore.getState().ensureLoaded()).map(agentItem));
     case "spaces": {
       const { spaces, activeSpaceId: activeId } = useSpaceStore.getState();
       if (spaces.length === 0) return ok("No Spaces yet");
@@ -800,28 +874,37 @@ async function runFetch(rest: string): Promise<CommandResult> {
   ]);
 }
 
+/** The skills chat `sid`'s agent preloads. */
+function agentPreloadedSkills(sid: string | null): string[] {
+  if (!sid) return [];
+  const agentId = useChatStore.getState().sessions.find((s) => s.id === sid)?.agent_id;
+  return agentId ? agentSkills(useAgentStore.getState().agents.find((a) => a.id === agentId)) : [];
+}
+
 /** `/skill` lists the enabled skills; `/skill <name>` loads one into the
  *  chat — the same as the model calling `activate_skill`, so its
  *  instructions go with every message from now on. A unique prefix or
- *  substring is enough. */
+ *  substring is enough. A skill the chat's agent preloads is loaded
+ *  already. */
 async function runSkill(rest: string): Promise<CommandResult> {
   if (!useSettingsStore.getState().skills_enabled) {
-    throw new Error("Skills are off. Turn them on in Settings → Skills.");
+    throw new Error("Skills are off. Turn them on in Agents & Skills → Skills.");
   }
   const skills = useSkillStore.getState();
   const enabled = (await skills.loadCatalog()).skills.filter((s) => s.enabled);
   const query = rest.trim().toLowerCase();
   if (!query) {
     if (enabled.length === 0) {
-      return ok("No skills enabled", "Add or enable one in Settings → Skills.");
+      return ok("No skills enabled", "Add or enable one in Agents & Skills → Skills.");
     }
     const sid = composerSessionId();
     const loaded = sid ? await skills.loadSession(sid) : [];
+    const preloaded = agentPreloadedSkills(sid);
     return listItems(
       "Skills",
       enabled.map((s) => ({
         label: s.name,
-        detail: loaded.includes(s.name) ? "loaded" : undefined,
+        detail: preloaded.includes(s.name) ? "loaded by its agent" : loaded.includes(s.name) ? "loaded" : undefined,
         hint: s.description,
       })),
     );
@@ -839,6 +922,9 @@ async function runSkill(rest: string): Promise<CommandResult> {
     );
   }
   const skill = matches[0]!;
+  if (agentPreloadedSkills(session.id).includes(skill.name)) {
+    return ok("Already loaded", `${skill.name} — this chat's agent loads it on every message.`);
+  }
   await skills.setActive(session.id, skill.name, true);
   return ok("Skill loaded", `${skill.name} — its instructions now go with every message in this chat.`);
 }
@@ -918,7 +1004,6 @@ const SETTINGS_TAB_SET: Record<SettingsTab, true> = {
   providers: true,
   features: true,
   tools: true,
-  skills: true,
   library: true,
   appearance: true,
   mcp: true,
@@ -1176,14 +1261,19 @@ async function runTone(rest: string): Promise<CommandResult> {
   const query = rest.trim();
   const session = requireSession();
   if (!query) {
-    // Bare `/tone` reports the effective tone: this chat's own, else the
-    // app-wide default — the order the composer's tone chip reads them in.
+    // Bare `/tone` reports the effective tone: this chat's own, else its
+    // agent's, else the app-wide default — the order the composer's tone
+    // chip reads them in.
     const own = useUIStore.getState().toneIdBySession[session.id];
-    const current = getTone(own ?? useSettingsStore.getState().default_tone_id);
+    const agentTone = agentToneOf(session.agent_id, await useAgentStore.getState().ensureLoaded());
+    const current = getTone(own ?? agentTone ?? useSettingsStore.getState().default_tone_id);
     if (!current || current.id === DEFAULT_TONE_ID) {
       return ok("No tone set", "Apply one with /tone <name>.");
     }
-    return ok("Current tone", own ? current.label : `${current.label} (app default)`);
+    return ok(
+      "Current tone",
+      own ? current.label : agentTone ? `${current.label} (the agent's)` : `${current.label} (app default)`,
+    );
   }
   const lower = query.toLowerCase();
   const exact = TONES.find(

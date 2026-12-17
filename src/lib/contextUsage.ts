@@ -1,4 +1,5 @@
 import type { GenerationParams, Message } from "@/types";
+import { replayedChars } from "./toolReplay";
 
 /**
  * Char/4 token estimate, scaled down for CJK text. English is ~4
@@ -151,6 +152,12 @@ export function computeContextUsage(
     }
     messagesTokens += estimateTokens(text);
   }
+  // Earlier replies' tool calls and results go back with them, shortened
+  // (`lib/toolReplay.ts`) — JSON and tool output, at the tool rate.
+  messagesTokens += Math.ceil(
+    replayedChars(messages.filter((m) => m.role !== "system" && m.compacted_at == null)) /
+      TOOL_CHARS_PER_TOKEN,
+  );
 
   const used =
     systemPromptTokens +

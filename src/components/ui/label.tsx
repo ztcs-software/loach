@@ -8,6 +8,11 @@ import { cn } from "@/lib/utils";
 // the DOM to find a sibling input. Most call sites render the label as a
 // sibling, so they get the styling but not click-to-focus; pass `htmlFor`
 // (with a matching input `id`) when that behaviour is needed.
+//
+// `block` by default: inline, the small label sat in a line as tall as the
+// surrounding text, 7px below the top of its row and 7px above the hint
+// under it, while labels given `flex` (those with an icon) sat 4px above.
+// A `className` with another display (`flex`) still wins.
 const Label = React.forwardRef<
   React.ElementRef<typeof LabelPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root>
@@ -15,7 +20,7 @@ const Label = React.forwardRef<
   <LabelPrimitive.Root
     ref={ref}
     className={cn(
-      "text-[11px] font-semibold uppercase tracking-[0.12em] text-foreground/55",
+      "eyebrow block text-foreground/55",
       className,
     )}
     {...props}

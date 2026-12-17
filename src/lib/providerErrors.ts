@@ -127,6 +127,13 @@ const TRAILING_NOTE = /(?:^|\n\n)_⚠ [^\n]*_\s*$/;
 export const CUT_OFF_NOTE =
   "_⚠ Cut off at the Max Tokens limit — raise it in Parameters (Advanced view) for a longer reply._";
 
+/** Appended to a reply that paused at the chat's round limit (`done` with
+ *  `cut_off: "rounds"`): its last round went out without tools, so the
+ *  model may have stopped short of the task. The reply carries a Continue
+ *  button. */
+export const ROUNDS_NOTE =
+  "_⚠ Paused at this chat's limit of tool rounds — press Continue to let it carry on (an agent can raise the limit)._";
+
 /** Appended instead when the prompt and reply filled the context window
  *  first (`cut_off: "context"`). Ollama reports that as the same `length`
  *  stop, so it read as the Max Tokens note, and raising Max Tokens did

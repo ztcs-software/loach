@@ -96,7 +96,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
           Use most recent
         </DropdownMenuItem>
 
-        <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-foreground/45">
+        <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
           Pin to provider
         </div>
         <DropdownMenuItem onSelect={() => set("provider:ollama")}>
@@ -110,7 +110,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
 
         {grouped.ollama.length > 0 && (
           <>
-            <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-foreground/45">
+            <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
               Ollama models
             </div>
             {grouped.ollama.map((m) => {
@@ -127,7 +127,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
 
         {grouped.openai.length > 0 && (
           <>
-            <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-foreground/45">
+            <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
               OpenAI models
             </div>
             {grouped.openai.map((m) => {
@@ -188,7 +188,7 @@ export function DefaultModelPreloadToggle({ className }: { className?: string })
           <Label htmlFor="setting-default-model-preload" className={cn(!isOllama && "text-foreground/55")}>
             Preload on startup
           </Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             {isOllama
               ? "Preload default model into VRAM on application launch."
               : "Only applies to local Ollama models. Pin the default to an Ollama model to enable."}

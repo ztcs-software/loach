@@ -135,8 +135,8 @@ export function Onboarding() {
                   <AlertTriangle className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <h3 id="onboarding-skip-title" className="text-[14.5px] font-semibold">Skip setup?</h3>
-                  <p id="onboarding-skip-desc" className="mt-1 text-[12.5px] leading-relaxed text-foreground/60">
+                  <h3 id="onboarding-skip-title" className="text-lg font-semibold">Skip setup?</h3>
+                  <p id="onboarding-skip-desc" className="mt-1 text-sm leading-relaxed text-foreground/60">
                     You'll need to configure a provider before you can chat.
                     You can do it any time from Settings → Providers.
                   </p>
@@ -149,7 +149,6 @@ export function Onboarding() {
                   recoverable choice. */}
               <div className="mt-4 flex justify-end gap-2">
                 <Button
-                  size="sm"
                   variant="ghost"
                   onClick={() => {
                     setConfirming(false);
@@ -160,7 +159,6 @@ export function Onboarding() {
                   Skip anyway
                 </Button>
                 <Button
-                  size="sm"
                   onClick={() => setConfirming(false)}
                   autoFocus
                 >

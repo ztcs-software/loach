@@ -74,8 +74,10 @@ plus vLLM, LM Studio, LiteLLM, OpenRouter, Groq, and other proxies.
   `max_tokens`, or without the temperature.
 - **Context window** — these servers don't report their window and ignore
   `num_ctx`, so Loach assumes **32k** (32,768 tokens) unless the chat sets
-  a context length (§8). The figure only sizes Library sources (§4.4) and
-  the context usage bar (§2.10).
+  a context length (§8). The figure sizes Library sources (§4.4), the
+  context usage bar (§2.10) and how much of a reply's earlier tool results
+  is kept as it goes on (§9), so with a larger model set the chat's
+  context length to its real window.
 
 ### 1.3 Model picker
 
@@ -104,8 +106,9 @@ transcript of messages.
   A reply is saved as it streams (every couple of seconds, and at each tool
   call), so one cut short by Loach closing, reloading or crashing keeps what
   had arrived and the tools it ran, ending in *Reply interrupted*. A reply
-  that reaches the **Max Tokens** limit ends in a line saying it was cut
-  off. Neither line, nor an error line, is sent back to the model.
+  cut off at the **Max Tokens** limit or by a full context window, or
+  paused at the limit of tool rounds (§9), ends in a line saying so. None
+  of those lines, nor an error line, is sent back to the model.
 - **Thinking traces** — for reasoning-capable models the chain-of-thought
   stream is rendered into a separate collapsible block above the answer.
 - **Tool-call blocks** — when the model calls a tool (a built-in utility
@@ -193,20 +196,31 @@ The input box at the bottom of every chat.
 - **Slash commands** — type `/` at the start of the composer to open the
   command palette and run chat actions, switch model, fetch a URL, and
   more without leaving the keyboard (see §2.9).
-- **`+` menu** — **Add files** opens the file dialog (drag and drop also
-  works anywhere in the window); **From Library** links saved texts, files,
-  links and datasets to the chat — or type `#` in the message box (§4.3);
-  **Add directory** gives the chat a workspace folder, and reads **Change
-  directory** once it has one (§9.4).
-- **Suggestion chips** — on the welcome hero screen of an empty chat,
-  shortcuts seed the composer with starter prompts ("Explain a concept",
-  "Write code", "Summarize a file", "Brainstorm").
-- **Chip row** — the active persona and tone, the skills loaded in the chat
+- **`+` menu** — **Attach files** opens the file dialog (drag and drop also
+  works anywhere in the window); **Work in directory** gives the chat a
+  workspace folder, and reads **Change directory** once it has one (§9.4);
+  **Add from Library** links saved texts, files, links and datasets to the
+  chat — or type `#` in the message box (§4.3). Below a divider, **Agent**
+  picks the agent.
+- **Suggestion chips** — on the welcome hero screen of an empty chat, four
+  pills seed the composer with a starter prompt. Like the greeting above
+  them, each visit picks one of five sets at random; every set mixes
+  learning, writing, code and thinking ("Explain a concept", "Draft an
+  email", "Debug an error", "Weigh pros and cons", …). **Customize** under
+  them pins snippets to slots or switches the pills off (§5.2). A chat with
+  an agent that has starter
+  prompts shows those instead, without **Customize**.
+- **Agent picker** — **+ → Agent** picks the agent the chat runs as
+  (§7.1), or the one a new chat starts as on the welcome screen and a
+  Space's page. Typing `@` in the message box offers the same list:
+  arrow to one and press Enter or Tab, and the `@name` is taken out of the
+  message.
+- **Chip row** — the active agent and tone, the skills loaded in the chat
   (§9.5) and its linked Library sources (§4.3) show as chips above the
   input, sharing the row with the attachment chips. These stick across
   sends; file chips are neutral and leave on send, with a divider between
-  the two groups. Click a chip's ✕ to clear it (swap persona or tone from
-  the parameters panel). Clearing a tone clears
+  the two groups. Click a chip's ✕ to clear it (swap the agent from
+  **+ → Agent**, the tone from the parameters panel). Clearing a tone clears
   it for *this* chat only — it's
   written as a per-chat override rather than an unset, which would fall
   straight back through to the **Settings → General** default and put the
@@ -245,8 +259,10 @@ Drop any file up to **20 MB** into the composer. Loach handles three flavours:
   → Images** covers Library images. The most specific setting wins — chat,
   then Space, then (for Library images) Library, then the app — and
   **Default** follows the next one up.
-- **Text and code** (one of ~70 recognised extensions, plus anything with a
-  `text/*` MIME) — read verbatim and inlined into the prompt as a fenced
+- **Text and code** (one of ~70 recognised extensions or file names such
+  as `Dockerfile`, anything with a `text/*` MIME, and any other file whose
+  opening 8 KB reads as text) — read verbatim and inlined into the prompt
+  as a fenced
   code block. UTF-16 files and legacy Windows code pages (Windows-1250 /
   -1252, picked by the UI language) are decoded, not just UTF-8.
 - **Documents** — **PDF** (text-extracted via `pdfjs-dist`) and **DOCX**
@@ -301,14 +317,16 @@ FIFO queue:
 
 ### 2.5 Chat list (sidebar)
 
-- **Grouped by recency** — Pinned, Today, Yesterday, This week, Older.
+- **Grouped by recency** — Pinned, Today, Yesterday, This week, Older
+  chats.
 - **Per-row indicator** — spinner while generating, accent dot for unread
   replies that finished (or failed) while you were in another chat.
 - **Per-row menu** — **Pin this chat** / **Unpin**, **Label**, **Move to
   Space** (every Space, plus **Remove from Space** when the chat is in
-  one), **Rename**, **Remove from folder** (when filed), **Move to
-  archive**, **Delete**. A moved chat uses its new Space's instructions,
-  sources and memory from its next message.
+  one), **Move to folder** (every folder, **New folder…**, plus **Remove
+  from folder** when the chat is filed), **Rename**, **Move to archive**,
+  **Delete**. A moved chat uses its new Space's instructions, sources and
+  memory from its next message.
 - **Right-click** anywhere on the row opens the same menu.
 - **Spaces icon** marks chats that belong to a Space (not shown on pinned
   or forked chats, whose own icon takes the slot).
@@ -323,8 +341,9 @@ FIFO queue:
   nest. A new folder opens expanded, and Loach remembers which folders you
   left open between launches.
   - Drop a chat on a folder to file it; drop it on a date caption (Today,
-    Yesterday, …) to take it back out, or use **Remove from folder** in
-    the row menu.
+    Yesterday, …) to take it back out. The row menu's **Move to folder**
+    submenu does the same without dragging: pick a folder, start one with
+    **New folder…**, or **Remove from folder**.
   - A filed chat leaves the date groups, but a pinned one still appears
     under Pinned as well.
   - The folder's own menu offers **Rename** and **Delete folder**.
@@ -346,7 +365,8 @@ pending restore.
 - **Space breadcrumb** — a chat in a Space shows the Space's name before
   its title; click it to open the Space.
 - **Fork this chat** — clone the conversation into a new chat (same model,
-  Space, sidebar folder, workspace folder, Library sources and source mode,
+  agent, Space, sidebar folder, workspace folder, Library sources and source
+  mode,
   loaded skills, instructions, parameters and image scaling) so
   you can branch a tangent without disturbing the original.
   The fork carries a **"Forked from …"** badge in its header that jumps
@@ -460,17 +480,19 @@ Commands are grouped the way `/help` lists them:
   send still being prepared), `/copy [N]` (copy the last or Nth-latest
   assistant reply), `/find [text]` (open the in-chat finder), `/export`,
   `/import`, `/stats`, `/compact`, `/private`.
-- **Model & persona** — `/model [name]`, `/persona [name]`,
-  `/tone [name]` (matched by full or partial name; several matches are
-  listed so you can retype a more specific name). Bare `/model` opens the
-  model picker; bare
-  `/persona` and `/tone` say which one is in effect. Where Ollama and the
+- **Model & agent** — `/model [name]`, `/agent [name|none]`,
+  `/delegate <agent> <task>` (hand the task to one of your sub-agents,
+  §9), `/tone [name]` (matched by full or partial name; several matches are
+  listed so you can retype a more specific name — `/agent` also takes a
+  built-in agent's old persona id, such as `code-reviewer`). Bare `/model`
+  opens the model picker; bare
+  `/agent` and `/tone` say which one is in effect. Where Ollama and the
   OpenAI-compatible endpoint serve the same model id, `/model ollama/<id>`
   or `/model openai/<id>` picks one. `/set <param> <value>` sets a
   generation parameter (§8) within the panel's own ranges, `/set reset`
   drops the chat's overrides, and `/unload` unloads the chat's Ollama
   model from memory.
-- **Listings** — `/list models | personas | spaces | snippets | mcp |
+- **Listings** — `/list models | agents | spaces | snippets | mcp |
   providers | memories`.
 - **Prompts** — `/instructions [text|clear]` (set or clear the per-chat
   system prompt; on its own it shows the current one), `/snippet <name>`
@@ -485,8 +507,7 @@ Commands are grouped the way `/help` lists them:
   `/web-fetch on|off`, `/fetch <url>`, `/skill [name]` (list skills, or
   load one into the chat — §9.5), `/thinking on|off`.
 - **App** — `/settings [tab]` (general, providers, features, tools,
-  skills, library, appearance, mcp, archive, data, security, updates,
-  about),
+  library, appearance, mcp, archive, data, security, updates, about),
   `/theme light|dark|system`, `/lock` (needs an app lock — §13), `/help`.
 
 Above those sits a **Recent** group: the four commands you last ran, hoisted
@@ -508,15 +529,17 @@ the estimate down into the system prompt (a Space's instructions
 included), tools (the definitions of every tool the chat offers, which go
 out with each request — with many switched on they can take most of an 8K
 window), project instructions (`LOACHFILE.md`, `CLAUDE.md` or
-`AGENTS.md`), memories, sources (what
+`AGENTS.md`), loaded skills (§9.5), memories, sources (what
 the next message will send of them, in full or as excerpts — §4.4) and
 messages (attachments called out), plus what's left of the window. It's an
 estimate, at about four characters per token, or about one character per
 token for Chinese, Japanese and Korean text; tool definitions, being JSON,
-count at a little under four. MCP tools count once a message has listed
-them — the bar never starts a server.
+count at a little under four. MCP tools count once they have been listed —
+which Loach does as you start typing a message, or when one is sent; the
+bar itself never starts a server.
 On an Ollama chat the popover's **Expand context window** button doubles
-this chat's context length. An OpenAI-compatible server ignores that
+this chat's context length, up to the most the model takes, and isn't
+offered once the chat is there. An OpenAI-compatible server ignores that
 setting, so there the bar measures against the 32k Loach assumes (§1.2),
 or the context length the chat sets, and the button isn't offered.
 
@@ -561,7 +584,8 @@ exactly like every other turn.
   opens that network's composer in your browser with the text pre-filled,
   trimmed to the length each one accepts. Facebook's share link needs a
   URL, so it carries Loach's GitHub page with your text in a separate
-  quote field. The clipboard always gets the full text.
+  quote field. When a post has to be trimmed, the full text goes on the
+  clipboard first and a toast says so.
 - **As image** — the same message drawn as a chat-bubble PNG that follows
   your current light/dark theme, captioned **Prompt** or **AI Response**
   and footed with "Shared from Loach". Markdown shows as written, and a
@@ -571,7 +595,7 @@ exactly like every other turn.
   Save.
 
 Loach uploads nothing itself — sharing either hands text to your browser
-or leaves an image on your clipboard.
+or leaves an image on your clipboard or in a file you save.
 
 ---
 
@@ -604,14 +628,14 @@ context.
 
 - Create from the **Spaces** library (**New Space**).
 - Edit name and description from the Space's `⋯` menu → **Edit details**;
-  instructions live on their own tab, and the default model, memory
-  auto-save, source mode and image scaling (§2.3) together on the
-  **Settings** tab.
+  instructions live on their own tab, and the default model, default agent
+  (§7.1), memory auto-save, source mode and image scaling (§2.3) together
+  on the **Settings** tab.
 - Open a Space to see its detail view — **Chats**, **Instructions**,
   **Sources**, **Memory** and **Settings**, each on its own tab. Each chat row
-  in the Chats tab exposes the same `…` action menu as the main sidebar
-  (Pin this chat / Unpin, Label, Move to Space, Rename, Move to archive,
-  Delete).
+  in the Chats tab exposes the main sidebar's `…` action menu, without
+  **Move to folder** (Pin this chat / Unpin, Label, Move to Space, Rename,
+  Move to archive, Delete).
 - **Delete Space** (same `⋯` menu) removes its instructions, uploaded
   sources and memories; Library items linked to it stay in the Library. Its
   chats stay, but leave the Space.
@@ -642,9 +666,9 @@ rewrite or remove them, only avoid repeating them.
   "Removed memory" pills with the fact and an **Undo** button.
 - **Memory tab** — review, edit, or delete any row, add facts manually,
   search, see when each was saved and jump to the chat it came from, or
-  clear the whole list — while a search is typed, **Clear** removes only
-  the facts it shows. Facts too old to fit the prompt (below) are marked
-  *not sent*.
+  clear the whole list with **Clear all** — while a search is typed it
+  reads **Clear N shown** and removes only the facts the search shows.
+  Facts too old to fit the prompt (below) are marked *not sent*.
 - **Per-Space toggle** — on the Space's **Settings** tab (the Memory tab
   shows whether it's on); turn extraction off without wiping existing rows.
   Existing memories continue to ride along in every chat; automatic
@@ -735,8 +759,8 @@ before storing it twice.
   act on them together: **Add to dataset** (a new or an existing one), **Add
   to Space**, **New chat** (its ▾ starts it in a Space), **Delete**.
   Datasets can be ticked too, but not added to another dataset.
-- **Delete** asks first and names the datasets, Spaces and chats that use the
-  item, directly or through a dataset; it's removed from all of them.
+- **Delete** asks first and names the datasets, Spaces, agents and chats that
+  use the item, directly or through a dataset; it's removed from all of them.
   Deleting a dataset keeps its items.
 - **Save to Library** from elsewhere: a reply's `…` menu saves the reply as a
   text, a user message's menu saves its attachments, and a file uploaded to
@@ -745,7 +769,7 @@ before storing it twice.
 
 ### 4.3 Using sources in a chat
 
-- In the composer, **`+` → From Library** opens a picker of datasets and
+- In the composer, **`+` → Add from Library** opens a picker of datasets and
   items, or type `#` and a few letters to pick one inline (`Tab`, or the
   arrow keys and `Enter`, attaches it; `Esc` dismisses the list). Picked on
   the welcome screen, sources attach to the chat once it's created.
@@ -814,7 +838,7 @@ a recent Ollama — `qwen3-embedding:0.6b`, `bge-m3`, `nomic-embed-text`) to
 **Download & use** in one click — or on the OpenAI-compatible endpoint from
 **Settings → Providers** (`text-embedding-3-small` / `-large`). Indexing runs
 in the background, and keyword search keeps working meanwhile. The Library
-header shows where it stands: **Keyword search only** without a model,
+header shows where it stands: **Search settings** without a model,
 **Indexing n / m**, **Search by meaning** once done, or **Embedding
 paused** (the reason on hover) when the model can't be reached. **Settings
 → Library** shows the same state in its own words (**Embedding is
@@ -851,11 +875,12 @@ They live in the **Snippets** sidebar tab.
   messages offers **Save as Snippet**, which prefills the editor with that
   text.
 - **Library view** — tile grid sorted by recency, with the static-variables
-  panel (§5.1) above it, a **Search snippets** box that filters by title
-  and text, and a **Prompt gallery** link to ready-made prompts on the web.
+  panel (§5.1) above it. The header's description links to the **Prompt
+  Gallery** of ready-made prompts on the web.
 - **Run / Run in Space / Edit / Delete** behind a per-tile `⋯` menu
   (**Run in Space** starts the chat inside a Space; a pinned model still
   wins); clicking a tile opens it in the editor.
+- **New-chat pills** in the header opens the pill customizer (§5.2).
 
 ### 5.1 Snippet variables
 
@@ -870,6 +895,31 @@ that get filled in when the snippet is expanded:
 - **Prompt-on-use placeholders** — any `{{PLACEHOLDER}}` left unresolved
   after the static pass opens a small fill-in dialog when you run the
   snippet. Your answers are remembered per snippet for next time.
+
+### 5.2 New-chat pills
+
+The four pills under the message box on a new chat can hold your snippets.
+**Customize** under the pills, or **New-chat pills** on the Snippets page,
+opens the customizer:
+
+- A **preview** of the welcome screen's pills. Click a pill to pick its
+  slot; pinned snippets show as solid pills, open slots as dashed suggestion
+  pills.
+- For the picked slot, choose **Suggestion** or one of your snippets (a
+  search box appears past six). A snippet pinned elsewhere is badged with
+  its slot and moves when picked. **Move left** / **Move right** swap the
+  slot with its neighbour.
+- **Show pills on new chats** — off, the welcome screen shows no pills,
+  only **Customize** to turn them back on.
+- **Fill open slots with suggestions** — off, open slots are left out and
+  the pinned pills close up.
+- **Reset** goes back to all suggestions. Changes save as you make them.
+
+Clicking a pinned pill runs the snippet in that chat as **Run** would — the
+fill-in dialog for placeholders, then the composer primed and the chat
+switched to the snippet's pinned model, if any. A pin to a deleted snippet
+falls back to a suggestion. The layout is the `home_pills` setting, so it
+travels with exports.
 
 ---
 
@@ -894,7 +944,11 @@ For a single Ollama model, the editor lets you:
 
 - **Inspect** the system prompt, the prompt template and the parsed
   PARAMETER block, plus the live Modelfile behind **Show live Modelfile**.
-- **Edit** any of those fields in the form.
+- **Edit** any of those fields in the form. Parameters are described rows
+  in five groups — Sampling, Length, Repetition, Performance and
+  Reproducibility — with the common ones showing and the specialist ones
+  behind **Show more** (one that has a value always shows), and **Stop
+  sequences** in an editor of their own.
 - **Save as new model** writes a derived model via `POST /api/create`
   (with a **Preview Modelfile** toggle) under the tag you type — a new
   `<name>-custom` tag is suggested. If a model with that tag already
@@ -915,36 +969,120 @@ The **Save as new model** form refuses to compile a Modelfile that would inject
 additional directives via a malicious base tag, system block, or template
 block. The base tag may use letters, digits, `.`, `_` and `-` in any number
 of `/`-separated segments (so a Hugging Face pull such as
-`hf.co/user/repo:Q4_K_M` works), plus one `:tag` suffix — no whitespace or
-quotes. SYSTEM and TEMPLATE bodies are rejected
+`hf.co/user/repo:Q4_K_M` works), plus one `:tag` suffix and, for a private
+registry, a `host:port/` prefix — no whitespace or quotes, and 255
+characters at most. SYSTEM and TEMPLATE bodies are rejected
 if they contain `"""` (which the Ollama parser would treat as an early
 block-end).
 
 ---
 
-## 7. Personas and tones
+## 7. Agents and tones
 
-Two style layers that compose with the chat's system prompt at send time:
+Two layers that compose with the chat's system prompt at send time.
 
-### 7.1 Personas (role)
+### 7.1 Agents
 
-Pick from a curated list of preset roles that pre-pend a system prompt:
+An agent is a saved setup for a kind of work: a **name**, a one-line
+**description** and an **icon**, **instructions**, optionally a **model**
+and its **settings** (temperature, top P, context length, max tokens,
+Thinking), the **tools** it may use, a **round limit**, whether it's a
+**sub-agent** other chats can hand tasks to, and what it brings to its
+chats: a **tone**, **starter prompts**, **memory** on or off, a **folder**
+and **Library sources**. Make and edit them in **Agents & Skills →
+Agents** (the robot in the sidebar); a switch at the top of that page flips
+to **Skills** (§9.5).
 
-- **None** — no persona, uses the user's instructions only.
-- **Code Reviewer** — bug hunts, security checks, blunt PR feedback.
-- **Writing Editor** — tighten prose without flattening voice.
-- **Brainstorm Partner** — diverge first, converge later, pushes back.
-- **Explain Like I'm 5** — plain language and concrete analogies.
-- **Translator** — accurate translation that preserves tone and idiom.
+- **Picking one.** **Agent** in the composer's **+** menu, `@` in
+  the message box, `/agent <name>`, or **Chat** on an agent's card (a new
+  chat as that agent). On the welcome screen or a Space's page the pick
+  waits for the chat the first message starts. A chat can switch agents
+  at any time, or go back to none; the agent is saved with the chat, so it
+  survives a restart, and a fork keeps it.
+- **Instructions** head the system prompt, ahead of the chat's own
+  instructions and the tone. Template variables (§16) work in them; one
+  of the `{{CURRENT_*}}` ones there places the date, so the chat's date
+  line is left out.
+- **Model and settings.** Picking an agent that has a model switches the
+  chat to it, and one with settings sets those on the chat, leaving the
+  others as they were — the chat can still change either afterwards. An
+  agent's model doesn't become the one new chats default to. Without a
+  model the chat keeps its own. A changed model or settings reach a chat
+  when the agent is next picked for it; changed instructions, tools and
+  round limit reach every chat using it with its next message.
+- **Tools.** **All tools** gives the agent whatever the chat would get
+  anyway. Turned off, the agent gets only the built-in tools, MCP tools
+  and skills ticked in its editor. The list only narrows: a tool switched
+  off in **Settings → Tools**, a disabled MCP server or a skill that's off
+  stays off whatever is ticked. An agent with none of the workspace file
+  tools leaves the chat's folder out of its turns, and one with no MCP
+  tools doesn't start or list MCP servers. Skills loaded in the chat stay
+  loaded (§9.5). The list also names the sub-agents it may hand tasks to
+  (**Sub-agents** in its editor, out of the agents marked as sub-agents);
+  **All tools** allows every one.
+- **Round limit** — how many times one reply may go back to the model,
+  1–50 (10 by default, as without an agent); tools can run in every round
+  but the last (§9).
+- **Tone** (§7.2) — its chats use it unless they pick their own; picking
+  the agent drops a chat's own pick, as it switches the model. Without one
+  the chat's tone, else Settings' default, applies.
+- **Starter prompts** — up to six, shown instead of the general
+  suggestions in an empty chat with the agent; one click puts it in the
+  message box.
+- **Memory** — on by default. Off, its chats neither see what's remembered
+  (global or Space memory) nor have their replies read for new facts.
+- **Folder** — chosen in the native folder dialog in its editor, and the
+  agent's once you save: a new agent can take one before it's created.
+  A chat that picks the agent and has no folder of its own gets it (for
+  the workspace file tools, §9.4); one that already has a folder keeps it,
+  and so do chats that got it when the agent's folder changes or goes.
+  Never in an export, as a chat's isn't.
+- **Library sources** (§4) — linked in its editor, a new agent's too, and
+  its own once you save: its chats draw on them beside the chat's own and
+  its Space's, the chat's own first when they don't all fit.
+- **A Space's default agent** (its **Settings** tab) is the one new chats
+  there start as, unless you pick another — or **No agent** — first. An
+  agent's model wins over the Space's default model.
+- **Built-in agents** — the former personas, which can't be edited or
+  deleted. They use the chat's model and every tool:
+  - **Code Reviewer** — bug hunts, security checks, blunt PR feedback.
+  - **Writing Editor** — tighten prose without flattening voice.
+  - **Brainstorm Partner** — diverge first, converge later, pushes back.
+  - **Explain Like I'm 5** — plain language and concrete analogies.
+  - **Translator** — accurate translation that preserves tone and idiom.
 
-Picked from the parameters sidebar or with `/persona`. Per-chat, and not
-persisted across launches by design: the persona text is layered into the
-system prompt at send time and never written to the chat, so after a
-restart you pick it again.
+On the page each card shows how many chats and Spaces use the agent, and
+its **⋯** menu has:
+
+- **Duplicate** — a new agent with the same settings and the Library
+  sources switched on for the original (not its folder), named as a copy;
+  the sources are listed in its editor, to take off before it's created.
+  On a built-in agent it's **Customize**: the way to change one.
+- **Export** — saves it as a Markdown file: a `---` header with its
+  settings, then its instructions. Not its folder or Library sources,
+  which only mean something on this machine. **Import** at the top of the
+  page reads one back into a new agent's editor — nothing is saved until
+  you press **Create agent** — and says what didn't come across. Agent
+  files written for Claude Code import too: their `name`, `description` and
+  instructions, and the tools Loach has under other names (`Read`, `Grep`,
+  `Glob`, `LS`, `Write`, `Edit`, `MultiEdit`), listed on one line or as a
+  YAML list;
+  their model and other tools are left out. A tool list Loach can't read
+  imports as no tools, never as every tool.
+
+Deleting an agent sends its chats and Spaces back to no agent — the
+confirmation says how many. Agents aren't available in Private Chat
+(§2.8), which keeps the five built-in texts as persona pills.
+
+Your agents can also work as **sub-agents**: switch on **Sub-agent** in an
+agent's editor and other chats' models can hand it a task with the
+`delegate` tool, and get back only its answer (§9). Its **description** is
+what they're told it's for — without one, the first line of its
+instructions — and shows on its card.
 
 ### 7.2 Tones (style)
 
-Style modifier appended *after* the persona / instructions:
+Style modifier appended *after* the agent / instructions:
 
 - **Default** — model's natural voice (no override).
 - **Direct** — leads with the point; drops hedges and preamble. Replaces
@@ -961,8 +1099,8 @@ Style modifier appended *after* the persona / instructions:
 
 Set per chat from the parameters sidebar or with `/tone`, and clear it
 from its chip (§2.2), or pick a default tone in **Settings → General**.
-Like a persona, a chat's own tone isn't kept across launches: after a
-restart the chat follows the default tone again. The General tab has an
+A chat's own tone isn't kept across launches: after a restart the chat
+follows the default tone again. The General tab has an
 expandable **"What each tone does"** drawer that shows the one-line
 summary for every tone, so the default-tone picker doubles as a reference.
 
@@ -972,7 +1110,7 @@ summary for every tone, so the default-tone picker doubles as a reference.
 
 Every chat has a slide-out **parameters panel** on the right. Two modes:
 
-- **Simple** — context length, Thinking toggle, persona, tone, the
+- **Simple** — context length, Thinking toggle, tone, the
   per-chat **Additional instructions** textarea, and **Images** (this
   chat's image scaling — §2.3). The view stays terse on purpose so the
   common knobs are reachable without scrolling.
@@ -980,17 +1118,22 @@ Every chat has a slide-out **parameters panel** on the right. Two modes:
   repeat_penalty, frequency and presence penalties, GPU layer count, and
   seed.
 
-**Private Chat** (§2.8) reuses the Simple view, without **Images**, and
+**Private Chat** (§2.8) reuses the Simple view, without **Images** and
+with its persona pills (§7.1), and
 sends exactly the values it shows: the merge below, minus the per-model
 preferences (layer 4).
 
 The parameter merge order, top to bottom (later layers win):
 
-1. **App defaults** — universal fallback (temp 0.7, top_p 0.95, etc.).
+1. **App defaults** — universal fallback (temp 0.7, top_p 0.95, etc.). The
+   context length among them is **Settings → Features → Default context
+   length**, held to the most the model takes.
 2. **Global Thinking default** — the **Settings → Features → Thinking**
    switch (Ollama only).
 3. **Model defaults** — parsed from the Ollama Modelfile's PARAMETER
-   block; cached after the first chat with that model.
+   block; cached after the first chat with that model. An
+   OpenAI-compatible chat gets the 32k window Loach assumes (§1.2) here
+   instead.
 4. **Per-model preferences** — currently the Models-editor Thinking
    toggle (kept on this device — §6.2).
 5. **Space defaults** — parameters a Space carries for its chats. No
@@ -1014,15 +1157,97 @@ Models editor (§6.2), else **Settings → Features → Thinking**.
 ## 9. Tools
 
 Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
-(MCP servers in **Settings → MCP**, skills in **Settings → Skills**).
+(MCP servers in **Settings → MCP**, skills in **Agents & Skills → Skills**).
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
-model: tools can run in the first nine, and the last round goes out
-without tools, so a model still reaching for one answers with what it has; if it asks for tools anyway,
-they aren't run and the reply ends with "Stopped after 10 tool-use turns".
+model — or its agent's round limit (§7.1): tools can run in every round
+but the last, in which the model can't call any — with a note telling it so,
+so it says what it found, did and has left. A reply that used up its rounds that way
+**pauses** rather than failing: it ends with *Paused at this chat's limit
+of tool rounds*, keeps everything it did, and shows a **Continue** button
+while it's the chat's last reply. Continue sends "Continue where you left
+off." — with the paused reply's tool calls and results — so the model
+picks up where it stopped. An agent can also narrow which tools a chat is
+offered (§7.1).
+
 Each tool result the model gets back is capped at 32 KB, with a note
-saying so — the chat shows the whole result (up to 256 KB for an MCP
-tool).
+saying so, and the chat keeps the same 32 KB of it.
+
+**Tool results are remembered.** A reply's tool calls and what they
+returned go back to the model with the later messages, so a follow-up
+doesn't run the same tools again or guess at what they said: the latest
+reply that used tools sends back up to 8,000 characters of each result,
+the three before it 600, older ones none, and long strings in a call's
+arguments (a whole file being written) are cut short. They go as real
+tool calls when the next message offers tools, and as text in the reply
+when it doesn't.
+
+**Within the context window.** Each round re-sends the conversation with
+every tool result so far. Before one goes out, Loach estimates its size in
+tokens against the model's context length — less room for the reply (Max
+Tokens, at most half the window) and the tool definitions — and when it
+doesn't fit, shortens the oldest tool results to their first 1,500
+characters, then drops them, until it does. It never touches what you or
+the model wrote, nor the results the model is about to read. An
+OpenAI-compatible model is measured against the context length set for
+the chat (32k unless you set one), since those servers don't report
+theirs.
+
+**Plan checklist.** For a task of several steps the model can keep a
+checklist with the built-in `update_plan` tool; it's pinned above the
+message box — each step pending, in progress or done — and updates as the
+reply goes. It stays up across a Continue, can be collapsed or closed, and
+goes once every step is done. On by default in **Settings → Tools → Plan
+checklist**, but only offered in a chat that already has other tools (so
+a model that can't take tools never gets sent one); an agent's tool list
+can leave it out.
+
+**Sub-agents.** With the built-in `delegate` tool the model can hand a
+self-contained task — exploring a folder, searching, reading a lot to
+answer one question — to one of your agents marked as a sub-agent (§7.1),
+which it's told about by their descriptions. The agent works
+on it in a fresh conversation: its own instructions, the task, and this
+turn's tools narrowed to the agent's own list (the chat's folder note
+too, when it gets the file tools). Only its final answer comes back, as
+the result of the `delegate` call, so what it read never fills the chat's
+context — which helps small local models most. Limits:
+
+- It runs inside the reply, on the same Stop button. Its tool calls sit
+  inside the `delegate` call's card, and the ones that need approval ask
+  as usual — the card names the agent. While it works the tool block
+  reads *Working with …*, with the last of what it's writing or thinking
+  under it (the card shows more); that text isn't kept once it answers.
+- One level only: a sub-agent can't delegate, and it doesn't get
+  `update_plan`. Of the skills the chat may use it gets the ones its own
+  agent allows, with the ones that agent preloads already loaded; a skill
+  it loads lasts for its task and isn't added to the chat.
+- Its rounds count toward the reply's round limit, less one kept back for
+  the reply to answer with, and it gets at most its own agent's round
+  limit of them. When they run out, the sub-agent's answer says it was cut
+  short; with too few left for it to use a tool and then answer, the model
+  is told so instead.
+- It runs on the chat's model and context length, whatever its agent
+  names: switching mid-reply would have Ollama reload the model, slow on a
+  small graphics card. Its agent's temperature, top P, max tokens and
+  Thinking do apply: changing those needs no reload. Its instructions are
+  templated as the chat's are (§16).
+- What it generates counts in the reply's token count and speed.
+- Built-in agents and the chat's own agent aren't offered, and a chat
+  that runs as an agent with a tool list offers only the sub-agents ticked
+  there. Later messages send back the `delegate` call and its answer,
+  never the sub-agent's own tool calls.
+
+**`/delegate <agent> <task>`** hands a task to a sub-agent yourself: it's
+sent as your message, the sub-agent works on it first, and the chat's
+model replies with its answer. Regenerating that reply hands it over
+again. It needs the same as the model's own delegating, but not other
+tools in the chat. Two sub-agents with one name are offered as *Name* and
+*Name (2)*, to the model and here alike.
+
+On by default in **Settings → Tools → Sub-agents**, but only offered in a
+chat that has other tools — or whose agent ticks sub-agents in its tool
+list, which is asking for it — and when you have an agent marked as a
+sub-agent the chat may delegate to.
 
 ### 9.1 Web fetch
 
@@ -1224,6 +1449,12 @@ Chat (§2.8).
   covers Latin-script text only: Cyrillic, Greek, CJK and emoji print as
   `?`, and the tool tells the model how many characters that hit.
 
+**update_plan** (Plan checklist, §9) is, with **delegate** (Sub-agents,
+§9), an exception to "off by
+default": it's on, but only offered beside other tools. Its calls don't
+show as tool chips — the checklist above the message box is the view of
+them — unless one fails.
+
 Calls render in the collapsible tool-call block described in §2.1.
 
 ### 9.4 Workspace files
@@ -1231,8 +1462,8 @@ Calls render in the collapsible tool-call block described in §2.1.
 Give a chat a folder and the model can work in it — read the project,
 search it, and make changes — the way a coding assistant does, minus the
 shell (running code is a separate opt-in, §9.6). Click the **+** button
-next to the message box and choose **Add
-directory** (the same menu's **Add files** attaches file contents to one
+next to the message box and choose **Work in
+directory** (the same menu's **Attach files** attaches file contents to one
 message instead; the two are not variants of each other). A chat needs
 its first message before it can have a folder, and the picker refuses a
 whole drive (`C:\`, `/`) and Loach's own data folder, whose `loach.db`
@@ -1322,9 +1553,14 @@ folder it was given for, and covers only Loach's own tool — never an MCP
 server's tool of the same name). It never covers a place git runs
 commands from the next time you use it, so changes there always ask:
 anything inside a `.git` directory (which also shows in no `git status`
-or diff), the hook folders `.husky` and `.githooks`, a
-`.pre-commit-config.yaml`, and any folder laid out as a bare repository
-(`HEAD` beside `objects` and `refs`). **Deny** tells the model to carry on
+or diff), the hook folders `.husky` and `.githooks` and the one the
+repository names as `core.hooksPath`, a `.pre-commit-config.yaml`, a
+lefthook config (`lefthook.yml` and its variants), and any folder laid out
+as a bare repository (`HEAD` beside `objects` and `refs`). Nor does it
+cover the files read in as instructions — the root's `LOACHFILE.md`, a
+`CLAUDE.md` or `AGENTS.md` anywhere in the folder, and anything in a
+skills folder (§9.5) — so the model can't rewrite its own instructions
+without a card. **Deny** tells the model to carry on
 without it. Line endings are preserved: editing or overwriting a CRLF file
 keeps it CRLF.
 
@@ -1389,11 +1625,11 @@ Skills are folders that teach the model a kind of task: a `SKILL.md` with a
 reference files, templates and scripts those instructions point to. They
 follow the open [Agent Skills](https://agentskills.io) format, so a skill
 written for another agent works in Loach unchanged. Off until you turn on
-**Use skills** in **Settings → Skills**.
+**Use skills** in **Agents & Skills → Skills**.
 
 **Where skills come from.** Loach reads two folders: its own skills folder
-(**Open folder** in Settings → Skills shows it) and `~/.agents/skills`, the
-folder other agents share. **Import folder…** copies a skill's folder into
+(**Open folder** in Agents & Skills → Skills shows it) and `~/.agents/skills`, the
+folder other agents share. **Import skill** copies a skill's folder into
 Loach's own, named after the skill. When both folders have a skill of the
 same name, Loach's is used and the other is listed under **Not loaded**,
 along with any folder whose `SKILL.md` is missing a description, has a
@@ -1417,6 +1653,11 @@ remove the chip. Forking a chat keeps its skills, and backups carry them
 reaches nothing outside that skill's folder. Skills need a model that can
 call tools to load themselves; `/skill` works with any model. Private Chat
 has no skills.
+
+**With an agent.** An agent with its own tool list (§7.1) narrows the
+skills the model sees and may load, read or run to the ones ticked on it.
+Skills already loaded in the chat — with `/skill`, or under an earlier
+agent — stay loaded, and stay usable.
 
 A skill's instructions are text from a folder, not from you. They go in
 fenced, ahead of your own instructions, and the model is told they can't
@@ -1442,9 +1683,10 @@ with your access to every file on the computer — not just the chat's
 folder — so allow runs only from skills you trust. It runs in the chat's
 workspace folder if it has one and **Workspace files** is on (§9.4),
 otherwise in the skill's folder, with no
-terminal, for up to 5 minutes; Stop ends it (but not programs it started
-and left running). The model gets the exit code and the output, capped at
-32 KB like any tool result.
+terminal, for up to 5 minutes; Stop ends it, along with anything it
+started — a script can't leave a program running after it. The model gets
+the exit code and the output, cut to fit a tool result (about 30 KB: the
+start and end of what it printed, and the end of its error output).
 
 ### 9.6 Scripts
 
@@ -1463,12 +1705,13 @@ folder it runs in and any input, and there is no "allow for this chat".
 The rest works as for skill scripts: the arguments are passed as they are,
 with no shell in between; the script runs as you, with your access to every
 file on the computer; it gets up to 5 minutes with no terminal, and Stop
-ends it (but not programs it started and left running). It runs in the
+ends it, along with anything it started. It runs in the
 chat's workspace folder if it has one and **Workspace files** is on,
 otherwise in the temporary folder —
 so files it writes there are gone afterwards; give the chat a folder to keep
-them. The model gets the exit code and the output, capped at 32 KB like any
-tool result, and what a script prints becomes part of the conversation: with
+them. The model gets the exit code and the output, cut to fit a tool result
+as a skill script's is, and what a script prints becomes part of the
+conversation: with
 a cloud provider, it's sent there like any other message. Not in Private
 Chat.
 
@@ -1541,8 +1784,10 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
   filename (extension picked from the language: `snippet.ts`, `snippet.py`,
   `Dockerfile`, etc.).
 - **VS Code** (tooltip "Open in VS Code") — writes the snippet to a
-  scratch file in Loach's cache folder and opens it in VS Code via the
-  `code` CLI. If `code` isn't on your PATH, the button
+  scratch file in Loach's cache folder and opens it in VS Code — via the
+  `code` CLI on Windows and Linux, and through `open -a "Visual Studio
+  Code"` on macOS, where PATH doesn't matter. If `code` isn't on your PATH
+  (or, on macOS, VS Code isn't installed), the button
   surfaces a short hint on how to add it rather than failing silently.
 - Read-only body with line numbers and syntax highlighting via
   `highlight.js`. Highlighting is language-aware; unknown languages fall
@@ -1706,27 +1951,36 @@ Below it sit the actions:
 - **Export data** — produces a single JSON blob with every chat, message,
   folder, Space, source, memory, Library item and dataset (and which chats
   and Spaces use them), snippet, snippet variable and saved fill-in, MCP
-  server, and setting, plus which skills each chat has loaded and which
-  skills you've switched off in **Settings → Skills**. The skills
+  server, agent (with its Library sources, and which chats and Spaces use
+  it), and setting, plus
+  which skills each chat has loaded and which
+  skills you've switched off in **Agents & Skills → Skills**. The skills
   themselves are folders on disk (§9.5) and aren't included.
   The Library's search index is left out; Loach rebuilds it after a restore.
   MCP headers and environment variables are scrubbed, and so are
   secrets passed as arguments and an HTTP server URL's credentials and
-  query values (§9.2); chats leave out their workspace folder
+  query values (§9.2); chats and agents leave out their workspace folder
   (§9.4). The save dialog and the file write happen in Rust; the panel
-  confirms the path it saved to. Exports are tagged `loach/v2`: Loach 1.5
-  and older refuse them rather than restore them without the Library,
-  while this version still restores the `loach/v1` backups those made.
+  confirms the path it saved to. Exports are tagged `loach/v3`: Loach 1.7
+  and older refuse them rather than restore them without agents (as 1.5
+  and older refuse a `loach/v2` one, which they'd restore without the
+  Library), while this version still restores `loach/v1` and `loach/v2`
+  backups.
 - **Import data** — open a previously exported JSON. It **replaces**
   everything in the database — the Library and memories included; a backup
   from before the Library existed leaves it empty — shows a count
   of the chats, messages, Spaces, Library items and datasets, snippets,
-  variables and MCP servers that came in, then reloads. The stored OpenAI
+  variables, agents and MCP servers that came in, then reloads. The stored
+  OpenAI
   key is kept, and so is the current OpenAI base URL while a key is stored,
   so the key never goes to a server a backup names. Stdio MCP servers
   arrive disabled (§9.2), and so do HTTP servers whose address can't be
   looked up during the import or is link-local — re-save one to check it
-  again; a server name that breaks the naming rules is fixed up rather than
+  again — and any server whose URL or arguments had a credential replaced
+  by `REDACTED` in the export. A server's auto-approve and **Always
+  allow** answers are dropped too, unless this install already has that
+  server pointed at the same program or address, so its tools ask again.
+  A server name that breaks the naming rules is fixed up rather than
   failing the import. Once it has reloaded, Loach lists the servers that
   came back switched off or renamed. Chats get back the skills they
   had loaded, and skills switched off in the backup stay off; the skill
@@ -1736,7 +1990,7 @@ Below it sit the actions:
 - **Erase & Reset → Remove my data** — drops chats, folders, Spaces (with
   their sources and memories), the whole Library (texts, files, links and
   datasets), global memories, snippets, snippet variables and saved
-  fill-ins, MCP servers and the skills loaded in each chat, but keeps app
+  fill-ins, agents, MCP servers and the skills loaded in each chat, but keeps app
   settings and the stored OpenAI key. Gated on the app-lock credentials,
   and on typing `YES`.
 - **Erase & Reset → Factory reset** — the same wipe + clear all settings +
@@ -1745,7 +1999,7 @@ Below it sit the actions:
   Irreversible.
 
 Neither erase touches the skill folders (§9.5): imported skills stay in
-Loach's skills folder — delete them from **Settings → Skills → Open
+Loach's skills folder — delete them from **Agents & Skills → Skills → Open
 folder**.
 
 Both erases, and an import, stop any reply or memory extraction still
@@ -1764,12 +2018,15 @@ still leaves the app in a consistent state.
    from another install.
 2. **Provider** — pick Ollama or connect an OpenAI-compatible endpoint
    (the key is optional for local servers). This is the only
-   required step; the X / Esc on it routes through a confirm dialog. It sits
+   required step; the X / Esc on it, and on Welcome before it, routes
+   through a "Skip setup?" confirm dialog. It sits
    second so a model download has the rest of the wizard to make progress.
 3. **Features** — defaults for Global memories, Temporal awareness, and
-   Thinking (recommends OFF / ON / ON). Committed on Skip as well as
+   Thinking (recommends OFF / ON / ON), plus the Default context length
+   (starting at the app's own default). Committed on Skip as well as
    Continue.
-4. **Tools** — Web fetch and the in-process utility tools, which before
+4. **Tools** — Web fetch, Run scripts and the in-process utility tools,
+   which before
    this screen existed were discover-by-accident in Settings. The
    utilities open on a **Recommended** preset — everything on except the
    four only a developer asks for (hash, UUID, base64, IP/CIDR) and
@@ -1779,9 +2036,10 @@ still leaves the app in a consistent state.
    Because the screen *shows* a selection, the write rules differ from
    Features: **Continue** commits the utilities exactly as displayed, while
    **Skip** writes only what was explicitly flipped, since skipping past is
-   not consent to the recommended set. **Web fetch** is exempt from both
-   the preset and the default — it starts off and is only ever written when
-   touched, being the one switch on this screen that reaches the network.
+   not consent to the recommended set. **Web fetch** and **Run scripts**
+   are exempt from both the preset and the default — each starts off and is
+   only ever written when touched, one reaching the network and the other
+   starting programs on your computer.
    MCP gets a row with no switch: it's described here but configured in
    Settings.
 5. **Prompt** — the global *Custom instructions* textarea.
@@ -1798,7 +2056,7 @@ When Ollama is running but has no models, the step reads the host's capacity
 (`system_info`) and leads with a single recommendation — the largest catalog
 entry (by its footprint on the GPU) that runs comfortably and fits on disk —
 or the smallest download when nothing runs comfortably or nothing fits the
-free disk space — instead of asking a newcomer to pick blind from a dozen
+free disk space — instead of asking a newcomer to pick blind from seventeen
 tags.
 
 **It sizes against VRAM, not RAM, whenever a discrete GPU is present.** That is
@@ -1885,7 +2143,9 @@ download is surfaced the whole way:
   a stop button per download (`admin_cancel` under the hood; Ollama keeps the
   layers it already fetched, so a re-pull resumes from them).
 - The final screen swaps "You're all set" for "Setup complete / still
-  downloading" rather than claiming readiness it doesn't have.
+  downloading" rather than claiming readiness it doesn't have — or, when
+  the download failed or was cancelled and no model is installed, for "Your
+  download didn't finish", with **Finish anyway** and **Pick a model**.
 - `ModelDownloadBanner` above the composer in the chat itself.
 - `sendUserMessage` refuses a send against a still-downloading model with
   "<tag> is still downloading (43%)". Without it Ollama returns 404 for the
@@ -1909,7 +2169,8 @@ instead of a stale warning they have to know to dismiss.
 The **Custom instructions** textarea in **Settings → General** is applied
 as the system prompt of every new chat (Spaces and per-chat overrides win
 when set). Supported template variables — usable anywhere a prompt is
-authored (custom instructions, Space instructions, snippets, per-chat):
+authored (custom instructions, Space instructions, snippets, per-chat,
+agents):
 
 - `{{USER_NAME}}` — the name from **Settings → General**.
 - `{{CURRENT_DATE}}` — `YYYY-MM-DD`.
@@ -2018,7 +2279,8 @@ verification happens before the binary is replaced.
   app lock's non-secret marker and failed-attempt count — `app_lock.json`
   and `app_lock_attempts.json` next to the database, §13). Foreign
   keys are enforced in normal use; restoring a backup checks message roles,
-  providers, MCP servers and setting keys, but skips foreign-key checks so
+  MCP servers and setting keys (a chat naming an unknown provider is kept,
+  and asks for a model on its next send), but skips foreign-key checks so
   older or partial backups still load — afterwards a chat pointing at a
   Space or folder the backup doesn't carry simply leaves it, and rows whose
   parent is missing are dropped.
@@ -2098,6 +2360,8 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
 - `#` (in the composer) — pick a Library source to attach (§4.3); `Tab`
   attaches the highlighted one, as does `Enter` after moving with the arrow
   keys.
+- `@` (in the composer) — pick an agent for the chat (§7.1), with the same
+  keys as `#`.
 - `Enter` — send the composer; in the command palette, complete the
   highlighted command (or run it once fully typed); in the search palette,
   open the highlighted result; in the in-chat finder, jump to the next match
@@ -2109,8 +2373,9 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
   that it moves to the field still to fill.
 - `Tab` — in the command palette, complete the highlighted command.
 - `Esc` — clear the search palette's query (a second press closes it),
-  close the command palette, the `#` picker or the in-chat finder, dismiss
-  menus and dialogs, exit onboarding (with confirm on the provider step).
+  close the command palette, the `#` or `@` picker or the in-chat finder,
+  dismiss menus and dialogs, exit onboarding (with confirm on the welcome
+  and provider steps).
 - Up / Down inside the search or command palette — move the active entry;
   in the in-chat finder, step through matches.
 

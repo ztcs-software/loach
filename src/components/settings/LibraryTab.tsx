@@ -230,11 +230,9 @@ export function LibraryTab() {
         <div>
           <div className="text-sm font-medium text-foreground/85">Embedding model</div>
           <p className="mt-0.5 text-xs text-foreground/50">
-            Runs on your{" "}
-            {provider === "ollama" ? "Ollama" : "OpenAI-compatible endpoint (Settings → Providers)"}.
-            Changing it re-embeds every source in the background.
-            {provider === "openai" &&
-              " Your sources are sent there to be embedded, and so is every message that searches them — in chats with a local model too."}
+            {provider === "ollama"
+              ? "Runs on your Ollama. Changing it re-embeds every source in the background."
+              : "Sends your sources and searches to your API (Settings → Providers)."}
           </p>
         </div>
         <div className="inline-flex rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5">
@@ -249,7 +247,7 @@ export function LibraryTab() {
                 provider === p ? "bg-foreground/[0.10] text-foreground" : "text-foreground/55 hover:text-foreground",
               )}
             >
-              {p === "ollama" ? "Ollama" : "OpenAI-compatible"}
+              {p === "ollama" ? "Ollama" : "API"}
             </button>
           ))}
         </div>
@@ -305,8 +303,8 @@ export function LibraryTab() {
             return (
               <li key={s.tag} className="flex items-center gap-3 px-3.5 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-[12.5px] text-foreground/85">{s.tag}</div>
-                  <div className="truncate text-[11.5px] text-foreground/45">{s.note}</div>
+                  <div className="truncate font-mono text-sm text-foreground/85">{s.tag}</div>
+                  <div className="truncate text-xs text-foreground/45">{s.note}</div>
                 </div>
                 {active ? (
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">

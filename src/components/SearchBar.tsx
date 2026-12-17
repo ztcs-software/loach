@@ -873,7 +873,7 @@ export function SearchBar() {
                 <button
                   type="button"
                   aria-label={`Search scope: ${scope}`}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-foreground/10 bg-foreground/[0.05] pl-2 pr-1 text-[11px] capitalize text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground"
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-foreground/10 bg-foreground/[0.05] pl-2 pr-1 text-xs capitalize text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground"
                 >
                   {scope}
                   <ChevronDown className="h-3 w-3 opacity-70" aria-hidden />
@@ -906,7 +906,7 @@ export function SearchBar() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <kbd className="hidden rounded border border-foreground/10 bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-foreground/40 sm:inline">
+            <kbd className="hidden rounded border border-foreground/10 bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-2xs tracking-wider text-foreground/40 sm:inline">
               Esc
             </kbd>
             <button
@@ -920,11 +920,11 @@ export function SearchBar() {
           </div>
 
           <div className="flex items-center justify-between border-b border-foreground/[0.04] px-4 py-1.5">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/45">
+            <span className="eyebrow text-foreground/45">
               {headerLabel}
             </span>
             {results.length > 0 && (
-              <span className="text-[10px] text-foreground/35">
+              <span className="text-2xs text-foreground/35">
                 {results.length}
                 {results.length === MAX_RESULTS ? "+" : ""}
               </span>
@@ -982,12 +982,12 @@ export function SearchBar() {
                       {r.label || "Untitled"}
                     </div>
                     {r.sub && (
-                      <div className="truncate text-[12px] text-foreground/45">
+                      <div className="truncate text-xs text-foreground/45">
                         {r.sub}
                       </div>
                     )}
                   </div>
-                  <span className="shrink-0 text-[10px] uppercase tracking-wider text-foreground/35">
+                  <span className="shrink-0 text-2xs uppercase tracking-wider text-foreground/35">
                     {r.kind}
                   </span>
                 </li>

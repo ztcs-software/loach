@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  Bot,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -87,11 +88,65 @@ export function Sidebar() {
   return (
     <aside className="glass-subtle relative flex h-full w-64 flex-col border-r">
       <Quicklinks />
-      <ScrollArea className="flex-1 px-2 pb-2">
-        <ChatList />
-      </ScrollArea>
+      <ChatScroller />
       <SidebarFooter />
     </aside>
+  );
+}
+
+/** Caption classes shared by the list's section captions and the pinned
+ *  copy `ChatScroller` lays over the top of the list. */
+const CAPTION = "px-3 pt-1 pb-1 select-none eyebrow text-foreground/40";
+
+/**
+ * The chat list's scroller. Once a section's caption scrolls off the top, a
+ * copy of it stays pinned there and the rows passing under it are masked out.
+ * Not a sticky caption: the rows behind one have to be hidden somehow, and a
+ * blurred backdrop smears their text into a light band behind the caption.
+ */
+function ChatScroller() {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+
+  useEffect(() => {
+    const viewport = rootRef.current?.querySelector<HTMLElement>("[data-radix-scroll-area-viewport]");
+    if (!viewport) return;
+    const onScroll = () => {
+      // The last caption at or above the top edge names the section the
+      // top of the list is in. None while the list is at its very top: the
+      // first caption is on screen in its own place then.
+      let label: string | null = null;
+      if (viewport.scrollTop > 0) {
+        const top = viewport.getBoundingClientRect().top;
+        for (const caption of viewport.querySelectorAll<HTMLElement>("[data-caption]")) {
+          if (caption.getBoundingClientRect().top > top) break;
+          label = caption.dataset.caption ?? null;
+        }
+      }
+      setPinned(label);
+    };
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    return () => viewport.removeEventListener("scroll", onScroll);
+  }, []);
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ScrollArea
+        ref={rootRef}
+        className={cn(
+          "flex-1 px-2 pb-2",
+          // Clear under the pinned caption, fading back in just below it.
+          pinned && "[mask-image:linear-gradient(to_bottom,transparent_20px,black_32px)]",
+        )}
+      >
+        <ChatList />
+      </ScrollArea>
+      {pinned && (
+        <div aria-hidden className={cn("pointer-events-none absolute inset-x-2 top-0", CAPTION)}>
+          {pinned}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -151,6 +206,12 @@ function CollapsedRail() {
           label="Snippets"
           onClick={() => goToTab("snippets")}
           active={sidebarTab === "snippets"}
+        />
+        <RailIcon
+          icon={<Bot className="h-4 w-4" />}
+          label="Agents & Skills"
+          onClick={() => goToTab("agents")}
+          active={sidebarTab === "agents"}
         />
         <RailIcon
           icon={<Cpu className="h-4 w-4" />}
@@ -270,6 +331,12 @@ function Quicklinks() {
         label="Snippets"
         onClick={() => goToTab("snippets")}
         active={tabActive("snippets")}
+      />
+      <Quicklink
+        icon={<Bot className="h-4 w-4" />}
+        label="Agents & Skills"
+        onClick={() => goToTab("agents")}
+        active={tabActive("agents")}
       />
       <Quicklink
         icon={<Cpu className="h-4 w-4" />}
@@ -613,7 +680,7 @@ function ChatList() {
         <Group label="This week" sessions={groups.week} activeId={activeId} onSelect={handleSelect} onDropOnChat={handleDropOnChat} onDropOut={handleDropOut} />
       )}
       {groups.older.length > 0 && (
-        <Group label="Older" sessions={groups.older} activeId={activeId} onSelect={handleSelect} onDropOnChat={handleDropOnChat} onDropOut={handleDropOut} />
+        <Group label="Older chats" sessions={groups.older} activeId={activeId} onSelect={handleSelect} onDropOnChat={handleDropOnChat} onDropOut={handleDropOut} />
       )}
     </div>
   );
@@ -652,10 +719,8 @@ function Group({
           most of its area doesn't have. */}
       <div
         {...dropProps}
-        className={cn(
-          "-mt-1 rounded px-3 pt-1 pb-1 select-none text-[10px] font-semibold uppercase tracking-[0.12em] text-foreground/40",
-          over && DROP_RING,
-        )}
+        data-caption={label}
+        className={cn("-mt-1 rounded", CAPTION, over && DROP_RING)}
       >
         {label}
       </div>
@@ -702,7 +767,7 @@ function FolderSection({
 }) {
   return (
     <div>
-      <div className="px-3 pb-1 select-none text-[10px] font-semibold uppercase tracking-[0.12em] text-foreground/40">
+      <div data-caption="Folders" className="px-3 pb-1 select-none eyebrow text-foreground/40">
         Folders
       </div>
       <ul className="space-y-0.5">
@@ -802,7 +867,7 @@ function FolderRow({
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] tabular-nums text-foreground/40 transition-opacity",
+            "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-2xs tabular-nums text-foreground/40 transition-opacity",
             menuOpen ? "opacity-0" : "opacity-100 group-hover/row:opacity-0",
           )}
         >
@@ -1252,7 +1317,7 @@ function SidebarFooter() {
         >
           <Archive className="h-4 w-4 text-foreground/55" />
           <span>Archived</span>
-          <span className="ml-auto text-[11px] text-foreground/45">
+          <span className="ml-auto text-2xs text-foreground/45">
             {archivedCount}
           </span>
         </button>

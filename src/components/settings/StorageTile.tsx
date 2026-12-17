@@ -50,31 +50,31 @@ export function StorageTile() {
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline justify-between gap-4">
-              <h4 className="text-[13.5px] font-medium text-foreground">
+              <h4 className="text-sm font-medium text-foreground">
                 Database
               </h4>
               {stats && (
-                <span className="shrink-0 text-[12.5px] tabular-nums text-foreground/75">
+                <span className="shrink-0 text-xs tabular-nums text-foreground/75">
                   {formatBytes(stats.db_bytes + stats.wal_bytes)} on disk
                 </span>
               )}
             </div>
 
             {loading && (
-              <p className="mt-1 flex items-center gap-1.5 text-[12px] text-foreground/55">
+              <p className="mt-1 flex items-center gap-1.5 text-xs text-foreground/55">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 Measuring…
               </p>
             )}
 
             {error && (
-              <p className="mt-1 text-[12px] leading-relaxed text-destructive">
+              <p className="mt-1 text-xs leading-relaxed text-destructive">
                 {error}
               </p>
             )}
 
             {!loading && !error && !stats && (
-              <p className="mt-1 text-[12px] leading-relaxed text-foreground/55">
+              <p className="mt-1 text-xs leading-relaxed text-foreground/55">
                 Storage details are only available in the desktop app.
               </p>
             )}
@@ -82,7 +82,7 @@ export function StorageTile() {
             {stats && (
               <>
                 <p
-                  className="mt-1 truncate font-mono text-[11px] text-foreground/50"
+                  className="mt-1 truncate font-mono text-xs text-foreground/50"
                   title={stats.db_path}
                 >
                   {stats.db_path}
@@ -127,10 +127,10 @@ export function StorageTile() {
             <HardDrive className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <h4 className="text-[13.5px] font-medium text-foreground">
+            <h4 className="text-sm font-medium text-foreground">
               Local models
             </h4>
-            <p className="mt-1 text-[12px] leading-relaxed text-foreground/55">
+            <p className="mt-1 text-xs leading-relaxed text-foreground/55">
               {local.length === 0
                 ? "No local models found. Ollama may not be running."
                 : `${count(local.length)} model${local.length === 1 ? "" : "s"}, as reported by Ollama. They're stored by Ollama, not by Loach, and live outside the folder above.`}
@@ -138,7 +138,7 @@ export function StorageTile() {
           </div>
         </div>
         {local.length > 0 && (
-          <span className="shrink-0 text-[12.5px] tabular-nums text-foreground/75">
+          <span className="shrink-0 text-xs tabular-nums text-foreground/75">
             {formatBytes(localBytes)}
           </span>
         )}
@@ -159,11 +159,11 @@ function StorageLine({
 }) {
   return (
     <div className="flex items-baseline justify-between gap-4">
-      <dt className="min-w-0 text-[12px] text-foreground/60">
+      <dt className="min-w-0 text-xs text-foreground/60">
         <span className="text-foreground/80">{label}</span>
         <span className="ml-2 text-foreground/50">{detail}</span>
       </dt>
-      <dd className="shrink-0 text-[12px] tabular-nums text-foreground/70">
+      <dd className="shrink-0 text-xs tabular-nums text-foreground/70">
         {formatBytes(bytes)}
       </dd>
     </div>

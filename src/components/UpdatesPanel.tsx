@@ -131,7 +131,7 @@ export function UpdatesPanel() {
           </div>
           {shown.info.notes && (
             <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-4">
-              <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-foreground/55">
+              <div className="mb-2 eyebrow text-foreground/55">
                 Release notes
               </div>
               <Markdown content={shown.info.notes} className="text-sm" />
@@ -157,7 +157,7 @@ export function UpdatesPanel() {
             Downloading Loach v{shown.info.version}…
           </div>
           <UpdateProgressBar progress={shown.progress} />
-          <p className="text-[11px] text-foreground/55">
+          <p className="text-xs text-foreground/55">
             The app will restart automatically once the update is installed.
           </p>
         </div>
@@ -187,7 +187,7 @@ export function UpdatesPanel() {
             <RefreshCw className="h-3.5 w-3.5 text-foreground/60" />
             Auto-check for updates
           </Label>
-          <p className="mt-1 text-[11px] text-foreground/50">
+          <p className="mt-1 text-xs text-foreground/50">
             Check for a newer release once each time Loach starts, and show a
             notice when one is available. Nothing is downloaded or installed
             until you confirm.

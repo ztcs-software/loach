@@ -47,8 +47,82 @@ export interface Session {
    *  `ImageScaling` JSON. Null = inherit (the Space's, else the app's). See
    *  `src/lib/imageScaling.ts`. */
   image_scaling_json: string | null;
+  /** The agent this chat runs as: a saved agent's id, a built-in agent's
+   *  `builtin:` id, or null for none. Its instructions are layered into the
+   *  system prompt at send time; the backend reads its tool list and round
+   *  limit from here every turn. See `src/lib/agents.ts`. */
+  agent_id: string | null;
   created_at: number;
   updated_at: number;
+}
+
+/** A saved agent (Agents & Skills → Agents). Built-in agents aren't rows —
+ *  see `BUILT_IN_AGENTS` in `src/lib/agents.ts`. */
+export interface Agent {
+  id: string;
+  name: string;
+  /** Key into `AGENT_ICONS`. */
+  icon: string;
+  instructions: string;
+  /** Model the agent switches a chat to when picked; both set or both null
+   *  (the chat keeps its model). */
+  provider: ProviderId | null;
+  model: string | null;
+  /** `GenerationParams` JSON the agent sets on a chat when picked, or null. */
+  params_json: string | null;
+  /** JSON array of tool ids (`builtin:<name>`, `mcp:<server id>:<name>`,
+   *  `skill:<name>`, and `agent:<id>` for a sub-agent it may hand tasks to)
+   *  — the only ones the agent may use — or null for every tool the chat
+   *  would otherwise get and every sub-agent. */
+  tools_json: string | null;
+  /** Tool rounds one reply may take (1–50). */
+  max_rounds: number;
+  /** What it's for, in a line: on its card, and what `delegate` tells a
+   *  model about it. Empty: the first line of the instructions stands in. */
+  description: string;
+  /** Offered to other chats' models as a sub-agent — opt-in. */
+  delegatable: boolean;
+  /** Tone its chats use unless they pick one (a `TONES` id), or null. */
+  tone_id: string | null;
+  /** JSON array of prompts an empty chat with the agent offers, or null. */
+  starters_json: string | null;
+  /** Folder a chat picking the agent gets when it has none — set only from
+   *  the native dialog (`pickAgentWorkspace`, then `claimAgentWorkspace`),
+   *  never through the fields. */
+  workspace_root: string | null;
+  /** Whether its chats read and write memories. */
+  memory: boolean;
+  /** JSON array of skill names its chats — and its sub-agent runs — load on
+   *  every turn without the model asking, or null. Allowed whatever
+   *  `tools_json` says. */
+  skills_json: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** An agent's editable fields, as `create_agent` / `update_agent` take them.
+ *  Not its folder: only the native dialog sets that. */
+export type AgentFields = Omit<Agent, "id" | "created_at" | "updated_at" | "workspace_root">;
+
+/** How many chats and Spaces name an agent (`agent_usage`). */
+export interface AgentUsage {
+  agent_id: string;
+  chats: number;
+  spaces: number;
+}
+
+/** An agent file read by `import_agent`: fields for a new agent's editor,
+ *  and what didn't come across. */
+export interface ImportedAgent {
+  fields: AgentFields;
+  notes: string[];
+}
+
+/** A built-in tool an agent's tool list can name, from `agent_builtin_tools`. */
+export interface BuiltinToolInfo {
+  name: string;
+  /** The Settings → Tools switch it's under. */
+  setting_key: string;
 }
 
 /** A chat's project instructions as the next turn will see them: the first
@@ -75,8 +149,11 @@ export interface SkillInfo {
   /** The skill's folder. */
   path: string;
   source: "loach" | "agents";
-  /** Off in Settings → Skills: the model isn't offered it. */
+  /** Off in Agents & Skills → Skills: the model isn't offered it. */
   enabled: boolean;
+  /** Characters of its instructions, which a loaded skill adds to every
+   *  message. */
+  instructions_chars: number;
   /** Departures from the spec that didn't stop it loading. */
   warnings: string[];
 }
@@ -157,6 +234,8 @@ export interface Space {
   /** How images are scaled for this Space's chats, as `ImageScaling` JSON.
    *  Null = inherit the app's. */
   image_scaling_json: string | null;
+  /** Agent new chats in this Space start as, or null for none. */
+  default_agent_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -370,6 +449,17 @@ export interface ToolCallRecord {
    *  arrived. `result` then says whether it could have run — a workspace
    *  write already under way when Stop landed still finishes on disk. */
   interrupted?: boolean;
+  /** The sub-agent that made the call (`delegate`), by name. Its card says
+   *  so, and later messages don't send it back to the model — only the
+   *  sub-agent's answer, the `delegate` call's result, goes back. */
+  via?: string;
+  /** A sub-agent's call: the `delegate` call it was made under, whose card
+   *  holds this one's. */
+  parent?: string;
+  /** A `delegate` call's, while its sub-agent works: what it's writing — or
+   *  thinking — since its last tool call (the tail of it). Dropped once the
+   *  result arrives. */
+  live?: { text: string; thinking: boolean };
 }
 
 /** Answer to a per-call tool approval prompt. `allow_always` also records
@@ -412,7 +502,8 @@ export interface GenerationParams {
  *  `num_ctx` itself. Those servers don't report their window and ignore
  *  `num_ctx`, so it only sizes Library sources and the context bar — where
  *  the Ollama default (8192 then) made a 128k model read as nearly full after a few
- *  turns and pushed its sources down to excerpts. */
+ *  turns and pushed its sources down to excerpts — and is what a reply's
+ *  earlier tool results are trimmed to fit (`agent/context.rs`). */
 export const OPENAI_COMPAT_NUM_CTX = 32768;
 
 export const DEFAULT_PARAMS: GenerationParams = {
@@ -432,6 +523,28 @@ export interface ChatMessageIn {
   role: "user" | "assistant" | "system";
   content: string;
   images: string[]; // base64
+  /** On an earlier reply: the tool calls it made and what they returned, so
+   *  the model remembers them on the next message. Picked and shortened by
+   *  `lib/toolReplay.ts`. */
+  tool_calls?: HistoryToolCall[];
+}
+
+/** A tool call an earlier reply made, sent back with it. Mirrors
+ *  `src-tauri/src/providers/mod.rs::HistoryToolCall`. */
+export interface HistoryToolCall {
+  /** Unique within the request — the provider pairs call and result by it. */
+  id: string;
+  /** The name the model called it by. */
+  name: string;
+  arguments: unknown;
+  result: string;
+}
+
+/** One step of the model's plan (`update_plan`). Mirrors
+ *  `src-tauri/src/tools/plan.rs::PlanStep`. */
+export interface PlanStep {
+  step: string;
+  status: "pending" | "in_progress" | "completed";
 }
 
 export interface ChatRequest {
@@ -456,6 +569,28 @@ export interface ChatRequest {
    *  itself, by design. Omitted by the compaction and Private Chat paths,
    *  neither of which should reach the filesystem tools. */
   session_id?: string;
+  /** What a sub-agent's instructions are filled in with, as the chat's
+   *  own are — the backend builds those. */
+  prompt_template?: PromptTemplate;
+  /** A delegation the user asked for (`/delegate`), run as the reply's
+   *  first tool call. The backend refuses one naming an agent the chat
+   *  couldn't delegate to anyway. */
+  delegate_first?: UserDelegation;
+}
+
+/** A task the user hands a sub-agent: the agent by name, and the task. */
+export interface UserDelegation {
+  agent: string;
+  task: string;
+}
+
+/** Template values for a prompt the backend builds (a sub-agent's): each
+ *  placeholder's value (`USER_NAME`, `CURRENT_DATE`, …), and the date line
+ *  for one that places none of the date placeholders itself — null with
+ *  temporal awareness off. Mirrors `providers::PromptTemplate`. */
+export interface PromptTemplate {
+  vars: Record<string, string>;
+  date_line: string | null;
 }
 
 export type StreamEvent =
@@ -465,12 +600,19 @@ export type StreamEvent =
    *  reply — see `lib/notices.ts`. */
   | { kind: "notice"; text: string }
   | { kind: "thinking"; delta: string }
+  /** What a sub-agent writes (or thinks) as it works, for the card of the
+   *  `delegate` call `id` — never part of the reply. */
+  | { kind: "sub_text"; id: string; delta: string; thinking: boolean }
   /** Stream ended naturally — provider emitted its EOF / `[DONE]` marker.
    *  `cut_off`: it stopped at a limit rather than at the end of the answer
-   *  — Max Tokens, or the context window filling first. Mirrors
+   *  — Max Tokens, the context window filling first, or the chat's tool
+   *  rounds running out (`rounds`: the chat offers Continue). Mirrors
    *  `src-tauri/src/stream.rs::CutOff`. `tools`: the request carried tool
    *  definitions. */
-  | { kind: "done"; cut_off?: "max_tokens" | "context"; tools?: boolean }
+  | { kind: "done"; cut_off?: "max_tokens" | "context" | "rounds"; tools?: boolean }
+  /** The model's plan for the task (`update_plan`): the whole list, each
+   *  time it changes. Pinned above the message box. */
+  | { kind: "plan"; steps: PlanStep[] }
   /** Stream was cancelled mid-flight. Distinct from `done` so callers
    *  can avoid the "real completion" side-effects (memory extraction,
    *  unread dot) on an interrupted reply. Mirrors
@@ -502,6 +644,10 @@ export type StreamEvent =
       /** `run_skill_script` and `run_script` only — see
        *  `ToolCallRecord.script_run`. */
       script_run?: ScriptRunPreview;
+      /** A sub-agent's call — see `ToolCallRecord.via`. */
+      via?: string;
+      /** See `ToolCallRecord.parent`. */
+      parent?: string;
     }
   /** Outcome of a tool call. `id` pairs with the matching `tool_call`. */
   | {
@@ -636,7 +782,7 @@ export interface Settings {
    *  its `AGENTS.md`, as project instructions. On by default; read by the
    *  backend on every turn and by `read_workspace_instructions`. */
   workspace_instructions_fallback: boolean;
-  /** Settings → Skills master switch. Off: no skill catalogue, tools or
+  /** Agents & Skills → Skills master switch. Off: no skill catalogue, tools or
    *  instructions reach any model. */
   skills_enabled: boolean;
   /** Whether `run_skill_script` is offered. Every run still asks. */
@@ -645,6 +791,14 @@ export interface Settings {
    *  run code the model writes or a script in the chat's workspace. Every
    *  run still asks. */
   run_script_enabled: boolean;
+  /** Settings → Tools → Plan checklist: whether `update_plan` is offered,
+   *  beside other tools only, for the model to keep a checklist of a
+   *  multi-step task. On by default. */
+  plan_checklist_enabled: boolean;
+  /** Settings → Tools → Sub-agents: whether `delegate` is offered, beside
+   *  other tools and when there's a saved agent to hand work to. On by
+   *  default. */
+  delegate_enabled: boolean;
   /** How long Ollama keeps the resolved model resident in VRAM after each
    *  request (the `keep_alive` field). The default `"5m"` matches Ollama's
    *  own idle-unload timeout; longer values (or `"-1"` = until unloaded)
@@ -709,6 +863,10 @@ export interface Settings {
    *  happens to live in the same KV table. Encode/decode via
    *  `src/lib/commands/recency.ts`; `""` means no history yet. */
   recent_commands: string;
+  /** The welcome screen's pill layout — snippets pinned to slots, and
+   *  whether open slots show suggestions — as JSON. `""` is the default (all
+   *  suggestions). Encode/decode via `src/lib/homePills.ts`. */
+  home_pills: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -744,6 +902,8 @@ export const DEFAULT_SETTINGS: Settings = {
   skills_enabled: false,
   skill_scripts_enabled: false,
   run_script_enabled: false,
+  plan_checklist_enabled: true,
+  delegate_enabled: true,
   ollama_keep_alive: "5m",
   default_num_ctx: 16384,
   thinking_default: true,
@@ -757,6 +917,7 @@ export const DEFAULT_SETTINGS: Settings = {
   image_scaling: "",
   library_image_scaling: "",
   recent_commands: "",
+  home_pills: "",
 };
 
 /** Coarse host capacity from the Rust `system_info` command. Read by
@@ -977,6 +1138,7 @@ export interface ImportStats {
   settings: number;
   library_items: number;
   library_datasets: number;
+  agents: number;
   /** MCP servers brought back switched off: stdio ones waiting for this
    *  install's consent, and hosts that couldn't be screened. */
   mcp_disabled: string[];
@@ -1079,13 +1241,15 @@ export interface LibrarySource {
   created_at: number;
 }
 
-export type LibrarySourceOwner = "space" | "session";
+export type LibrarySourceOwner = "space" | "session" | "agent";
 
 export interface LibraryUsage {
   /** Names of Spaces linking the items / datasets directly. */
   spaces: string[];
   /** Chats linking them directly. */
   chats: number;
+  /** Names of agents linking them. */
+  agents: string[];
 }
 
 /** Progress of the background retrieval indexer (`library://index`). */

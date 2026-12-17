@@ -122,14 +122,17 @@ fn default_enabled() -> bool {
 pub struct LibraryUsage {
     pub spaces: Vec<String>,
     pub chats: i64,
+    pub agents: Vec<String>,
 }
 
 /// Which kind of thing a [`LibrarySource`] is attached to. Maps to one of
-/// two tables with identical shape, so the FK can cascade from its owner.
+/// three tables with identical shape, so the FK can cascade from its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceOwner {
     Space,
     Session,
+    /// A saved agent: its chats draw on these too.
+    Agent,
 }
 
 impl SourceOwner {
@@ -137,6 +140,7 @@ impl SourceOwner {
         match s {
             "space" => Ok(Self::Space),
             "session" => Ok(Self::Session),
+            "agent" => Ok(Self::Agent),
             other => Err(anyhow!("unknown source owner `{other}`")),
         }
     }
@@ -145,6 +149,7 @@ impl SourceOwner {
         match self {
             Self::Space => "space_library_sources",
             Self::Session => "session_library_sources",
+            Self::Agent => "agent_library_sources",
         }
     }
 }
@@ -396,6 +401,7 @@ pub(super) fn restore_library(conn: &Connection, d: &SnapshotData) -> Result<()>
     for (owner, rows) in [
         (SourceOwner::Space, &d.space_library_sources),
         (SourceOwner::Session, &d.session_library_sources),
+        (SourceOwner::Agent, &d.agent_library_sources),
     ] {
         let sql = format!(
             "INSERT OR IGNORE INTO {} (id, owner_id, item_id, dataset_id, enabled, position, created_at)
@@ -807,8 +813,8 @@ impl Database {
         Ok(())
     }
 
-    /// Spaces (by name) and the number of chats that link any of the given
-    /// items or datasets directly.
+    /// Spaces and agents (by name) and the number of chats that link any of
+    /// the given items or datasets directly.
     pub fn library_usage(&self, item_ids: &[String], dataset_ids: &[String]) -> Result<LibraryUsage> {
         let items = serde_json::to_string(item_ids)?;
         let datasets = serde_json::to_string(dataset_ids)?;
@@ -830,7 +836,17 @@ impl Database {
                 params![items, datasets],
                 |r| r.get(0),
             )?;
-            Ok(LibraryUsage { spaces, chats })
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT a.name FROM agent_library_sources l
+                   JOIN agents a ON a.id = l.owner_id
+                  WHERE l.item_id IN (SELECT value FROM json_each(?1))
+                     OR l.dataset_id IN (SELECT value FROM json_each(?2))
+                  ORDER BY a.name COLLATE NOCASE",
+            )?;
+            let agents = stmt
+                .query_map(params![items, datasets], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(LibraryUsage { spaces, chats, agents })
         })
     }
 

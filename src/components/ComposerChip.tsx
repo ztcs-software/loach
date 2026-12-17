@@ -1,5 +1,6 @@
 import { Puzzle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { agentIcon, type AgentView } from "@/lib/agents";
 import type { Persona } from "@/lib/personas";
 import type { Tone } from "@/lib/tones";
 
@@ -10,7 +11,8 @@ import type { Tone } from "@/lib/tones";
 // radius, padding, type scale, remove target) is identical so the row reads
 // as one family:
 //
-//   - "config"     → persona / tone. Accent-tinted. Sticks across sends.
+//   - "config"     → agent / persona / tone / skill. Accent-tinted. Sticks
+//                    across sends.
 //   - "attachment" → files. Neutral. Leaves the composer on send.
 //
 // That single difference is the only real one: config outlives the message,
@@ -100,41 +102,72 @@ export function PersonaChip({
   );
 }
 
-/** A skill loaded in this chat (`/skill`, or the model's `activate_skill`).
- *  Config, not payload: its instructions go with every message until the
- *  chip is removed. */
-export function SkillChip({ name, onRemove }: { name: string; onRemove: () => void }) {
+/** The agent the chat runs as (or, before a chat exists, will start as).
+ *  `fromSpace` says it's the Space's default rather than picked here —
+ *  only the tooltip changes, as with the tone chip. */
+export function AgentChip({
+  agent,
+  fromSpace = false,
+  onRemove,
+}: {
+  agent: AgentView;
+  fromSpace?: boolean;
+  onRemove: () => void;
+}) {
+  const Icon = agentIcon(agent.icon);
+  const about = agent.description || (agent.builtIn ? "" : "Your agent");
   return (
     <div
       className={composerChipClass("config")}
-      title={`Skill: ${name} — its instructions go with every message in this chat`}
+      title={`Agent: ${agent.name}${fromSpace ? " (this Space's default)" : ""}${about ? ` — ${about}` : ""}`}
+    >
+      <Icon className={composerChipIconClass("config")} />
+      <span>{agent.name}</span>
+      <ChipRemove label={`Stop using the ${agent.name} agent`} onClick={onRemove} />
+    </div>
+  );
+}
+
+/** A skill loaded in this chat (`/skill`, or the model's `activate_skill`).
+ *  Config, not payload: its instructions go with every message until the
+ *  chip is removed. */
+/** A skill loaded in the chat, or — `agent` — one its agent preloads,
+ *  which only the agent's editor can take away. */
+export function SkillChip({ name, agent, onRemove }: { name: string; agent?: string; onRemove?: () => void }) {
+  return (
+    <div
+      className={composerChipClass("config")}
+      title={
+        agent
+          ? `Skill: ${name} — the ${agent} agent loads it, so its instructions go with every message`
+          : `Skill: ${name} — its instructions go with every message in this chat`
+      }
     >
       <Puzzle className={composerChipIconClass("config")} />
       <span>{name}</span>
-      <ChipRemove label={`Remove the ${name} skill from this chat`} onClick={onRemove} />
+      {onRemove && <ChipRemove label={`Remove the ${name} skill from this chat`} onClick={onRemove} />}
     </div>
   );
 }
 
 export function ToneChip({
   tone,
-  fromGlobal,
+  source,
   onRemove,
 }: {
   tone: Tone;
-  // True when the tone is inherited from Settings → General rather than set
-  // on this chat. Only the tooltip changes — the chip looks the same either
-  // way, because the effect on the next send is identical.
-  fromGlobal: boolean;
+  // Where the tone comes from: set on this chat, its agent's, or inherited
+  // from Settings → General. Only the tooltip changes — the chip looks the
+  // same either way, because the effect on the next send is identical.
+  source: "chat" | "agent" | "global";
   onRemove: () => void;
 }) {
   const Icon = tone.icon;
+  const from = { chat: "set for this chat", agent: "its agent's", global: "your global default" }[source];
   return (
     <div
       className={composerChipClass("config")}
-      title={`Tone: ${tone.label} (${
-        fromGlobal ? "your global default" : "set for this chat"
-      }) — ${tone.description}`}
+      title={`Tone: ${tone.label} (${from}) — ${tone.description}`}
     >
       <Icon className={composerChipIconClass("config")} />
       <span>{tone.label}</span>

@@ -11,7 +11,6 @@ import {
   Palette,
   Play,
   Plug,
-  Puzzle,
   RefreshCw,
   Server,
   Sparkles,
@@ -48,13 +47,14 @@ import { ArchivePanel } from "@/components/settings/ArchivePanel";
 import { FeaturesTab } from "@/components/settings/FeaturesTab";
 import { GeneralTab } from "@/components/settings/GeneralTab";
 import { LibraryTab } from "@/components/settings/LibraryTab";
-import { SkillsTab } from "@/components/settings/SkillsTab";
 import {
   SectionTitle,
   useBufferedSetting,
 } from "@/components/settings/shared";
 import {
   InstructionsFallbackToggle,
+  DELEGATE_TOGGLE,
+  PLAN_TOGGLE,
   RUN_SCRIPT_TOGGLE,
   TOOL_TOGGLES,
   ToolToggleRow,
@@ -74,7 +74,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 
 const API_BASE_URL_PRESETS: ReadonlyArray<{ label: string; url: string }> = [
   { label: "OpenAI", url: "https://api.openai.com/v1" },
-  { label: "llama.cpp (llama-server)", url: "http://localhost:8080/v1" },
+  { label: "llama.cpp (llama-server)", url: "http://localhost:9931/v1" },
   { label: "LM Studio", url: "http://localhost:1234/v1" },
   { label: "vLLM", url: "http://localhost:8000/v1" },
   { label: "LiteLLM", url: "http://localhost:4000" },
@@ -93,7 +93,6 @@ const NAV = [
   { value: "providers", label: "Providers", icon: Server },
   { value: "features", label: "Features", icon: Sparkles },
   { value: "tools", label: "Tools", icon: Wrench },
-  { value: "skills", label: "Skills", icon: Puzzle },
   { value: "library", label: "Library", icon: Library },
   { value: "appearance", label: "Appearance", icon: Palette },
   { value: "mcp", label: "MCP", icon: Plug },
@@ -290,9 +289,9 @@ export function SettingsDialog() {
                     aria-invalid={!!ollamaUrlField.error}
                   />
                   {ollamaUrlField.error && (
-                    <p className="mt-1.5 text-[11px] text-destructive">{ollamaUrlField.error}</p>
+                    <p className="mt-1.5 text-xs text-destructive">{ollamaUrlField.error}</p>
                   )}
-                  <p className="mt-1.5 text-[11px] text-foreground/50">
+                  <p className="mt-1.5 text-xs text-foreground/50">
                     Auto-detected on app launch. Leave default unless you run Ollama remotely.
                   </p>
                   <div className="mt-3 flex items-center gap-2">
@@ -323,7 +322,7 @@ export function SettingsDialog() {
                         <Play className="h-3.5 w-3.5 text-foreground/60" />
                         Auto-launch Ollama
                       </Label>
-                      <p className="mt-1 text-[11px] text-foreground/50">
+                      <p className="mt-1 text-xs text-foreground/50">
                         Start Ollama when Loach opens, if it isn't already
                         running. Only works when the base URL above points at
                         this computer. You can always start it by hand from the
@@ -384,7 +383,7 @@ export function SettingsDialog() {
                             className="flex flex-col items-start gap-0.5"
                           >
                             <span className="text-[13px]">{p.label}</span>
-                            <span className="font-mono text-[11px] text-foreground/55">
+                            <span className="font-mono text-xs text-foreground/55">
                               {p.url}
                             </span>
                           </DropdownMenuItem>
@@ -393,9 +392,9 @@ export function SettingsDialog() {
                     </DropdownMenu>
                   </div>
                   {openaiUrlField.error && (
-                    <p className="mt-1.5 text-[11px] text-destructive">{openaiUrlField.error}</p>
+                    <p className="mt-1.5 text-xs text-destructive">{openaiUrlField.error}</p>
                   )}
-                  <p className="mt-1.5 text-[11px] text-foreground/50">
+                  <p className="mt-1.5 text-xs text-foreground/50">
                     Set an OpenAI-compatible API endpoint.
                   </p>
                 </div>
@@ -467,7 +466,7 @@ export function SettingsDialog() {
                       </Button>
                     )}
                   </div>
-                  <p className="mt-1.5 text-[11px] text-foreground/50">
+                  <p className="mt-1.5 text-xs text-foreground/50">
                     Leave blank for local servers (llama.cpp, LM Studio, vLLM).
                     Only required for hosted providers like OpenAI.
                   </p>
@@ -492,7 +491,7 @@ export function SettingsDialog() {
                       Test connection
                     </Button>
                     {pendingKey.length > 0 && (
-                      <span className="text-[11px] text-foreground/55">
+                      <span className="text-xs text-foreground/55">
                         Save the key first, then test.
                       </span>
                     )}
@@ -524,10 +523,8 @@ export function SettingsDialog() {
                   </ToolToggleRow>
                 ))}
                 <ToolToggleRow tool={RUN_SCRIPT_TOGGLE} />
-              </TabsContent>
-
-              <TabsContent value="skills" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">
-                <SkillsTab />
+                <ToolToggleRow tool={PLAN_TOGGLE} />
+                <ToolToggleRow tool={DELEGATE_TOGGLE} />
               </TabsContent>
 
               <TabsContent value="library" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">
@@ -538,7 +535,7 @@ export function SettingsDialog() {
                 <McpPanel />
               </TabsContent>
 
-              <TabsContent value="appearance" className="mt-0 space-y-7 focus-visible:ring-0 focus-visible:ring-offset-0">
+              <TabsContent value="appearance" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">
                 <AppearanceTab />
               </TabsContent>
 

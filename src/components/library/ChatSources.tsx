@@ -308,7 +308,7 @@ function ModeChip({ sessionId, spaceId }: { sessionId: string; spaceId: string |
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-[300px]">
-        <DropdownMenuLabel className="text-xs text-foreground/50">
+        <DropdownMenuLabel className="text-foreground/50">
           How sources reach the model
         </DropdownMenuLabel>
         {options.map((m) => (
@@ -318,7 +318,7 @@ function ModeChip({ sessionId, spaceId }: { sessionId: string; spaceId: string |
             />
             <div className="min-w-0">
               <div>{MODE_LABELS[m].label}</div>
-              <p className="text-[11px] leading-snug text-foreground/50">{MODE_LABELS[m].hint}</p>
+              <p className="text-xs leading-snug text-foreground/50">{MODE_LABELS[m].hint}</p>
             </div>
           </DropdownMenuItem>
         ))}
@@ -331,7 +331,7 @@ function ModeChip({ sessionId, spaceId }: { sessionId: string; spaceId: string |
               />
               <div className="min-w-0">
                 <div>Use the Space's setting</div>
-                <p className="text-[11px] leading-snug text-foreground/50">
+                <p className="text-xs leading-snug text-foreground/50">
                   Currently {MODE_LABELS[space.retrieval_mode].label.toLowerCase()}.
                 </p>
               </div>
@@ -435,10 +435,10 @@ export function MentionPalette({
       <div className="mx-auto w-full max-w-3xl rounded-2xl border border-foreground/10 bg-popover/95 p-1.5 text-popover-foreground shadow-xl backdrop-blur-xl">
         {/* Outside the listbox, which holds options only. */}
         <div className="flex items-baseline justify-between px-3 pb-1 pt-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground/40">
+          <span className="eyebrow text-foreground/40">
             Attach from Library
           </span>
-          <span className="text-[10.5px] text-foreground/40">Tab to attach · Enter sends</span>
+          <span className="text-2xs text-foreground/40">Tab to attach · Enter sends</span>
         </div>
         <div
           ref={listRef}
@@ -464,8 +464,8 @@ export function MentionPalette({
           >
             {e.kind === "dataset" ? <DatasetIcon size="sm" /> : e.item && <ItemIcon item={e.item} size="sm" />}
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13.5px] text-foreground/90">{e.title}</span>
-              <span className="block truncate text-[11.5px] text-foreground/45">{e.sub}</span>
+              <span className="block truncate text-sm text-foreground/90">{e.title}</span>
+              <span className="block truncate text-xs text-foreground/45">{e.sub}</span>
             </span>
           </button>
         ))}

@@ -44,7 +44,7 @@ export function FeaturesTab() {
                         <Brain className="h-3.5 w-3.5 text-foreground/60" />
                         Thinking
                       </Label>
-                      <p className="mt-1 text-[11px] text-foreground/50">
+                      <p className="mt-1 text-xs text-foreground/50">
                         Default state of the per-chat Thinking toggle for new
                         chats. Thinking switch in chat settings overrides this.
                         Only applies to thinking-capable Ollama models — OpenAI
@@ -71,7 +71,7 @@ export function FeaturesTab() {
                         <Clock className="h-3.5 w-3.5 text-foreground/60" />
                         Temporal awareness
                       </Label>
-                      <p className="mt-1 text-[11px] text-foreground/50">
+                      <p className="mt-1 text-xs text-foreground/50">
                         Enable to inject the current date, weekday and
                         timezone into every chat so models can answer questions
                         like "What day is it today?".
@@ -86,7 +86,7 @@ export function FeaturesTab() {
                       aria-label="Temporal awareness"
                     />
                   </div>
-                  <div className="mt-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11px] leading-relaxed text-foreground/60">
+                  <div className="mt-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3 text-xs leading-relaxed text-foreground/60">
                     <button
                       type="button"
                       onClick={() => setTemplateVarsOpen((v) => !v)}
@@ -106,7 +106,7 @@ export function FeaturesTab() {
                           You may use these variables inside general custom
                           instructions or in Spaces, Snippets and per-chat.
                         </p>
-                        <ul className="mt-1.5 space-y-0.5 font-mono text-[11px]">
+                        <ul className="mt-1.5 space-y-0.5 font-mono text-xs">
                           <li>{"{{CURRENT_DATE}}"} → 2026-04-17</li>
                           <li>{"{{CURRENT_TIME}}"} → 14:32</li>
                           <li>{"{{CURRENT_WEEKDAY}}"} → Friday</li>
@@ -127,7 +127,7 @@ export function FeaturesTab() {
                         <BookMarked className="h-3.5 w-3.5 text-foreground/60" />
                         Global memories
                       </Label>
-                      <p className="mt-1 text-[11px] text-foreground/50">
+                      <p className="mt-1 text-xs text-foreground/50">
                         Remember facts about you across all chats. After each
                         reply, an extra background request picks out what's
                         worth keeping. The facts go with every chat, cloud
@@ -167,7 +167,7 @@ export function FeaturesTab() {
                     <Clock className="h-3.5 w-3.5 text-foreground/60" />
                     Keep model loaded
                   </Label>
-                  <p className="mt-1 text-[11px] text-foreground/50">
+                  <p className="mt-1 text-xs text-foreground/50">
                     How long Ollama keeps the model in VRAM after a reply.
                     Longer means the next message skips the multi-second cold
                     reload, at the cost of pinning VRAM while idle.{" "}
@@ -192,7 +192,7 @@ export function FeaturesTab() {
                     <Gauge className="h-3.5 w-3.5 text-foreground/60" />
                     Default context length
                   </Label>
-                  <p className="mt-1 text-[11px] text-foreground/50">
+                  <p className="mt-1 text-xs text-foreground/50">
                     How much of the conversation the model can see at once.
                     Bigger remembers more but uses more VRAM, and replies slow
                     down once it no longer fits. Ollama only; a chat, Space or
@@ -213,7 +213,7 @@ export function FeaturesTab() {
                     <ImageIcon className="h-3.5 w-3.5 text-foreground/60" />
                     Image scaling
                   </Label>
-                  <p className="mt-1 text-[11px] text-foreground/50">
+                  <p className="mt-1 text-xs text-foreground/50">
                     How images are scaled down before they're sent to a model.
                     A full-size photo costs thousands of image tokens, and many
                     local models read it worse, not better. The original stays

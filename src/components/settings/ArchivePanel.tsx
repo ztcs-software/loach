@@ -83,7 +83,7 @@ export function ArchivePanel({ onOpenChat }: { onOpenChat: () => void }) {
           <Archive className="h-4 w-4" />
         </div>
         <h2 className="mt-3 text-sm font-medium">Nothing archived</h2>
-        <p className="mt-1 max-w-md text-[12px] text-foreground/55">
+        <p className="mt-1 max-w-md text-[13px] text-foreground/55">
           Right-click a chat in the sidebar and choose <em>Move to archive</em>{" "}
           to stash it here without losing the history.
         </p>
@@ -94,7 +94,7 @@ export function ArchivePanel({ onOpenChat }: { onOpenChat: () => void }) {
   return (
     <>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[12px] text-foreground/55">
+        <span className="text-xs text-foreground/55">
           {archived.length} archived chat{archived.length === 1 ? "" : "s"}
         </span>
         <Button
@@ -185,16 +185,16 @@ function ArchivedRow({
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/85">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/85">
           {session.title}
         </span>
         {session.space_id && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[10px] font-medium text-foreground/55">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-2xs font-medium text-foreground/55">
             <Layers className="h-2.5 w-2.5" />
             Space
           </span>
         )}
-        <span className="shrink-0 text-[11px] text-foreground/40">
+        <span className="shrink-0 text-xs text-foreground/40">
           {archivedOn}
         </span>
       </button>

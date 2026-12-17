@@ -41,10 +41,10 @@ export function PullStrip() {
           return (
             <div key={streamId} className="flex items-center gap-2.5">
               <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/75">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/75">
                 {run.target}
               </span>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-800 dark:text-emerald-300">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-2xs text-emerald-800 dark:text-emerald-300">
                 Downloaded
               </span>
             </div>
@@ -58,11 +58,11 @@ export function PullStrip() {
               title={run.error ?? undefined}
             >
               <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
-              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/75">
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/75">
                 {run.target}
               </span>
               {/* The reason on screen, not only in a mouse-only tooltip. */}
-              <span className="min-w-0 max-w-[55%] truncate text-[11px] text-destructive">
+              <span className="min-w-0 max-w-[55%] truncate text-xs text-destructive">
                 Failed{run.error ? `: ${run.error}` : ""}
               </span>
             </div>
@@ -74,10 +74,10 @@ export function PullStrip() {
             <Download className="h-3.5 w-3.5 shrink-0 text-primary" />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate font-mono text-[11.5px] text-foreground/75">
+                <span className="truncate font-mono text-xs text-foreground/75">
                   {run.target}
                 </span>
-                <span className="shrink-0 text-[11px] tabular-nums text-foreground/50">
+                <span className="shrink-0 text-xs tabular-nums text-foreground/50">
                   {pct === null ? run.status : `${pct}%`}
                 </span>
               </div>
@@ -99,7 +99,7 @@ export function PullStrip() {
         );
       })}
       {anyLive && (
-        <p className="text-[10.5px] leading-snug text-foreground/45">
+        <p className="text-xs leading-snug text-foreground/45">
           Downloading in the background — keep going, it'll finish on its own.
         </p>
       )}

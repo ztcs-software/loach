@@ -12,6 +12,16 @@ const config: Config = {
       screens: { "2xl": "1400px" },
     },
     extend: {
+      // Two steps the default scale lacks: 11px for uppercase section labels,
+      // badges, keys and counts (nothing in the UI goes smaller), and 15px for
+      // card titles, the composer and chat messages. In rem, like the built-in
+      // sizes, so the Small / Normal / Large setting scales them too. `md`
+      // sets no line-height: on a chat reply it sits beside `prose-sm`, whose
+      // unitless leading the headings and paragraphs inside must keep.
+      fontSize: {
+        "2xs": ["0.6875rem", { lineHeight: "1rem" }],
+        md: "0.9375rem",
+      },
       fontFamily: {
         sans: [
           "Inter",
@@ -148,6 +158,16 @@ const config: Config = {
             // Keep every `prose-sm` override in this one `sm` key: a second
             // `sm` key in this object silently replaces the first.
             pre: { fontSize: "inherit" },
+            // The same cascade applies to every other size: `prose-sm` ships
+            // its own heading, table and inline-code sizes, so set in DEFAULT
+            // these never landed and a reply's `# h1` rendered at 2.14x the
+            // body, as large as a page title.
+            h1: { fontSize: "1.6em" },
+            h2: { fontSize: "1.3em" },
+            h3: { fontSize: "1.1em" },
+            h4: { fontSize: "1em" },
+            table: { fontSize: "0.92em" },
+            code: { fontSize: "0.875em" },
           },
         },
         DEFAULT: {
@@ -204,10 +224,10 @@ const config: Config = {
               fontWeight: "600",
               letterSpacing: "-0.005em",
             },
-            h1: { marginTop: "1.2em", marginBottom: "0.5em", fontSize: "1.6em" },
-            h2: { marginTop: "1.1em", marginBottom: "0.45em", fontSize: "1.3em" },
-            h3: { marginTop: "1em", marginBottom: "0.4em", fontSize: "1.1em" },
-            h4: { marginTop: "0.9em", marginBottom: "0.35em", fontSize: "1em" },
+            h1: { marginTop: "1.2em", marginBottom: "0.5em" },
+            h2: { marginTop: "1.1em", marginBottom: "0.45em" },
+            h3: { marginTop: "1em", marginBottom: "0.4em" },
+            h4: { marginTop: "0.9em", marginBottom: "0.35em" },
 
             // Subtle horizontal rule — replaces the heavy default 2px line
             // that was reading as an unintended UI divider in the chat.
@@ -235,7 +255,6 @@ const config: Config = {
               padding: "0.12em 0.38em",
               borderRadius: "0.35rem",
               fontWeight: "500",
-              fontSize: "0.875em",
               fontFamily: theme("fontFamily.mono").toString(),
             },
             "code::before": { content: "none" },
@@ -248,10 +267,10 @@ const config: Config = {
             // `fontSize: inherit` is load-bearing: `prose-sm` ships
             // `pre { font-size: 0.8571429em }`, which silently re-scaled the
             // size CodeBlock had already chosen. Its wrapper asks for
-            // 12.5px and the block rendered at ~10px — smaller than the
-            // 13px prose around it, in an app where code is a primary
+            // 13px and the block rendered at ~10px — smaller than the
+            // prose around it, in an app where code is a primary
             // content type. Inheriting hands sizing back to the component.
-            // (The inline-`code` rule above keeps its own 0.875em on
+            // (Inline `code` keeps its own 0.875em, set in the `sm` key, on
             // purpose — that one is a chip inside a sentence.)
             pre: {
               margin: 0,
@@ -299,7 +318,6 @@ const config: Config = {
             //     genuinely huge, individual cells will wrap rather than
             //     overflow.
             table: {
-              fontSize: "0.92em",
               lineHeight: "1.5",
               marginTop: "0.9em",
               marginBottom: "0.9em",

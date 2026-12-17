@@ -34,7 +34,7 @@ import { safeImageMime } from "@/lib/files";
 import { sourceTokens } from "@/lib/sources";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useToastStore } from "@/stores/toastStore";
-import type { LibraryItem } from "@/types";
+import type { LibraryItem, LibraryUsage } from "@/types";
 import {
   DatasetIcon,
   IndexBadge,
@@ -58,7 +58,7 @@ export function useDeleteLibraryItems() {
     const { items, datasets } = useLibraryStore.getState();
     const names = items.filter((i) => ids.includes(i.id)).map((i) => i.title);
     const inDatasets = datasets.filter((d) => d.item_ids.some((id) => ids.includes(id)));
-    let usage = { spaces: [] as string[], chats: 0 };
+    let usage: LibraryUsage = NO_USAGE;
     try {
       // Through its datasets too: a Space or chat that links a dataset loses
       // the item just the same.
@@ -82,13 +82,17 @@ export function useDeleteLibraryItems() {
   };
 }
 
-/** Where a Library delete reaches, for its confirmation: the Spaces by name
- *  and a count of chats. Shared by the three delete flows below. */
-function usagePlaces(usage: { spaces: string[]; chats: number }): string[] {
+const NO_USAGE: LibraryUsage = { spaces: [], chats: 0, agents: [] };
+
+/** Where a Library delete reaches, for its confirmation: the Spaces and
+ *  agents by name and a count of chats. Shared by the three delete flows. */
+function usagePlaces(usage: LibraryUsage): string[] {
   const where: string[] = [];
-  if (usage.spaces.length) {
-    where.push(`Space${usage.spaces.length === 1 ? "" : "s"} ${usage.spaces.map((s) => `“${s}”`).join(", ")}`);
-  }
+  const named = (what: string, names: string[]) => {
+    if (names.length) where.push(`${what}${names.length === 1 ? "" : "s"} ${names.map((n) => `“${n}”`).join(", ")}`);
+  };
+  named("Space", usage.spaces);
+  named("agent", usage.agents);
   if (usage.chats) where.push(`${usage.chats} chat${usage.chats === 1 ? "" : "s"}`);
   return where;
 }
@@ -100,7 +104,7 @@ export function useDeleteDataset() {
   return async (id: string) => {
     const ds = useLibraryStore.getState().datasets.find((d) => d.id === id);
     if (!ds) return false;
-    let usage = { spaces: [] as string[], chats: 0 };
+    let usage: LibraryUsage = NO_USAGE;
     try {
       usage = await libraryUsage({ itemIds: [], datasetIds: [id] });
     } catch {
@@ -137,7 +141,7 @@ export function useDeleteSelection() {
     // Through the datasets the items are in too, as for items alone.
     const reach = new Set(datasetIds);
     for (const d of datasets) if (d.item_ids.some((id) => itemIds.includes(id))) reach.add(d.id);
-    let usage = { spaces: [] as string[], chats: 0 };
+    let usage: LibraryUsage = NO_USAGE;
     try {
       usage = await libraryUsage({ itemIds, datasetIds: [...reach] });
     } catch {
@@ -334,7 +338,7 @@ export function TextEditorDialog() {
                 onChange={(e) => setBody(e.target.value)}
                 disabled={loading || loadFailed}
                 placeholder="Write or paste the text…"
-                className="min-h-[340px] rounded-2xl border-foreground/10 bg-foreground/[0.05] text-[13.5px] leading-relaxed"
+                className="min-h-[340px] rounded-2xl border-foreground/10 bg-foreground/[0.05] text-sm leading-relaxed"
                 onKeyDown={(e) => dialogEnter(e, () => void save(), { ready: canSave })}
               />
               {loading && (
@@ -743,7 +747,7 @@ export function ItemPreviewDialog() {
               className="mx-auto max-h-[60vh] rounded-xl object-contain"
             />
           ) : item.kind === "text" ? (
-            <Markdown content={full.content} className="text-[14px]" />
+            <Markdown content={full.content} className="text-sm" />
           ) : (
             <pre className="whitespace-pre-wrap break-words font-sans text-[13px] leading-relaxed text-foreground/80">
               {full.content}
@@ -756,7 +760,7 @@ export function ItemPreviewDialog() {
             {memberOf.map((d) => (
               <span
                 key={d.id}
-                className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-700 dark:text-violet-300"
+                className="inline-flex items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 text-xs text-violet-700 dark:text-violet-300"
               >
                 {d.name}
               </span>
@@ -765,14 +769,14 @@ export function ItemPreviewDialog() {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-foreground/15 px-2 py-0.5 text-[11px] text-foreground/55 transition-colors hover:border-foreground/30 hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-foreground/15 px-2 py-0.5 text-xs text-foreground/55 transition-colors hover:border-foreground/30 hover:text-foreground"
                 >
                   <Plus className="h-3 w-3" />
                   Add to dataset
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-72 min-w-[200px] overflow-y-auto">
-                <DropdownMenuLabel className="text-xs text-foreground/50">Datasets</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-foreground/50">Datasets</DropdownMenuLabel>
                 {others.length === 0 && (
                   <DropdownMenuItem disabled>
                     {datasets.length === 0 ? "No datasets yet" : "Already in all of them"}

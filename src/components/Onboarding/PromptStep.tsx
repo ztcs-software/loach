@@ -70,7 +70,7 @@ export function PromptStep({ onClose }: { onClose: () => void }) {
           >
             <span className="flex items-center gap-2">
               <Sparkles className="h-3.5 w-3.5 text-primary" />
-              <span className="text-[12.5px] font-medium">Display an example</span>
+              <span className="text-[13px] font-medium">Display an example</span>
             </span>
             <ChevronDown
               className={cn(
@@ -84,17 +84,17 @@ export function PromptStep({ onClose }: { onClose: () => void }) {
               id="onboarding-prompt-example"
               className="border-t border-foreground/[0.06] p-3.5"
             >
-              <p className="rounded-lg bg-foreground/[0.04] px-3 py-2.5 font-mono text-[12px] leading-relaxed text-foreground/75 whitespace-pre-wrap">
+              <p className="rounded-lg bg-foreground/[0.04] px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground/75 whitespace-pre-wrap">
                 {EXAMPLE_PROMPT}
               </p>
               <button
                 type="button"
                 onClick={() => setValue(EXAMPLE_PROMPT)}
-                className="mt-2 text-[11.5px] text-primary hover:underline underline-offset-2"
+                className="mt-2 text-xs text-primary hover:underline underline-offset-2"
               >
                 Use this example
               </button>
-              <p className="mt-2 text-[11px] text-foreground/50">
+              <p className="mt-2 text-xs text-foreground/50">
                 You can use template variables like{" "}
                 <span className="font-mono">{"{{CURRENT_DATE}}"}</span>,{" "}
                 <span className="font-mono">{"{{CURRENT_TIME}}"}</span>, or{" "}

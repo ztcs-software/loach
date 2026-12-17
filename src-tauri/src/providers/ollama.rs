@@ -9,10 +9,12 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::select;
 
-use super::{resolve_qualified, ChatRequest, ModelInfo};
+use super::{ChatRequest, GenerationParams, ModelInfo};
 use crate::db::Database;
 use crate::mcp::McpToolDef;
-use crate::stream::{admin_channel, event_channel, AdminEvent, CutOff, StreamEvent, StreamRegistry};
+use crate::stream::{
+    admin_channel, emit_text, event_channel, AdminEvent, CutOff, StreamEvent, StreamRegistry, SubTextTo,
+};
 
 /// Per-line ceiling for the NDJSON / SSE pump. A well-behaved provider sends
 /// frames in the low-kilobytes range; this cap is generous enough to fit any
@@ -34,14 +36,6 @@ const ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// answers `/api/tags` in single-digit ms; if we have to wait 5 s the
 /// answer for UX purposes is "no, treat it as down".
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Hard ceiling on tool-use turns in a single chat request. The first turn
-/// is the user's prompt → model reply; each subsequent turn is one
-/// "model called tools → we executed → model continues" round trip. 10
-/// is enough for any plausible chain (browse-then-summarise, multi-step
-/// repo investigation) and short enough that a confused model can't loop
-/// forever calling the same tool.
-const MAX_TOOL_TURNS: u32 = 10;
 
 /// Hard ceiling on tool calls accumulated in a single turn. Mirrors the
 /// OpenAI path's cap, for the same reason: the model server is untrusted.
@@ -757,6 +751,9 @@ pub async fn chat_stream(
         session_id: req.session_id.as_deref(),
         workspace_root: req.workspace_root.as_deref(),
         approval_wait_ms: Default::default(),
+        via: None,
+        parent: None,
+        skills: None,
     };
 
     // Defense-in-depth SSRF guard. Identical rationale to the OpenAI
@@ -776,39 +773,12 @@ pub async fn chat_stream(
         }
     }
 
-    // Seed the running conversation with system prompt + the messages the
-    // frontend handed us. We mutate this list as the multi-turn tool loop
-    // runs — each turn appends an assistant message (possibly with
-    // tool_calls) and any tool reply messages — so the next /api/chat call
-    // sees the full history.
-    let mut messages: Vec<Value> = Vec::new();
-    if let Some(sys) = req.system_prompt.as_deref() {
-        if !sys.is_empty() {
-            messages.push(json!({ "role": "system", "content": sys }));
-        }
-    }
-    for m in &req.messages {
-        let mut msg = json!({ "role": m.role, "content": m.content });
-        if !m.images.is_empty() {
-            msg["images"] = json!(m.images);
-        }
-        messages.push(msg);
-    }
-
-    let tools_json: Option<Value> = if req.tools.is_empty() {
-        None
-    } else {
-        Some(json!(req
-            .tools
-            .iter()
-            .map(ollama_tool_def)
-            .collect::<Vec<_>>()))
-    };
+    let tools_json = tools_json(&req.tools);
 
     // How long Ollama should keep this model resident after the request.
-    // Read once per stream from the global setting and sent on every turn so
-    // each round-trip resets the idle timer. Unset → omit the field and let
-    // Ollama apply its 5-minute default (Loach's pre-setting behaviour).
+    // Read once per stream from the global setting and sent on every round
+    // so each round-trip resets the idle timer. Unset → omit the field and
+    // let Ollama apply its 5-minute default (Loach's pre-setting behaviour).
     let keep_alive: Option<Value> = db
         .get_setting("ollama_keep_alive")
         .ok()
@@ -816,203 +786,290 @@ pub async fn chat_stream(
         .as_deref()
         .and_then(keep_alive_value);
 
-    let start = Instant::now();
-    let mut total_tokens: u32 = 0;
-    let mut think_already_drop: bool = false; // sticky retry guard across turns
-    // Authoritative token count from Ollama's final `done: true` chunk
-    // (`eval_count`). Preferred over the per-chunk approximation —
-    // faster local models routinely batch several tokens per chunk.
-    let mut reported_tokens: Option<u32> = None;
-    // Accumulated decode time (eval_duration, ns) across turns, paired with
-    // reported_tokens to compute an accurate generation rate at the end.
-    let mut reported_eval_ns: Option<u64> = None;
+    let budget = crate::agent::Budget::new(
+        req.params.num_ctx,
+        req.params.max_tokens,
+        tools_json.as_ref().map_or(0, |t| t.to_string().chars().count()),
+    );
+    let mut wire = OllamaWire {
+        app: &app,
+        http: &http,
+        req: &req,
+        channel: channel.clone(),
+        stream_id: req.stream_id.clone(),
+        cancel: &cancel,
+        registry: &registry,
+        text_to: None,
+        options: build_options(&req.params),
+        think: req.params.think,
+        tools_json,
+        keep_alive,
+        think_dropped: false,
+        total_tokens: 0,
+        reported_tokens: None,
+        reported_eval_ns: None,
+    };
+    let messages = build_messages(&req, wire.tools_json.is_some());
+    let rounds = crate::agent::Rounds::new(req.max_tool_rounds);
+    crate::agent::run(
+        &mut wire,
+        messages,
+        crate::agent::Run {
+            app: &app,
+            channel: &channel,
+            registry: &registry,
+            cancel: &cancel,
+            stream_id: &req.stream_id,
+            tools: &req.tools,
+            tool_ctx: &tool_ctx,
+            rounds: &rounds,
+            budget,
+            delegation: req.delegation.as_deref(),
+            user_delegation: req.delegate_first.as_ref(),
+        },
+    )
+    .await
+}
 
-    for turn in 0..MAX_TOOL_TURNS {
-        // Keep the running history under the soft cap before each turn.
-        super::bound_messages_payload(&mut messages);
+/// The tool definitions as `/api/chat` takes them; `None` for none.
+fn tools_json(tools: &[McpToolDef]) -> Option<Value> {
+    (!tools.is_empty()).then(|| json!(tools.iter().map(ollama_tool_def).collect::<Vec<_>>()))
+}
 
+/// The conversation as `/api/chat` takes it: the system prompt, then each
+/// turn — an earlier reply after the tool calls it made, when it made any
+/// (`agent::history`). The agent loop appends to it as a reply's rounds go.
+/// `structured`: the request offers tools, so earlier calls go back as tool
+/// turns rather than text.
+fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
+    let mut messages: Vec<Value> = Vec::new();
+    if let Some(sys) = req.system_prompt.as_deref() {
+        if !sys.is_empty() {
+            messages.push(json!({ "role": "system", "content": sys }));
+        }
+    }
+    for m in &req.messages {
+        let replayed = crate::agent::replay(&OllamaShape, m, structured);
+        let called = !replayed.turns.is_empty();
+        messages.extend(replayed.turns);
+        // A reply that only called tools has nothing more to say.
+        if called && replayed.text.is_empty() {
+            continue;
+        }
+        let mut msg = json!({ "role": m.role, "content": replayed.text });
+        if !m.images.is_empty() {
+            msg["images"] = json!(m.images);
+        }
+        messages.push(msg);
+    }
+    messages
+}
+
+/// One reply's connection to `/api/chat`, round after round — or a
+/// sub-agent's (`fork`).
+struct OllamaWire<'a> {
+    app: &'a AppHandle,
+    http: &'a Client,
+    req: &'a ChatRequest,
+    /// Where its events go: the chat's channel, or a sub-agent's, which
+    /// nobody listens on.
+    channel: String,
+    stream_id: String,
+    cancel: &'a Arc<tokio::sync::Notify>,
+    registry: &'a StreamRegistry,
+    /// A sub-agent's: where its text goes instead (`Fork::text_to`).
+    text_to: Option<SubTextTo>,
+    options: Value,
+    /// The Thinking setting: the reply's, or a sub-agent's own.
+    think: Option<bool>,
+    tools_json: Option<Value>,
+    keep_alive: Option<Value>,
+    /// The server refused `think` for this model once: it isn't sent again.
+    think_dropped: bool,
+    /// Content chunks streamed, the fallback token count.
+    total_tokens: u32,
+    /// Authoritative token count from each round's final `done: true`
+    /// chunk (`eval_count`), summed. Preferred over the chunk count —
+    /// faster local models routinely batch several tokens per chunk.
+    reported_tokens: Option<u32>,
+    /// Decode time (`eval_duration`, ns) across rounds, paired with
+    /// `reported_tokens` for an accurate generation rate.
+    reported_eval_ns: Option<u64>,
+}
+
+impl crate::agent::Wire for OllamaWire<'_> {
+    async fn round(&mut self, messages: &[Value], last: bool) -> Result<Option<crate::agent::Round>> {
         let mut body = json!({
-            "model": req.model,
+            "model": self.req.model,
             "messages": messages,
             "stream": true,
-            "options": build_options(&req),
+            "options": self.options,
         });
-        if let Some(ka) = keep_alive.as_ref() {
+        if let Some(ka) = self.keep_alive.as_ref() {
             body["keep_alive"] = ka.clone();
         }
-        if let Some(t) = req.params.think {
-            if !think_already_drop {
+        if let Some(t) = self.think {
+            if !self.think_dropped {
                 body["think"] = json!(t);
             }
         }
         // The last round goes out without tools, so a model still reaching
         // for them answers with what it has — rather than asking for calls
         // that would run (and be approved) with nothing left to read them.
-        if let Some(tools) = tools_json.as_ref().filter(|_| turn + 1 < MAX_TOOL_TURNS) {
+        if let Some(tools) = self.tools_json.as_ref().filter(|_| !last) {
             body["tools"] = tools.clone();
         }
 
-        // What the model says this turn, kept for the history should the
-        // turn end in tool calls.
-        let mut turn_text = String::new();
-        // Whether this turn stopped at a length limit, and which.
+        let mut text = String::new();
         let mut cut_off: Option<CutOff> = None;
-        let outcome = match run_one_turn(
-            &app,
-            &http,
-            &req.base_url,
-            &channel,
-            &cancel,
+        let outcome = run_one_turn(
+            self.app,
+            self.http,
+            &self.req.base_url,
+            &self.channel,
+            self.text_to.as_ref(),
+            self.cancel,
             &mut body,
-            &mut total_tokens,
-            &mut reported_tokens,
-            &mut reported_eval_ns,
-            &mut think_already_drop,
-            &mut turn_text,
+            &mut self.total_tokens,
+            &mut self.reported_tokens,
+            &mut self.reported_eval_ns,
+            &mut self.think_dropped,
+            &mut text,
             &mut cut_off,
-            &req.stream_id,
-            &registry,
+            &self.stream_id,
+            self.registry,
         )
-        .await?
-        {
-            Some(o) => o,
-            // Cancellation already drained — nothing more to do.
-            None => return Ok(()),
-        };
+        .await?;
+        Ok(outcome.map(|outcome| {
+            let calls: Vec<crate::agent::ToolRequest> = match outcome {
+                TurnOutcome::Done => Vec::new(),
+                TurnOutcome::Tools(calls) => calls.iter().filter_map(tool_request).collect(),
+            };
+            let end = if calls.is_empty() {
+                crate::agent::RoundEnd::Done(cut_off)
+            } else {
+                crate::agent::RoundEnd::Tools(calls)
+            };
+            crate::agent::Round { text, end }
+        }))
+    }
 
-        match outcome {
-            TurnOutcome::Done => {
-                let tokens_for_metrics = reported_tokens.unwrap_or(total_tokens);
-                emit_metrics(
-                    &app,
-                    &channel,
-                    tokens_for_metrics,
-                    reported_eval_ns,
-                    start,
-                    tool_ctx.approval_wait(),
-                );
-                let _ = app.emit(&channel, StreamEvent::Done { cut_off, tools: !req.tools.is_empty() });
-                registry.finish_own(&req.stream_id, &cancel);
-                return Ok(());
-            }
-            // Asked for tools on the last round anyway: nothing would read
-            // their results, so don't run them.
-            TurnOutcome::Tools(_) if turn + 1 == MAX_TOOL_TURNS => break,
-            TurnOutcome::Tools(calls) => {
-                // Append the assistant turn including the tool_calls block,
-                // so subsequent /api/chat calls see the full conversation —
-                // the text the model streamed before its calls included, or
-                // it saw no trace of that preamble and said it all again.
-                // We use `Value::Null` for content (rather than "") when it
-                // said nothing, because strict OpenAI-compat gateways reject
-                // empty strings here; recent Ollama accepts both, so Null is
-                // the safer choice.
-                messages.push(json!({
-                    "role": "assistant",
-                    "content": if turn_text.is_empty() { Value::Null } else { json!(turn_text) },
-                    "tool_calls": calls
-                        .iter()
-                        .map(serialise_tool_call)
-                        .collect::<Vec<_>>(),
-                }));
+    fn emit_metrics(&self, app: &AppHandle, channel: &str, start: Instant, waited: Duration) {
+        emit_metrics(
+            app,
+            channel,
+            self.reported_tokens.unwrap_or(self.total_tokens),
+            self.reported_eval_ns,
+            start,
+            waited,
+        );
+    }
 
-                for (idx, call) in calls.iter().enumerate() {
-                    let Some(func) = call.function.as_ref() else {
-                        continue;
-                    };
-                    let call_id = format!("call_{turn}_{idx}");
-                    let (tool_def, tool_name) = match resolve_qualified(&req.tools, &func.name) {
-                        Some(pair) => pair,
-                        None => {
-                            let msg = format!(
-                                "unknown tool `{}` — server may have been disabled",
-                                func.name
-                            );
-                            super::emit_unknown_tool_call(
-                                &app,
-                                &channel,
-                                &call_id,
-                                &func.name,
-                                normalise_args(&func.arguments),
-                            );
-                            let _ = app.emit(
-                                &channel,
-                                StreamEvent::ToolResult {
-                                    id: call_id.clone(),
-                                    content: msg.clone(),
-                                    is_error: true,
-                                    attachments: Vec::new(),
-                                    denied: false,
-                                    timed_out: false,
-                                },
-                            );
-                            messages.push(json!({
-                                "role": "tool",
-                                // Ollama's documented field is `name`;
-                                // `tool_name` is accepted by recent builds
-                                // but older deploys ignore it (and then
-                                // mis-thread the tool reply). Send `name`
-                                // and include `tool_name` as a belt-and-
-                                // braces alias.
-                                "name": func.name,
-                                "tool_name": func.name,
-                                "content": msg,
-                            }));
-                            continue;
-                        }
-                    };
-
-                    let args = normalise_args(&func.arguments);
-
-                    // Emits ToolCall, asks the user first when the server
-                    // requires it, dispatches (honouring Stop throughout),
-                    // emits ToolResult. `None` = cancelled mid-way.
-                    let Some(outcome) = super::execute_tool_call(
-                        &tool_ctx,
-                        &call_id,
-                        tool_def,
-                        &tool_name,
-                        &args,
-                    )
-                    .await
-                    else {
-                        let _ = app.emit(&channel, StreamEvent::Cancelled);
-                        registry.finish_own(&req.stream_id, &cancel);
-                        return Ok(());
-                    };
-
-                    messages.push(json!({
-                        "role": "tool",
-                        // Ollama's documented field is `name`; `tool_name`
-                        // is accepted by recent builds but older deploys
-                        // ignore it (and then mis-thread the tool reply).
-                        // Send `name` and include `tool_name` as a belt-
-                        // and-braces alias.
-                        "name": func.name,
-                        "tool_name": func.name,
-                        "content": outcome.for_model,
-                    }));
-                }
-                // Fall through — loop again to give the model the tool
-                // results and let it continue.
-            }
+    fn fork(&self, f: crate::agent::Fork<'_>) -> Self {
+        OllamaWire {
+            app: self.app,
+            http: self.http,
+            req: self.req,
+            channel: f.channel,
+            stream_id: f.stream_id,
+            cancel: self.cancel,
+            registry: self.registry,
+            text_to: Some(f.text_to),
+            // `params` keeps the reply's `num_ctx`: another context length
+            // has Ollama reload the model.
+            options: build_options(&f.params),
+            think: f.params.think,
+            tools_json: tools_json(f.tools),
+            keep_alive: self.keep_alive.clone(),
+            think_dropped: self.think_dropped,
+            total_tokens: 0,
+            reported_tokens: None,
+            reported_eval_ns: None,
         }
     }
 
-    // Hit the turn cap. Emit Error rather than Token+Done so the frontend's
-    // `finishRunning` is called with `reason: "error"` — that skips the
-    // memory-extractor pass we'd otherwise run on a half-finished turn.
-    let _ = app.emit(
-        &channel,
-        StreamEvent::Error {
-            message: format!(
-                "Stopped after {MAX_TOOL_TURNS} tool-use turns — the model kept asking \
-                 for tools. Either it's stuck or the task needs more turns than Loach permits."
-            ),
-        },
-    );
-    registry.finish_own(&req.stream_id, &cancel);
-    Ok(())
+    fn absorb(&mut self, sub: Self) {
+        // Summed as a round of this wire's own would be.
+        self.total_tokens = self.total_tokens.saturating_add(sub.total_tokens);
+        if let Some(n) = sub.reported_tokens {
+            self.reported_tokens = Some(self.reported_tokens.unwrap_or(0).saturating_add(n));
+        }
+        if let Some(d) = sub.reported_eval_ns {
+            self.reported_eval_ns = Some(self.reported_eval_ns.unwrap_or(0).saturating_add(d));
+        }
+    }
+}
+
+impl crate::agent::Shape for OllamaWire<'_> {
+    fn assistant_turn(&self, text: &str, calls: &[crate::agent::ToolRequest]) -> Value {
+        OllamaShape.assistant_turn(text, calls)
+    }
+
+    fn tool_turn(&self, call: &crate::agent::ToolRequest, content: &str) -> Value {
+        OllamaShape.tool_turn(call, content)
+    }
+
+    fn wire_arguments(&self, arguments: &Value) -> Value {
+        OllamaShape.wire_arguments(arguments)
+    }
+}
+
+/// How `/api/chat` takes tool calls and their results in the history.
+struct OllamaShape;
+
+impl crate::agent::Shape for OllamaShape {
+    fn assistant_turn(&self, text: &str, calls: &[crate::agent::ToolRequest]) -> Value {
+        history_assistant(text, calls)
+    }
+
+    fn tool_turn(&self, call: &crate::agent::ToolRequest, content: &str) -> Value {
+        history_tool(call, content)
+    }
+
+    fn wire_arguments(&self, arguments: &Value) -> Value {
+        normalise_args(arguments)
+    }
+}
+
+/// A streamed call as the agent loop runs it. `None` for an entry without a
+/// `function` (seen from forks mid-stream), which has nothing to run.
+fn tool_request(call: &OllamaToolCall) -> Option<crate::agent::ToolRequest> {
+    let f = call.function.as_ref()?;
+    let arguments = normalise_args(&f.arguments);
+    Some(crate::agent::ToolRequest {
+        name: f.name.clone(),
+        wire_arguments: arguments.clone(),
+        arguments,
+        // Ollama pairs a result with its call by order and name, not id.
+        wire_id: String::new(),
+    })
+}
+
+/// The assistant turn that asked for `calls`. The arguments go back
+/// normalised — the stringified variant some builds send confused later
+/// rounds. Content is `null` when the model said nothing first: strict
+/// gateways reject an empty string there; recent Ollama accepts both.
+fn history_assistant(text: &str, calls: &[crate::agent::ToolRequest]) -> Value {
+    json!({
+        "role": "assistant",
+        "content": if text.is_empty() { Value::Null } else { json!(text) },
+        "tool_calls": calls
+            .iter()
+            .map(|c| json!({ "function": { "name": c.name, "arguments": c.wire_arguments } }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// A call's result. Ollama's documented field is `name`; `tool_name` is
+/// accepted by recent builds but older deploys ignore it (and then
+/// mis-thread the tool reply), so both go.
+fn history_tool(call: &crate::agent::ToolRequest, content: &str) -> Value {
+    json!({
+        "role": "tool",
+        "name": call.name,
+        "tool_name": call.name,
+        "content": content,
+    })
 }
 
 /// Run a single /api/chat round-trip. Streams tokens + thinking deltas, and
@@ -1025,6 +1082,7 @@ async fn run_one_turn(
     http: &Client,
     base_url: &str,
     channel: &str,
+    text_to: Option<&SubTextTo>,
     cancel: &Arc<tokio::sync::Notify>,
     body: &mut Value,
     total_tokens: &mut u32,
@@ -1112,28 +1170,23 @@ async fn run_one_turn(
                 }
             };
         } else {
-            let _ = app.emit(
-                channel,
-                StreamEvent::Error {
-                    message: format!("Ollama HTTP {status}: {text}"),
-                },
-            );
+            // The error says what the event does: a sub-agent's event goes
+            // to a channel nothing listens on, and its `delegate` card shows
+            // the error instead.
+            let message = format!("Ollama HTTP {status}: {text}");
+            let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
             registry.finish_own(stream_id, cancel);
-            return Err(anyhow!("ollama http error"));
+            return Err(anyhow!(message));
         }
     }
 
     if !resp.status().is_success() {
         let status = resp.status();
         let text = super::error_body(resp).await;
-        let _ = app.emit(
-            channel,
-            StreamEvent::Error {
-                message: format!("Ollama HTTP {status}: {text}"),
-            },
-        );
+        let message = format!("Ollama HTTP {status}: {text}");
+        let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
         registry.finish_own(stream_id, cancel);
-        return Err(anyhow!("ollama http error"));
+        return Err(anyhow!(message));
     }
 
     let mut byte_stream = resp.bytes_stream();
@@ -1248,16 +1301,10 @@ async fn run_one_turn(
                             }
                         }
                         if !pending_think.is_empty() {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Thinking { delta: pending_think },
-                            );
+                            emit_text(app, channel, text_to, pending_think, true);
                         }
                         if !pending_token.is_empty() {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Token { delta: pending_token },
-                            );
+                            emit_text(app, channel, text_to, pending_token, false);
                         }
                         // The text so far went out above; the reply ends
                         // here as an error, not Done.
@@ -1404,9 +1451,8 @@ pub fn keep_alive_value(setting: &str) -> Option<Value> {
     }
 }
 
-fn build_options(req: &ChatRequest) -> Value {
+fn build_options(p: &GenerationParams) -> Value {
     let mut o = serde_json::Map::new();
-    let p = &req.params;
     if let Some(v) = p.temperature {
         o.insert("temperature".into(), json!(v));
     }
@@ -1458,22 +1504,6 @@ pub(crate) fn ollama_tool_def(def: &McpToolDef) -> Value {
     }
     function.insert("parameters".into(), def.input_schema.clone());
     json!({ "type": "function", "function": function })
-}
-
-fn serialise_tool_call(call: &OllamaToolCall) -> Value {
-    let name = call
-        .function
-        .as_ref()
-        .map(|f| f.name.clone())
-        .unwrap_or_default();
-    let args = call
-        .function
-        .as_ref()
-        .map(|f| normalise_args(&f.arguments))
-        .unwrap_or_else(|| json!({}));
-    json!({
-        "function": { "name": name, "arguments": args }
-    })
 }
 
 /// Some Ollama builds (and the OpenAI compat passes) hand `arguments` as a
@@ -1592,7 +1622,7 @@ mod tests {
             "params": { "num_ctx": 4096, "num_gpu": 20, "low_vram": true },
         }))
         .expect("parameters saved by an older version still parse");
-        assert_eq!(build_options(&req), json!({ "num_ctx": 4096, "num_gpu": 20 }));
+        assert_eq!(build_options(&req.params), json!({ "num_ctx": 4096, "num_gpu": 20 }));
     }
 
     // --- normalise_args -------------------------------------------------------
@@ -1625,34 +1655,40 @@ mod tests {
         assert_eq!(normalise_args(&Value::Null), json!({}));
     }
 
-    // --- serialise_tool_call ----------------------------------------------------
+    // --- tool calls in the history ---------------------------------------------
 
     #[test]
-    fn serialise_tool_call_round_trips_into_history_shape() {
+    fn a_call_goes_back_into_the_history_with_normalised_arguments() {
         // The echo of the model's own call that we put back into the
         // transcript must carry normalised arguments — feeding the
-        // stringified variant back verbatim confuses follow-up turns.
+        // stringified variant back verbatim confuses follow-up rounds.
         let call = OllamaToolCall {
             function: Some(OllamaToolFn {
                 name: "get_weather".into(),
                 arguments: Value::String(r#"{"city":"Oslo"}"#.into()),
             }),
         };
+        let req = tool_request(&call).expect("a call with a function");
+        assert_eq!(req.arguments, json!({ "city": "Oslo" }));
         assert_eq!(
-            serialise_tool_call(&call),
-            json!({ "function": { "name": "get_weather", "arguments": { "city": "Oslo" } } })
+            history_assistant("", std::slice::from_ref(&req)),
+            json!({
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{ "function": { "name": "get_weather", "arguments": { "city": "Oslo" } } }],
+            })
+        );
+        assert_eq!(
+            history_tool(&req, "sunny"),
+            json!({ "role": "tool", "name": "get_weather", "tool_name": "get_weather", "content": "sunny" })
         );
     }
 
     #[test]
-    fn serialise_tool_call_tolerates_missing_function() {
+    fn a_call_without_a_function_has_nothing_to_run() {
         // A `tool_calls` entry with no `function` body (seen from forks
-        // mid-stream) serialises to an empty shell rather than panicking.
-        let call = OllamaToolCall { function: None };
-        assert_eq!(
-            serialise_tool_call(&call),
-            json!({ "function": { "name": "", "arguments": {} } })
-        );
+        // mid-stream) is passed over rather than run as a nameless tool.
+        assert!(tool_request(&OllamaToolCall { function: None }).is_none());
     }
 
     // --- OllamaChunk ------------------------------------------------------------

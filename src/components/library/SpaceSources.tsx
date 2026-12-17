@@ -186,7 +186,7 @@ export function SpaceSourcesTab({
         </div>
         {count > 0 && (
           <div className="mt-3">
-            <div className="flex items-center justify-between text-[11px] text-foreground/50">
+            <div className="flex items-center justify-between text-xs text-foreground/50">
               <span>
                 ~{formatTokens(tokens)} tokens in {count} source{count === 1 ? "" : "s"} ·{" "}
                 <span className="font-medium text-foreground/70">
@@ -385,8 +385,8 @@ export function SpaceSourcesTab({
 
       {empty && (
         <div className="flex flex-col items-center rounded-xl border border-foreground/10 bg-foreground/[0.015] px-6 py-10 text-center">
-          <p className="text-sm text-foreground/60">No sources yet.</p>
-          <p className="mt-1 max-w-sm text-xs text-foreground/45">
+          <p className="text-sm font-medium text-foreground/85">No sources yet.</p>
+          <p className="mt-1 max-w-sm text-[13px] text-foreground/55">
             Upload files just for this Space, or link datasets, texts, files and links from your
             Library.
           </p>
@@ -544,9 +544,9 @@ function SourceRow({
         className="min-w-0 flex-1 text-left disabled:cursor-default"
       >
         <span className="block truncate text-foreground/85">{title}</span>
-        <span className="block truncate text-[11px] text-foreground/45">{sub}</span>
+        <span className="block truncate text-xs text-foreground/45">{sub}</span>
       </button>
-      <span className="shrink-0 text-[11px] tabular-nums text-foreground/40">
+      <span className="shrink-0 text-xs tabular-nums text-foreground/40">
         {typeof tokens === "string" ? tokens : `~${formatTokens(tokens)}`}
       </span>
       {actions}

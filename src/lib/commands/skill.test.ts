@@ -4,13 +4,13 @@
 // skills are off.
 
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import type { Session, SkillCatalog } from "@/types";
+import type { Agent, Session, SkillCatalog } from "@/types";
 
 const catalog: SkillCatalog = {
   skills: [
-    { name: "pdf", description: "Work with PDFs", path: "/s/pdf", source: "loach", enabled: true, warnings: [] },
-    { name: "pdf-forms", description: "Fill PDF forms", path: "/s/pdf-forms", source: "agents", enabled: true, warnings: [] },
-    { name: "docx", description: "Word files", path: "/s/docx", source: "loach", enabled: false, warnings: [] },
+    { name: "pdf", description: "Work with PDFs", path: "/s/pdf", source: "loach", enabled: true, instructions_chars: 100, warnings: [] },
+    { name: "pdf-forms", description: "Fill PDF forms", path: "/s/pdf-forms", source: "agents", enabled: true, instructions_chars: 100, warnings: [] },
+    { name: "docx", description: "Word files", path: "/s/docx", source: "loach", enabled: false, instructions_chars: 100, warnings: [] },
   ],
   problems: [],
 };
@@ -25,6 +25,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 });
 
 import { dispatch } from "./dispatch";
+import { useAgentStore } from "@/stores/agentStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -45,6 +46,7 @@ describe("/skill", () => {
       sessions: [{ id: "chat-1", space_id: null } as Session],
       activeSessionId: "chat-1",
     });
+    useAgentStore.setState({ agents: [] });
   });
 
   it("loads an exact name even when it is part of another", async () => {
@@ -80,6 +82,18 @@ describe("/skill", () => {
         ],
       },
     });
+  });
+
+  it("counts the skills the chat's agent preloads as loaded", async () => {
+    useAgentStore.setState({ agents: [{ id: "a-1", skills_json: '["pdf"]' } as Agent] });
+    useChatStore.setState({ sessions: [{ id: "chat-1", space_id: null, agent_id: "a-1" } as Session] });
+    const listed = await dispatch("/skill", deps);
+    expect(listed).toMatchObject({
+      result: { kind: "list", items: [{ label: "pdf", detail: "loaded by its agent" }, { label: "pdf-forms" }] },
+    });
+    const outcome = await dispatch("/skill pdf", deps);
+    expect(outcome).toMatchObject({ result: { kind: "toast", title: "Already loaded" } });
+    expect(setSessionSkill).not.toHaveBeenCalled();
   });
 
   it("refuses while skills are off", async () => {

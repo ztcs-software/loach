@@ -315,6 +315,13 @@
 }
 
 @layer components {
+  /* Uppercase section label ("eyebrow") — sidebar captions, menu group
+     labels, form labels, page section headings. One definition so they stop
+     drifting between 10px and 12px; colour stays with each caller. */
+  .eyebrow {
+    @apply text-2xs font-semibold uppercase tracking-[0.12em];
+  }
+
   /* Translucent glass — sidebar / titlebar.
      `backdrop-filter` is written unprefixed only, here and in every glass
      rule below. Lightning CSS (Vite's minifier) deletes the unprefixed copy
@@ -537,20 +544,13 @@ html.font-size-large   { --font-scale: 1.05; }
 
 /* Override absolute pixel text utilities so they scale with --font-scale.
    These rules sit after `@tailwind utilities` in the bundle, so source
-   order wins the cascade — no !important needed. */
-.text-\[10px\]    { font-size: calc(10px   * var(--font-scale, 0.93)); }
-.text-\[10\.5px\] { font-size: calc(10.5px * var(--font-scale, 0.93)); }
-.text-\[11px\]    { font-size: calc(11px   * var(--font-scale, 0.93)); }
-.text-\[11\.5px\] { font-size: calc(11.5px * var(--font-scale, 0.93)); }
-.text-\[12px\]    { font-size: calc(12px   * var(--font-scale, 0.93)); }
-.text-\[12\.5px\] { font-size: calc(12.5px * var(--font-scale, 0.93)); }
+   order wins the cascade — no !important needed.
+
+   The type scale is 2xs (11) · xs (12) · 13 · sm (14) · md (15) · base (16)
+   · lg (18) and up, all rem except 13px, which Tailwind has no name for.
+   A new arbitrary pixel size needs a line here too, or it won't follow the
+   Small / Large setting — better to pick a step from the scale. */
 .text-\[13px\]    { font-size: calc(13px   * var(--font-scale, 0.93)); }
-.text-\[13\.5px\] { font-size: calc(13.5px * var(--font-scale, 0.93)); }
-.text-\[14px\]    { font-size: calc(14px   * var(--font-scale, 0.93)); }
-.text-\[14\.5px\] { font-size: calc(14.5px * var(--font-scale, 0.93)); }
-.text-\[15px\]    { font-size: calc(15px   * var(--font-scale, 0.93)); }
-.text-\[20px\]    { font-size: calc(20px   * var(--font-scale, 0.93)); }
-.text-\[22px\]    { font-size: calc(22px   * var(--font-scale, 0.93)); }
 
 /* =========================================================================
    Contrast lift for `text-foreground/<opacity>` utilities
@@ -581,6 +581,13 @@ html.font-size-large   { --font-scale: 1.05; }
 .text-foreground\/85 { color: hsl(var(--foreground) / 0.96); }
 .text-foreground\/90 { color: hsl(var(--foreground) / 0.98); }
 .text-foreground\/95 { color: hsl(var(--foreground)); }
+
+/* Native control chrome (number spinners, date pickers) drew light in dark
+   mode — a white spinner on a dark field. Scoped to inputs: a root-wide
+   color-scheme also changes how embedded documents are painted. */
+.dark input {
+  color-scheme: dark;
+}
 
 /* Light theme: the low tiers lifted further. Over the Aurora background's
    peach band (around rgb(245,200,185)) the values above left /40 at about
