@@ -178,7 +178,7 @@ export function AgentsView() {
       <PageHeader
         icon={Bot}
         title="Agents & Skills"
-        description="An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or by typing @. Skills teach the model a kind of task; an agent can narrow which ones it gets."
+        description="Agents are saved setups for a kind of work: instructions, a model and tools. Pick one for a chat from the composer's + menu or by typing @. Skills teach the model a kind of task."
         actions={
           <div className={cn("flex items-center gap-2", tab !== "agents" && "invisible")}>
             <Button variant="outline" onClick={() => void importAgentFile()}>
