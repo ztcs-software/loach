@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   Cpu,
-  ExternalLink,
   MoreHorizontal,
   Pencil,
   Play,
@@ -107,13 +106,22 @@ export function SnippetsLibrary() {
       <PageHeader
         icon={SquareTerminal}
         title="Snippets"
-        description="Reusable prompts. Run one to start a fresh chat with the prompt filled in — and its model already picked, if it has one."
+        description={
+          <>
+            Reusable prompts. Run one to start a fresh chat with the prompt filled in — and its model already picked,
+            if it has one. Find ideas in the{" "}
+            <button
+              type="button"
+              onClick={() => void openExternal(PROMPT_GALLERY_URL)}
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Prompt Gallery
+            </button>
+            .
+          </>
+        }
         actions={
           <>
-            <Button variant="ghost" onClick={() => void openExternal(PROMPT_GALLERY_URL)}>
-              Prompt gallery
-              <ExternalLink />
-            </Button>
             <Button
               variant="outline"
               onClick={() => useUIStore.getState().setPillCustomizerSet(pickSuggestionSet())}
