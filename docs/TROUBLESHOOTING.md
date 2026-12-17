@@ -190,13 +190,17 @@ Tokens** and **Repeat Penalty** only appear in its **Advanced** view:
   **Context Length** instead: the prompt and the reply share the window,
   and Max Tokens can't raise it. Every enabled tool's definition goes out
   with each request — with many of them on, they alone can take most of an
-  8K window. Raise Context Length, or switch off the tools you don't use in
-  **Settings → Tools**.
+  8K window. Raise Context Length — on an OpenAI-compatible chat, raise the
+  model's context length on its server instead, since the server decides
+  it — or switch off the tools you don't use in **Settings → Tools**.
 - Raise **Context Length** if the model is forgetting earlier turns. A
   longer context uses more VRAM.
 - Increase **Repeat Penalty** (default 1.1; try up to 1.3) if the model
-  loops. On an OpenAI-compatible chat, Context Length and Repeat Penalty
-  are ignored — use **Frequency Penalty** for loops instead.
+  loops. On an OpenAI-compatible chat Repeat Penalty is ignored — use
+  **Frequency Penalty** for loops instead — and Context Length isn't sent
+  to the server, which decides its own window; Loach still sizes Library
+  sources, the context bar and how much earlier tool output a reply keeps
+  by it, so set it to your model's window.
 - Click **Reset to defaults** (or **Reset to model defaults**) below the
   sliders to discard per-chat overrides and fall back to the Space's and
   model's defaults.
@@ -514,7 +518,9 @@ an error.
 6. Loach connects directly, never through a proxy — a server reachable
    only through one won't answer.
 7. Chats reuse each server's tool list, and its last error, for about
-   5 minutes. If **Test connection** now works but a chat still reports
+   5 minutes, and the first message after that still gets the old one
+   while Loach fetches a fresh list. If **Test connection** now works but
+   a chat still reports
    the old error or misses a new tool, save the server in **Settings →
    MCP** (or switch it off and on) to refresh straight away.
 
@@ -563,7 +569,8 @@ composer, or when you send a message with it enabled.)
    starts it afresh on the next call; to restart it sooner, disable and
    re-enable it.
 8. Chats reuse each server's tool list, and its last error, for about
-   5 minutes — so after a fix (step 4's warm-up included), a chat can
+   5 minutes, and for one more message after that while Loach fetches a
+   fresh list — so after a fix (step 4's warm-up included), a chat can
    report the old error even though **Test connection** works. Save the
    server in **Settings → MCP** (or switch it off and on) to refresh
    straight away.
@@ -581,13 +588,18 @@ unless their host couldn't be looked up during the import (offline, off
 the VPN), in which case they arrive switched off too; turn them on once
 the host is reachable again. So does a server whose address is
 link-local (`169.254.x.x`, `fe80::`): Loach never connects to those, so it
-stays off until you point it at another address.
+stays off until you point it at another address. And so does any server
+whose URL or arguments had a credential replaced by `REDACTED` (below):
+left on, it would run with the placeholder as its key.
 
 Backups never contain MCP headers or environment variables, and a URL's
 credentials, the value after a `--token`-style argument and a credential
 passed as `NAME=value` come back as `REDACTED` — as does every query value
 in an HTTP server's URL — so after an import, re-enter any `Authorization`
-header, API-key variable, URL or redacted argument a server needs.
+header, API-key variable, URL or redacted argument a server needs. An
+imported server also goes back to asking before each tool call — its
+auto-approve and **Always allow** answers aren't restored — unless this
+install already has that server pointed at the same program or address.
 
 A server whose name breaks the naming rules (from a backup made before
 them) is imported under a fixed-up name rather than failing the import.
@@ -640,7 +652,9 @@ it couldn't do something.
 **Solution.**
 
 - `delegate` is only offered when **Settings → Tools → Sub-agents** is on,
-  the chat has other tools, and one of your agents other than the chat's
+  the chat has other tools (or its agent ticks a sub-agent in its tool
+  list, or you use `/delegate`), and one of your agents other than the
+  chat's
   own has **Sub-agent** switched on in its editor (**Agents & Skills →
   Agents**) — built-in agents aren't offered. If the chat runs as an agent
   with a tool list, tick the sub-agent under **Sub-agents** in that
@@ -1036,8 +1050,10 @@ directives.
 
 - The **base tag** must only contain letters, digits, `.`, `_`, `/`, or
   `-`, plus one `:` before the tag (so `llama3.1:8b` and a Hugging Face
-  pull such as `hf.co/user/repo:Q4_K_M` are fine). No spaces, no quotes,
-  and no empty path segments (`a//b`, or a leading or trailing `/`).
+  pull such as `hf.co/user/repo:Q4_K_M` are fine); a private registry's
+  `host:port/` prefix is accepted too. No spaces, no quotes, no empty path
+  segments (`a//b`, or a leading or trailing `/`), and 255 characters at
+  most.
 - The **SYSTEM** and **TEMPLATE** bodies cannot contain `"""`. If you need
   a triple-quote in your system prompt, rephrase.
 - **Save as new model** writes under the tag you type. If a model with that
@@ -1181,9 +1197,9 @@ integrated GPUs and remote desktop sessions don't always cope with.
 
 **Solution.** Native dialogs (file pickers, the MCP consent prompt) follow
 the OS font scale, not Loach's; everything Loach draws itself, including
-the title bar, follows the in-app setting, apart from a few fixed sizes —
-the onboarding step titles, the percentage in the context-usage popover,
-and the "Aa" previews in the font-size picker itself. Adjust your system
+the title bar, follows the in-app setting, apart from the "Aa" previews in
+the font-size picker itself, which stay at the sizes they stand for.
+Adjust your system
 display scaling alongside the in-app setting if you need everything
 uniform.
 

@@ -106,8 +106,9 @@ transcript of messages.
   A reply is saved as it streams (every couple of seconds, and at each tool
   call), so one cut short by Loach closing, reloading or crashing keeps what
   had arrived and the tools it ran, ending in *Reply interrupted*. A reply
-  that reaches the **Max Tokens** limit ends in a line saying it was cut
-  off. Neither line, nor an error line, is sent back to the model.
+  cut off at the **Max Tokens** limit or by a full context window, or
+  paused at the limit of tool rounds (§9), ends in a line saying so. None
+  of those lines, nor an error line, is sent back to the model.
 - **Thinking traces** — for reasoning-capable models the chain-of-thought
   stream is rendered into a separate collapsible block above the answer.
 - **Tool-call blocks** — when the model calls a tool (a built-in utility
@@ -257,8 +258,10 @@ Drop any file up to **20 MB** into the composer. Loach handles three flavours:
   → Images** covers Library images. The most specific setting wins — chat,
   then Space, then (for Library images) Library, then the app — and
   **Default** follows the next one up.
-- **Text and code** (one of ~70 recognised extensions, plus anything with a
-  `text/*` MIME) — read verbatim and inlined into the prompt as a fenced
+- **Text and code** (one of ~70 recognised extensions or file names such
+  as `Dockerfile`, anything with a `text/*` MIME, and any other file whose
+  opening 8 KB reads as text) — read verbatim and inlined into the prompt
+  as a fenced
   code block. UTF-16 files and legacy Windows code pages (Windows-1250 /
   -1252, picked by the UI language) are decoded, not just UTF-8.
 - **Documents** — **PDF** (text-extracted via `pdfjs-dist`) and **DOCX**
@@ -313,14 +316,16 @@ FIFO queue:
 
 ### 2.5 Chat list (sidebar)
 
-- **Grouped by recency** — Pinned, Today, Yesterday, This week, Older.
+- **Grouped by recency** — Pinned, Today, Yesterday, This week, Older
+  chats.
 - **Per-row indicator** — spinner while generating, accent dot for unread
   replies that finished (or failed) while you were in another chat.
 - **Per-row menu** — **Pin this chat** / **Unpin**, **Label**, **Move to
   Space** (every Space, plus **Remove from Space** when the chat is in
-  one), **Rename**, **Remove from folder** (when filed), **Move to
-  archive**, **Delete**. A moved chat uses its new Space's instructions,
-  sources and memory from its next message.
+  one), **Move to folder** (every folder, **New folder…**, plus **Remove
+  from folder** when the chat is filed), **Rename**, **Move to archive**,
+  **Delete**. A moved chat uses its new Space's instructions, sources and
+  memory from its next message.
 - **Right-click** anywhere on the row opens the same menu.
 - **Spaces icon** marks chats that belong to a Space (not shown on pinned
   or forked chats, whose own icon takes the slot).
@@ -335,8 +340,9 @@ FIFO queue:
   nest. A new folder opens expanded, and Loach remembers which folders you
   left open between launches.
   - Drop a chat on a folder to file it; drop it on a date caption (Today,
-    Yesterday, …) to take it back out, or use **Remove from folder** in
-    the row menu.
+    Yesterday, …) to take it back out. The row menu's **Move to folder**
+    submenu does the same without dragging: pick a folder, start one with
+    **New folder…**, or **Remove from folder**.
   - A filed chat leaves the date groups, but a pinned one still appears
     under Pinned as well.
   - The folder's own menu offers **Rename** and **Delete folder**.
@@ -358,7 +364,8 @@ pending restore.
 - **Space breadcrumb** — a chat in a Space shows the Space's name before
   its title; click it to open the Space.
 - **Fork this chat** — clone the conversation into a new chat (same model,
-  Space, sidebar folder, workspace folder, Library sources and source mode,
+  agent, Space, sidebar folder, workspace folder, Library sources and source
+  mode,
   loaded skills, instructions, parameters and image scaling) so
   you can branch a tangent without disturbing the original.
   The fork carries a **"Forked from …"** badge in its header that jumps
@@ -499,8 +506,7 @@ Commands are grouped the way `/help` lists them:
   `/web-fetch on|off`, `/fetch <url>`, `/skill [name]` (list skills, or
   load one into the chat — §9.5), `/thinking on|off`.
 - **App** — `/settings [tab]` (general, providers, features, tools,
-  skills, library, appearance, mcp, archive, data, security, updates,
-  about),
+  library, appearance, mcp, archive, data, security, updates, about),
   `/theme light|dark|system`, `/lock` (needs an app lock — §13), `/help`.
 
 Above those sits a **Recent** group: the four commands you last ran, hoisted
@@ -522,15 +528,17 @@ the estimate down into the system prompt (a Space's instructions
 included), tools (the definitions of every tool the chat offers, which go
 out with each request — with many switched on they can take most of an 8K
 window), project instructions (`LOACHFILE.md`, `CLAUDE.md` or
-`AGENTS.md`), memories, sources (what
+`AGENTS.md`), loaded skills (§9.5), memories, sources (what
 the next message will send of them, in full or as excerpts — §4.4) and
 messages (attachments called out), plus what's left of the window. It's an
 estimate, at about four characters per token, or about one character per
 token for Chinese, Japanese and Korean text; tool definitions, being JSON,
-count at a little under four. MCP tools count once a message has listed
-them — the bar never starts a server.
+count at a little under four. MCP tools count once they have been listed —
+which Loach does as you start typing a message, or when one is sent; the
+bar itself never starts a server.
 On an Ollama chat the popover's **Expand context window** button doubles
-this chat's context length. An OpenAI-compatible server ignores that
+this chat's context length, up to the most the model takes, and isn't
+offered once the chat is there. An OpenAI-compatible server ignores that
 setting, so there the bar measures against the 32k Loach assumes (§1.2),
 or the context length the chat sets, and the button isn't offered.
 
@@ -575,7 +583,8 @@ exactly like every other turn.
   opens that network's composer in your browser with the text pre-filled,
   trimmed to the length each one accepts. Facebook's share link needs a
   URL, so it carries Loach's GitHub page with your text in a separate
-  quote field. The clipboard always gets the full text.
+  quote field. When a post has to be trimmed, the full text goes on the
+  clipboard first and a toast says so.
 - **As image** — the same message drawn as a chat-bubble PNG that follows
   your current light/dark theme, captioned **Prompt** or **AI Response**
   and footed with "Shared from Loach". Markdown shows as written, and a
@@ -585,7 +594,7 @@ exactly like every other turn.
   Save.
 
 Loach uploads nothing itself — sharing either hands text to your browser
-or leaves an image on your clipboard.
+or leaves an image on your clipboard or in a file you save.
 
 ---
 
@@ -618,14 +627,14 @@ context.
 
 - Create from the **Spaces** library (**New Space**).
 - Edit name and description from the Space's `⋯` menu → **Edit details**;
-  instructions live on their own tab, and the default model, memory
-  auto-save, source mode and image scaling (§2.3) together on the
-  **Settings** tab.
+  instructions live on their own tab, and the default model, default agent
+  (§7.1), memory auto-save, source mode and image scaling (§2.3) together
+  on the **Settings** tab.
 - Open a Space to see its detail view — **Chats**, **Instructions**,
   **Sources**, **Memory** and **Settings**, each on its own tab. Each chat row
-  in the Chats tab exposes the same `…` action menu as the main sidebar
-  (Pin this chat / Unpin, Label, Move to Space, Rename, Move to archive,
-  Delete).
+  in the Chats tab exposes the main sidebar's `…` action menu, without
+  **Move to folder** (Pin this chat / Unpin, Label, Move to Space, Rename,
+  Move to archive, Delete).
 - **Delete Space** (same `⋯` menu) removes its instructions, uploaded
   sources and memories; Library items linked to it stay in the Library. Its
   chats stay, but leave the Space.
@@ -656,9 +665,9 @@ rewrite or remove them, only avoid repeating them.
   "Removed memory" pills with the fact and an **Undo** button.
 - **Memory tab** — review, edit, or delete any row, add facts manually,
   search, see when each was saved and jump to the chat it came from, or
-  clear the whole list — while a search is typed, **Clear** removes only
-  the facts it shows. Facts too old to fit the prompt (below) are marked
-  *not sent*.
+  clear the whole list with **Clear all** — while a search is typed it
+  reads **Clear N shown** and removes only the facts the search shows.
+  Facts too old to fit the prompt (below) are marked *not sent*.
 - **Per-Space toggle** — on the Space's **Settings** tab (the Memory tab
   shows whether it's on); turn extraction off without wiping existing rows.
   Existing memories continue to ride along in every chat; automatic
@@ -932,7 +941,11 @@ For a single Ollama model, the editor lets you:
 
 - **Inspect** the system prompt, the prompt template and the parsed
   PARAMETER block, plus the live Modelfile behind **Show live Modelfile**.
-- **Edit** any of those fields in the form.
+- **Edit** any of those fields in the form. Parameters are described rows
+  in five groups — Sampling, Length, Repetition, Performance and
+  Reproducibility — with the common ones showing and the specialist ones
+  behind **Show more** (one that has a value always shows), and **Stop
+  sequences** in an editor of their own.
 - **Save as new model** writes a derived model via `POST /api/create`
   (with a **Preview Modelfile** toggle) under the tag you type — a new
   `<name>-custom` tag is suggested. If a model with that tag already
@@ -953,8 +966,9 @@ The **Save as new model** form refuses to compile a Modelfile that would inject
 additional directives via a malicious base tag, system block, or template
 block. The base tag may use letters, digits, `.`, `_` and `-` in any number
 of `/`-separated segments (so a Hugging Face pull such as
-`hf.co/user/repo:Q4_K_M` works), plus one `:tag` suffix — no whitespace or
-quotes. SYSTEM and TEMPLATE bodies are rejected
+`hf.co/user/repo:Q4_K_M` works), plus one `:tag` suffix and, for a private
+registry, a `host:port/` prefix — no whitespace or quotes, and 255
+characters at most. SYSTEM and TEMPLATE bodies are rejected
 if they contain `"""` (which the Ollama parser would treat as an early
 block-end).
 
@@ -1040,15 +1054,16 @@ its **⋯** menu has:
 - **Duplicate** — a new agent with the same settings and the Library
   sources switched on for the original (not its folder), named as a copy;
   the sources are listed in its editor, to take off before it's created.
-  On a built-in agent it's **Customise**: the way to change one.
+  On a built-in agent it's **Customize**: the way to change one.
 - **Export** — saves it as a Markdown file: a `---` header with its
   settings, then its instructions. Not its folder or Library sources,
   which only mean something on this machine. **Import** at the top of the
   page reads one back into a new agent's editor — nothing is saved until
-  you press **Create** — and says what didn't come across. Agent files
-  written for Claude Code import too: their `name`, `description` and
+  you press **Create agent** — and says what didn't come across. Agent
+  files written for Claude Code import too: their `name`, `description` and
   instructions, and the tools Loach has under other names (`Read`, `Grep`,
-  `Glob`, `LS`, `Write`, `Edit`), listed on one line or as a YAML list;
+  `Glob`, `LS`, `Write`, `Edit`, `MultiEdit`), listed on one line or as a
+  YAML list;
   their model and other tools are left out. A tool list Loach can't read
   imports as no tools, never as every tool.
 
@@ -1100,17 +1115,22 @@ Every chat has a slide-out **parameters panel** on the right. Two modes:
   repeat_penalty, frequency and presence penalties, GPU layer count, and
   seed.
 
-**Private Chat** (§2.8) reuses the Simple view, without **Images**, and
+**Private Chat** (§2.8) reuses the Simple view, without **Images** and
+with its persona pills (§7.1), and
 sends exactly the values it shows: the merge below, minus the per-model
 preferences (layer 4).
 
 The parameter merge order, top to bottom (later layers win):
 
-1. **App defaults** — universal fallback (temp 0.7, top_p 0.95, etc.).
+1. **App defaults** — universal fallback (temp 0.7, top_p 0.95, etc.). The
+   context length among them is **Settings → Features → Default context
+   length**, held to the most the model takes.
 2. **Global Thinking default** — the **Settings → Features → Thinking**
    switch (Ollama only).
 3. **Model defaults** — parsed from the Ollama Modelfile's PARAMETER
-   block; cached after the first chat with that model.
+   block; cached after the first chat with that model. An
+   OpenAI-compatible chat gets the 32k window Loach assumes (§1.2) here
+   instead.
 4. **Per-model preferences** — currently the Models-editor Thinking
    toggle (kept on this device — §6.2).
 5. **Space defaults** — parameters a Space carries for its chats. No
@@ -1138,7 +1158,7 @@ Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
 model — or its agent's round limit (§7.1): tools can run in every round
-but the last, which goes out without tools — with a note telling the model so,
+but the last, in which the model can't call any — with a note telling it so,
 so it says what it found, did and has left. A reply that used up its rounds that way
 **pauses** rather than failing: it ends with *Paused at this chat's limit
 of tool rounds*, keeps everything it did, and shows a **Continue** button
@@ -1426,7 +1446,8 @@ Chat (§2.8).
   covers Latin-script text only: Cyrillic, Greek, CJK and emoji print as
   `?`, and the tool tells the model how many characters that hit.
 
-**update_plan** (Plan checklist, §9) is the exception to "off by
+**update_plan** (Plan checklist, §9) is, with **delegate** (Sub-agents,
+§9), an exception to "off by
 default": it's on, but only offered beside other tools. Its calls don't
 show as tool chips — the checklist above the message box is the view of
 them — unless one fails.
@@ -1529,9 +1550,14 @@ folder it was given for, and covers only Loach's own tool — never an MCP
 server's tool of the same name). It never covers a place git runs
 commands from the next time you use it, so changes there always ask:
 anything inside a `.git` directory (which also shows in no `git status`
-or diff), the hook folders `.husky` and `.githooks`, a
-`.pre-commit-config.yaml`, and any folder laid out as a bare repository
-(`HEAD` beside `objects` and `refs`). **Deny** tells the model to carry on
+or diff), the hook folders `.husky` and `.githooks` and the one the
+repository names as `core.hooksPath`, a `.pre-commit-config.yaml`, a
+lefthook config (`lefthook.yml` and its variants), and any folder laid out
+as a bare repository (`HEAD` beside `objects` and `refs`). Nor does it
+cover the files read in as instructions — the root's `LOACHFILE.md`, a
+`CLAUDE.md` or `AGENTS.md` anywhere in the folder, and anything in a
+skills folder (§9.5) — so the model can't rewrite its own instructions
+without a card. **Deny** tells the model to carry on
 without it. Line endings are preserved: editing or overwriting a CRLF file
 keeps it CRLF.
 
@@ -1654,9 +1680,10 @@ with your access to every file on the computer — not just the chat's
 folder — so allow runs only from skills you trust. It runs in the chat's
 workspace folder if it has one and **Workspace files** is on (§9.4),
 otherwise in the skill's folder, with no
-terminal, for up to 5 minutes; Stop ends it (but not programs it started
-and left running). The model gets the exit code and the output, capped at
-32 KB like any tool result.
+terminal, for up to 5 minutes; Stop ends it, along with anything it
+started — a script can't leave a program running after it. The model gets
+the exit code and the output, cut to fit a tool result (about 30 KB: the
+start and end of what it printed, and the end of its error output).
 
 ### 9.6 Scripts
 
@@ -1675,12 +1702,13 @@ folder it runs in and any input, and there is no "allow for this chat".
 The rest works as for skill scripts: the arguments are passed as they are,
 with no shell in between; the script runs as you, with your access to every
 file on the computer; it gets up to 5 minutes with no terminal, and Stop
-ends it (but not programs it started and left running). It runs in the
+ends it, along with anything it started. It runs in the
 chat's workspace folder if it has one and **Workspace files** is on,
 otherwise in the temporary folder —
 so files it writes there are gone afterwards; give the chat a folder to keep
-them. The model gets the exit code and the output, capped at 32 KB like any
-tool result, and what a script prints becomes part of the conversation: with
+them. The model gets the exit code and the output, cut to fit a tool result
+as a skill script's is, and what a script prints becomes part of the
+conversation: with
 a cloud provider, it's sent there like any other message. Not in Private
 Chat.
 
@@ -1753,8 +1781,10 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
   filename (extension picked from the language: `snippet.ts`, `snippet.py`,
   `Dockerfile`, etc.).
 - **VS Code** (tooltip "Open in VS Code") — writes the snippet to a
-  scratch file in Loach's cache folder and opens it in VS Code via the
-  `code` CLI. If `code` isn't on your PATH, the button
+  scratch file in Loach's cache folder and opens it in VS Code — via the
+  `code` CLI on Windows and Linux, and through `open -a "Visual Studio
+  Code"` on macOS, where PATH doesn't matter. If `code` isn't on your PATH
+  (or, on macOS, VS Code isn't installed), the button
   surfaces a short hint on how to add it rather than failing silently.
 - Read-only body with line numbers and syntax highlighting via
   `highlight.js`. Highlighting is language-aware; unknown languages fall
@@ -1918,14 +1948,15 @@ Below it sit the actions:
 - **Export data** — produces a single JSON blob with every chat, message,
   folder, Space, source, memory, Library item and dataset (and which chats
   and Spaces use them), snippet, snippet variable and saved fill-in, MCP
-  server, agent (and which chats and Spaces use them), and setting, plus
+  server, agent (with its Library sources, and which chats and Spaces use
+  it), and setting, plus
   which skills each chat has loaded and which
   skills you've switched off in **Agents & Skills → Skills**. The skills
   themselves are folders on disk (§9.5) and aren't included.
   The Library's search index is left out; Loach rebuilds it after a restore.
   MCP headers and environment variables are scrubbed, and so are
   secrets passed as arguments and an HTTP server URL's credentials and
-  query values (§9.2); chats leave out their workspace folder
+  query values (§9.2); chats and agents leave out their workspace folder
   (§9.4). The save dialog and the file write happen in Rust; the panel
   confirms the path it saved to. Exports are tagged `loach/v3`: Loach 1.7
   and older refuse them rather than restore them without agents (as 1.5
@@ -1936,12 +1967,17 @@ Below it sit the actions:
   everything in the database — the Library and memories included; a backup
   from before the Library existed leaves it empty — shows a count
   of the chats, messages, Spaces, Library items and datasets, snippets,
-  variables and MCP servers that came in, then reloads. The stored OpenAI
+  variables, agents and MCP servers that came in, then reloads. The stored
+  OpenAI
   key is kept, and so is the current OpenAI base URL while a key is stored,
   so the key never goes to a server a backup names. Stdio MCP servers
   arrive disabled (§9.2), and so do HTTP servers whose address can't be
   looked up during the import or is link-local — re-save one to check it
-  again; a server name that breaks the naming rules is fixed up rather than
+  again — and any server whose URL or arguments had a credential replaced
+  by `REDACTED` in the export. A server's auto-approve and **Always
+  allow** answers are dropped too, unless this install already has that
+  server pointed at the same program or address, so its tools ask again.
+  A server name that breaks the naming rules is fixed up rather than
   failing the import. Once it has reloaded, Loach lists the servers that
   came back switched off or renamed. Chats get back the skills they
   had loaded, and skills switched off in the backup stay off; the skill
@@ -1979,12 +2015,15 @@ still leaves the app in a consistent state.
    from another install.
 2. **Provider** — pick Ollama or connect an OpenAI-compatible endpoint
    (the key is optional for local servers). This is the only
-   required step; the X / Esc on it routes through a confirm dialog. It sits
+   required step; the X / Esc on it, and on Welcome before it, routes
+   through a "Skip setup?" confirm dialog. It sits
    second so a model download has the rest of the wizard to make progress.
 3. **Features** — defaults for Global memories, Temporal awareness, and
-   Thinking (recommends OFF / ON / ON). Committed on Skip as well as
+   Thinking (recommends OFF / ON / ON), plus the Default context length
+   (starting at the app's own default). Committed on Skip as well as
    Continue.
-4. **Tools** — Web fetch and the in-process utility tools, which before
+4. **Tools** — Web fetch, Run scripts and the in-process utility tools,
+   which before
    this screen existed were discover-by-accident in Settings. The
    utilities open on a **Recommended** preset — everything on except the
    four only a developer asks for (hash, UUID, base64, IP/CIDR) and
@@ -1994,9 +2033,10 @@ still leaves the app in a consistent state.
    Because the screen *shows* a selection, the write rules differ from
    Features: **Continue** commits the utilities exactly as displayed, while
    **Skip** writes only what was explicitly flipped, since skipping past is
-   not consent to the recommended set. **Web fetch** is exempt from both
-   the preset and the default — it starts off and is only ever written when
-   touched, being the one switch on this screen that reaches the network.
+   not consent to the recommended set. **Web fetch** and **Run scripts**
+   are exempt from both the preset and the default — each starts off and is
+   only ever written when touched, one reaching the network and the other
+   starting programs on your computer.
    MCP gets a row with no switch: it's described here but configured in
    Settings.
 5. **Prompt** — the global *Custom instructions* textarea.
@@ -2013,7 +2053,7 @@ When Ollama is running but has no models, the step reads the host's capacity
 (`system_info`) and leads with a single recommendation — the largest catalog
 entry (by its footprint on the GPU) that runs comfortably and fits on disk —
 or the smallest download when nothing runs comfortably or nothing fits the
-free disk space — instead of asking a newcomer to pick blind from a dozen
+free disk space — instead of asking a newcomer to pick blind from seventeen
 tags.
 
 **It sizes against VRAM, not RAM, whenever a discrete GPU is present.** That is
@@ -2100,7 +2140,9 @@ download is surfaced the whole way:
   a stop button per download (`admin_cancel` under the hood; Ollama keeps the
   layers it already fetched, so a re-pull resumes from them).
 - The final screen swaps "You're all set" for "Setup complete / still
-  downloading" rather than claiming readiness it doesn't have.
+  downloading" rather than claiming readiness it doesn't have — or, when
+  the download failed or was cancelled and no model is installed, for "Your
+  download didn't finish", with **Finish anyway** and **Pick a model**.
 - `ModelDownloadBanner` above the composer in the chat itself.
 - `sendUserMessage` refuses a send against a still-downloading model with
   "<tag> is still downloading (43%)". Without it Ollama returns 404 for the
@@ -2234,7 +2276,8 @@ verification happens before the binary is replaced.
   app lock's non-secret marker and failed-attempt count — `app_lock.json`
   and `app_lock_attempts.json` next to the database, §13). Foreign
   keys are enforced in normal use; restoring a backup checks message roles,
-  providers, MCP servers and setting keys, but skips foreign-key checks so
+  MCP servers and setting keys (a chat naming an unknown provider is kept,
+  and asks for a model on its next send), but skips foreign-key checks so
   older or partial backups still load — afterwards a chat pointing at a
   Space or folder the backup doesn't carry simply leaves it, and rows whose
   parent is missing are dropped.
@@ -2314,6 +2357,8 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
 - `#` (in the composer) — pick a Library source to attach (§4.3); `Tab`
   attaches the highlighted one, as does `Enter` after moving with the arrow
   keys.
+- `@` (in the composer) — pick an agent for the chat (§7.1), with the same
+  keys as `#`.
 - `Enter` — send the composer; in the command palette, complete the
   highlighted command (or run it once fully typed); in the search palette,
   open the highlighted result; in the in-chat finder, jump to the next match
@@ -2325,8 +2370,9 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
   that it moves to the field still to fill.
 - `Tab` — in the command palette, complete the highlighted command.
 - `Esc` — clear the search palette's query (a second press closes it),
-  close the command palette, the `#` picker or the in-chat finder, dismiss
-  menus and dialogs, exit onboarding (with confirm on the provider step).
+  close the command palette, the `#` or `@` picker or the in-chat finder,
+  dismiss menus and dialogs, exit onboarding (with confirm on the welcome
+  and provider steps).
 - Up / Down inside the search or command palette — move the active entry;
   in the in-chat finder, step through matches.
 
