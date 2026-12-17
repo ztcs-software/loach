@@ -1626,7 +1626,7 @@ written for another agent works in Loach unchanged. Off until you turn on
 
 **Where skills come from.** Loach reads two folders: its own skills folder
 (**Open folder** in Agents & Skills → Skills shows it) and `~/.agents/skills`, the
-folder other agents share. **Import folder…** copies a skill's folder into
+folder other agents share. **Import skill** copies a skill's folder into
 Loach's own, named after the skill. When both folders have a skill of the
 same name, Loach's is used and the other is listed under **Not loaded**,
 along with any folder whose `SKILL.md` is missing a description, has a

@@ -63,7 +63,7 @@ import {
 import { useConfirm } from "@/components/ConfirmDialog";
 import { DefaultModelPicker } from "@/components/DefaultModelPicker";
 import { SectionTitle } from "@/components/settings/shared";
-import { SkillsTab } from "@/components/settings/SkillsTab";
+import { SkillsActions, SkillsTab } from "@/components/settings/SkillsTab";
 import { DELEGATE_TOGGLE, PLAN_TOGGLE, RUN_SCRIPT_TOGGLE, TOOL_TOGGLES } from "@/components/settings/ToolToggles";
 import {
   AGENT_ICONS,
@@ -173,23 +173,27 @@ export function AgentsView() {
   useEffect(() => () => useAgentStore.getState().closeEditor(), []);
   return (
     <Page after={<AgentEditorDialog />}>
-      {/* One text for both tabs, and the Agents tab's buttons always take up
-          room — hidden on the Skills tab — so the tabs below stay put. */}
+      {/* One text for both tabs, and each tab's buttons — the same height —
+          on the title row, so the tabs below stay put. */}
       <PageHeader
         icon={Bot}
         title="Agents & Skills"
         description="Agents are saved setups for a kind of work: instructions, a model and tools. Pick one for a chat from the composer's + menu or by typing @. Skills teach the model a kind of task."
         actions={
-          <div className={cn("flex items-center gap-2", tab !== "agents" && "invisible")}>
-            <Button variant="outline" onClick={() => void importAgentFile()}>
-              <Upload />
-              Import
-            </Button>
-            <Button onClick={() => openEditor(null)}>
-              <Plus />
-              New agent
-            </Button>
-          </div>
+          tab === "agents" ? (
+            <>
+              <Button variant="outline" onClick={() => void importAgentFile()}>
+                <Upload />
+                Import
+              </Button>
+              <Button onClick={() => openEditor(null)}>
+                <Plus />
+                New agent
+              </Button>
+            </>
+          ) : (
+            <SkillsActions />
+          )
         }
       />
 
@@ -204,9 +208,7 @@ export function AgentsView() {
           <AgentsGrid />
         </TabsContent>
         <TabsContent value="skills" className="mt-0">
-          <div className="max-w-3xl space-y-6">
-            <SkillsTab />
-          </div>
+          <SkillsTab />
         </TabsContent>
       </Tabs>
     </Page>
