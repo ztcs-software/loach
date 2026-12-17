@@ -170,7 +170,7 @@ Open **Settings → Providers**, paste your API key (stored safely in your OS cr
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
 | LiteLLM | `http://localhost:4000` |
-| llama.cpp `llama-server` | `http://localhost:8080/v1` |
+| llama.cpp `llama-server` | `http://localhost:9931/v1` |
 | Groq, OpenRouter, Together, Fireworks, Mistral | per their docs |
 
 Only one OpenAI-compatible endpoint is active at a time - switch the base URL in Settings whenever you want to point to a different provider.

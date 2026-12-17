@@ -1,0 +1,13 @@
+{
+  "name": "loach-readme-demo",
+  "private": true,
+  "description": "Records docs/images/loach-demo.webp from the real frontend. See README.md.",
+  "type": "module",
+  "scripts": {
+    "demo": "node record.mjs",
+    "preview": "node record.mjs --every 10"
+  },
+  "devDependencies": {
+    "playwright-core": "1.64.0"
+  }
+}

@@ -4,6 +4,7 @@
 
 # Node / Vite
 node_modules
+scripts/readme-demo/node_modules
 dist
 dist-ssr
 
