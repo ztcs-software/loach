@@ -185,10 +185,8 @@ export const TOOL_TOGGLES: {
     blurb: "Generate downloadable PDF documents",
     description: (
       <>
-        Lets the model make a PDF with headings, paragraphs, lists, tables
-        and page breaks, which you can open and download from its reply.
-        Latin-script text only: Cyrillic, Greek, CJK and emoji show as{" "}
-        <span className="font-mono">?</span>. No images yet.
+        Lets the model make a PDF you can download from its reply.
+        Latin-script text only, no images yet.
       </>
     ),
   },
@@ -199,14 +197,9 @@ export const TOOL_TOGGLES: {
     blurb: "Let the model work in a folder you pick",
     description: (
       <>
-        Lets the model read, search, create, edit, move and delete files in a
-        folder you pick for a chat with the{" "}
-        <span className="font-mono">+</span> button by the message box. It
-        can't reach anything outside that folder. Every change asks you first
-        unless you allow it for the chat (edits to the folder's instructions
-        or <span className="font-mono">.git</span> always ask). Turns on by
-        itself when you pick a folder. With a cloud provider, the files it
-        reads are sent there.
+        Lets the model read and edit files in a folder you pick with the{" "}
+        <span className="font-mono">+</span> button, and nothing outside it.
+        Changes ask first.
       </>
     ),
   },
@@ -222,12 +215,8 @@ export const RUN_SCRIPT_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   blurb: "Run code the model writes, asking every time",
   description: (
     <>
-      Lets the model write a Python, bash, Node.js or PowerShell script and
-      run it with what's installed on this computer, or run a script file
-      from the chat's folder. Every run asks you first and shows the code and
-      the command. A script runs as you, so it can reach any file and the
-      network. Runs stop after 5 minutes. Not in Private Chat. Skill scripts
-      have their own switch in Agents & Skills → Skills.
+      Lets the model write and run scripts on this computer. Every run asks
+      first; a script can reach any file.
     </>
   ),
 };
@@ -242,10 +231,8 @@ export const PLAN_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   blurb: "The model keeps a checklist of a multi-step task",
   description: (
     <>
-      For a task that takes several steps, the model writes down a short
-      checklist and ticks it off as it goes; it shows above the message box.
-      Helps smaller models stay on task. Only offered in chats that have
-      other tools, and not in Private Chat.
+      For multi-step tasks, the model keeps a checklist above the message
+      box. Helps smaller models stay on task.
     </>
   ),
 };
@@ -259,16 +246,8 @@ export const DELEGATE_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   blurb: "Hand a task to one of your agents and get back only its answer",
   description: (
     <>
-      Lets the model hand a self-contained task — exploring a folder,
-      searching, reading a lot to answer one question — to one of your
-      agents with Sub-agent switched on in its editor, told apart by their
-      descriptions (/delegate hands one a task yourself). The agent works
-      in a fresh conversation with its own
-      instructions and this chat's tools narrowed to its own list, on the
-      same model; only its final answer comes back, so a small context isn't
-      filled with what it read. Its tool calls show in the chat and ask for
-      approval as usual, and its rounds count toward the reply's. Only
-      offered in chats that have other tools, and not in Private Chat.
+      Lets the model hand a task to one of your agents with Sub-agent on.
+      Only its answer comes back, saving context.
     </>
   ),
 };
@@ -326,12 +305,10 @@ export function InstructionsFallbackToggle() {
       <div className="min-w-0">
         <Label htmlFor="setting-instructions-fallback">Use CLAUDE.md or AGENTS.md</Label>
         <p className="mt-1 text-xs text-foreground/50">
-          The model gets the folder's{" "}
-          <span className="font-mono">LOACHFILE.md</span> as project
-          instructions. If there isn't one, it gets{" "}
+          When the folder has no{" "}
+          <span className="font-mono">LOACHFILE.md</span>, the model gets its{" "}
           <span className="font-mono">CLAUDE.md</span> or{" "}
-          <span className="font-mono">AGENTS.md</span> instead (made for Claude
-          Code and Codex). Turn off if they mention tools Loach doesn't have.
+          <span className="font-mono">AGENTS.md</span> as instructions.
         </p>
       </div>
       <Switch id="setting-instructions-fallback"
