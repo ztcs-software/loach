@@ -874,8 +874,8 @@ They live in the **Snippets** sidebar tab.
   messages offers **Save as Snippet**, which prefills the editor with that
   text.
 - **Library view** — tile grid sorted by recency, with the static-variables
-  panel (§5.1) above it, a **Search snippets** box that filters by title
-  and text, and a **Prompt gallery** link to ready-made prompts on the web.
+  panel (§5.1) above it, and a **Prompt gallery** link to ready-made
+  prompts on the web.
 - **Run / Run in Space / Edit / Delete** behind a per-tile `⋯` menu
   (**Run in Space** starts the chat inside a Space; a pinned model still
   wins); clicking a tile opens it in the editor.

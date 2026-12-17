@@ -1,8 +1,7 @@
 import * as React from "react";
-import { ChevronRight, MoreHorizontal, RefreshCw, Search, type LucideIcon } from "lucide-react";
+import { ChevronRight, MoreHorizontal, RefreshCw, type LucideIcon } from "lucide-react";
 import { Button } from "./button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./dropdown-menu";
-import { Input } from "./input";
 import { ScrollArea } from "./scroll-area";
 import { cn } from "@/lib/utils";
 
@@ -101,7 +100,7 @@ export function PageHeader({
 }
 
 /** The row between a header and the page's content: what's shown (section
- *  tabs, or a count) at the start, search at the end. */
+ *  tabs, or a count) at the start. */
 export function PageToolbar({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cn("mb-6 flex flex-wrap items-center justify-between gap-3", className)}>{children}</div>;
 }
@@ -113,35 +112,6 @@ export function PageCount({ count, one, many }: { count: number; one: string; ma
       {count} {count === 1 ? one : many}
     </p>
   );
-}
-
-/** A page's search box, at the end of its toolbar. */
-export function PageSearch({
-  value,
-  onChange,
-  label,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  label: string;
-}) {
-  return (
-    <div className="relative w-full sm:w-64">
-      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
-      <Input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={label}
-        aria-label={label}
-        className="h-10 rounded-2xl pl-9"
-      />
-    </div>
-  );
-}
-
-/** Nothing matches the search. */
-export function NoResults({ children }: { children: React.ReactNode }) {
-  return <p className="py-12 text-center text-sm text-foreground/45">{children}</p>;
 }
 
 /** The heading over a group on a page ("Your agents", "Ollama"), with how

@@ -15,12 +15,10 @@ import {
   EmptyState,
   ErrorState,
   LoadingGrid,
-  NoResults,
   PAGE_GRID,
   Page,
   PageCount,
   PageHeader,
-  PageSearch,
   PageToolbar,
 } from "@/components/ui/page";
 import {
@@ -67,14 +65,9 @@ export function SnippetsLibrary() {
   const setViewingSpace = useSpaceStore((s) => s.setViewingSpace);
   const setSidebarTab = useUIStore((s) => s.setSidebarTab);
 
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
   const sorted = useMemo(
-    () =>
-      [...snippets]
-        .filter((s) => !q || s.title.toLowerCase().includes(q) || s.prompt.toLowerCase().includes(q))
-        .sort((a, b) => b.updated_at - a.updated_at),
-    [snippets, q],
+    () => [...snippets].sort((a, b) => b.updated_at - a.updated_at),
+    [snippets],
   );
 
   // `spaceId` runs it in a new chat inside that Space ("Run in Space ▸"),
@@ -159,24 +152,19 @@ export function SnippetsLibrary() {
         <>
           <PageToolbar>
             <PageCount count={snippets.length} one="snippet" many="snippets" />
-            <PageSearch value={query} onChange={setQuery} label="Search snippets" />
           </PageToolbar>
-          {sorted.length === 0 ? (
-            <NoResults>No snippets match your search.</NoResults>
-          ) : (
-            <div className={PAGE_GRID}>
-              {sorted.map((snippet) => (
-                <SnippetCard
-                  key={snippet.id}
-                  snippet={snippet}
-                  onRun={() => void runSnippet(snippet)}
-                  onRunInSpace={(spaceId) => void runSnippet(snippet, spaceId)}
-                  onEdit={() => openDialog(snippet)}
-                  onDelete={() => handleDelete(snippet)}
-                />
-              ))}
-            </div>
-          )}
+          <div className={PAGE_GRID}>
+            {sorted.map((snippet) => (
+              <SnippetCard
+                key={snippet.id}
+                snippet={snippet}
+                onRun={() => void runSnippet(snippet)}
+                onRunInSpace={(spaceId) => void runSnippet(snippet, spaceId)}
+                onEdit={() => openDialog(snippet)}
+                onDelete={() => handleDelete(snippet)}
+              />
+            ))}
+          </div>
         </>
       )}
     </Page>
