@@ -837,7 +837,7 @@ a recent Ollama — `qwen3-embedding:0.6b`, `bge-m3`, `nomic-embed-text`) to
 **Download & use** in one click — or on the OpenAI-compatible endpoint from
 **Settings → Providers** (`text-embedding-3-small` / `-large`). Indexing runs
 in the background, and keyword search keeps working meanwhile. The Library
-header shows where it stands: **Keyword search only** without a model,
+header shows where it stands: **Search settings** without a model,
 **Indexing n / m**, **Search by meaning** once done, or **Embedding
 paused** (the reason on hover) when the model can't be reached. **Settings
 → Library** shows the same state in its own words (**Embedding is

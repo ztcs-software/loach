@@ -184,14 +184,15 @@ export function IndexBadge({ item }: { item: LibraryItemMeta }) {
 }
 
 /** Where the retrieval index stands, as a button that opens Settings →
- *  Library, worded like that page's status. Drawn as the header's secondary
+ *  Library, worded like that page's status once an embedding model is set
+ *  (before that it names where it goes). Drawn as the header's secondary
  *  button (the Models page's Refresh) beside its primary action: as a
  *  rounded, tinted pill it read as a search field. */
 export function IndexStatusButton() {
   const status = useLibraryStore((s) => s.indexStatus);
   const openSettingsTab = useUIStore((s) => s.openSettingsTab);
   let icon = <SlidersHorizontal className="h-4 w-4" />;
-  let label = "Keyword search only";
+  let label = "Search settings";
   let title =
     "Large sources are searched by keyword. Set an embedding model in Settings → Library to also search by meaning.";
   let tone = "";
