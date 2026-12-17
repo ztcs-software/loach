@@ -369,7 +369,9 @@ function AgentCard({
         aria-label={agent.builtIn ? `View agent: ${agent.name}` : `Edit agent: ${agent.name}`}
         className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       />
-      <header className="flex items-start gap-3">
+      {/* Centred: the name is one line, which at the top sat 7px above the
+          icon's middle. */}
+      <header className="flex items-center gap-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
           <Icon className="h-[18px] w-[18px]" />
         </span>
@@ -672,7 +674,9 @@ function EditorPage({ value, children }: { value: EditorTab; children: React.Rea
   );
 }
 
-/** A labelled control: the label, a line on what it does, then the control. */
+/** A labelled control: the label, a line on what it does, then the control.
+ *  The labels here are `block`: inline, a label sits in a line as tall as
+ *  the dialog's text, 7px below its row's top and 7px above its hint. */
 function EditorField({
   label,
   htmlFor,
@@ -686,7 +690,9 @@ function EditorField({
 }) {
   return (
     <div>
-      <Label htmlFor={htmlFor}>{label}</Label>
+      <Label htmlFor={htmlFor} className="block">
+        {label}
+      </Label>
       {hint && <p className={HINT}>{hint}</p>}
       <div className={hint ? "mt-2.5" : "mt-1.5"}>{children}</div>
     </div>
@@ -708,7 +714,9 @@ function SettingRow({
   return (
     <div className="flex items-start justify-between gap-6">
       <div className="min-w-0">
-        <Label htmlFor={htmlFor}>{label}</Label>
+        <Label htmlFor={htmlFor} className="block">
+          {label}
+        </Label>
         <p className={HINT}>{hint}</p>
       </div>
       <div className="shrink-0">{children}</div>
@@ -1277,7 +1285,7 @@ function BuiltInAgentView({
         </div>
       </div>
       <div>
-        <Label>Instructions</Label>
+        <Label className="block">Instructions</Label>
         <div className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/80">
           {agent.instructions}
         </div>
