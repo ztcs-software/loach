@@ -674,9 +674,7 @@ function EditorPage({ value, children }: { value: EditorTab; children: React.Rea
   );
 }
 
-/** A labelled control: the label, a line on what it does, then the control.
- *  The labels here are `block`: inline, a label sits in a line as tall as
- *  the dialog's text, 7px below its row's top and 7px above its hint. */
+/** A labelled control: the label, a line on what it does, then the control. */
 function EditorField({
   label,
   htmlFor,
@@ -690,9 +688,7 @@ function EditorField({
 }) {
   return (
     <div>
-      <Label htmlFor={htmlFor} className="block">
-        {label}
-      </Label>
+      <Label htmlFor={htmlFor}>{label}</Label>
       {hint && <p className={HINT}>{hint}</p>}
       <div className={hint ? "mt-2.5" : "mt-1.5"}>{children}</div>
     </div>
@@ -714,9 +710,7 @@ function SettingRow({
   return (
     <div className="flex items-start justify-between gap-6">
       <div className="min-w-0">
-        <Label htmlFor={htmlFor} className="block">
-          {label}
-        </Label>
+        <Label htmlFor={htmlFor}>{label}</Label>
         <p className={HINT}>{hint}</p>
       </div>
       <div className="shrink-0">{children}</div>
@@ -1285,7 +1279,7 @@ function BuiltInAgentView({
         </div>
       </div>
       <div>
-        <Label className="block">Instructions</Label>
+        <Label>Instructions</Label>
         <div className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/80">
           {agent.instructions}
         </div>

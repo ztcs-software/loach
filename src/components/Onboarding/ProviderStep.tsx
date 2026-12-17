@@ -1066,7 +1066,7 @@ function ModelCatalog({
 
       <div className="rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-3">
         <Label htmlFor="onboarding-custom-tag">Pull a custom tag</Label>
-        <p className="mt-0.5 text-xs text-foreground/50">
+        <p className="mt-1 text-xs text-foreground/50">
           Any tag from{" "}
           <button
             type="button"

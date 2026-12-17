@@ -52,7 +52,7 @@ export function GeneralTab({ open }: { open: boolean }) {
                     left off.
                   </p>
                   <DefaultModelPicker className="mt-2.5" />
-                  <DefaultModelPreloadToggle className="mt-3" />
+                  <DefaultModelPreloadToggle className="mt-6" />
                 </div>
 
                 <Separator />

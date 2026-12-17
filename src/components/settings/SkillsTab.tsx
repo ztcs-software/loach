@@ -143,7 +143,7 @@ export function SkillsTab() {
             text as theirs do. Narrow, the buttons go below. */}
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-64 flex-1">
-            <Label className="block">Installed skills</Label>
+            <Label>Installed skills</Label>
             <p className="mt-1 text-xs text-foreground/50">
               Read from Loach's skills folder and from <span className="font-mono">~/.agents/skills</span>,
               the folder other agents share. When both have a skill of the same name, Loach's is used.

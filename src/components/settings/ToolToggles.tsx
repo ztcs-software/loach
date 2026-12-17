@@ -322,7 +322,7 @@ export function InstructionsFallbackToggle() {
   const enabled = useSettingsStore((s) => s.workspace_instructions_fallback);
   const update = useSettingsStore((s) => s.update);
   return (
-    <div className="mt-3 ml-5 flex items-start justify-between gap-4 border-l border-foreground/10 pl-3">
+    <div className="mt-6 ml-5 flex items-start justify-between gap-4 border-l border-foreground/10 pl-3">
       <div className="min-w-0">
         <Label htmlFor="setting-instructions-fallback">Use CLAUDE.md or AGENTS.md</Label>
         <p className="mt-1 text-xs text-foreground/50">
