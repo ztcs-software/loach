@@ -37,19 +37,20 @@ Behind a calm UI sits a rich feature set - ready when you need it, out of the wa
 ## ✨ Features
 
 - **Local and cloud models, side by side** - switch between Ollama models and any OpenAI-compatible endpoint from the chat header. Pull, customize and delete local models from inside the app, and set parameters per chat.
+- **Agents** - save a setup for a kind of work - instructions, a model, the tools it may use - and pick it for a chat by typing `@`. Agents such as Code Reviewer and Translator come built in, and the model can hand a self-contained task to one of your agents as a sub-agent.
 - **Spaces** - group chats around a project, with shared instructions, reference sources and memory.
 - **Library** - keep texts, files and web links in one place and attach them to any chat or Space. Big sources are searched by keyword, or by meaning with an optional embedding model, and each reply shows which sources it used.
 - **Memory** - Loach notes lasting facts about you as you chat, with an Undo on every change and an editor that links each fact back to its chat. Each Space keeps its own memory; global memories, which go into every chat, are opt-in.
-- **Agents** - save a setup for a kind of work - instructions, a model, the tools it may use - and pick it for a chat by typing `@`. Agents such as Code Reviewer and Translator come built in, and the model can hand a self-contained task to one of your agents as a sub-agent.
 - **Tools** - models can call built-in tools - calculate, unit convert, text diff, hash, JSON, PDF generation and more - over several rounds in one reply, keeping a plan checklist in view on longer tasks.
 - **Work in folders** - add a folder to a chat and the model can read, search and edit its files, sandboxed to that folder and asking before every change. Running scripts is opt-in, since a script runs as you, with access to all your files.
 - **MCP and Agent Skills** - connect Model Context Protocol servers over Streamable HTTP or as local stdio processes, and approve each tool call before it runs. Opt-in [Agent Skills](https://agentskills.io) give the model instructions and scripts to load when a task fits.
 - **Code canvas** - open any code block in a wider, resizable view that updates live as the model streams. HTML renders as a live page in an offline sandbox.
+- **Snippets** - save reusable prompts, with variables that fill in when you run them, and start a pre-filled chat in one click.
 - **Private chats** - an ephemeral chat that writes nothing to disk and wipes its transcript the moment you close it.
 - **Search** - search across chats, messages, Spaces, snippets and the Library, plus a browser-style finder inside each chat.
 - **Backup and app lock** - back up your content to a JSON file, restore it, or permanently delete your data. An optional PIN or password gates the app's window, not the data on disk - see [Storage and privacy](#-storage-and-privacy).
 
-**Also included:** snippets with variables, slash commands, a context-usage bar with compaction, tones, voice dictation and read-aloud, LaTeX math, chat folders, labels and archive, forking, pinned responses, web fetch, sharing a message as an image, themes and in-app updates. The [feature documentation](docs/FEATURES.md) covers all of it in detail.
+**Also included:** slash commands, a context-usage bar with compaction, tones, voice dictation and read-aloud, LaTeX math, chat folders, labels and archive, forking, pinned responses, web fetch, sharing a message as an image, themes and in-app updates. The [feature documentation](docs/FEATURES.md) covers all of it in detail.
 
 ---
 
