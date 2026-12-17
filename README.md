@@ -71,6 +71,14 @@ Each stable release comes with pre-built packages: `.exe` for Windows, `.deb`, `
 > [!NOTE]
 > For local models make sure [Ollama](https://ollama.com) is up and running - see [Using with Ollama](#using-with-ollama). If you don't have any models pulled yet, Loach will offer to install one during onboarding, sized against your GPU's VRAM (or system RAM when there's no discrete GPU) so the suggestion actually runs well on your machine.
 
+### Install on Windows
+
+Requires **Windows 10 or 11, 64-bit (x86_64)**. Run the downloaded `Loach_*-setup.exe` and follow the installer.
+
+Loach's window runs on the Microsoft Edge WebView2 runtime, which is part of Windows 11; on Windows 10 the installer downloads it when it's missing.
+
+The installer isn't code-signed, so Windows SmartScreen may show a *"Windows protected your PC"* warning when you run it. Click **More info**, then **Run anyway**.
+
 ### Install on Linux
 
 From the folder you downloaded the package to:
