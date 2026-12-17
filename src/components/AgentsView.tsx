@@ -173,22 +173,12 @@ export function AgentsView() {
   useEffect(() => () => useAgentStore.getState().closeEditor(), []);
   return (
     <Page after={<AgentEditorDialog />}>
-      {/* Both tabs' texts and the Agents tab's buttons always take up room —
-          hidden on the other tab — so the tabs below stay put. */}
+      {/* One text for both tabs, and the Agents tab's buttons always take up
+          room — hidden on the Skills tab — so the tabs below stay put. */}
       <PageHeader
         icon={Bot}
         title="Agents & Skills"
-        description={
-          <div className="grid">
-            <p className={cn("col-start-1 row-start-1", tab !== "agents" && "invisible")}>
-              An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use
-              and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or by typing @.
-            </p>
-            <p className={cn("col-start-1 row-start-1", tab !== "skills" && "invisible")}>
-              Skills teach the model a kind of task. Agents can narrow which ones their chats are offered.
-            </p>
-          </div>
-        }
+        description="An agent is a saved setup for a kind of work: instructions, a model and its settings, the tools it may use and how many tool rounds a reply can take. Pick one for a chat from the composer's + menu or by typing @. Skills teach the model a kind of task; an agent can narrow which ones it gets."
         actions={
           <div className={cn("flex items-center gap-2", tab !== "agents" && "invisible")}>
             <Button variant="outline" onClick={() => void importAgentFile()}>

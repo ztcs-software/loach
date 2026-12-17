@@ -138,8 +138,17 @@ export function SkillsTab() {
       </div>
 
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label>Installed skills</Label>
+        {/* Laid out like the switch rows above — the text under its label,
+            the buttons beside both — so the label sits as close to its
+            text as theirs do. Narrow, the buttons go below. */}
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="min-w-64 flex-1">
+            <Label className="block">Installed skills</Label>
+            <p className="mt-1 text-xs text-foreground/50">
+              Read from Loach's skills folder and from <span className="font-mono">~/.agents/skills</span>,
+              the folder other agents share. When both have a skill of the same name, Loach's is used.
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
@@ -173,10 +182,6 @@ export function SkillsTab() {
             </Button>
           </div>
         </div>
-        <p className="text-xs text-foreground/50">
-          Read from Loach's skills folder and from <span className="font-mono">~/.agents/skills</span>,
-          the folder other agents share. When both have a skill of the same name, Loach's is used.
-        </p>
 
         {catalog && catalog.skills.length === 0 && catalog.problems.length === 0 && (
           <div className="rounded-xl border border-dashed border-foreground/15 px-4 py-6 text-center text-xs text-foreground/50">
