@@ -471,12 +471,12 @@ const MARKDOWN_COMPONENTS: Components = {
 // `prose-sm` is our base — chat reads in chunks, not articles, so we want
 // compact rhythm. The custom theme in tailwind.config.ts dials line-height
 // back up and rewires colours / borders to fit the glass surface. The
-// first/last resets stop a leading/trailing block adding stray margin (the
-// bubble already provides padding).
-const PROSE_CLASS = cn(
-  "prose prose-sm prose-invert max-w-none",
-  "prose-p:first:mt-0 prose-p:last:mb-0",
-);
+// plugin's own `> :first-child` / `> :last-child` resets stop a leading or
+// trailing block adding stray margin (the bubble already provides padding).
+// A `first:` variant stacked under `prose-p:` was no substitute: Tailwind
+// tests `:first-child` on this container, the only child of its parent, so
+// it took every paragraph's margins and replies read as one block.
+const PROSE_CLASS = "prose prose-sm prose-invert max-w-none";
 
 // The bare react-markdown invocation, memoised so an unchanged `content` (+
 // `highlight`) skips the whole remark/rehype re-parse when a parent re-renders.
