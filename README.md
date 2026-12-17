@@ -24,11 +24,11 @@ Run local LLMs with [Ollama](https://ollama.com) or connect any OpenAI-compatibl
 
 ## 🔭 Overview
 
-Loach is an all-in-one desktop AI workspace built around a single idea: talking to an LLM should feel effortless - simple from the first click, and ready to grow with you as your needs do. It talks to a local Ollama server and accepts any OpenAI-compatible endpoint as a provider, including llama.cpp, LM Studio, vLLM and LiteLLM.
+Loach is a desktop app for working with language models. It runs local models through Ollama and connects to any OpenAI-compatible endpoint, including llama.cpp, LM Studio, vLLM and LiteLLM.
 
-With local models, including Qwen, Gemma, DeepSeek, GPT-OSS and Mistral, all your data stays safe and private. There is no telemetry, no required network access, no paid subscriptions or usage limits.
+With a local model such as Qwen, Gemma, DeepSeek, GPT-OSS or Mistral, your chats stay on your computer. Loach has no telemetry and no account to create, works offline, and is free, with no subscription or usage limits.
 
-Behind a calm UI sits a rich feature set - ready when you need it, out of the way when you don't.
+On first launch Loach offers to install a model sized for your hardware, so you can start chatting right away. When you need more, there are project Spaces, a Library for your documents, memory and tools. With Agents and Skills you can save a setup for a kind of work - its instructions, model and tools - and install skills in the open [Agent Skills](https://agentskills.io) format, which the model loads when a task calls for one.
 
 ![Loach UI: new chats explain a concept, call the calculate tool, write TypeScript, summarize an attached PDF, and run a Researcher agent that follows a plan and hands fact-checking to a sub-agent](docs/images/loach-demo.webp)
 
