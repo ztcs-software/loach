@@ -1107,7 +1107,7 @@ function AgentEditorDialog() {
                       </ul>
                     </div>
                   )}
-                  <EditorField label="Name" htmlFor={nameId}>
+                  <EditorField label="Icon and Name" htmlFor={nameId}>
                     <div className="flex items-center gap-2">
                       <IconPicker value={icon} onChange={setIcon} />
                       <Input
