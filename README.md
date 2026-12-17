@@ -36,58 +36,20 @@ Behind a calm UI sits a rich feature set - ready when you need it, out of the wa
 
 ## ✨ Features
 
-### Providers & models
-- **Provider selection** - switch between Ollama local models and any OpenAI-compatible endpoint from the chat header.
-- **Local model management** - pull, copy, customize and delete local models from inside the app.
-- **Start Ollama from Loach** - launch the Ollama server from the model picker when it isn't running, or have Loach start it for you at launch (opt-in).
-- **Default model selector** - pick the model new chats open with - a specific one, or whichever you used last (overall or per provider) - no need to re-select on each fresh conversation.
-- **Model preloading** - optionally warm your default local model into VRAM at launch so the first message streams faster.
-- **Per-chat parameters** - set temperature, top_k, top_p, min_p, max tokens, context length, per-chat system prompts and more. Layered over Modelfile and per-model defaults.
-- **Image scaling** - images are scaled down before they're sent (1024 px on the longest side by default), saving tokens; the original stays in your chat. Change it or turn it off for the whole app, the Library, a Space or a single chat.
-
-### Organizing chats & content
+- **Local and cloud models, side by side** - switch between Ollama models and any OpenAI-compatible endpoint from the chat header. Pull, customize and delete local models from inside the app, and set parameters per chat.
 - **Spaces** - group chats around a project, with shared instructions, reference sources and memory.
-- **Library** - keep texts, files (PDF, Word, code, images) and web links in one place, group them into datasets, and attach them to any chat (`+` → Add from Library, or `#`) or Space. Small sources go to the model in full; big ones are searched, and only the most relevant passages are sent - by keyword out of the box, and by meaning with an optional embedding model. Each reply shows which sources it used.
-- **Global memories** - opt-in (**Settings → Features**): after each reply outside a Space, Loach notes lasting facts about you and updates or retires ones that changed, with an Undo on every change; the facts go with you into every chat, Spaces included. Space memory works the same way, and both have a searchable editor that links each fact back to the chat it came from.
-- **Chat folders** - drag one chat onto another in the sidebar to group them into a named folder.
-- **Chat labels** - tag a chat with a color from any chat menu; it shows as a dot next to the chat in the sidebar and Space view.
-- **Snippets** - save reusable prompts with an optional pinned model and click `Run` to start a fresh chat pre-filled and ready to send.
-- **Custom snippet variables** - parameterize snippets with static globals and prompt-on-use placeholders that fill in when you run them.
-- **Fork chats** - branch any conversation into a new copy that links back to its source.
-- **Pinned responses** - pin any reply and jump straight back to it from a bar under the chat header.
-- **Private chats** - an ephemeral chat that writes nothing to disk and wipes its transcript the moment you close it; open it from the ghost icon in the title bar.
-- **Chat archive** - move chats out of the sidebar without deleting them, with an inline Undo if you mis-clicked; restore or delete them from a dedicated archive view.
-- **Search** - search across chats, message content, spaces, snippets and the Library, narrowed with a scope picker or an `in:` filter (`in:library` for Library items and datasets), plus a browser-style in-chat finder with phrase highlighting.
+- **Library** - keep texts, files and web links in one place and attach them to any chat or Space. Big sources are searched by keyword, or by meaning with an optional embedding model, and each reply shows which sources it used.
+- **Memory** - Loach notes lasting facts about you as you chat, with an Undo on every change and an editor that links each fact back to its chat. Each Space keeps its own memory; global memories, which go into every chat, are opt-in.
+- **Agents** - save a setup for a kind of work - instructions, a model, the tools it may use - and pick it for a chat by typing `@`. Agents such as Code Reviewer and Translator come built in, and the model can hand a self-contained task to one of your agents as a sub-agent.
+- **Tools** - models can call built-in tools - calculate, unit convert, text diff, hash, JSON, PDF generation and more - over several rounds in one reply, keeping a plan checklist in view on longer tasks.
+- **Work in folders** - add a folder to a chat and the model can read, search and edit its files, sandboxed to that folder and asking before every change. Running scripts is opt-in, since a script runs as you, with access to all your files.
+- **MCP and Agent Skills** - connect Model Context Protocol servers over Streamable HTTP or as local stdio processes, and approve each tool call before it runs. Opt-in [Agent Skills](https://agentskills.io) give the model instructions and scripts to load when a task fits.
+- **Code canvas** - open any code block in a wider, resizable view that updates live as the model streams. HTML renders as a live page in an offline sandbox.
+- **Private chats** - an ephemeral chat that writes nothing to disk and wipes its transcript the moment you close it.
+- **Search** - search across chats, messages, Spaces, snippets and the Library, plus a browser-style finder inside each chat.
+- **Backup and app lock** - back up your content to a JSON file, restore it, or permanently delete your data. An optional PIN or password gates the app's window, not the data on disk - see [Storage and privacy](#-storage-and-privacy).
 
-### Composing & steering a chat
-- **Slash commands** - type `/` in the composer for a command palette: `/fork`, `/regenerate`, `/compact`, `/private`, `/model`, `/agent`, `/snippet`, `/remember` and more.
-- **Agents** - save a setup for a kind of work - instructions, an icon, a model and its settings, the tools it may use and a round limit - and pick it for a chat from the composer or by typing `@`. A Space can start its chats with one, and agents such as Code Reviewer, Translator and Explain Like I'm 5 come built in.
-- **Tones** - pick a delivery style (Formal, Casual, Direct, Detailed...).
-- **Context management** - a live bar under the composer shows how full the context window is; click it for a breakdown and to compact older turns into a summary that frees space.
-- **Voice** - dictate into the composer with the mic button, and have any reply read aloud from its menu, using your system's speech engine (where the system provides one).
-- **Import / export context** - copy a chat's context as Markdown, optionally summarized to compact it, and paste it - or any text - back into any chat's context.
-- **LaTeX math** - replies typeset with KaTeX: `$$…$$`, `$…$`, `\(…\)`, `\[…\]` and ` ```math ` fences render out of the box. `$` doubles as a currency sign, so `$…$` only typesets when the span actually reads as math - "it costs $5 and $10" stays prose. KaTeX ships inside the app (no network access) and is only read from disk the first time a reply contains math.
-
-### Model tools & capabilities
-- **Tools** - let models call local tools including calculate, date/time, count, hash, UUID, base64, JSON, unit convert, text diff, sort, IP math and PDF generation. A reply can take several rounds of tool calls; one that runs out of rounds pauses with a **Continue** button instead of failing, tool results are remembered across messages, for longer tasks the model keeps a plan checklist pinned above the message box, and it can hand a self-contained task to one of your agents as a **sub-agent** - only the answer comes back, so the exploring doesn't fill a small model's context.
-- **PDF generation** - the built-in pdf tool turns a model's structured spec (headings, lists, tables, page breaks) into a real PDF attached to the reply.
-- **Work in folders** - add a folder to a chat from the composer's **+** menu and the model can list, find, read, search and edit the files in it - the file tools are sandboxed to that folder and have no shell - showing you the change and asking before it writes, edits, moves or deletes anything unless you allow that tool for the chat. A `LOACHFILE.md` at the folder root adds the project's own instructions to every turn ([sample](docs/LOACHFILE.md.sample)), falling back to an existing `CLAUDE.md` or `AGENTS.md`. With a cloud provider, files the model reads are sent to it like any other message.
-- **Run scripts** - opt-in (**Settings → Tools**): the model can run Python, bash, Node.js or PowerShell code it writes, or a script from the chat's folder, using what's installed on your computer. Every run shows you the code and command and asks first; a script runs as you, with access to all your files, so it's off by default.
-- **Agent Skills** - opt-in (**Agents & Skills → Skills**): install skills in the open [Agent Skills](https://agentskills.io) format - instructions, references and scripts for a kind of task - and the model loads the one that fits, or you load one with `/skill`. Skills from `~/.agents/skills`, shared with other agents, show up too.
-- **MCP support** - register Model Context Protocol servers over Streamable HTTP or as local stdio processes (`npx`, `uvx`, …; a native dialog asks before any local program starts), test the handshake, inspect the tools they provide, and approve each tool call in the chat before it runs - or mark trusted tools as Always allow.
-- **Web fetch** - opt-in: add URLs to messages (up to 5) and they will be fetched, sanitized and inlined to context.
-- **Temporal awareness** - inject current date, weekday and timezone into the system prompt so models can answer "what day is it today?".
-
-### Viewing content
-- **Code canvas** - open any code block in a wider view that's resizable and updates live as the model streams, with copy, export and Open in VS Code actions. HTML renders as a live page in an offline sandbox.
-- **Attachment previews** - click an attachment to open the right viewer: image lightbox, multi-page PDF preview, code canvas, or a file-info card with Save.
-- **Share a message** - copy any message as text or as a rendered chat-bubble image, save the image as a PNG, or open a pre-filled post on Facebook, X, Reddit or LinkedIn.
-
-### App, data & updates
-- **Data management** - make backups of your content to a JSON file (MCP headers, environment variables and chats' workspace folders are left out), restore data or permanently delete it with a few clicks, with a storage breakdown showing what your chats, attachments, Spaces and Library actually weigh on disk.
-- **App lock** - optional PIN, password or PIN + password gate at launch, with opt-in auto-lock after inactivity or on minimize and a lock-now shortcut; credentials are hashed and stored in the OS credential manager. It gates the app's window only, not the data on disk - see [Storage and privacy](#-storage-and-privacy).
-- **Themes** - glassy, gradient Aurora or flat Solid, both available in Dark and Light variants.
-- **OTA updates** - get new features, bug fixes, performance improvements and security patches directly from the app, with an opt-in check at launch that tells you when a new version is out.
+**Also included:** snippets with variables, slash commands, a context-usage bar with compaction, tones, voice dictation and read-aloud, LaTeX math, chat folders, labels and archive, forking, pinned responses, web fetch, sharing a message as an image, themes and in-app updates. The [feature documentation](docs/FEATURES.md) covers all of it in detail.
 
 ---
 
