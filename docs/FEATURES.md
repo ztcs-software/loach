@@ -207,7 +207,8 @@ The input box at the bottom of every chat.
   them, each visit picks one of five sets at random; every set mixes
   learning, writing, code and thinking ("Explain a concept", "Draft an
   email", "Debug an error", "Weigh pros and cons", …). **Customize** under
-  them pins snippets to slots (§5.2). A chat with an agent that has starter
+  them pins snippets to slots or switches the pills off (§5.2). A chat with
+  an agent that has starter
   prompts shows those instead, without **Customize**.
 - **Agent picker** — **+ → Agent** picks the agent the chat runs as
   (§7.1), or the one a new chat starts as on the welcome screen and a
@@ -901,13 +902,15 @@ The four pills under the message box on a new chat can hold your snippets.
 **Customize** under the pills, or **New-chat pills** on the Snippets page,
 opens the customizer:
 
-- A **preview** of the welcome screen's message box and pills. Click a pill
-  to pick its slot; pinned snippets show as solid pills, open slots as
-  dashed suggestion pills.
+- A **preview** of the welcome screen's pills. Click a pill to pick its
+  slot; pinned snippets show as solid pills, open slots as dashed suggestion
+  pills.
 - For the picked slot, choose **Suggestion** or one of your snippets (a
   search box appears past six). A snippet pinned elsewhere is badged with
   its slot and moves when picked. **Move left** / **Move right** swap the
   slot with its neighbour.
+- **Show pills on new chats** — off, the welcome screen shows no pills,
+  only **Customize** to turn them back on.
 - **Fill open slots with suggestions** — off, open slots are left out and
   the pinned pills close up.
 - **Reset** goes back to all suggestions. Changes save as you make them.

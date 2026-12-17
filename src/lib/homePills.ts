@@ -60,6 +60,8 @@ export function pickSuggestionSet(random: () => number = Math.random): number {
 
 /** The user's pill layout. */
 export interface PillLayout {
+  /** Whether the welcome screen shows the pills at all. */
+  show: boolean;
   /** One entry per slot, left to right: a pinned snippet's id, or null for
    *  an open slot. */
   slots: (string | null)[];
@@ -68,6 +70,7 @@ export interface PillLayout {
 }
 
 export const DEFAULT_PILL_LAYOUT: PillLayout = {
+  show: true,
   slots: Array<string | null>(PILL_SLOTS).fill(null),
   suggestions: true,
 };
@@ -92,13 +95,17 @@ export function parsePillLayout(json: string): PillLayout {
     seen.add(id);
     return id;
   });
-  return { slots, suggestions: (v as { suggestions?: unknown }).suggestions !== false };
+  return {
+    show: (v as { show?: unknown }).show !== false,
+    slots,
+    suggestions: (v as { suggestions?: unknown }).suggestions !== false,
+  };
 }
 
 /** The `home_pills` value for `layout`: `""` for the default one. */
 export function serializePillLayout(layout: PillLayout): string {
-  if (layout.suggestions && layout.slots.every((s) => s === null)) return "";
-  return JSON.stringify({ slots: layout.slots, suggestions: layout.suggestions });
+  if (layout.show && layout.suggestions && layout.slots.every((s) => s === null)) return "";
+  return JSON.stringify({ show: layout.show, slots: layout.slots, suggestions: layout.suggestions });
 }
 
 /** Pin `snippetId` to `slot` (moving it from any other slot), or open the
@@ -129,13 +136,14 @@ export type Pill =
 
 /** The pills to show, left to right: each slot's snippet, else (with
  *  suggestions on) the set's suggestion for that slot. A pin to a deleted
- *  snippet counts as an open slot. */
+ *  snippet counts as an open slot. None while the pills are switched off. */
 export function resolvePills(
   layout: PillLayout,
   set: readonly Suggestion[],
   snippets: readonly Snippet[],
 ): Pill[] {
   const pills: Pill[] = [];
+  if (!layout.show) return pills;
   layout.slots.forEach((id, i) => {
     const snippet = id ? snippets.find((s) => s.id === id) : undefined;
     if (snippet) pills.push({ kind: "snippet", snippet });

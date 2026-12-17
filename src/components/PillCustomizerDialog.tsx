@@ -30,9 +30,10 @@ const SEARCH_FROM = 6;
 
 /**
  * Picks what the pills under a new chat's message box show: a snippet pinned
- * to each slot, or that visit's suggestion. Opened from the welcome screen's
- * **Customize** and the Snippets page. Every change is saved as it's made,
- * so the preview is always what the next new chat shows.
+ * to each slot, or that visit's suggestion — or switches them off. Opened
+ * from the welcome screen's **Customize** and the Snippets page. Every change
+ * is saved as it's made, so the preview is always what the next new chat
+ * shows.
  */
 export function PillCustomizerDialog() {
   const setIndex = useUIStore((s) => s.pillCustomizerSet);
@@ -61,6 +62,7 @@ function Customizer({ setIndex, onDone }: { setIndex: number; onDone: () => void
   const stored = useMemo(() => parsePillLayout(raw), [raw]);
   const live = useMemo(() => livePillLayout(stored, snippets), [stored, snippets]);
   const isDefault = serializePillLayout(live) === "";
+  const hidden = !stored.show;
   const save = (next: PillLayout) => void update("home_pills", serializePillLayout(next));
 
   // Start on the first open slot: opening this is most often to pin something.
@@ -93,22 +95,20 @@ function Customizer({ setIndex, onDone }: { setIndex: number; onDone: () => void
         </DialogDescription>
       </DialogHeader>
 
-      {/* A miniature of the welcome screen: the message box and its pills,
-          each one a slot to pick. */}
+      {/* A miniature of the welcome screen's pills, each one a slot to pick.
+          Dimmed, like the slot below, while the pills are switched off. */}
       <section
         aria-label="Preview"
-        className="rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-5 pb-4 pt-3"
+        inert={hidden}
+        className={cn(
+          "rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-5 pb-4 pt-3",
+          hidden && "opacity-40",
+        )}
       >
         <p className="mb-3 eyebrow text-foreground/40">
           Preview
         </p>
-        <div
-          aria-hidden
-          className="mx-auto flex h-10 max-w-md items-center rounded-2xl border border-foreground/10 bg-foreground/[0.04] px-4 text-xs text-foreground/35"
-        >
-          Ask anything…
-        </div>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           {live.slots.map((id, i) => {
             const selected = i === slot;
             const label = id ? titleOf(id) : live.suggestions ? suggestions[i]?.label : "Empty";
@@ -134,15 +134,19 @@ function Customizer({ setIndex, onDone }: { setIndex: number; onDone: () => void
             );
           })}
         </div>
-        <p className="mt-3 text-center text-xs text-foreground/40">
-          {live.suggestions
-            ? "Dashed pills are suggestions and change with each new chat."
-            : "Empty slots aren't shown — the other pills close up."}
-        </p>
+        {!live.suggestions && (
+          <p className="mt-3 text-center text-xs text-foreground/40">
+            Empty slots aren't shown — the other pills close up.
+          </p>
+        )}
       </section>
 
       {/* What the picked slot holds. */}
-      <section aria-label={`Slot ${slot + 1}`} className="space-y-2">
+      <section
+        aria-label={`Slot ${slot + 1}`}
+        inert={hidden}
+        className={cn("space-y-2", hidden && "opacity-40")}
+      >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-foreground/85">Slot {slot + 1}</h3>
           <div className="flex items-center gap-1">
@@ -229,13 +233,28 @@ function Customizer({ setIndex, onDone }: { setIndex: number; onDone: () => void
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-foreground/[0.08] pt-4">
-        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground/80">
-          <Switch
-            checked={stored.suggestions}
-            onCheckedChange={(on) => save({ ...stored, suggestions: on })}
-          />
-          Fill open slots with suggestions
-        </label>
+        <div className="flex flex-col gap-2.5">
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground/80">
+            <Switch
+              checked={stored.show}
+              onCheckedChange={(on) => save({ ...stored, show: on })}
+            />
+            Show pills on new chats
+          </label>
+          <label
+            className={cn(
+              "flex items-center gap-2.5 text-sm",
+              hidden ? "text-foreground/40" : "cursor-pointer text-foreground/80",
+            )}
+          >
+            <Switch
+              checked={stored.suggestions}
+              disabled={hidden}
+              onCheckedChange={(on) => save({ ...stored, suggestions: on })}
+            />
+            Fill open slots with suggestions
+          </label>
+        </div>
         <div className="flex items-center gap-2">
           <Button
             variant="outline"

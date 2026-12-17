@@ -57,20 +57,27 @@ describe("parsePillLayout", () => {
     expect(parsePillLayout('{"slots":[]}').suggestions).toBe(true);
     expect(parsePillLayout('{"slots":[],"suggestions":false}').suggestions).toBe(false);
   });
+
+  it("keeps the pills shown unless switched off", () => {
+    expect(parsePillLayout('{"slots":[]}').show).toBe(true);
+    expect(parsePillLayout('{"slots":[],"show":false}').show).toBe(false);
+  });
 });
 
 describe("serializePillLayout", () => {
   it("stores the default as empty and round-trips the rest", () => {
     expect(serializePillLayout(DEFAULT_PILL_LAYOUT)).toBe("");
-    const layout = { slots: [null, "a", null, "b"], suggestions: false };
+    const layout = { show: true, slots: [null, "a", null, "b"], suggestions: false };
     expect(parsePillLayout(serializePillLayout(layout))).toEqual(layout);
     const noSuggestions = { ...DEFAULT_PILL_LAYOUT, suggestions: false };
     expect(parsePillLayout(serializePillLayout(noSuggestions))).toEqual(noSuggestions);
+    const off = { ...DEFAULT_PILL_LAYOUT, show: false };
+    expect(parsePillLayout(serializePillLayout(off))).toEqual(off);
   });
 });
 
 describe("editing a layout", () => {
-  const layout = { slots: ["a", null, "b", null], suggestions: true };
+  const layout = { show: true, slots: ["a", null, "b", null], suggestions: true };
 
   it("pins a snippet, moving it from its old slot", () => {
     expect(pinSnippet(layout, 1, "c").slots).toEqual(["a", "c", "b", null]);
@@ -92,7 +99,7 @@ describe("resolvePills", () => {
   const set = SUGGESTION_SETS[0]!;
 
   it("shows suggestions in open slots, snippets where pinned", () => {
-    const pills = resolvePills({ slots: [null, "a", null, null], suggestions: true }, set, [snippet("a")]);
+    const pills = resolvePills({ show: true, slots: [null, "a", null, null], suggestions: true }, set, [snippet("a")]);
     expect(pills.map((p) => (p.kind === "snippet" ? p.snippet.id : p.label))).toEqual([
       set[0]!.label,
       "a",
@@ -102,16 +109,20 @@ describe("resolvePills", () => {
   });
 
   it("falls back to the suggestion for a deleted snippet", () => {
-    const pills = resolvePills({ slots: ["gone", null, null, null], suggestions: true }, set, []);
+    const pills = resolvePills({ show: true, slots: ["gone", null, null, null], suggestions: true }, set, []);
     expect(pills[0]).toMatchObject({ kind: "suggestion", label: set[0]!.label });
   });
 
   it("leaves open slots out with suggestions off, keeping the pins' order", () => {
     const pills = resolvePills(
-      { slots: [null, "b", "gone", "a"], suggestions: false },
+      { show: true, slots: [null, "b", "gone", "a"], suggestions: false },
       set,
       [snippet("a"), snippet("b")],
     );
     expect(pills.map((p) => (p.kind === "snippet" ? p.snippet.id : p.label))).toEqual(["b", "a"]);
+  });
+
+  it("shows none while the pills are switched off", () => {
+    expect(resolvePills({ show: false, slots: ["a", null, null, null], suggestions: true }, set, [snippet("a")])).toEqual([]);
   });
 });
