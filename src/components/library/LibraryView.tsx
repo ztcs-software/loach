@@ -410,13 +410,7 @@ export function LibraryView() {
             <PageHeader
               icon={Library}
               title="Library"
-              description={
-                <>
-                  Texts, files and links you give your models — saved once, used anywhere. Attach them to a chat with{" "}
-                  <span className="font-medium text-foreground/80">+ → Add from Library</span> or{" "}
-                  <span className="font-medium text-foreground/80">#</span>, or add them to a Space's sources.
-                </>
-              }
+              description="Texts, files and links you give your models — saved once, used anywhere. Attach them to a chat from the composer's + menu or by typing #, or add them to a Space's sources."
               actions={
                 <>
                   <IndexStatusButton />
