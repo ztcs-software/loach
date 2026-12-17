@@ -12,12 +12,10 @@ import {
   EmptyState,
   ErrorState,
   LoadingGrid,
-  NoResults,
   PAGE_GRID,
   Page,
   PageCount,
   PageHeader,
-  PageSearch,
   PageToolbar,
 } from "@/components/ui/page";
 import {
@@ -71,14 +69,9 @@ export function SpacesLibrary() {
     return counts;
   }, [sessions]);
 
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
   const sorted = useMemo(
-    () =>
-      [...spaces]
-        .filter((s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
-        .sort((a, b) => b.updated_at - a.updated_at),
-    [spaces, q],
+    () => [...spaces].sort((a, b) => b.updated_at - a.updated_at),
+    [spaces],
   );
 
   const handleDelete = async (space: Space) => {
@@ -130,24 +123,19 @@ export function SpacesLibrary() {
         <>
           <PageToolbar>
             <PageCount count={spaces.length} one="Space" many="Spaces" />
-            <PageSearch value={query} onChange={setQuery} label="Search Spaces" />
           </PageToolbar>
-          {sorted.length === 0 ? (
-            <NoResults>No Spaces match your search.</NoResults>
-          ) : (
-            <div className={PAGE_GRID}>
-              {sorted.map((space) => (
-                <SpaceCard
-                  key={space.id}
-                  space={space}
-                  chatCount={chatCounts[space.id] ?? 0}
-                  onOpen={() => setViewingSpace(space.id)}
-                  onNewChat={() => newChatInSpace(space)}
-                  onDelete={() => handleDelete(space)}
-                />
-              ))}
-            </div>
-          )}
+          <div className={PAGE_GRID}>
+            {sorted.map((space) => (
+              <SpaceCard
+                key={space.id}
+                space={space}
+                chatCount={chatCounts[space.id] ?? 0}
+                onOpen={() => setViewingSpace(space.id)}
+                onNewChat={() => newChatInSpace(space)}
+                onDelete={() => handleDelete(space)}
+              />
+            ))}
+          </div>
         </>
       )}
     </Page>
