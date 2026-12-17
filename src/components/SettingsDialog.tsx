@@ -535,7 +535,7 @@ export function SettingsDialog() {
                 <McpPanel />
               </TabsContent>
 
-              <TabsContent value="appearance" className="mt-0 space-y-7 focus-visible:ring-0 focus-visible:ring-offset-0">
+              <TabsContent value="appearance" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">
                 <AppearanceTab />
               </TabsContent>
 
