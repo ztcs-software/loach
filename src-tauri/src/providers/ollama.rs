@@ -905,6 +905,7 @@ fn tool_request(call: &OllamaToolCall) -> Option<crate::agent::ToolRequest> {
         arguments,
         // Ollama pairs a result with its call by order and name, not id.
         wire_id: String::new(),
+        wire_extra: None,
     })
 }
 

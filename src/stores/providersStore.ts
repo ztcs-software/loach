@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { logger } from "@/lib/logger";
-import { OPENAI_BASE_URL } from "@/lib/providerPresets";
+import { rankChatModels } from "@/lib/modelChoice";
+import { OPENAI_BASE_URL, presetOf } from "@/lib/providerPresets";
 import {
   providerClearKey,
   providerDelete,
@@ -13,6 +14,7 @@ import {
   BUILTIN_ID,
   DEFAULT_OLLAMA_BASE_URL,
   OLLAMA_ID,
+  type ModelInfo,
   type ProviderConnection,
   type ProviderId,
   type ProviderInput,
@@ -121,6 +123,19 @@ export function labelOf(id: ProviderId | null | undefined, connections?: Provide
   if (!id) return "";
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
   return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === BUILTIN_ID ? "Built-in" : id);
+}
+
+/** The model a chat on connection `id` starts on when nothing else names
+ *  one: its preset's first recommendation the connection lists, else its
+ *  first plausible chat model (`rankChatModels`). */
+export function suggestedModelFor(
+  id: ProviderId,
+  models: readonly ModelInfo[],
+  connections?: ProviderConnection[],
+): string | undefined {
+  const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
+  const listed = models.filter((m) => m.provider === id);
+  return rankChatModels(listed, presetOf(c)?.default_models)[0]?.id;
 }
 
 /** The Ollama connection's server — what every Ollama-only call (pull,

@@ -168,6 +168,13 @@ struct DeltaToolCall {
     id: Option<String>,
     #[serde(default)]
     function: Option<DeltaToolFn>,
+    /// Provider data that must go back with the call. Gemini's
+    /// compatibility layer puts a thought signature here
+    /// (`extra_content.google.thought_signature`, on the first call of a
+    /// batch); Gemini 3 and later refuse the next round (400) when a call of
+    /// the current turn comes back without it.
+    #[serde(default)]
+    extra_content: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -236,6 +243,8 @@ struct AccumTool {
     id: Option<String>,
     name: String,
     arguments: String,
+    /// The call's `extra_content` as the server sent it (`DeltaToolCall`).
+    extra_content: Option<Value>,
 }
 
 /// The conversation as `/chat/completions` takes it. `structured`: the
@@ -575,6 +584,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
                             arguments: parse_args(&c.arguments),
                             wire_id: wire_call_id(c.id.as_deref(), turn, idx),
                             wire_arguments: Value::String(c.arguments),
+                            wire_extra: c.extra_content,
                             name: c.name,
                         })
                         .collect(),
@@ -664,17 +674,25 @@ impl crate::agent::Shape for OpenAiShape {
     /// reaching for the tools, or `null` when it said nothing — strict
     /// gateways (Azure, some local OpenAI-compat proxies) 400 on an empty
     /// string there.
+    ///
+    /// A call's `extra_content` goes back as the server sent it.
     fn assistant_turn(&self, text: &str, calls: &[crate::agent::ToolRequest]) -> Value {
         json!({
             "role": "assistant",
             "content": if text.is_empty() { Value::Null } else { json!(text) },
             "tool_calls": calls
                 .iter()
-                .map(|c| json!({
-                    "id": c.wire_id,
-                    "type": "function",
-                    "function": { "name": c.name, "arguments": c.wire_arguments },
-                }))
+                .map(|c| {
+                    let mut call = json!({
+                        "id": c.wire_id,
+                        "type": "function",
+                        "function": { "name": c.name, "arguments": c.wire_arguments },
+                    });
+                    if let Some(extra) = &c.wire_extra {
+                        call["extra_content"] = extra.clone();
+                    }
+                    call
+                })
                 .collect::<Vec<_>>(),
         })
     }
@@ -1086,6 +1104,7 @@ async fn run_one_turn(
                                                         id: None,
                                                         name: String::new(),
                                                         arguments: String::new(),
+                                                        extra_content: None,
                                                     });
                                                 }
                                                 let slot = &mut accum[idx];
@@ -1093,6 +1112,14 @@ async fn run_one_turn(
                                                 // mustn't wipe the real one.
                                                 if let Some(id) = tc.id.filter(|id| !id.is_empty()) {
                                                     slot.id = Some(id);
+                                                }
+                                                // Kept whole, as it first came,
+                                                // to go back unchanged.
+                                                if slot.extra_content.is_none() {
+                                                    if let Some(extra) = tc.extra_content.filter(|v| !v.is_null()) {
+                                                        tool_call_bytes += extra.to_string().len();
+                                                        slot.extra_content = Some(extra);
+                                                    }
                                                 }
                                                 if let Some(f) = tc.function {
                                                     if let Some(n) = f.name {
@@ -1822,8 +1849,8 @@ mod tests {
         // Those are debris and would error on dispatch — only named calls
         // survive, and an all-debris turn is Done, not Tools([]).
         let accum = vec![
-            AccumTool { id: None, name: String::new(), arguments: String::new() },
-            AccumTool { id: Some("call_1".into()), name: "get_weather".into(), arguments: "{}".into() },
+            AccumTool { id: None, name: String::new(), arguments: String::new(), extra_content: None },
+            AccumTool { id: Some("call_1".into()), name: "get_weather".into(), arguments: "{}".into(), extra_content: None },
         ];
         match decide_outcome(accum) {
             TurnOutcome::Tools(valid) => {
@@ -1833,7 +1860,7 @@ mod tests {
             TurnOutcome::Done => panic!("named call must survive"),
         }
 
-        let debris = vec![AccumTool { id: None, name: String::new(), arguments: "{}".into() }];
+        let debris = vec![AccumTool { id: None, name: String::new(), arguments: "{}".into(), extra_content: None }];
         assert!(matches!(decide_outcome(debris), TurnOutcome::Done));
         assert!(matches!(decide_outcome(vec![]), TurnOutcome::Done));
     }
@@ -1869,6 +1896,42 @@ mod tests {
         let delta = chunk.choices[0].delta.as_ref().expect("delta");
         assert_eq!(delta.reasoning.as_deref(), Some("Let me see"));
         assert!(delta.reasoning_content.is_none());
+    }
+
+    /// Gemini's compatibility layer streams a thought signature in the first
+    /// call's `extra_content` (the shape Google documents for its OpenAI
+    /// compatibility); the next round must carry it back on that call, or
+    /// Gemini 3 and later answer 400.
+    #[test]
+    fn a_calls_extra_content_goes_back_with_it() {
+        use crate::agent::Shape;
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"choices":[{"delta":{"tool_calls":[
+                {"index":0,"id":"function-call-1","type":"function",
+                 "function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"},
+                 "extra_content":{"google":{"thought_signature":"c2lnbmF0dXJl"}}},
+                {"index":1,"id":"function-call-2","type":"function",
+                 "function":{"name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}}
+            ]}}]}"#,
+        )
+        .expect("parses");
+        let calls = &chunk.choices[0].delta.as_ref().expect("delta").tool_calls;
+        let extra = calls[0].extra_content.clone().expect("kept");
+        assert_eq!(extra["google"]["thought_signature"], "c2lnbmF0dXJl");
+        assert!(calls[1].extra_content.is_none());
+
+        let request = |id: &str, wire_extra: Option<Value>| crate::agent::ToolRequest {
+            name: "get_weather".into(),
+            arguments: json!({}),
+            wire_id: id.into(),
+            wire_arguments: json!("{}"),
+            wire_extra,
+        };
+        let turn = OpenAiShape.assistant_turn("", &[request("function-call-1", Some(extra.clone())), request("function-call-2", None)]);
+        let sent = turn["tool_calls"].as_array().expect("calls");
+        assert_eq!(sent[0]["extra_content"], extra, "sent back as it came");
+        assert!(sent[1].get("extra_content").is_none(), "nothing added to a call that had none");
+        assert_eq!(sent[0]["id"], "function-call-1");
     }
 
     #[test]

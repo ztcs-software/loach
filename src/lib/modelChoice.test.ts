@@ -11,6 +11,7 @@ import {
   decodeModelChoice,
   formatGb,
   fullOllamaTag,
+  needsDefaultModel,
   rankChatModels,
   recommendVariant,
   type HostCapacity,
@@ -180,6 +181,48 @@ describe("rankChatModels", () => {
   it("keeps a lone non-chat-looking model rather than emptying the list", () => {
     const ranked = rankChatModels([m("my-embedded-llm")]);
     expect(ranked).toHaveLength(1);
+  });
+
+  it("puts a preset's preferred models first, in the preset's order", () => {
+    const ranked = rankChatModels(
+      [m("text-embedding-3-large"), m("gpt-6-luna"), m("gpt-6.2-sol"), m("gpt-6.3-astra")],
+      ["gpt-6.3-astra", "gpt-6.2-sol"],
+    );
+    expect(ranked.map((x) => x.id)).toEqual(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "text-embedding-3-large"]);
+  });
+
+  it("skips a preferred model the endpoint doesn't list, and matches ids listed under models/", () => {
+    const ranked = rankChatModels(
+      [m("models/gemini-embedding-2"), m("models/gemini-3.6-flash"), m("models/gemini-3.8-flash")],
+      ["gemini-helium", "gemini-3.8-flash"],
+    );
+    expect(ranked.map((x) => x.id)).toEqual(["models/gemini-3.8-flash", "models/gemini-3.6-flash", "models/gemini-embedding-2"]);
+    expect(rankChatModels([m("a"), m("b")], ["missing"]).map((x) => x.id)).toEqual(["a", "b"]);
+  });
+
+  it("never lists a model twice when the preferences repeat one", () => {
+    expect(rankChatModels([m("a"), m("b")], ["b", "b"]).map((x) => x.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("needsDefaultModel", () => {
+  const conns = [
+    { id: "ollama", enabled: true },
+    { id: "gemini", enabled: true },
+    { id: "old", enabled: false },
+  ];
+
+  it("asks for one while \"Use most recent\" has no usable model", () => {
+    expect(needsDefaultModel("recent", "ollama", "", conns)).toBe(true);
+    expect(needsDefaultModel("recent", "removed", "gpt-6.2-sol", conns)).toBe(true);
+    expect(needsDefaultModel("recent", "old", "m", conns)).toBe(true);
+    expect(needsDefaultModel("garbage", "ollama", "", conns)).toBe(true);
+  });
+
+  it("keeps a default the user already has", () => {
+    expect(needsDefaultModel("recent", "ollama", "gemma4:e2b", conns)).toBe(false);
+    expect(needsDefaultModel("provider:ollama", "ollama", "", conns)).toBe(false);
+    expect(needsDefaultModel("model:gemini:gemini-helium", "ollama", "", conns)).toBe(false);
   });
 });
 

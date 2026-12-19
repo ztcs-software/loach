@@ -60,6 +60,23 @@ describe("a pin to another connection", () => {
       model: "qwen3:8b",
     });
   });
+
+  // D21: a pin to a connection with no chats yet starts on its suggested
+  // model (`suggestedModelFor`) rather than none.
+  it("starts a connection with no chats on its suggested model", () => {
+    const suggested = (p: string) => (p === "gemini" ? "gemini-helium" : undefined);
+    expect(resolveDefaultModelChoice("provider:gemini", "ollama", "phi", sessions, undefined, suggested)).toEqual({
+      provider: "gemini",
+      model: "gemini-helium",
+    });
+    // History, then the recent pair on that connection, still come first.
+    expect(resolveDefaultModelChoice("provider:lm-studio", "ollama", "phi", sessions, undefined, suggested).model).toBe("qwen3-8b");
+    expect(resolveDefaultModelChoice("provider:gemini", "gemini", "gemini-3.8-flash", sessions, undefined, suggested).model).toBe(
+      "gemini-3.8-flash",
+    );
+    // Nothing to suggest (nothing listed yet): blank, for the header.
+    expect(resolveDefaultModelChoice("provider:vllm", "ollama", "phi", sessions, undefined, suggested).model).toBe("");
+  });
 });
 
 describe("starting and switching chats", () => {

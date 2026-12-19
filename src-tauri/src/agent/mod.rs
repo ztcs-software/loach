@@ -50,6 +50,11 @@ pub(crate) struct ToolRequest {
     /// The arguments as they go back into the history: an object for Ollama,
     /// the string the model sent for an OpenAI-compatible server.
     pub wire_arguments: Value,
+    /// Provider data the call must go back with in the reply's later rounds
+    /// (an OpenAI-compatible call's `extra_content`: Gemini's thought
+    /// signature). Never stored, so an earlier reply's calls replay without
+    /// it — Gemini checks only the current turn's.
+    pub wire_extra: Option<Value>,
 }
 
 /// How a round ended.
@@ -368,6 +373,7 @@ async fn user_delegation<W: Wire>(
         wire_arguments: wire.wire_arguments(&arguments),
         arguments,
         wire_id: delegate::USER_WIRE_ID.to_string(),
+        wire_extra: None,
     };
     let Some(content) = delegate(wire, r, d, delegate::USER_CALL_ID, &call).await else {
         return false;

@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelNumCtx, useModelsStore } from "@/stores/modelsStore";
-import { isLocalProvider } from "@/stores/providersStore";
+import { isLocalProvider, suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -239,6 +239,7 @@ export function useNewChatModelCtx(
   const recentModel = useSettingsStore((s) => s.default_model);
   const sessions = useChatStore((s) => s.sessions);
   const models = useModelsStore((s) => s.models);
+  const connections = useProvidersStore((s) => s.connections);
   const loadModelDefaults = useModelsStore((s) => s.loadModelDefaults);
   const pinnedProvider = space?.default_provider;
   const pinnedModel = space?.default_model;
@@ -246,8 +247,10 @@ export function useNewChatModelCtx(
     () =>
       pinnedProvider && pinnedModel
         ? { provider: pinnedProvider, model: pinnedModel }
-        : resolveDefaultModelChoice(defaultChoice, recentProvider, recentModel ?? "", sessions, installedIn(models)),
-    [pinnedProvider, pinnedModel, defaultChoice, recentProvider, recentModel, sessions, models],
+        : resolveDefaultModelChoice(defaultChoice, recentProvider, recentModel ?? "", sessions, installedIn(models), (p) =>
+            suggestedModelFor(p, models, connections),
+          ),
+    [pinnedProvider, pinnedModel, defaultChoice, recentProvider, recentModel, sessions, models, connections],
   );
   useEffect(() => {
     if (chatModel.provider && isLocalProvider(chatModel.provider) && chatModel.model) {

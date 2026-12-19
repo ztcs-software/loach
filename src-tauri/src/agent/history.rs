@@ -48,6 +48,7 @@ pub(crate) fn replay<S: Shape>(shape: &S, m: &ChatMessageIn, structured: bool) -
                 wire_id: c.id.clone(),
                 wire_arguments: shape.wire_arguments(&arguments),
                 arguments,
+                wire_extra: None,
             }
         })
         .collect();

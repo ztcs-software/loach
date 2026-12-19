@@ -18,16 +18,56 @@ import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ConnTestResult, type ConnTestState } from "@/components/settings/ConnTest";
 import { SectionTitle, baseUrlProblem } from "@/components/settings/shared";
-import { PROVIDER_PRESETS, type ProviderPreset } from "@/lib/providerPresets";
-import { providerTest } from "@/lib/tauri";
+import { needsDefaultModel } from "@/lib/modelChoice";
+import { PROVIDER_PRESETS, presetOf, type ProviderPreset } from "@/lib/providerPresets";
+import { openExternal, providerTest } from "@/lib/tauri";
 import { useModelsStore } from "@/stores/modelsStore";
-import { useProvidersStore } from "@/stores/providersStore";
+import { suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
-import type { ProviderConnection, ProviderKind } from "@/types";
+import type { ProviderConnection, ProviderId, ProviderKind } from "@/types";
 
 function toastError(title: string, e: unknown) {
   useToastStore.getState().push({ kind: "error", title, body: e instanceof Error ? e.message : String(e) });
+}
+
+/** Re-list the models, then make connection `id`'s suggested model (its
+ *  preset's first recommendation it lists, else its first chat model) the
+ *  default — only while "Use most recent" has no usable model yet (D21): a
+ *  default the user already has never changes. */
+async function adoptDefaultIfNone(id: ProviderId) {
+  await useModelsStore.getState().refresh();
+  const settings = useSettingsStore.getState();
+  const { connections } = useProvidersStore.getState();
+  if (!needsDefaultModel(settings.default_model_choice, settings.default_provider, settings.default_model ?? "", connections)) {
+    return;
+  }
+  const model = suggestedModelFor(id, useModelsStore.getState().models, connections);
+  if (model) await settings.setProviderDefault(id, model);
+}
+
+/** Under an API key field: what the key is for on this preset's server, and
+ *  where to get one or read about it. */
+function KeyHelp({ preset }: { preset: ProviderPreset | undefined }) {
+  const url = preset?.key_url;
+  return (
+    <p className="mt-1.5 text-xs text-foreground/50">
+      {!preset || !url
+        ? "Leave blank for local servers (llama.cpp, LM Studio, vLLM). Only required for hosted providers."
+        : preset.needs_key
+          ? `${preset.label} needs an API key. `
+          : "Leave blank unless you set up API keys on this server. "}
+      {url && (
+        <button
+          type="button"
+          onClick={() => void openExternal(url)}
+          className="text-foreground/65 underline-offset-2 hover:text-foreground hover:underline"
+        >
+          {preset?.needs_key ? "Create an API key →" : "About its API keys →"}
+        </button>
+      )}
+    </p>
+  );
 }
 
 /** A new connection being filled in, from `preset`. */
@@ -236,7 +276,7 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
       await setKey(c.id, pendingKey);
       setPendingKey("");
       test.bump();
-      refreshModels();
+      void adoptDefaultIfNone(c.id);
     } catch (e) {
       // Keep `pendingKey` so the user can retry without retyping.
       toastError("Couldn't save API key", e);
@@ -334,9 +374,7 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
               </Button>
             )}
           </div>
-          <p className="mt-1.5 text-xs text-foreground/50">
-            Leave blank for local servers (llama.cpp, LM Studio, vLLM). Only required for hosted providers.
-          </p>
+          <KeyHelp preset={presetOf(c)} />
         </div>
       )}
 
@@ -439,7 +477,7 @@ function DraftCard({
           toastError(`${saved.name} was added, but its API key couldn't be saved`, e);
         }
       }
-      void useModelsStore.getState().refresh();
+      void adoptDefaultIfNone(saved.id);
       onDone();
     } catch (e) {
       toastError("Couldn't add the connection", e);
@@ -483,9 +521,7 @@ function DraftCard({
           value={draft.key}
           onChange={(e) => edit({ key: e.target.value })}
         />
-        <p className="mt-1.5 text-xs text-foreground/50">
-          Leave blank for local servers (llama.cpp, LM Studio, vLLM). Only required for hosted providers.
-        </p>
+        <KeyHelp preset={draft.preset} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <TestButton

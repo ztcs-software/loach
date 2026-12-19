@@ -229,14 +229,38 @@ const NON_CHAT_PATTERN =
  * preserving the endpoint's own order within each group. Nothing is removed —
  * a self-hosted proxy may serve exactly one model whose name trips the
  * pattern, and hiding it would leave the picker empty.
+ *
+ * `preferred` (a preset's `default_models`) goes first, in its own order,
+ * for the ids the endpoint lists. A listed id is compared without a leading
+ * `models/`: whether Gemini's `/models` lists its ids that way is
+ * undocumented (spike S5 hasn't run).
  */
-export function rankChatModels(models: ModelInfo[]): ModelInfo[] {
+export function rankChatModels(models: ModelInfo[], preferred: readonly string[] = []): ModelInfo[] {
+  const hinted: ModelInfo[] = [];
+  for (const id of preferred) {
+    const hit = models.find((m) => m.id.replace(/^models\//, "") === id);
+    if (hit && !hinted.includes(hit)) hinted.push(hit);
+  }
   const chat: ModelInfo[] = [];
   const rest: ModelInfo[] = [];
   for (const m of models) {
+    if (hinted.includes(m)) continue;
     (NON_CHAT_PATTERN.test(m.id) ? rest : chat).push(m);
   }
-  return [...chat, ...rest];
+  return [...hinted, ...chat, ...rest];
+}
+
+/** Whether "Use most recent" has no model to start a new chat on: no model
+ *  recorded yet, or one on a connection that's gone or switched off. A pin
+ *  ("provider:" / "model:") is a default of its own. */
+export function needsDefaultModel(
+  choice: string,
+  recentProvider: ProviderId,
+  recentModel: string,
+  connections: readonly { id: ProviderId; enabled: boolean }[],
+): boolean {
+  if (decodeModelChoice(choice).kind !== "recent") return false;
+  return !recentModel || !connections.some((c) => c.id === recentProvider && c.enabled);
 }
 
 /** An Ollama tag as the daemon lists it: a bare name means its `:latest`, so

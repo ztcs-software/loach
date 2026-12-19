@@ -10,7 +10,7 @@
 //     connection isn't loaded.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { ProviderConnection } from "@/types";
+import type { ModelInfo, ProviderConnection } from "@/types";
 
 const conn = (id: string, fields: Partial<ProviderConnection> = {}): ProviderConnection => ({
   id,
@@ -45,6 +45,7 @@ import {
   kindOf,
   labelOf,
   ollamaBaseUrl,
+  suggestedModelFor,
   useProvidersStore,
 } from "./providersStore";
 
@@ -161,5 +162,30 @@ describe("which connections the model listing asks", () => {
     expect(isListable(conn("openai", { base_url: "https://api.openai.com/v1" }), {})).toBe(false);
     expect(isListable(conn("ollama", { enabled: false }), {})).toBe(false);
     expect(isListable(conn("openai", { enabled: false }), { openai: true })).toBe(false);
+  });
+});
+
+describe("the model a connection's new chat starts on", () => {
+  const model = (provider: string, id: string) => ({ id, label: id, provider }) as ModelInfo;
+  const models = [
+    model("gemini", "gemini-embedding-2"),
+    model("gemini", "gemini-3.8-flash"),
+    model("gemini", "gemini-helium"),
+    model("lan", "text-embedding-nomic"),
+    model("lan", "qwen3-8b"),
+  ];
+  const conns = [conn("gemini", { preset: "gemini" }), conn("lan", { preset: "lmstudio" })];
+
+  it("takes the preset's first recommendation the connection lists", () => {
+    expect(suggestedModelFor("gemini", models, conns)).toBe("gemini-helium");
+    expect(suggestedModelFor("gemini", models.filter((m) => m.id !== "gemini-helium"), conns)).toBe("gemini-3.8-flash");
+  });
+
+  it("else its first chat model, and nothing while it lists none", () => {
+    expect(suggestedModelFor("lan", models, conns)).toBe("qwen3-8b");
+    expect(suggestedModelFor("gemini", [model("gemini", "gemini-embedding-2"), model("gemini", "gemini-3.6-flash")], [])).toBe(
+      "gemini-3.6-flash",
+    );
+    expect(suggestedModelFor("vllm", models, conns)).toBeUndefined();
   });
 });

@@ -118,7 +118,7 @@ import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
 import { useLibraryStore } from "./libraryStore";
 import { useModelsStore } from "./modelsStore";
-import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl } from "./providersStore";
+import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl, suggestedModelFor } from "./providersStore";
 import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
@@ -2190,8 +2190,9 @@ export function installedIn(models: ModelInfo[]) {
  *
  *   "recent"                 — last (provider, model) the user touched
  *   "provider:<id>"          — most recent session for that provider, or
- *                              empty model if there isn't one yet (the
- *                              chat header dropdown will catch this)
+ *                              its `suggested` model if there isn't one
+ *                              yet, else an empty model (the chat header
+ *                              dropdown will catch this)
  *   "model:<provider>:<id>"  — pin to this exact model
  *
  * Anything unrecognised falls back to the recent pair so we never block a
@@ -2200,6 +2201,10 @@ export function installedIn(models: ModelInfo[]) {
  * `isInstalled`: whether a provider still has a model. "provider:<id>"
  * passes over chats on one that isn't — deleted, it kept starting new chats
  * on a tag that 404s — for the next most recent.
+ *
+ * `suggested`: the model a "provider:<id>" pin with no history starts on
+ * (`suggestedModelFor`: its preset's first recommendation the connection
+ * lists, else its first chat model) rather than none.
  */
 export function resolveDefaultModelChoice(
   choice: string,
@@ -2207,6 +2212,7 @@ export function resolveDefaultModelChoice(
   recentModel: string,
   sessions: Session[],
   isInstalled?: (provider: ProviderId, model: string) => boolean,
+  suggested?: (provider: ProviderId) => string | undefined,
 ): { provider: ProviderId; model: string } {
   const decoded = decodeModelChoice(choice ?? "");
   if (decoded.kind === "model") return { provider: decoded.provider, model: decoded.model };
@@ -2223,10 +2229,11 @@ export function resolveDefaultModelChoice(
       return { provider: p, model: candidates[0]!.model };
     }
     // No history yet — preserve the recent model only if it matches the
-    // pinned provider, otherwise leave the model blank for the header to fill.
+    // pinned provider, else the connection's suggested model, else leave the
+    // model blank for the header to fill.
     return {
       provider: p,
-      model: recentProvider === p ? recentModel : "",
+      model: recentProvider === p ? recentModel : (suggested?.(p) ?? ""),
     };
   }
   return { provider: recentProvider, model: recentModel };
@@ -2473,6 +2480,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         settings.default_model ?? "",
         get().sessions,
         installedIn(useModelsStore.getState().models),
+        (p) => suggestedModelFor(p, useModelsStore.getState().models),
       );
     const p: ProviderId = opts?.provider ?? resolved.provider;
     const m = canonicalModel(p, opts?.model ?? resolved.model);
