@@ -92,23 +92,31 @@ fn json_tokens(v: &Value) -> usize {
     (v.to_string().chars().count() as f64 / JSON_CHARS_PER_TOKEN).ceil() as usize
 }
 
-/// Estimated tokens for one message in either provider's shape: text or
+/// Estimated tokens for a message's content: text, or content blocks in
+/// any provider's shape — Anthropic's thinking, tool calls and tool results
+/// among them.
+fn content_tokens(content: Option<&Value>) -> usize {
+    match content {
+        Some(Value::String(s)) => text_tokens(s),
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .map(|part| match part.get("type").and_then(Value::as_str) {
+                Some("text") => part.get("text").and_then(Value::as_str).map_or(0, text_tokens),
+                Some("thinking") => part.get("thinking").and_then(Value::as_str).map_or(0, text_tokens),
+                Some("image_url" | "image") => IMAGE_TOKENS,
+                Some("tool_use") => part.get("input").map_or(0, json_tokens),
+                Some("tool_result") => content_tokens(part.get("content")),
+                _ => json_tokens(part),
+            })
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// Estimated tokens for one message in any provider's shape: text or
 /// multi-part content, Ollama's `images`, and any tool calls.
 pub(crate) fn message_tokens(m: &Value) -> usize {
-    let mut tokens = MESSAGE_OVERHEAD;
-    match m.get("content") {
-        Some(Value::String(s)) => tokens += text_tokens(s),
-        Some(Value::Array(parts)) => {
-            for part in parts {
-                match part.get("type").and_then(Value::as_str) {
-                    Some("text") => tokens += part.get("text").and_then(Value::as_str).map_or(0, text_tokens),
-                    Some("image_url") => tokens += IMAGE_TOKENS,
-                    _ => tokens += json_tokens(part),
-                }
-            }
-        }
-        _ => {}
-    }
+    let mut tokens = MESSAGE_OVERHEAD + content_tokens(m.get("content"));
     if let Some(Value::Array(images)) = m.get("images") {
         tokens += images.len() * IMAGE_TOKENS;
     }
@@ -218,6 +226,14 @@ mod tests {
         assert_eq!(message_tokens(&parts), MESSAGE_OVERHEAD + 1 + IMAGE_TOKENS);
         let calls = json!({ "role": "assistant", "content": null, "tool_calls": [{ "function": { "name": "x" } }] });
         assert!(message_tokens(&calls) > MESSAGE_OVERHEAD);
+        // Anthropic's blocks: the thinking's text, not its signature; an
+        // image at its flat rate; a tool result by its text.
+        let anthropic = json!({ "role": "assistant", "content": [
+            { "type": "thinking", "thinking": "abcd", "signature": "s".repeat(4000) },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "A".repeat(9000) } },
+            { "type": "tool_result", "tool_use_id": "t", "content": "a".repeat(400) },
+        ]});
+        assert_eq!(message_tokens(&anthropic), MESSAGE_OVERHEAD + 1 + IMAGE_TOKENS + 100);
     }
 
     #[test]

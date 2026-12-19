@@ -8,6 +8,7 @@
 // `seed` was also copied as `undefined`, spreading over a valid Space seed.
 
 import { describe, it, expect, vi } from "vitest";
+import { ANTHROPIC_MAX_TOKENS } from "@/lib/anthropic";
 import { DEFAULT_PARAMS, OPENAI_COMPAT_NUM_CTX, type Session } from "@/types";
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
@@ -121,6 +122,23 @@ describe("the panel's merge", () => {
     const other = await paramsFor({ ...chat({}), provider: "builtin", model: "Qwen3.5-2B-GGUF" });
     expect(other.num_ctx).toBe(16384);
     expect(other).not.toHaveProperty("think");
+  });
+  // Anthropic reports each model's window and takes no Thinking switch;
+  // its replies get room for thinking as well (Phase 6b).
+  it("gives an Anthropic chat its model's window and room for thinking, never the Thinking default", async () => {
+    const p = layerParams({ ...base, provider: "anthropic", defaultNumCtx: 1_000_000 });
+    expect(p.num_ctx).toBe(1_000_000);
+    expect(p.max_tokens).toBe(ANTHROPIC_MAX_TOKENS);
+    expect(p).not.toHaveProperty("think");
+    useModelsStore.setState({ modelContextMax: { "claude-opus-5-5": 1_000_000 } });
+    useSettingsStore.setState({ default_num_ctx: 16384 });
+    const sent = await paramsFor({ ...chat({}), provider: "anthropic", model: "claude-opus-5-5" });
+    expect(sent.num_ctx).toBe(1_000_000);
+    expect(sent.max_tokens).toBe(ANTHROPIC_MAX_TOKENS);
+    // Before its listing loads: the window assumed for any hosted model.
+    const unlisted = await paramsFor({ ...chat({ max_tokens: 8000 }), provider: "anthropic", model: "claude-new" });
+    expect(unlisted.num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
+    expect(unlisted.max_tokens).toBe(8000);
   });
   it("drops wrong-typed stored values instead of handing them to a slider", () => {
     expect(parseOverrides(JSON.stringify({ temperature: "0.7", top_k: 20 }))).toEqual({ top_k: 20 });

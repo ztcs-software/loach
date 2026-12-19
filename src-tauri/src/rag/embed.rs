@@ -178,6 +178,11 @@ async fn embed(
     if cfg.kind == ProviderKind::Builtin {
         return embed_builtin(http, cfg, inputs, timeout).await;
     }
+    if cfg.kind == ProviderKind::Anthropic {
+        return Err("Anthropic has no embedding models: pick one from another provider for the Library."
+            .to_string()
+            .into());
+    }
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
     let base = cfg.base_url.trim_end_matches('/');
     let vectors = if cfg.kind == ProviderKind::OpenAi {

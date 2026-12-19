@@ -813,7 +813,7 @@ impl crate::agent::Wire for OllamaWire<'_> {
             } else {
                 crate::agent::RoundEnd::Tools(calls)
             };
-            crate::agent::Round { text, end }
+            crate::agent::Round { text, end, raw: None }
         }))
     }
 

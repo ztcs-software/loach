@@ -1419,6 +1419,10 @@ pub struct ProviderInput {
     pub base_url: String,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// The connection's options, as a JSON object; read for the Anthropic
+    /// connection only (`providers::anthropic::Options`). Left out: kept.
+    #[serde(default)]
+    pub options: Option<serde_json::Value>,
 }
 
 fn default_enabled() -> bool {
@@ -1445,28 +1449,55 @@ fn check_provider_fields(name: &str, base_url: &str) -> Result<(String, String),
     }
 }
 
-/// Add or save a connection. A new one is OpenAI-compatible (Ollama has its
-/// one connection already) and gets an id from its preset or name
-/// (`registry::new_id`).
+/// Add or save a connection. A new one is OpenAI-compatible, with an id from
+/// its preset or name (`registry::new_id`), or the one Anthropic connection
+/// (Ollama and the built-in engine add their own).
 #[tauri::command]
 pub async fn provider_save(
     state: State<'_, AppState>,
     input: ProviderInput,
 ) -> Result<crate::db::ProviderConnection, String> {
     // The built-in engine's row has no URL to edit (its port changes with
-    // every launch): only its name and switch are saved.
-    let builtin = input.id.as_deref() == Some(registry::BUILTIN_ID);
-    let (name, base_url) = if builtin {
-        (check_provider_fields(&input.name, "http://127.0.0.1")?.0, String::new())
-    } else {
-        check_provider_fields(&input.name, &input.base_url)?
+    // every launch), nor has Anthropic's: only their names, switches and
+    // (Anthropic's) options are saved.
+    let fixed_url = match input.id.as_deref().or(input.kind.as_deref()) {
+        Some(registry::BUILTIN_ID) => Some(String::new()),
+        Some(registry::ANTHROPIC_ID) => Some(registry::ANTHROPIC_BASE_URL.to_string()),
+        _ => None,
+    };
+    let (name, base_url) = match fixed_url {
+        Some(url) => (check_provider_fields(&input.name, "http://127.0.0.1")?.0, url),
+        None => check_provider_fields(&input.name, &input.base_url)?,
+    };
+    let options = match &input.options {
+        None => None,
+        Some(o) if o.is_object() => Some(providers::anthropic::Options::parse(Some(&o.to_string()))),
+        Some(_) => return Err("A connection's options are a JSON object.".into()),
     };
     let saved = match input.id.as_deref() {
         Some(id) => {
             state.db.update_provider_connection(id, &name, &base_url, input.enabled).map_err(|_| {
                 "That connection no longer exists.".to_string()
             })?;
+            if let Some(options) = options.filter(|_| id == registry::ANTHROPIC_ID) {
+                let json = serde_json::to_string(&options).map_err(err)?;
+                state.db.set_provider_connection_options(id, Some(&json)).map_err(err)?;
+            }
             state.db.get_provider_connection(id).map_err(err)?.ok_or("That connection no longer exists.")?
+        }
+        None if input.kind.as_deref() == Some(registry::ANTHROPIC_ID) => {
+            if state.db.has_provider_connection(registry::ANTHROPIC_ID) {
+                return Err("Loach has an Anthropic connection already.".into());
+            }
+            // As for any new connection: no key left over from an earlier
+            // one goes to it.
+            tokio::task::spawn_blocking(|| secrets::clear_provider_key(registry::ANTHROPIC_ID))
+                .await
+                .map_err(|e| format!("provider_save task panicked: {e}"))?
+                .map_err(|e| format!("Couldn't check the keyring for an old key: {e}"))?;
+            let mut row = registry::anthropic_connection(name, input.enabled, chrono::Utc::now().timestamp_millis());
+            row.options_json = options.map(|o| serde_json::to_string(&o)).transpose().map_err(err)?;
+            state.db.create_provider_connection(row).map_err(err)?
         }
         None => {
             let kind = input.kind.as_deref().and_then(ProviderKind::parse).ok_or("Unknown kind of connection.")?;
@@ -1576,7 +1607,8 @@ pub async fn provider_clear_key(state: State<'_, AppState>, id: String) -> Resul
 pub async fn provider_models(state: State<'_, AppState>, id: String) -> Result<Vec<ModelInfo>, String> {
     let endpoint = registry::endpoint(&state.db, &id)?;
     let key = registry::api_key(&endpoint).await;
-    list_connection_models(&state, endpoint.kind, &endpoint.base_url, key.as_deref(), &endpoint.id).await
+    let options = providers::anthropic::Options::load(&state.db, &endpoint.id);
+    list_connection_models(&state, endpoint.kind, &endpoint.base_url, key.as_deref(), &endpoint.id, options).await
 }
 
 /// A connection's details as typed, not yet saved, for "Test connection" and
@@ -1594,6 +1626,10 @@ pub struct ProviderTestArgs {
     /// so a failed check never replaces a working key.
     #[serde(default)]
     pub api_key: Option<String>,
+    /// Anthropic: try this computer's sign-in rather than a key. `None`:
+    /// as the connection being edited has it saved.
+    #[serde(default)]
+    pub machine_auth: Option<bool>,
 }
 
 /// List the models at a connection as typed: whether it answers, and what
@@ -1626,16 +1662,21 @@ pub async fn provider_test(state: State<'_, AppState>, args: ProviderTestArgs) -
         }
         None => None,
     };
-    list_connection_models(&state, kind, &base_url, key.as_deref(), &provider).await
+    let mut options = providers::anthropic::Options::load(&state.db, &provider);
+    if let Some(machine_auth) = args.machine_auth {
+        options.machine_auth = machine_auth;
+    }
+    list_connection_models(&state, kind, &base_url, key.as_deref(), &provider, options).await
 }
 
-/// One listing per kind.
+/// One listing per kind. `options`: the Anthropic connection's.
 async fn list_connection_models(
     state: &AppState,
     kind: ProviderKind,
     base_url: &str,
     key: Option<&str>,
     provider: &str,
+    options: providers::anthropic::Options,
 ) -> Result<Vec<ModelInfo>, String> {
     let http = &state.http;
     match kind {
@@ -1644,6 +1685,7 @@ async fn list_connection_models(
         ProviderKind::Builtin => providers::builtin::list_models(&state.engine).await,
         ProviderKind::Ollama => providers::ollama::list_models(http, base_url).await.map_err(err),
         ProviderKind::OpenAi => providers::openai::list_models(http, base_url, key, provider).await.map_err(err),
+        ProviderKind::Anthropic => providers::anthropic::list_models(http, options, key, provider).await,
     }
 }
 
@@ -1862,6 +1904,8 @@ pub async fn model_details(
         }
         // A listing tells nothing more.
         ProviderKind::OpenAi => Ok(Default::default()),
+        // What the last listing said of it.
+        ProviderKind::Anthropic => Ok(providers::anthropic::known_details(&model)),
     }
 }
 
@@ -3982,6 +4026,10 @@ pub async fn chat_stream(
                 )
                 .await
             }
+            ProviderKind::Anthropic => {
+                let options = providers::anthropic::Options::load(&db, &endpoint.id);
+                providers::anthropic::chat_stream(app, http, registry, db, cancel, approvals, request, options).await
+            }
         }})
         .catch_unwind()
         .await;
@@ -5709,19 +5757,20 @@ mod tests {
             conn("ollama", "openai", "http://x"),       // another kind under Ollama's
             conn("builtin", "openai", "http://x"),      // an id kept for a later kind
             conn("Bad Id", "openai", "http://x"),
-            conn("anthropic-x", "anthropic", "http://x"), // a kind this build lacks
+            conn("anthropic-x", "anthropic", "http://x"), // Anthropic under another id
+            conn("anthropic", "anthropic", "https://api.anthropic.com"),
             conn("gemini", "openai", "https://a"),
             conn("gemini", "openai", "https://b"),      // the same id twice
             long,
             opts,
         ]);
         let ids: Vec<&str> = rows.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["ollama", "gemini", "long", "opts"]);
+        assert_eq!(ids, ["ollama", "anthropic", "gemini", "long", "opts"]);
         assert_eq!(url_of(&rows, "gemini"), Some("https://a"));
-        let long = &rows[2];
+        let long = &rows[3];
         assert!(long.name.starts_with("two lines n") && long.name.chars().count() == registry::MAX_NAME_CHARS);
         assert_eq!((long.preset.as_deref(), long.options_json.as_deref()), (None, None));
-        assert_eq!(rows[3].options_json.as_deref(), Some(r#"{"fallbacks":false}"#));
+        assert_eq!(rows[4].options_json.as_deref(), Some(r#"{"fallbacks":false}"#));
     }
 
     #[test]

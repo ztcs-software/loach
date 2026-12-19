@@ -643,7 +643,7 @@ pub async fn hand_over(http: &reqwest::Client, db: &Database, engine: &Arc<Engin
                 }
             }
             ProviderKind::Ollama => engine.unload_chat_models().await,
-            ProviderKind::OpenAi => {}
+            ProviderKind::OpenAi | ProviderKind::Anthropic => {}
         }
     };
     if tokio::time::timeout(Duration::from_secs(15), unload).await.is_err() {

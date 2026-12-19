@@ -70,9 +70,10 @@ export function LibraryTab() {
   const installed = useModelsStore((s) => s.models);
   const pullModel = useModelsStore((s) => s.pullModel);
   // One choice per switched-on connection, and the one in use whatever its
-  // switch says, so the toggle never shows nothing selected.
+  // switch says, so the toggle never shows nothing selected. Not Anthropic,
+  // which has no embedding models.
   const connections = useProvidersStore((s) => s.connections);
-  const choices = connections.filter((c) => c.enabled || c.id === provider);
+  const choices = connections.filter((c) => (c.enabled && c.kind !== "anthropic") || c.id === provider);
   const providerName = labelOf(provider, connections);
   const { confirm } = useConfirm();
   const [draft, setDraft] = useState(model);

@@ -156,6 +156,13 @@ chardetng = "1"
 # read. Held at 0.38: 0.39 raises its MSRV to 1.95, above our 1.94.1.
 sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
 
+# Anthropic's official SDK for the Anthropic connection (`providers::anthropic`).
+# Pinned exactly: it's a beta crate, and a minor release may change its
+# interface. Without default features it brings no HTTP client or TLS stack of
+# its own (its `rustls` feature pulls aws-lc-sys and reqwest 0.13): requests go
+# through `AppState`'s reqwest 0.12 client via `anthropic::transport::client_fn`.
+anthropic = { version = "=0.3.0", default-features = false, features = ["rt-tokio"] }
+
 # Windows VRAM + adapter name for the onboarding model recommendation, read via
 # DXGI so it works for NVIDIA / AMD / Intel alike without vendor tooling. The
 # crate is already in the tree (sysinfo pulls it in), so declaring it directly
@@ -212,3 +219,7 @@ custom-protocol = ["tauri/custom-protocol"]
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[dev-dependencies]
+# Its `MockHttpClient`, for the Anthropic wire's tests.
+anthropic = { version = "=0.3.0", default-features = false, features = ["rt-tokio", "test-util"] }

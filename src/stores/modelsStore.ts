@@ -10,7 +10,7 @@ import {
   makeRequestId,
 } from "@/lib/tauri";
 import { useSettingsStore } from "./settingsStore";
-import { isListable, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "./providersStore";
+import { isListable, isLocalKind, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "./providersStore";
 import { useSpaceStore } from "./spaceStore";
 import { useToastStore } from "./toastStore";
 import { defaultNumCtx, parseModelParameters } from "@/lib/modelParams";
@@ -736,13 +736,22 @@ function sameModel(provider: ProviderId, m: Pick<ModelInfo, "id" | "provider">, 
 
 /** The app-default context window for a chat on `model`: Settings' default
  *  context length, capped at a local model's maximum once its details have
- *  loaded (Ollama's `/api/show`, the built-in engine's listing). The bottom
+ *  loaded (Ollama's `/api/show`, the built-in engine's listing). An
+ *  Anthropic model's is its own window (`anthropicNumCtx`). The bottom
  *  `num_ctx` layer of `chatStore.layerParams`. */
 export function useDefaultNumCtx(provider: ProviderId | undefined, model: string | undefined): number {
   const setting = useSettingsStore((s) => s.default_num_ctx);
-  const local = useProvidersStore((s) => isLocalProvider(provider, s.connections));
-  const max = useModelsStore((s) => (local && model ? s.modelContextMax[model] : undefined));
-  return defaultNumCtx(setting, max);
+  const kind = useProvidersStore((s) => (provider ? kindOf(provider, s.connections) : undefined));
+  const local = !!kind && isLocalKind(kind);
+  const max = useModelsStore((s) => ((local || kind === "anthropic") && model ? s.modelContextMax[model] : undefined));
+  return kind === "anthropic" ? anthropicNumCtx(max) : defaultNumCtx(setting, max);
+}
+
+/** The window an Anthropic chat assumes: the model's, as its listing
+ *  reports it, else the one assumed for an OpenAI-compatible model until the
+ *  listing loads. */
+export function anthropicNumCtx(contextMax: number | undefined): number {
+  return contextMax && contextMax > 0 ? contextMax : OPENAI_COMPAT_NUM_CTX;
 }
 
 /** The window under a chat's Space and own layers, as the send layers it:

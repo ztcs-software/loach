@@ -148,6 +148,9 @@ describe("reading a connection by id", () => {
     expect(kindOf("ollama")).toBe("ollama");
     expect(kindOf("gone")).toBe("openai");
     expect(ollamaBaseUrl()).toBe("http://localhost:11434");
+    // Anthropic's fixed id reads as Anthropic.
+    expect(kindOf("anthropic")).toBe("anthropic");
+    expect(labelOf("anthropic")).toBe("Anthropic");
   });
 });
 
@@ -162,6 +165,15 @@ describe("which connections the model listing asks", () => {
     expect(isListable(conn("openai", { base_url: "https://api.openai.com/v1" }), {})).toBe(false);
     expect(isListable(conn("ollama", { enabled: false }), {})).toBe(false);
     expect(isListable(conn("openai", { enabled: false }), { openai: true })).toBe(false);
+  });
+
+  it("asks Anthropic once it has a key or this computer's sign-in", () => {
+    const anthropic = (fields: Partial<ProviderConnection> = {}) =>
+      conn("anthropic", { kind: "anthropic", base_url: "https://api.anthropic.com", ...fields });
+    expect(isListable(anthropic(), {})).toBe(false);
+    expect(isListable(anthropic(), { anthropic: true })).toBe(true);
+    expect(isListable(anthropic({ options_json: '{"machine_auth":true}' }), {})).toBe(true);
+    expect(isListable(anthropic({ enabled: false }), { anthropic: true })).toBe(false);
   });
 });
 
@@ -187,5 +199,12 @@ describe("the model a connection's new chat starts on", () => {
       "gemini-3.6-flash",
     );
     expect(suggestedModelFor("vllm", models, conns)).toBeUndefined();
+  });
+
+  it("starts an Anthropic chat on the current Opus while it's listed", () => {
+    const anthropic = [conn("anthropic", { kind: "anthropic" })];
+    const claude = [model("anthropic", "claude-fable-5-2"), model("anthropic", "claude-opus-5-5"), model("anthropic", "claude-haiku-5-5")];
+    expect(suggestedModelFor("anthropic", claude, anthropic)).toBe("claude-opus-5-5");
+    expect(suggestedModelFor("anthropic", claude.filter((m) => m.id !== "claude-opus-5-5"), anthropic)).toBe("claude-fable-5-2");
   });
 });

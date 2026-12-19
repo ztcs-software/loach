@@ -281,6 +281,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
 
   // Any OpenAI-compatible connection, not just the one named "openai".
   const isOpenAI = !!session && kindOf(session.provider, connections) === "openai";
+  // Claude takes none of the sampling settings, always thinks, and reports
+  // its own window: only Max Tokens is left to set.
+  const isAnthropic = !!session && kindOf(session.provider, connections) === "anthropic";
   const hasModelDefaults =
     !!modelDefaults && Object.keys(modelDefaults).length > 0;
   // A chat can sit on no model at all — first run before anything is pulled,
@@ -297,7 +300,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
       ? `Using ${session!.model}'s settings (Models → Model settings).`
       : isOpenAI
         ? "Using app defaults — OpenAI doesn't expose per-model defaults."
-        : hasModelDefaults
+        : isAnthropic
+          ? "Claude takes no sampling settings and always thinks. Its context window is the model's own."
+          : hasModelDefaults
           ? `Using ${session!.model}'s Modelfile defaults.`
           : noModel
             ? "Using app defaults — no model selected yet."
@@ -380,7 +385,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
             {/* No <Section> wrapper: ThinkingRow is self-labeling (icon +
                 "Thinking" + switch), so a "THINKING" section header above it
                 would just duplicate the row's own label. */}
-            <ThinkingRow
+            {!isAnthropic && <ThinkingRow
               checked={
                 // Disabled rows (unsupported model / OpenAI) always read
                 // as OFF so the toggle never shows an "on" state next to a
@@ -402,9 +407,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                       : "This model doesn't support a thinking step."
               }
               onChange={(next) => update({ think: next })}
-            />
+            />}
 
-            {isAdvanced && (
+            {isAdvanced && !isAnthropic && (
               <Section title="Sampling">
                 <SliderRow
                   label="Temperature"
@@ -448,8 +453,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
               </Section>
             )}
 
-            <Section title="Length">
-              <SliderRow
+            {(!isAnthropic || isAdvanced) && <Section title="Length">
+              {!isAnthropic && <SliderRow
                 label="Context Length"
                 value={params.num_ctx ?? 8192}
                 min={0}
@@ -463,22 +468,26 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                     ? "How much conversation history the model can see at once. Not sent to OpenAI providers — the server decides — but Loach sizes Library sources, the context bar and how much earlier tool output a reply keeps by it, so set it to your model's window."
                     : "How much conversation history the model can see at once. Larger windows remember more but use more VRAM. A chat that hasn't set its own uses the default context length in Settings → Features."
                 }
-              />
+              />}
               {isAdvanced && (
                 <SliderRow
                   label="Max Tokens"
                   value={params.max_tokens ?? 4096}
                   min={128}
-                  max={32768}
+                  max={isAnthropic ? 128000 : 32768}
                   step={128}
                   precision={0}
                   onChange={(v) => update({ max_tokens: Math.round(v) })}
-                  hint="Hard cap on the length of a single reply. Generation stops here even if the model isn't finished."
+                  hint={
+                    isAnthropic
+                      ? "Hard cap on a single reply, its thinking included. Generation stops here even if Claude isn't finished; Loach keeps it within the model's own limit."
+                      : "Hard cap on the length of a single reply. Generation stops here even if the model isn't finished."
+                  }
                 />
               )}
-            </Section>
+            </Section>}
 
-            {isAdvanced && (
+            {isAdvanced && !isAnthropic && (
               <Section title="Repetition">
                 <SliderRow
                   label="Repeat Penalty"
@@ -512,7 +521,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
             )}
 
             {/* The built-in engine offloads to the GPU on its own (6.3). */}
-            {isAdvanced && !isBuiltin && (
+            {isAdvanced && !isBuiltin && !isAnthropic && (
               <Section title="Performance">
                 <GpuLayersRow
                   value={params.num_gpu ?? null}
@@ -530,7 +539,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
               </Section>
             )}
 
-            {isAdvanced && (
+            {isAdvanced && !isAnthropic && (
               <Section title="Reproducibility">
                 <SeedRow
                   value={params.seed ?? null}

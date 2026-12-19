@@ -78,15 +78,17 @@ export function ContextUsageBar() {
   // The built-in engine and Ollama load the model with the chat's context
   // length; an OpenAI-compatible server keeps its own.
   const local = useProvidersStore((s) => isLocalProvider(session?.provider, s.connections));
+  // The model's own settings (Model settings): its window and system prompt.
+  const kind = useProvidersStore((s) => (session ? kindOf(session.provider, s.connections) : undefined));
+  // An Anthropic model's window is its own (`useDefaultNumCtx`), not the one
+  // assumed for an OpenAI-compatible model.
   const modelDefaults = useModelsStore((s) =>
     local && session?.model
       ? s.modelDefaults[session.model]
-      : session && !local
+      : session && !local && kind !== "anthropic"
         ? OPENAI_COMPAT_DEFAULTS
         : undefined,
   );
-  // The model's own settings (Model settings): its window and system prompt.
-  const kind = useProvidersStore((s) => (session ? kindOf(session.provider, s.connections) : undefined));
   const modelSettingsRow = useModelsStore((s) =>
     session ? s.modelSettings[settingsKey(session.provider, session.model)] : undefined,
   );

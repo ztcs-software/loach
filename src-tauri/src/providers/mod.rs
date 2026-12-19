@@ -1,3 +1,4 @@
+pub mod anthropic;
 pub mod builtin;
 pub mod ollama;
 pub mod openai;

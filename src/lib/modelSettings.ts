@@ -19,11 +19,13 @@ export type ModelSettingsField =
 /** Which fields each kind of connection takes, and so which of a model's
  *  settings a send applies. GPU layers and threads are Ollama's; Thinking
  *  goes only to the local kinds (an OpenAI-compatible server isn't sent it).
- *  A kind is one entry: Anthropic's (Phase 6b) leaves out "sampling". */
+ *  Anthropic's models take no sampling settings, always think, and report
+ *  their own context window. */
 export const MODEL_SETTINGS_FIELDS: Record<ProviderKind, readonly ModelSettingsField[]> = {
   builtin: ["system_prompt", "sampling", "max_tokens", "num_ctx", "think"],
   ollama: ["system_prompt", "sampling", "max_tokens", "num_ctx", "think", "num_gpu", "num_thread"],
   openai: ["system_prompt", "sampling", "max_tokens", "num_ctx"],
+  anthropic: ["system_prompt", "max_tokens"],
 };
 
 /** The parameters each field group covers. */

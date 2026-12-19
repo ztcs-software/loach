@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ANTHROPIC_DEFAULT_MODELS, anthropicOptions } from "@/lib/anthropic";
 import { logger } from "@/lib/logger";
 import { rankChatModels } from "@/lib/modelChoice";
 import { OPENAI_BASE_URL, presetOf } from "@/lib/providerPresets";
@@ -11,6 +12,7 @@ import {
   providersList,
 } from "@/lib/tauri";
 import {
+  ANTHROPIC_ID,
   BUILTIN_ID,
   DEFAULT_OLLAMA_BASE_URL,
   OLLAMA_ID,
@@ -98,11 +100,12 @@ export function connectionOf(id: ProviderId | null | undefined): ProviderConnect
 }
 
 /** How `id` is talked to. One that isn't loaded (yet, or any more) reads as
- *  Ollama or the built-in engine only under their own ids — a singleton's id
- *  never changes. */
+ *  Ollama, the built-in engine or Anthropic only under their own ids — a
+ *  singleton's id never changes. */
 export function kindOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): ProviderKind {
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
-  return c?.kind ?? (id === OLLAMA_ID ? "ollama" : id === BUILTIN_ID ? "builtin" : "openai");
+  if (c) return c.kind;
+  return id === OLLAMA_ID ? "ollama" : id === BUILTIN_ID ? "builtin" : id === ANTHROPIC_ID ? "anthropic" : "openai";
 }
 
 /** Whether models of this kind run on this machine, in its VRAM: the built-in
@@ -122,12 +125,13 @@ export function isLocalProvider(id: ProviderId | null | undefined, connections?:
 export function labelOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): string {
   if (!id) return "";
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
-  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === BUILTIN_ID ? "Built-in" : id);
+  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === BUILTIN_ID ? "Built-in" : id === ANTHROPIC_ID ? "Anthropic" : id);
 }
 
 /** The model a chat on connection `id` starts on when nothing else names
- *  one: its preset's first recommendation the connection lists, else its
- *  first plausible chat model (`rankChatModels`). */
+ *  one: its preset's first recommendation the connection lists (Anthropic's
+ *  current Opus, for Anthropic), else its first plausible chat model
+ *  (`rankChatModels`). */
 export function suggestedModelFor(
   id: ProviderId,
   models: readonly ModelInfo[],
@@ -135,7 +139,8 @@ export function suggestedModelFor(
 ): string | undefined {
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
   const listed = models.filter((m) => m.provider === id);
-  return rankChatModels(listed, presetOf(c)?.default_models)[0]?.id;
+  const hints = c?.kind === "anthropic" ? ANTHROPIC_DEFAULT_MODELS : presetOf(c)?.default_models;
+  return rankChatModels(listed, hints)[0]?.id;
 }
 
 /** The Ollama connection's server — what every Ollama-only call (pull,
@@ -154,9 +159,11 @@ export function useOllamaBaseUrl(): string {
 /** Whether to ask `c` for its models: switched on, and either Ollama, or
  *  holding a key, or aimed somewhere other than OpenAI's own API — local
  *  servers (llama-server, LM Studio, vLLM) take no key, while OpenAI without
- *  one can only answer 401. */
+ *  one can only answer 401. Anthropic: with a key, or with this computer's
+ *  sign-in switched on. */
 export function isListable(c: ProviderConnection, keySet: Record<string, boolean>): boolean {
   if (!c.enabled) return false;
+  if (c.kind === "anthropic") return !!keySet[c.id] || anthropicOptions(c).machine_auth;
   // The built-in engine's row exists only while an engine is installed;
   // listing starts it if it's stopped.
   return isLocalKind(c.kind) || !!keySet[c.id] || c.base_url.trim() !== OPENAI_BASE_URL;

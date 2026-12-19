@@ -1803,6 +1803,17 @@ impl Database {
         Ok(())
     }
 
+    /// Replace a connection's options (`options_json`): `None` clears them.
+    pub fn set_provider_connection_options(&self, id: &str, options_json: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock();
+        let n = conn.execute(
+            "UPDATE provider_connections SET options_json = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, options_json, Utc::now().timestamp_millis()],
+        )?;
+        anyhow::ensure!(n == 1, "no provider connection `{id}`");
+        Ok(())
+    }
+
     /// Add the built-in engine's connection if it isn't there: the engine
     /// install calls this (`provider_save` refuses a singleton kind), and so
     /// does startup with the engine installed. Whether it was added.

@@ -6,8 +6,8 @@ export type ProviderId = string;
 /** How Loach talks to a connection. Mirrors
  *  `src-tauri/src/providers/registry.rs::ProviderKind`. `builtin` is the
  *  built-in engine (Lemonade's llama.cpp), which runs on this machine like
- *  Ollama. */
-export type ProviderKind = "builtin" | "ollama" | "openai";
+ *  Ollama; `anthropic` is Anthropic's Messages API. */
+export type ProviderKind = "builtin" | "ollama" | "openai" | "anthropic";
 
 /** The Ollama connection's id. Fixed: Ollama is a singleton, and every
  *  Ollama-only feature looks it up by this id. */
@@ -16,6 +16,10 @@ export const OLLAMA_ID = "ollama";
 /** The built-in engine's connection id. Fixed too: the engine install adds
  *  the row, an uninstall removes it, and a reinstall puts it back. */
 export const BUILTIN_ID = "builtin";
+
+/** The Anthropic connection's id. Fixed: there's one, and a re-add takes the
+ *  same id, so chats on it resolve again. */
+export const ANTHROPIC_ID = "anthropic";
 
 /** A named provider connection (Settings → Providers). Mirrors
  *  `src-tauri/src/db.rs::ProviderConnection`. Its API key is never here —
@@ -47,6 +51,9 @@ export interface ProviderInput {
   name: string;
   base_url: string;
   enabled: boolean;
+  /** The Anthropic connection's options (`AnthropicOptions`); left out to
+   *  keep them as they are. */
+  options?: Record<string, unknown>;
 }
 
 /** What `provider_test` takes: a connection as typed. The stored key of `id`
@@ -57,6 +64,9 @@ export interface ProviderTestArgs {
   kind: ProviderKind;
   base_url: string;
   api_key?: string;
+  /** Anthropic: try this computer's sign-in instead of a key; left out, as
+   *  the connection has it saved. */
+  machine_auth?: boolean;
 }
 
 /** What the Ollama connection's URL defaulted to, for the moments before the

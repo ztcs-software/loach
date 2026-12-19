@@ -1,7 +1,8 @@
 //! Settings → Providers: the named connections (`providersStore`). Ollama's
 //! card is always there (it can be switched off, not removed); any number of
 //! OpenAI-compatible connections can be added from a preset, edited, tested
-//! and removed, each with its own API key in the OS keyring.
+//! and removed, each with its own API key in the OS keyring; and one
+//! Anthropic connection, with a key or this computer's Anthropic sign-in.
 
 import { useRef, useState } from "react";
 import { ChevronDown, Loader2, Play, Plug, Plus, Trash2 } from "lucide-react";
@@ -16,6 +17,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/ConfirmDialog";
+import {
+  ANTHROPIC_FALLBACKS_URL,
+  ANTHROPIC_KEY_URL,
+  ANTHROPIC_SIGN_IN_URL,
+  anthropicOptions,
+  type AnthropicOptions,
+} from "@/lib/anthropic";
 import { ConnTestResult, type ConnTestState } from "@/components/settings/ConnTest";
 import { SectionTitle, baseUrlProblem } from "@/components/settings/shared";
 import { needsDefaultModel } from "@/lib/modelChoice";
@@ -25,7 +33,7 @@ import { useModelsStore } from "@/stores/modelsStore";
 import { suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
-import type { ProviderConnection, ProviderId, ProviderKind } from "@/types";
+import { ANTHROPIC_ID, type ProviderConnection, type ProviderId, type ProviderKind } from "@/types";
 
 function toastError(title: string, e: unknown) {
   useToastStore.getState().push({ kind: "error", title, body: e instanceof Error ? e.message : String(e) });
@@ -80,7 +88,19 @@ interface Draft {
 
 export function ProvidersTab() {
   const connections = useProvidersStore((s) => s.connections);
+  const save = useProvidersStore((s) => s.save);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const hasAnthropic = connections.some((c) => c.kind === "anthropic");
+
+  // Added at once: its card is where the key or the sign-in is set, and
+  // nothing is listed from it until one is.
+  const addAnthropic = async () => {
+    try {
+      await save({ kind: "anthropic", name: "Anthropic", base_url: "", enabled: true });
+    } catch (e) {
+      toastError("Couldn't add Anthropic", e);
+    }
+  };
 
   return (
     <>
@@ -89,9 +109,15 @@ export function ProvidersTab() {
         The servers Loach sends chats to. Each model picker lists the models of every connection switched on here.
       </p>
 
-      {connections.map((c) => (
-        c.kind === "builtin" ? <BuiltinCard key={c.id} connection={c} /> : <ConnectionCard key={c.id} connection={c} />
-      ))}
+      {connections.map((c) =>
+        c.kind === "builtin" ? (
+          <BuiltinCard key={c.id} connection={c} />
+        ) : c.kind === "anthropic" ? (
+          <AnthropicCard key={c.id} connection={c} />
+        ) : (
+          <ConnectionCard key={c.id} connection={c} />
+        ),
+      )}
 
       {draft ? (
         <DraftCard draft={draft} onChange={setDraft} onDone={() => setDraft(null)} />
@@ -105,6 +131,12 @@ export function ProvidersTab() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-72">
+            {!hasAnthropic && (
+              <DropdownMenuItem onSelect={() => void addAnthropic()} className="flex flex-col items-start gap-0.5">
+                <span className="text-[13px]">Anthropic</span>
+                <span className="text-xs text-foreground/55">Claude, through Anthropic's API</span>
+              </DropdownMenuItem>
+            )}
             {PROVIDER_PRESETS.map((p) => (
               <DropdownMenuItem
                 key={p.id}
@@ -153,7 +185,13 @@ function Card({ children }: { children: React.ReactNode }) {
 function KindTag({ kind }: { kind: ProviderKind }) {
   return (
     <span className="shrink-0 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] font-medium text-foreground/55">
-      {kind === "ollama" ? "Ollama" : kind === "builtin" ? "On this computer" : "OpenAI-compatible"}
+      {kind === "ollama"
+        ? "Ollama"
+        : kind === "builtin"
+          ? "On this computer"
+          : kind === "anthropic"
+            ? "Anthropic"
+            : "OpenAI-compatible"}
     </span>
   );
 }
@@ -212,6 +250,221 @@ function BuiltinCard({ connection: c }: { connection: ProviderConnection }) {
       <p className="text-xs text-foreground/50">
         Loach's own engine (Lemonade running llama.cpp), on this computer. It starts when a chat needs it.
       </p>
+    </Card>
+  );
+}
+
+/** A link under a field, opened in the browser. */
+function HelpLink({ url, children }: { url: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={() => void openExternal(url)}
+      className="text-foreground/65 underline-offset-2 hover:text-foreground hover:underline"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The Anthropic connection: no URL to edit, an API key or this computer's
+ *  Anthropic sign-in, and the refusal-fallbacks switch (D8, on unless turned
+ *  off), which says what it does and how it's billed. */
+function AnthropicCard({ connection: c }: { connection: ProviderConnection }) {
+  const save = useProvidersStore((s) => s.save);
+  const remove = useProvidersStore((s) => s.remove);
+  const setKey = useProvidersStore((s) => s.setKey);
+  const clearKey = useProvidersStore((s) => s.clearKey);
+  const keySet = useProvidersStore((s) => !!s.keySet[c.id]);
+  const { confirm } = useConfirm();
+  const options = anthropicOptions(c);
+
+  const [name, setName] = useState(c.name);
+  const [pendingKey, setPendingKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const test = useConnTest();
+
+  const persist = async (fields: { name?: string; enabled?: boolean; options?: AnthropicOptions }) => {
+    setBusy(true);
+    try {
+      const saved = await save({
+        id: c.id,
+        name: fields.name ?? c.name,
+        base_url: "",
+        enabled: fields.enabled ?? c.enabled,
+        options: { ...(fields.options ?? options) },
+      });
+      setName(saved.name);
+      test.bump();
+      if (fields.options?.machine_auth !== undefined && fields.options.machine_auth !== options.machine_auth) {
+        void adoptDefaultIfNone(c.id);
+      } else {
+        void useModelsStore.getState().refresh();
+      }
+    } catch (e) {
+      toastError("Couldn't save the connection", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onRemove = async () => {
+    const ok = await confirm({
+      title: `Remove ${c.name}?`,
+      body: "Its API key is deleted from this computer. Chats, agents and Spaces using it keep their messages, and ask for another model on their next send.",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await remove(c.id);
+      void useModelsStore.getState().refresh();
+    } catch (e) {
+      toastError("Couldn't remove the connection", e);
+    }
+  };
+
+  const onSaveKey = async () => {
+    setBusy(true);
+    try {
+      await setKey(c.id, pendingKey);
+      setPendingKey("");
+      test.bump();
+      void adoptDefaultIfNone(c.id);
+    } catch (e) {
+      toastError("Couldn't save API key", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onClearKey = async () => {
+    const ok = await confirm({
+      title: "Remove the stored API key?",
+      body: "Loach can't show it again: you'll need to paste it in again to use Anthropic with a key.",
+      confirmLabel: "Remove key",
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await clearKey(c.id);
+      test.bump();
+      void useModelsStore.getState().refresh();
+    } catch (e) {
+      toastError("Couldn't clear API key", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Connection name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => {
+            if (name.trim() && name.trim() !== c.name) void persist({ name: name.trim() });
+          }}
+          className="h-8 max-w-[240px] font-medium"
+        />
+        <KindTag kind={c.kind} />
+        <div className="ml-auto flex items-center gap-2">
+          <Switch
+            checked={c.enabled}
+            disabled={busy}
+            onCheckedChange={(next) => void persist({ enabled: next })}
+            aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+          />
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/55" onClick={() => void onRemove()} aria-label={`Remove ${c.name}`}>
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      {!options.machine_auth && (
+        <div>
+          <Label htmlFor="provider-key-anthropic">API key</Label>
+          <div className="mt-1.5 flex gap-2">
+            <Input
+              id="provider-key-anthropic"
+              type="password"
+              placeholder={keySet ? "•••••••• (stored)" : "sk-ant-…"}
+              value={pendingKey}
+              onChange={(e) => {
+                setPendingKey(e.target.value);
+                test.bump();
+              }}
+            />
+            <Button disabled={busy || !pendingKey} onClick={() => void onSaveKey()}>
+              Save
+            </Button>
+            {keySet && (
+              <Button variant="outline" disabled={busy} onClick={() => void onClearKey()}>
+                Clear
+              </Button>
+            )}
+          </div>
+          <p className="mt-1.5 text-xs text-foreground/50">
+            Anthropic needs an API key or a sign-in. <HelpLink url={ANTHROPIC_KEY_URL}>Create an API key →</HelpLink>
+          </p>
+        </div>
+      )}
+
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <Label htmlFor="anthropic-machine-auth">Use this computer's Anthropic sign-in</Label>
+          <p className="mt-1 text-xs text-foreground/50">
+            Instead of an API key: the sign-in from Anthropic's <code>ant auth login</code>, or ANTHROPIC_API_KEY set
+            where Loach runs. <HelpLink url={ANTHROPIC_SIGN_IN_URL}>About signing in →</HelpLink>
+          </p>
+        </div>
+        <Switch
+          id="anthropic-machine-auth"
+          checked={options.machine_auth}
+          disabled={busy}
+          onCheckedChange={(next) => void persist({ options: { ...options, machine_auth: next } })}
+          className="shrink-0"
+        />
+      </div>
+
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <Label htmlFor="anthropic-fallbacks">Retry declined requests on another model</Label>
+          <p className="mt-1 text-xs text-foreground/50">
+            When Claude's safety checks decline a request, Anthropic runs it again on the model it recommends for that
+            case, in the same reply. That model's rates apply to its part. Models that don't offer this ignore it.{" "}
+            <HelpLink url={ANTHROPIC_FALLBACKS_URL}>How it works →</HelpLink>
+          </p>
+        </div>
+        <Switch
+          id="anthropic-fallbacks"
+          checked={options.fallbacks}
+          disabled={busy}
+          onCheckedChange={(next) => void persist({ options: { ...options, fallbacks: next } })}
+          className="shrink-0"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <TestButton
+          test={test.state}
+          onClick={() =>
+            void test.run({
+              id: ANTHROPIC_ID,
+              kind: "anthropic",
+              base_url: c.base_url,
+              api_key: options.machine_auth ? undefined : pendingKey || undefined,
+              machine_auth: options.machine_auth,
+            })
+          }
+        />
+      </div>
+      {test.state.kind !== "idle" && test.state.kind !== "testing" && (
+        <ConnTestResult result={test.state} kind={c.kind} providerLabel={name.trim() || c.name} />
+      )}
     </Card>
   );
 }

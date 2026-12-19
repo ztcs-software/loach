@@ -28,6 +28,10 @@ pub enum ProviderKind {
     /// OpenAI itself, Gemini, OpenRouter, LM Studio, llama.cpp, …
     #[serde(rename = "openai")]
     OpenAi,
+    /// Anthropic's Messages API, through its official SDK
+    /// (`providers::anthropic`). One connection, with a key or this
+    /// computer's Anthropic sign-in.
+    Anthropic,
 }
 
 impl ProviderKind {
@@ -36,6 +40,7 @@ impl ProviderKind {
             "builtin" => Some(Self::Builtin),
             "ollama" => Some(Self::Ollama),
             "openai" => Some(Self::OpenAi),
+            "anthropic" => Some(Self::Anthropic),
             _ => None,
         }
     }
@@ -45,6 +50,7 @@ impl ProviderKind {
             Self::Builtin => "builtin",
             Self::Ollama => "ollama",
             Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
         }
     }
 
@@ -54,6 +60,7 @@ impl ProviderKind {
         match self {
             Self::Builtin => Some(BUILTIN_ID),
             Self::Ollama => Some(OLLAMA_ID),
+            Self::Anthropic => Some(ANTHROPIC_ID),
             Self::OpenAi => None,
         }
     }
@@ -62,7 +69,7 @@ impl ProviderKind {
     pub fn takes_key(self) -> bool {
         match self {
             Self::Builtin | Self::Ollama => false,
-            Self::OpenAi => true,
+            Self::OpenAi | Self::Anthropic => true,
         }
     }
 
@@ -82,15 +89,20 @@ pub const LEGACY_OPENAI_ID: &str = "openai";
 /// install adds the row and an uninstall removes it, and a reinstall puts it
 /// back under the same id, so chats on it resolve again.
 pub const BUILTIN_ID: &str = "builtin";
+/// The Anthropic connection's id. Fixed: a removal and a re-add land on the
+/// same id, so chats on it resolve again.
+pub const ANTHROPIC_ID: &str = "anthropic";
 
 /// What the two legacy settings defaulted to (`src/types.ts` in 1.8.0).
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434";
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+/// Where the Anthropic connection goes. Not editable: its row records it, as
+/// every row records its server.
+pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 
-/// Ids kept for the singleton kinds: Ollama's, and the built-in engine's and
-/// Anthropic's, which later 2.0.0 phases add. A new OpenAI-compatible
-/// connection never takes one, so those phases find them free.
-pub const RESERVED_IDS: &[&str] = &[OLLAMA_ID, BUILTIN_ID, "anthropic"];
+/// Ids kept for the singleton kinds: Ollama's, the built-in engine's and
+/// Anthropic's. A new OpenAI-compatible connection never takes one.
+pub const RESERVED_IDS: &[&str] = &[OLLAMA_ID, BUILTIN_ID, ANTHROPIC_ID];
 
 /// The presets the Providers tab offers. UI only, apart from naming a new
 /// connection's id: re-adding a preset reuses its id, so references to a
@@ -267,6 +279,24 @@ pub fn builtin_connection(now: i64) -> ProviderConnection {
     }
 }
 
+/// The Anthropic connection's row, as **Add a connection → Anthropic** adds
+/// it: no options (fallbacks on, the stored key rather than this computer's
+/// sign-in; `providers::anthropic::Options`).
+pub fn anthropic_connection(name: String, enabled: bool, now: i64) -> ProviderConnection {
+    ProviderConnection {
+        id: ANTHROPIC_ID.into(),
+        kind: ProviderKind::Anthropic.as_str().into(),
+        preset: None,
+        name,
+        base_url: ANTHROPIC_BASE_URL.into(),
+        enabled,
+        sort_order: 0,
+        options_json: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,11 +333,13 @@ mod tests {
 
     #[test]
     fn kinds_round_trip_and_know_their_singletons() {
-        for k in [ProviderKind::Builtin, ProviderKind::Ollama, ProviderKind::OpenAi] {
+        for k in [ProviderKind::Builtin, ProviderKind::Ollama, ProviderKind::OpenAi, ProviderKind::Anthropic] {
             assert_eq!(ProviderKind::parse(k.as_str()), Some(k));
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
         }
-        assert_eq!(ProviderKind::parse("anthropic"), None);
+        assert_eq!(ProviderKind::parse("gemini"), None);
+        assert_eq!(ProviderKind::Anthropic.singleton_id(), Some("anthropic"));
+        assert!(ProviderKind::Anthropic.takes_key() && !ProviderKind::Anthropic.is_local());
         assert_eq!(ProviderKind::Builtin.singleton_id(), Some("builtin"));
         assert!(!ProviderKind::Builtin.takes_key());
         assert!(ProviderKind::Builtin.is_local() && ProviderKind::Ollama.is_local());

@@ -590,7 +590,7 @@ impl crate::agent::Wire for OpenAiWire<'_> {
                         .collect(),
                 ),
             };
-            crate::agent::Round { text, end }
+            crate::agent::Round { text, end, raw: None }
         }))
     }
 
@@ -1287,7 +1287,7 @@ fn decide_outcome(accum: Vec<AccumTool>) -> TurnOutcome {
 /// `waited` — time parked on approval prompts — is left out of the rate
 /// (a user reading a card isn't the model generating) but kept in
 /// `elapsed_ms`, which stays the reply's full wall-clock.
-fn emit_metrics(app: &AppHandle, channel: &str, tokens: u32, start: Instant, waited: Duration) {
+pub(super) fn emit_metrics(app: &AppHandle, channel: &str, tokens: u32, start: Instant, waited: Duration) {
     let elapsed = start.elapsed().as_millis() as u64;
     let generating = elapsed.saturating_sub(waited.as_millis() as u64);
     let tps = if generating > 0 {
@@ -1419,7 +1419,7 @@ pub(crate) fn is_safe_for_bearer(base_url: &str) -> bool {
     }
 }
 
-fn sniff_image_mime(b64: &str) -> &'static str {
+pub(super) fn sniff_image_mime(b64: &str) -> &'static str {
     let trimmed = b64.trim_start();
     if trimmed.starts_with("iVBORw") {
         "image/png"

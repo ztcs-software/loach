@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { logger } from "@/lib/logger";
+import { ANTHROPIC_MAX_TOKENS } from "@/lib/anthropic";
 import {
   appendMessage,
   archiveSession,
@@ -117,7 +118,7 @@ import { useSettingsStore } from "./settingsStore";
 import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
 import { useLibraryStore } from "./libraryStore";
-import { useModelsStore } from "./modelsStore";
+import { anthropicNumCtx, useModelsStore } from "./modelsStore";
 import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl, suggestedModelFor } from "./providersStore";
 import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
@@ -746,12 +747,15 @@ export function layerParams(l: {
     // An OpenAI-compatible model has no Modelfile; its stand-in default is
     // the assumed window, on every such connection. The provider ignores it,
     // but sources are sized by it and a reply's earlier tool results trimmed
-    // to it (`agent/context.rs`).
+    // to it (`agent/context.rs`). An Anthropic model's window is its own
+    // (`defaultNumCtx`), and its replies get room for thinking as well.
     ...(local
       ? (l.modelDefaults ?? {})
       : kind === "openai"
         ? { num_ctx: OPENAI_COMPAT_NUM_CTX }
-        : {}),
+        : kind === "anthropic"
+          ? { max_tokens: ANTHROPIC_MAX_TOKENS }
+          : {}),
     ...l.modelSettings,
     ...l.spaceLayer,
     ...l.overrides,
@@ -774,7 +778,7 @@ function readSessionParams(session: Session | undefined): GenerationParams {
   const overrides = parseOverrides(session.params_json);
   const kind = kindOf(session.provider);
   const local = kind === "ollama" || kind === "builtin";
-  const modelsState = local ? useModelsStore.getState() : null;
+  const modelsState = local || kind === "anthropic" ? useModelsStore.getState() : null;
   const settingsState = useSettingsStore.getState();
   // Space-level defaults sit between model defaults and per-session
   // overrides — that way a per-chat slider edit still wins, but a fresh
@@ -794,13 +798,12 @@ function readSessionParams(session: Session | undefined): GenerationParams {
     spaceLayer = parseOverrides(space?.default_params_json ?? null);
   }
   const own = sessionModelSettings(session).params;
+  const contextMax = modelsState?.modelContextMax[session.model];
   const merged = layerParams({
     provider: session.provider,
-    defaultNumCtx: defaultNumCtx(
-      settingsState.default_num_ctx,
-      modelsState?.modelContextMax[session.model],
-    ),
-    modelDefaults: modelsState?.modelDefaults[session.model],
+    defaultNumCtx:
+      kind === "anthropic" ? anthropicNumCtx(contextMax) : defaultNumCtx(settingsState.default_num_ctx, contextMax),
+    modelDefaults: local ? modelsState?.modelDefaults[session.model] : undefined,
     thinkingDefault: settingsState.thinking_default,
     modelSettings: own,
     spaceLayer,

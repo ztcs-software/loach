@@ -69,6 +69,11 @@ pub(crate) enum RoundEnd {
 pub(crate) struct Round {
     pub text: String,
     pub end: RoundEnd,
+    /// The assistant turn exactly as the model sent it, for a wire whose
+    /// later rounds must get it back unchanged (Anthropic's: thinking blocks
+    /// and their signatures). Goes into the history in place of
+    /// [`Shape::assistant_turn`]. `None` for the rest.
+    pub raw: Option<Value>,
 }
 
 /// How a provider writes tool calls and their results into the history —
@@ -295,6 +300,7 @@ fn drive<'a, W: Wire>(
             let Some(round) = round? else {
                 return Ok(Outcome::Stopped { told: true });
             };
+            let raw = round.raw;
             let calls = match round.end {
                 RoundEnd::Done(cut_off) => {
                     // A length limit says more than the round limit does.
@@ -314,7 +320,7 @@ fn drive<'a, W: Wire>(
             // The assistant turn carrying the calls, with whatever the model
             // said before reaching for them — left out, the model saw no
             // trace of it and said it all again.
-            messages.push(wire.assistant_turn(&round.text, &calls));
+            messages.push(raw.unwrap_or_else(|| wire.assistant_turn(&round.text, &calls)));
             for (idx, call) in calls.iter().enumerate() {
                 // Loach's own id for the call, unique within the stream: the
                 // chat pairs call, result and approval answer by it. Some
