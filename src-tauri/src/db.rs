@@ -320,9 +320,100 @@ pub fn is_retrieval_mode(mode: &str) -> bool {
     matches!(mode, "auto" | "full" | "retrieval")
 }
 
-/// A provider a chat or agent can name.
-pub fn is_provider(provider: &str) -> bool {
-    matches!(provider, "ollama" | "openai")
+/// A named provider connection (`providers::registry`): Ollama, or one of
+/// any number of OpenAI-compatible endpoints. Its id is what a chat, agent,
+/// Space, snippet or setting stores as its provider. The API key is never
+/// here: it lives in the OS keyring under the id (`secrets`).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct ProviderConnection {
+    pub id: String,
+    /// How Loach talks to it: `"ollama"` or `"openai"`
+    /// (`registry::ProviderKind`).
+    pub kind: String,
+    /// The Providers-tab preset it was added from (`registry::PRESETS`),
+    /// for the UI only.
+    #[serde(default)]
+    pub preset: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub base_url: String,
+    /// Off: hidden from the model pickers, never listed, and a chat on it
+    /// is refused until it's switched back on.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub sort_order: i64,
+    /// Per-connection options as a JSON object, NULL for the defaults. No
+    /// kind uses any yet; Anthropic's refusal-fallback switch will.
+    #[serde(default)]
+    pub options_json: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+const PROVIDER_CONNECTION_SELECT: &str =
+    "SELECT id, kind, preset, name, base_url, enabled, sort_order, options_json, created_at, updated_at
+     FROM provider_connections";
+
+fn provider_connection_from_row(r: &rusqlite::Row) -> rusqlite::Result<ProviderConnection> {
+    Ok(ProviderConnection {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        preset: r.get(2)?,
+        name: r.get(3)?,
+        base_url: r.get(4)?,
+        enabled: r.get(5)?,
+        sort_order: r.get(6)?,
+        options_json: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+    })
+}
+
+fn insert_provider_connection(conn: &Connection, c: &ProviderConnection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO provider_connections
+             (id, kind, preset, name, base_url, enabled, sort_order, options_json, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            c.id,
+            c.kind,
+            c.preset,
+            c.name,
+            c.base_url,
+            c.enabled,
+            c.sort_order,
+            c.options_json,
+            c.created_at,
+            c.updated_at
+        ],
+    )
+}
+
+/// Make sure the Ollama connection exists — a singleton every Ollama-only
+/// feature looks up by id, which the app never deletes. `INSERT OR IGNORE`,
+/// so it's a no-op once there.
+fn ensure_ollama_connection(conn: &Connection, settings: impl Fn(&str) -> Option<String>) -> rusqlite::Result<()> {
+    let now = Utc::now().timestamp_millis();
+    let ollama = crate::providers::registry::legacy_connections(settings, now).swap_remove(0);
+    conn.execute(
+        "INSERT OR IGNORE INTO provider_connections
+             (id, kind, preset, name, base_url, enabled, sort_order, options_json, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            ollama.id,
+            ollama.kind,
+            ollama.preset,
+            ollama.name,
+            ollama.base_url,
+            ollama.enabled,
+            ollama.sort_order,
+            ollama.options_json,
+            ollama.created_at,
+            ollama.updated_at
+        ],
+    )?;
+    Ok(())
 }
 
 /// An image-scaling override (`src/lib/imageScaling.ts`) re-encoded, or
@@ -1454,7 +1545,128 @@ impl Database {
             "#,
         )?;
 
+        // Provider connections (2.0). Before, the provider was one of two
+        // fixed names with a base URL each in settings. Upgrading seeds both
+        // as rows under those same ids, so no chat, agent, Space, snippet or
+        // setting naming one is rewritten, and drops the two URL settings
+        // in the same transaction — a crash before the commit leaves both
+        // for the next launch to seed from. The API keys stay in the keyring
+        // as they are (`secrets`).
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS provider_connections (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                preset TEXT,
+                name TEXT NOT NULL,
+                base_url TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                options_json TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            "#,
+        )?;
+        let connections: i64 =
+            conn.query_row("SELECT COUNT(*) FROM provider_connections", [], |r| r.get(0))?;
+        if connections == 0 {
+            let setting = |key: &str| -> Option<String> {
+                conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+                    .optional()
+                    .ok()
+                    .flatten()
+            };
+            let now = Utc::now().timestamp_millis();
+            let rows = crate::providers::registry::legacy_connections(setting, now);
+            conn.execute_batch("BEGIN")?;
+            let seeded = (|| -> rusqlite::Result<()> {
+                for row in &rows {
+                    insert_provider_connection(&conn, row)?;
+                }
+                conn.execute(
+                    "DELETE FROM settings WHERE key IN ('ollama_base_url', 'openai_base_url')",
+                    [],
+                )?;
+                Ok(())
+            })();
+            match seeded {
+                Ok(()) => conn.execute_batch("COMMIT")?,
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    return Err(e.into());
+                }
+            }
+        }
+        ensure_ollama_connection(&conn, |_| None)?;
+
         Ok(())
+    }
+
+    // ------------ provider connections ------------
+
+    /// Every connection, in the order the Providers tab and the model
+    /// pickers show them.
+    pub fn list_provider_connections(&self) -> Result<Vec<ProviderConnection>> {
+        self.with_read(|conn| {
+            let mut stmt =
+                conn.prepare(&format!("{PROVIDER_CONNECTION_SELECT} ORDER BY sort_order, created_at, id"))?;
+            let rows = stmt.query_map([], provider_connection_from_row)?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn get_provider_connection(&self, id: &str) -> Result<Option<ProviderConnection>> {
+        self.with_read(|conn| {
+            Ok(conn
+                .query_row(&format!("{PROVIDER_CONNECTION_SELECT} WHERE id = ?1"), [id], provider_connection_from_row)
+                .optional()?)
+        })
+    }
+
+    /// Whether a connection `id` exists — the check a stored provider passes
+    /// (switched off still counts: it's there to switch back on).
+    pub fn has_provider_connection(&self, id: &str) -> bool {
+        matches!(self.get_provider_connection(id), Ok(Some(_)))
+    }
+
+    /// Add a connection, after the last one in the list.
+    pub fn create_provider_connection(&self, mut c: ProviderConnection) -> Result<ProviderConnection> {
+        let conn = self.conn.lock();
+        c.sort_order = conn.query_row(
+            "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM provider_connections",
+            [],
+            |r| r.get(0),
+        )?;
+        insert_provider_connection(&conn, &c)?;
+        Ok(c)
+    }
+
+    /// Save a connection's editable fields: its name, base URL and on/off
+    /// switch. Its id, kind, preset, order and options don't change here.
+    pub fn update_provider_connection(&self, id: &str, name: &str, base_url: &str, enabled: bool) -> Result<()> {
+        let conn = self.conn.lock();
+        let n = conn.execute(
+            "UPDATE provider_connections SET name = ?2, base_url = ?3, enabled = ?4, updated_at = ?5
+             WHERE id = ?1",
+            params![id, name, base_url, enabled, Utc::now().timestamp_millis()],
+        )?;
+        anyhow::ensure!(n == 1, "no provider connection `{id}`");
+        Ok(())
+    }
+
+    /// Remove a connection. What still names it keeps the id: a chat on it
+    /// asks for a model on its next send.
+    pub fn delete_provider_connection(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM provider_connections WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Back to 1.8.0's schema, for the upgrade tests: no connections table.
+    #[cfg(test)]
+    pub fn drop_provider_connections_for_test(&self) {
+        self.conn.lock().execute_batch("DROP TABLE provider_connections").unwrap();
     }
 
     // ------------ sessions ------------
@@ -3713,6 +3925,9 @@ impl Database {
                     })
                     .collect(),
                 agent_library_sources: self.all_library_sources(library::SourceOwner::Agent)?,
+                // API keys aren't in the rows; they stay in this machine's
+                // keyring.
+                provider_connections: self.list_provider_connections()?,
             },
         };
         serde_json::to_writer_pretty(out, &doc)?;
@@ -3781,10 +3996,30 @@ impl Database {
             DELETE FROM snippets;
             DELETE FROM mcp_servers;
             DELETE FROM settings;
+            DELETE FROM provider_connections;
             "#,
         )?;
 
         let d = &snap.data;
+
+        // Connections ahead of the agents, whose models are kept only with
+        // a provider that exists. A backup from before connections maps its
+        // two URL settings onto rows, as an upgrade does; the Ollama row is
+        // there either way. (`import_data_with_dialog` has already screened
+        // these and kept the URL of every connection with a stored key.)
+        let connections = if d.provider_connections.is_empty() {
+            let setting = |key: &str| d.settings.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+            crate::providers::registry::legacy_connections(setting, Utc::now().timestamp_millis())
+        } else {
+            d.provider_connections.clone()
+        };
+        for c in &connections {
+            insert_provider_connection(&tx, c)?;
+        }
+        ensure_ollama_connection(&tx, |_| None)?;
+        let has_provider = |id: &str| -> rusqlite::Result<bool> {
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM provider_connections WHERE id = ?1)", [id], |r| r.get(0))
+        };
 
         // Folders first so the sessions that follow point at rows that
         // exist. FK enforcement is off for this transaction, so this is
@@ -3918,10 +4153,11 @@ impl Database {
         // tone edited by hand into something else is put right the next time
         // the agent is saved.
         for a in &d.agents {
-            let model = a
-                .model
-                .as_deref()
-                .filter(|m| !m.trim().is_empty() && a.provider.as_deref().is_some_and(is_provider));
+            let known = match a.provider.as_deref() {
+                Some(p) => has_provider(p)?,
+                None => false,
+            };
+            let model = a.model.as_deref().filter(|m| !m.trim().is_empty() && known);
             tx.execute(
                 "INSERT INTO agents (id, name, icon, instructions, provider, model, params_json,
                                      tools_json, max_rounds, created_at, updated_at, description,
@@ -4071,7 +4307,7 @@ impl Database {
             )?;
         }
 
-        for (k, v) in &d.settings {
+        for (k, v) in d.settings.iter().filter(|(k, _)| !matches!(k.as_str(), "ollama_base_url" | "openai_base_url")) {
             tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -4110,7 +4346,7 @@ impl Database {
             agents: d.agents.len(),
             mcp_disabled: Vec::new(),
             mcp_renamed: Vec::new(),
-            openai_base_url_kept: false,
+            provider_urls_kept: Vec::new(),
         };
 
         tx.commit()?;
@@ -4219,8 +4455,9 @@ impl Database {
     }
 
     /// Factory reset: everything `wipe_user_data` does, plus a settings
-    /// purge. Caller is responsible for clearing the OS-kept OpenAI key
-    /// since that lives outside SQLite.
+    /// purge, and the provider connections back to a fresh install's. The
+    /// caller is responsible for clearing the OS-kept API keys since those
+    /// live outside SQLite.
     ///
     /// FK enforcement is restored on every exit path (see [`wipe_user_data`]).
     pub fn wipe_all(&self) -> Result<()> {
@@ -4263,8 +4500,13 @@ impl Database {
             DELETE FROM snippets;
             DELETE FROM mcp_servers;
             DELETE FROM settings;
+            DELETE FROM provider_connections;
             "#,
         )?;
+        // Back to the connections a fresh install starts with.
+        for c in crate::providers::registry::legacy_connections(|_| None, Utc::now().timestamp_millis()) {
+            insert_provider_connection(&tx, &c)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -4315,13 +4557,16 @@ fn clear_dangling_refs(tx: &Connection) -> Result<usize> {
 /// accepts only v1, so the bump makes it refuse a 1.6 export instead of
 /// wiping everything and restoring it without the Library. v3 (1.8) added
 /// agents, and is there for the same reason: a 1.7 build took a v2 export
-/// with agents in it, wiped everything and restored it without them.
-pub const SNAPSHOT_SCHEMA: &str = "loach/v3";
+/// with agents in it, wiped everything and restored it without them. v4
+/// (2.0) moved the provider base URLs out of settings into
+/// `provider_connections`: a 1.8 build would restore a v4 export with its
+/// providers back at the defaults and every connection but two unknown.
+pub const SNAPSHOT_SCHEMA: &str = "loach/v4";
 
 /// Whether this build can restore an export tagged `schema`. Older exports
 /// load with the later fields at their serde defaults.
 pub fn is_supported_snapshot_schema(schema: &str) -> bool {
-    matches!(schema, "loach/v1" | "loach/v2" | SNAPSHOT_SCHEMA)
+    matches!(schema, "loach/v1" | "loach/v2" | "loach/v3" | SNAPSHOT_SCHEMA)
 }
 
 thread_local! {
@@ -4411,6 +4656,7 @@ struct SnapshotDataOut {
     session_skills: Vec<SessionSkill>,
     agents: Vec<Agent>,
     agent_library_sources: Vec<library::LibrarySource>,
+    provider_connections: Vec<ProviderConnection>,
 }
 
 const ALL_MESSAGES_SQL: &str = "SELECT id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at
@@ -4515,6 +4761,12 @@ pub struct SnapshotData {
     /// Library items / datasets linked to agents. Older builds ignore it.
     #[serde(default)]
     pub agent_library_sources: Vec<library::LibrarySource>,
+    /// Provider connections, without their keys. Empty on exports that
+    /// predate them: a restore then maps the backup's `ollama_base_url` /
+    /// `openai_base_url` settings onto the `ollama` and `openai` rows
+    /// (`registry::legacy_connections`).
+    #[serde(default)]
+    pub provider_connections: Vec<ProviderConnection>,
 }
 
 /// Row-count breakdown returned after a successful import.
@@ -4540,8 +4792,10 @@ pub struct ImportStats {
     pub mcp_disabled: Vec<String>,
     /// MCP servers renamed to fit the name rule, as `"old" → "new"`.
     pub mcp_renamed: Vec<String>,
-    /// The backup's OpenAI base URL was set aside for the current one.
-    pub openai_base_url_kept: bool,
+    /// Connections whose base URL the backup would have changed, kept as
+    /// they are because an API key is stored for them. Filled by
+    /// `import_data_with_dialog`.
+    pub provider_urls_kept: Vec<String>,
 }
 
 /// How much text `search_messages` keeps around a hit, in characters: the
@@ -5365,14 +5619,185 @@ mod tests {
     /// refuses them instead of restoring them without the Library); this
     /// build still reads v1.
     #[test]
-    fn snapshots_are_tagged_v3_and_older_ones_still_restore() {
+    fn snapshots_are_tagged_v4_and_older_ones_still_restore() {
         let (db, _dir) = fresh_db();
-        assert_eq!(db.snapshot().expect("snapshot").schema, "loach/v3");
+        assert_eq!(db.snapshot().expect("snapshot").schema, "loach/v4");
         assert!(is_supported_snapshot_schema("loach/v1"));
         assert!(is_supported_snapshot_schema("loach/v2"));
         assert!(is_supported_snapshot_schema("loach/v3"));
-        assert!(!is_supported_snapshot_schema("loach/v4"));
+        assert!(is_supported_snapshot_schema("loach/v4"));
+        assert!(!is_supported_snapshot_schema("loach/v5"));
         assert!(!is_supported_snapshot_schema(""));
+    }
+
+    fn agent_on(provider: &str, model: &str) -> AgentFields {
+        AgentFields {
+            name: "Coder".into(),
+            icon: "bot".into(),
+            instructions: String::new(),
+            provider: Some(provider.into()),
+            model: Some(model.into()),
+            params_json: None,
+            tools_json: None,
+            max_rounds: 10,
+            description: String::new(),
+            delegatable: false,
+            tone_id: None,
+            starters_json: None,
+            memory: true,
+            skills_json: None,
+        }
+    }
+
+    fn connection(id: &str, url: &str) -> ProviderConnection {
+        ProviderConnection {
+            id: id.into(),
+            kind: "openai".into(),
+            preset: Some("custom".into()),
+            name: id.to_uppercase(),
+            base_url: url.into(),
+            enabled: true,
+            sort_order: 0,
+            options_json: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    /// Upgrading a 1.8.0 database: both providers become rows under their
+    /// old ids, with the URLs the settings held, the two settings go, and
+    /// every reference to a provider — a chat's, an agent's, a Space's, a
+    /// snippet's, the default-model settings — still names one.
+    #[test]
+    fn upgrading_seeds_the_two_providers_and_every_reference_still_resolves() {
+        let (db, _dir) = fresh_db();
+        db.drop_provider_connections_for_test();
+        for (k, v) in [
+            ("ollama_base_url", "http://gpu.lan:11434"),
+            ("openai_base_url", "http://localhost:1234/v1"),
+            ("default_provider", "openai"),
+            ("default_model_choice", "model:ollama:qwen3:8b"),
+            ("embedding_provider", "ollama"),
+            ("theme", "light"),
+        ] {
+            db.set_setting(k, v).unwrap();
+        }
+        let chat = db.create_session("c", "openai", "qwen3-8b", None, None).unwrap();
+        let agent = db.create_agent(&agent_on("ollama", "llama3")).unwrap();
+        let sp = db.create_space("Work", "", "").unwrap();
+        db.update_space(&sp.id, "Work", "", "", Some("openai"), Some("m"), None, None).unwrap();
+        db.create_snippet("s", "p", None, Some("ollama"), Some("m")).unwrap();
+
+        db.migrate().expect("migrate a 1.8.0 database");
+
+        let rows = db.list_provider_connections().unwrap();
+        let ids: Vec<&str> = rows.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["ollama", "openai"]);
+        assert_eq!((rows[0].kind.as_str(), rows[0].base_url.as_str()), ("ollama", "http://gpu.lan:11434"));
+        assert_eq!((rows[1].kind.as_str(), rows[1].base_url.as_str()), ("openai", "http://localhost:1234/v1"));
+        assert_eq!(db.get_setting("ollama_base_url").unwrap(), None);
+        assert_eq!(db.get_setting("openai_base_url").unwrap(), None);
+        assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("light"));
+
+        let resolves = |id: &str| crate::providers::registry::endpoint(&db, id).is_ok();
+        assert!(resolves(&db.get_session(&chat.id).unwrap().unwrap().provider));
+        assert!(resolves(db.get_agent(&agent.id).unwrap().unwrap().provider.as_deref().unwrap()));
+        let space = db.list_spaces().unwrap().into_iter().find(|s| s.id == sp.id).unwrap();
+        assert!(resolves(space.default_provider.as_deref().unwrap()));
+        assert!(resolves(db.list_snippets().unwrap()[0].provider.as_deref().unwrap()));
+        for key in ["default_provider", "embedding_provider"] {
+            assert!(resolves(&db.get_setting(key).unwrap().unwrap()), "{key}");
+        }
+
+        // Once seeded, a later launch adds nothing and keeps what changed.
+        db.update_provider_connection("openai", "LM Studio", "http://localhost:1234/v1", true).unwrap();
+        db.migrate().unwrap();
+        assert_eq!(db.list_provider_connections().unwrap().len(), 2);
+        assert_eq!(db.get_provider_connection("openai").unwrap().unwrap().name, "LM Studio");
+    }
+
+    /// A fresh install starts with the defaults 1.8.0 had.
+    #[test]
+    fn a_fresh_install_gets_ollama_and_openai_at_their_defaults() {
+        let (db, _dir) = fresh_db();
+        let rows = db.list_provider_connections().unwrap();
+        let got: Vec<(&str, &str)> = rows.iter().map(|c| (c.id.as_str(), c.base_url.as_str())).collect();
+        assert_eq!(got, [("ollama", "http://localhost:11434"), ("openai", "https://api.openai.com/v1")]);
+    }
+
+    /// A backup from before connections restores its two URL settings as
+    /// the two rows, and an agent's model naming one is kept.
+    #[test]
+    fn restoring_a_pre_2_0_backup_maps_its_urls_onto_rows() {
+        let (db, _dir) = fresh_db();
+        db.create_agent(&agent_on("openai", "gpt-x")).unwrap();
+        let mut snap = db.snapshot().unwrap();
+        snap.schema = "loach/v3".into();
+        snap.data.provider_connections.clear();
+        snap.data.settings = vec![
+            ("ollama_base_url".into(), "http://gpu.lan:11434".into()),
+            ("openai_base_url".into(), "https://openrouter.ai/api/v1".into()),
+            ("theme".into(), "light".into()),
+        ];
+
+        let (db2, _dir2) = fresh_db();
+        db2.create_provider_connection(connection("gemini", "https://g")).unwrap();
+        db2.restore_snapshot(&snap).expect("restore");
+        let rows = db2.list_provider_connections().unwrap();
+        let got: Vec<(&str, &str)> = rows.iter().map(|c| (c.id.as_str(), c.base_url.as_str())).collect();
+        assert_eq!(got, [("ollama", "http://gpu.lan:11434"), ("openai", "https://openrouter.ai/api/v1")]);
+        // The URL settings never land as settings.
+        assert_eq!(db2.get_setting("ollama_base_url").unwrap(), None);
+        assert_eq!(db2.get_setting("theme").unwrap().as_deref(), Some("light"));
+        let agent = &db2.list_agents().unwrap()[0];
+        assert_eq!((agent.provider.as_deref(), agent.model.as_deref()), (Some("openai"), Some("gpt-x")));
+    }
+
+    /// A 2.0 export carries its connections (no keys) and restores them;
+    /// an agent on a connection the backup lacks loses only its model; the
+    /// Ollama row is there whatever the backup says.
+    #[test]
+    fn connections_round_trip_through_an_export() {
+        let (db, _dir) = fresh_db();
+        db.create_provider_connection(connection("lm-studio", "http://localhost:1234/v1")).unwrap();
+        db.create_agent(&agent_on("lm-studio", "qwen3")).unwrap();
+        db.create_agent(&agent_on("gone", "m")).unwrap();
+        let mut snap = db.snapshot().unwrap();
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(json.contains("\"provider_connections\""));
+        assert!(!json.contains("ollama_base_url"));
+
+        let (db2, _dir2) = fresh_db();
+        db2.restore_snapshot(&snap).unwrap();
+        assert_eq!(db2.list_provider_connections().unwrap(), db.list_provider_connections().unwrap());
+        let agents = db2.list_agents().unwrap();
+        let on = |p: &str| agents.iter().find(|a| a.model.is_some() && a.provider.as_deref() == Some(p)).is_some();
+        assert!(on("lm-studio"));
+        assert!(!on("gone"));
+
+        snap.data.provider_connections.retain(|c| c.id != "ollama");
+        db2.restore_snapshot(&snap).unwrap();
+        assert!(db2.get_provider_connection("ollama").unwrap().is_some());
+    }
+
+    /// A factory reset puts the connections back to a fresh install's.
+    #[test]
+    fn a_factory_reset_restores_the_default_connections() {
+        let (db, _dir) = fresh_db();
+        db.create_provider_connection(connection("gemini", "https://g")).unwrap();
+        db.update_provider_connection("ollama", "Ollama", "http://gpu.lan:11434", false).unwrap();
+        db.wipe_all().unwrap();
+        let rows = db.list_provider_connections().unwrap();
+        let got: Vec<(&str, &str, bool)> =
+            rows.iter().map(|c| (c.id.as_str(), c.base_url.as_str(), c.enabled)).collect();
+        assert_eq!(
+            got,
+            [("ollama", "http://localhost:11434", true), ("openai", "https://api.openai.com/v1", true)]
+        );
+        // An erase keeps them, as it keeps settings.
+        db.create_provider_connection(connection("gemini", "https://g")).unwrap();
+        db.wipe_user_data().unwrap();
+        assert!(db.get_provider_connection("gemini").unwrap().is_some());
     }
 
     /// A snapshot that names a Space, folder or fork source it doesn't carry

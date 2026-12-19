@@ -10,6 +10,7 @@ import { pullPercent, useLivePullFor } from "@/lib/usePullRuns";
 import { cn } from "@/lib/utils";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelsStore } from "@/stores/modelsStore";
+import { labelOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { logger } from "@/lib/logger";
@@ -61,6 +62,11 @@ export function LibraryTab() {
   const status = useLibraryStore((s) => s.indexStatus);
   const installed = useModelsStore((s) => s.models);
   const pullModel = useModelsStore((s) => s.pullModel);
+  // One choice per switched-on connection, and the one in use whatever its
+  // switch says, so the toggle never shows nothing selected.
+  const connections = useProvidersStore((s) => s.connections);
+  const choices = connections.filter((c) => c.enabled || c.id === provider);
+  const providerName = labelOf(provider, connections);
   const { confirm } = useConfirm();
   const [draft, setDraft] = useState(model);
   const [rebuilding, setRebuilding] = useState(false);
@@ -232,22 +238,22 @@ export function LibraryTab() {
           <p className="mt-0.5 text-xs text-foreground/50">
             {provider === "ollama"
               ? "Runs on your Ollama. Changing it re-embeds every source in the background."
-              : "Sends your sources and searches to your API (Settings → Providers)."}
+              : `Sends your sources and searches to ${providerName} (Settings → Providers).`}
           </p>
         </div>
-        <div className="inline-flex rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5">
-          {(["ollama", "openai"] as ProviderId[]).map((p) => (
+        <div className="inline-flex flex-wrap rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5">
+          {choices.map((c) => (
             <button
-              key={p}
+              key={c.id}
               type="button"
-              aria-pressed={provider === p}
-              onClick={() => void setProvider(p)}
+              aria-pressed={provider === c.id}
+              onClick={() => void setProvider(c.id)}
               className={cn(
                 "rounded-[10px] px-3 py-1 text-xs font-medium transition-colors",
-                provider === p ? "bg-foreground/[0.10] text-foreground" : "text-foreground/55 hover:text-foreground",
+                provider === c.id ? "bg-foreground/[0.10] text-foreground" : "text-foreground/55 hover:text-foreground",
               )}
             >
-              {p === "ollama" ? "Ollama" : "API"}
+              {c.name}
             </button>
           ))}
         </div>

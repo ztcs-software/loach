@@ -106,7 +106,6 @@ function makeTask(sessionId: string, suffix: string) {
     request: {
       provider: "ollama",
       model: "test-model",
-      base_url: "http://localhost:11434",
       system_prompt: null,
       messages: [],
       params: {},

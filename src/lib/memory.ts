@@ -39,7 +39,6 @@ export interface MemoryExtractionArgs {
   sessionId: string;
   provider: ProviderId;
   model: string;
-  baseUrl: string;
   turn: MemoryTurn;
 }
 
@@ -205,7 +204,6 @@ export async function restoreMemoryTurns(
     }),
   );
 
-  const settings = useSettingsStore.getState();
   const restored = new Map<string, PendingRun>();
   for (const ref of refs) {
     // Looked up again: the chat may have been deleted during the reads.
@@ -219,7 +217,6 @@ export async function restoreMemoryTurns(
       sessionId: ref.sessionId,
       provider: session.provider,
       model: session.model,
-      baseUrl: session.provider === "ollama" ? settings.ollama_base_url : settings.openai_base_url,
     };
     const key = runKey(run);
     const turn: MemoryTurn = {
@@ -362,8 +359,8 @@ export async function extractMemories(
  * Flow:
  *   1. Build a tight extractor prompt that numbers the existing memories so
  *      the model can dedupe, correct, or retire them at the LLM level.
- *   2. Fire a non-displayed chat stream against the same provider/model/
- *      base_url the user is chatting with.
+ *   2. Fire a non-displayed chat stream against the same connection and
+ *      model the user is chatting with (the backend resolves its server).
  *   3. Parse the model's JSON output. Tolerant of fenced code blocks and
  *      stray prose around the JSON object.
  *   4. Apply removals and updates by number, then drop additions that only
@@ -381,7 +378,7 @@ async function extractRun(
   epoch: number,
   runnerOptions?: (sessionId: string, model: string) => Promise<RunnerOptions>,
 ): Promise<void> {
-  const { scope, sessionId, provider, model, baseUrl } = run;
+  const { scope, sessionId, provider, model } = run;
   if (!model || !rememberingIn(scope)) return;
 
   const ops = opsFor(scope);
@@ -450,7 +447,6 @@ async function extractRun(
       {
         provider,
         model,
-        baseUrl,
         systemPrompt,
         userMessage: turnPrompt,
         runner,
@@ -617,14 +613,13 @@ async function runOneShotStream(
   args: {
     provider: ProviderId;
     model: string;
-    baseUrl: string;
     systemPrompt: string;
     userMessage: string;
     runner: RunnerOptions;
   },
   epoch: number,
 ): Promise<string | null> {
-  const { provider, model, baseUrl, systemPrompt, userMessage, runner } = args;
+  const { provider, model, systemPrompt, userMessage, runner } = args;
   // A send landed while this run read the memory list.
   if (epoch !== cancelEpoch) return null;
   const streamId = makeRequestId();
@@ -678,7 +673,6 @@ async function runOneShotStream(
         stream_id: streamId,
         provider,
         model,
-        base_url: baseUrl,
         system_prompt: systemPrompt,
         messages: [
           { role: "user", content: userMessage, images: [] },

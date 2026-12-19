@@ -3,7 +3,7 @@
 
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ProviderId } from "@/types";
+import type { ProviderKind } from "@/types";
 
 export type ConnTestState =
   | { kind: "idle" }
@@ -19,8 +19,8 @@ export type ConnTestState =
  *  error). Returns an empty hint when nothing matches — the raw message is
  *  still shown verbatim above the hint, so unrecognised errors degrade
  *  gracefully instead of swallowing context. HTTP statuses read per
- *  provider: Ollama is asked for /api/tags and is sent no API key. */
-export function classifyConnError(msg: string, provider: ProviderId): { hint: string } {
+ *  kind: Ollama is asked for /api/tags and is sent no API key. */
+export function classifyConnError(msg: string, kind: ProviderKind): { hint: string } {
   const m = msg.toLowerCase();
   // A status as a status: the message carries the URL, and digits in a port
   // (4040) or a host (gpu-403.lan) read as a 403 or a 404.
@@ -59,7 +59,7 @@ export function classifyConnError(msg: string, provider: ProviderId): { hint: st
   ) {
     return {
       hint:
-        provider === "ollama"
+        kind === "ollama"
           ? "The server rejected the request as unauthorized. Loach sends Ollama no credentials — if a proxy in front of it asks for a login, point Loach at Ollama directly."
           : "The server rejected the request as unauthorized. Check that the API key is set and valid for this endpoint.",
     };
@@ -67,7 +67,7 @@ export function classifyConnError(msg: string, provider: ProviderId): { hint: st
   if (status("404") || noUrl.includes("not found")) {
     return {
       hint:
-        provider === "ollama"
+        kind === "ollama"
           ? "Ollama's /api/tags endpoint wasn't found. Use the server's address without a path — e.g. http://localhost:11434, not …/v1 or …/api."
           : "The /models endpoint wasn't found. Double-check the base URL — OpenAI itself ends in /v1, but LiteLLM and Ollama's OpenAI-compat proxy don't.",
     };
@@ -93,19 +93,19 @@ export function classifyConnError(msg: string, provider: ProviderId): { hint: st
  *  same visual language no matter which connection they're checking. */
 export function ConnTestResult({
   result,
-  provider,
+  kind,
   providerLabel,
   className,
 }: {
   result:
     | { kind: "ok"; modelCount: number }
     | { kind: "error"; error: string };
-  provider: ProviderId;
+  kind: ProviderKind;
   providerLabel: string;
   className?: string;
 }) {
   if (result.kind === "error") {
-    const { hint } = classifyConnError(result.error || "", provider);
+    const { hint } = classifyConnError(result.error || "", kind);
     return (
       <div
         className={cn(

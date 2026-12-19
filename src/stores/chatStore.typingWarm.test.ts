@@ -23,7 +23,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 
 import { useChatStore, warmModelForTyping, __testing } from "./chatStore";
 import { useModelsStore } from "./modelsStore";
-import { useSettingsStore } from "./settingsStore";
+import { useProvidersStore } from "./providersStore";
 
 const chat = (fields: Partial<Session>) =>
   ({
@@ -40,7 +40,15 @@ describe("warmModelForTyping", () => {
     mocks.preload.mockClear();
     mocks.show.mockClear();
     __testing.resetForTests();
-    useSettingsStore.setState({ ollama_base_url: "http://localhost:11434" });
+    // The Ollama connection's server, wherever it is.
+    useProvidersStore.setState({
+      connections: [
+        {
+          id: "ollama", kind: "ollama", preset: null, name: "Ollama", base_url: "http://gpu-box:11434",
+          enabled: true, sort_order: 0, options_json: null, created_at: 0, updated_at: 0,
+        },
+      ],
+    });
     useModelsStore.setState({ modelDefaults: { "test-model": { num_ctx: 32768 } } });
     useChatStore.setState({ sessions: [chat({})], isStreaming: false });
   });
@@ -49,7 +57,7 @@ describe("warmModelForTyping", () => {
     await warmModelForTyping("c1");
     await warmModelForTyping("c1");
     expect(mocks.preload).toHaveBeenCalledTimes(1);
-    expect(mocks.preload).toHaveBeenCalledWith("http://localhost:11434", "test-model", 32768, 20);
+    expect(mocks.preload).toHaveBeenCalledWith("http://gpu-box:11434", "test-model", 32768, 20);
   });
 
   it("loads it again once the chat's runner options change", async () => {
@@ -58,7 +66,7 @@ describe("warmModelForTyping", () => {
     await warmModelForTyping("c1");
     expect(mocks.preload).toHaveBeenCalledTimes(2);
     expect(mocks.preload).toHaveBeenLastCalledWith(
-      "http://localhost:11434",
+      "http://gpu-box:11434",
       "test-model",
       4096,
       undefined,

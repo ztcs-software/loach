@@ -225,7 +225,6 @@
 
   window.__demo = {
     getSettings: async () => ({ ...SETTINGS }),
-    ollamaProbe: async () => true,
     systemInfo: async () => ({
       total_ram_bytes: 32 * 2 ** 30,
       available_ram_bytes: 20 * 2 ** 30,
@@ -233,9 +232,12 @@
       vram_bytes: 8 * 2 ** 30,
       gpu_name: "GPU",
     }),
-    ollamaListModels: async () => [
-      { id: "gemma4:12b", label: "gemma4:12b", provider: "ollama", family: "gemma4", size: 8.1e9 },
-    ],
+    // The connections are the browser preview's (Ollama and OpenAI); only
+    // Ollama serves a model.
+    providerModels: async (id) =>
+      id === "ollama"
+        ? [{ id: "gemma4:12b", label: "gemma4:12b", provider: "ollama", family: "gemma4", size: 8.1e9 }]
+        : [],
     ollamaShowModel: async () => ({
       modelfile: null,
       parameters: null,

@@ -79,6 +79,7 @@ import { Button } from "@/components/ui/button";
 import { RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
+import { connectionOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { chatCancelAll, ollamaPreloadModel, ollamaStart } from "@/lib/tauri";
@@ -89,7 +90,7 @@ import { useAgentStore } from "@/stores/agentStore";
 import { agentStarters } from "@/lib/agents";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
-import type { Snippet } from "@/types";
+import { OLLAMA_ID, type Snippet } from "@/types";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -106,7 +107,8 @@ let staleStreamsStopped = false;
 
 export default function App() {
   const hydrateSettings = useSettingsStore((s) => s.hydrate);
-  const hydrateOpenAIKey = useSettingsStore((s) => s.hydrateOpenAIKey);
+  const hydrateProviders = useProvidersStore((s) => s.hydrate);
+  const hydrateProviderKeys = useProvidersStore((s) => s.hydrateKeys);
   const hydrateChats = useChatStore((s) => s.hydrate);
   const hydrateSpaces = useSpaceStore((s) => s.hydrate);
   const hydrateSnippets = useSnippetStore((s) => s.hydrate);
@@ -260,9 +262,11 @@ export default function App() {
     phase2Started.current = true;
 
     const settingsP = hydrateSettings();
-    // Apart from the settings, which used to wait for it: a keyring read can
-    // sit behind an OS prompt, and only the model listing below needs it.
-    const keyP = hydrateOpenAIKey();
+    const providersP = hydrateProviders();
+    // Apart from the settings and connections, which used to wait for it: a
+    // keyring read can sit behind an OS prompt, and only the model listing
+    // below needs it.
+    const keyP = hydrateProviderKeys();
     const chatsP = hydrateChats();
     const spacesP = hydrateSpaces();
     void hydrateSnippets();
@@ -276,11 +280,11 @@ export default function App() {
     // reported "No MCP servers" to anyone who had some.
     void hydrateMcp();
     // `hydrateModels` is network-bound (Ollama /api/tags) — fire-and-forget
-    // so its latency never blocks anything the user sees. It lists from the
-    // configured URLs and the key flag, so it starts once both land: started
-    // alongside them, it listed the defaults (localhost Ollama, no OpenAI)
-    // and stayed that way for anyone with a remote server or an API key.
-    void Promise.all([settingsP, keyP]).then(() => hydrateModels());
+    // so its latency never blocks anything the user sees. It lists the
+    // connections it finds, asking OpenAI-compatible ones only with a key or
+    // a server of their own, so it starts once both land: started alongside
+    // them, it listed nothing, and stayed that way.
+    void Promise.all([settingsP, providersP, keyP]).then(() => hydrateModels());
     // Memory-extraction turns still queued when the app last quit. Checked
     // against the chats and against each scope's memory switch — a Space's
     // or the global setting — so it waits for all three.
@@ -301,11 +305,12 @@ export default function App() {
     // already shows "Not running" with a Start Ollama button that surfaces
     // the same error on demand, which is a better place to see it than a
     // banner over a cold app.
-    const ollamaReady = settingsP.then(async () => {
+    const ollamaReady = Promise.all([settingsP, providersP]).then(async () => {
       const s = useSettingsStore.getState();
-      if (!s.ollama_auto_launch) return;
+      // Not for an Ollama switched off in Settings → Providers.
+      if (!s.ollama_auto_launch || connectionOf(OLLAMA_ID)?.enabled === false) return;
       try {
-        await ollamaStart(s.ollama_base_url);
+        await ollamaStart(ollamaBaseUrl());
       } catch (e) {
         logger.warn("ollama auto-launch failed", e);
         return;
@@ -333,7 +338,7 @@ export default function App() {
         useChatStore.getState().sessions,
         installedIn(useModelsStore.getState().models),
       );
-      if (resolved.provider === "ollama" && resolved.model) {
+      if (resolved.provider === OLLAMA_ID && resolved.model && connectionOf(OLLAMA_ID)?.enabled !== false) {
         // Resolve the runner-affecting params a fresh chat with this model
         // would send (num_ctx from the Modelfile defaults, else the app
         // default capped at the model's maximum) so the warmed model isn't
@@ -343,7 +348,7 @@ export default function App() {
           .loadModelDefaults(resolved.model)
           .then((md) => {
             void ollamaPreloadModel(
-              s.ollama_base_url,
+              ollamaBaseUrl(),
               resolved.model,
               md.num_ctx ??
                 defaultNumCtx(
@@ -360,7 +365,8 @@ export default function App() {
     securityHydrated,
     unlocked,
     hydrateSettings,
-    hydrateOpenAIKey,
+    hydrateProviders,
+    hydrateProviderKeys,
     hydrateSpaces,
     hydrateSnippets,
     hydrateAgents,

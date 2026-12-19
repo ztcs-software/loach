@@ -23,11 +23,13 @@ import { useModelsStore } from "./modelsStore";
 import { useSettingsStore } from "./settingsStore";
 import {
   DEFAULT_PARAMS,
+  OLLAMA_ID,
   type Attachment,
   type ChatMessageIn,
   type GenerationParams,
   type MessageMetrics,
 } from "@/types";
+import { labelOf, ollamaBaseUrl } from "./providersStore";
 
 /** Ephemeral message used inside Private Chat. NOT a DB-backed `Message` —
  *  this never gets persisted, and the schema is deliberately a subset so a
@@ -247,10 +249,10 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // would compete for the model. Stop it; its turns stay queued.
     cancelMemoryExtraction();
 
-    // Resolve Ollama base URL from the regular settings — the picker requires
-    // Ollama to be reachable, so this read is safe.
+    // The Ollama connection's URL, for error messages: the backend resolves
+    // where the request goes itself.
     const settings = useSettingsStore.getState();
-    const baseUrl = settings.ollama_base_url;
+    const baseUrl = ollamaBaseUrl();
 
     const systemPrompt = composeSystemPrompt({
       personaId: state.personaId,
@@ -358,7 +360,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // isn't installed as if it were still running.
     let ended = false;
     const friendly = (raw: string) =>
-      formatProviderError({ provider: "ollama", baseUrl, raw });
+      formatProviderError({ provider: OLLAMA_ID, label: labelOf(OLLAMA_ID), baseUrl, raw });
     const teardown = () => {
       ended = true;
       // Drop any pending flush + buffer so a stale rAF can't write into the
@@ -383,9 +385,8 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
       const handle = await startChatStream(
         {
           stream_id: streamId,
-          provider: "ollama",
+          provider: OLLAMA_ID,
           model: state.model,
-          base_url: baseUrl,
           system_prompt: systemPrompt,
           messages: history,
           params,

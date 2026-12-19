@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   BookOpen,
-  ChevronDown,
   Database,
   Info,
   Library,
-  Loader2,
   Lock,
   Palette,
-  Play,
   Plug,
   RefreshCw,
   Server,
@@ -24,18 +20,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { useSettingsStore } from "@/stores/settingsStore";
-import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import { isUpdateInstalling } from "@/lib/updater";
 import { McpPanel } from "@/components/McpPanel";
@@ -47,10 +33,8 @@ import { ArchivePanel } from "@/components/settings/ArchivePanel";
 import { FeaturesTab } from "@/components/settings/FeaturesTab";
 import { GeneralTab } from "@/components/settings/GeneralTab";
 import { LibraryTab } from "@/components/settings/LibraryTab";
-import {
-  SectionTitle,
-  useBufferedSetting,
-} from "@/components/settings/shared";
+import { ProvidersTab } from "@/components/settings/ProvidersTab";
+import { SectionTitle } from "@/components/settings/shared";
 import {
   InstructionsFallbackToggle,
   DELEGATE_TOGGLE,
@@ -59,26 +43,8 @@ import {
   TOOL_TOGGLES,
   ToolToggleRow,
 } from "@/components/settings/ToolToggles";
-import {
-  ConnTestResult,
-  type ConnTestState,
-} from "@/components/settings/ConnTest";
 import { DataPanel } from "@/components/settings/DataPanel";
-import { Switch } from "@/components/ui/switch";
-import {
-  openExternal,
-  ollamaListModels,
-  openaiListModels,
-} from "@/lib/tauri";
-import { useConfirm } from "@/components/ConfirmDialog";
-
-const API_BASE_URL_PRESETS: ReadonlyArray<{ label: string; url: string }> = [
-  { label: "OpenAI", url: "https://api.openai.com/v1" },
-  { label: "llama.cpp (llama-server)", url: "http://localhost:9931/v1" },
-  { label: "LM Studio", url: "http://localhost:1234/v1" },
-  { label: "vLLM", url: "http://localhost:8000/v1" },
-  { label: "LiteLLM", url: "http://localhost:4000" },
-];
+import { openExternal } from "@/lib/tauri";
 
 const GITHUB_URL = "https://github.com/ztcs-software/loach";
 const DOCS_URL = "https://docs.loach.dev";
@@ -108,81 +74,6 @@ export function SettingsDialog() {
   const setOpen = useUIStore((s) => s.setSettingsOpen);
   const settingsTab = useUIStore((s) => s.settingsTab);
   const setSettingsTab = useUIStore((s) => s.setSettingsTab);
-  const settings = useSettingsStore();
-
-  const [pendingKey, setPendingKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [ollamaTest, setOllamaTestState] = useState<ConnTestState>({ kind: "idle" });
-  const [openaiTest, setOpenaiTestState] = useState<ConnTestState>({ kind: "idle" });
-  // Bumped by every change to a card, so a test's result lands only on the
-  // card its run set to "testing": editing the URL (or key) resets the card,
-  // and the old URL's answer arrived after it as if current.
-  const testSeq = useRef({ ollama: 0, openai: 0 });
-  const setOllamaTest = useCallback((s: ConnTestState) => {
-    testSeq.current.ollama++;
-    setOllamaTestState(s);
-  }, []);
-  const setOpenaiTest = useCallback((s: ConnTestState) => {
-    testSeq.current.openai++;
-    setOpenaiTestState(s);
-  }, []);
-  const { confirm } = useConfirm();
-
-  // Clear transient state when the dialog closes. Radix unmounts only the
-  // CONTENT, so these live on for the app's lifetime: a typed-but-never-saved
-  // API key stayed in memory and re-rendered into the password field on every
-  // future open, and days-old connection-test cards reappeared as if fresh.
-  useEffect(() => {
-    if (open) return;
-    setPendingKey("");
-    setOllamaTest({ kind: "idle" });
-    setOpenaiTest({ kind: "idle" });
-  }, [open, setOllamaTest, setOpenaiTest]);
-
-  // Free-text settings are buffered locally and persisted on a pause / blur
-  // / unmount rather than on every keystroke — see `useBufferedSetting`.
-  const ollamaUrlField = useBufferedSetting(
-    "ollama_base_url",
-    settings.ollama_base_url,
-    settings.update,
-    open,
-  );
-  const openaiUrlField = useBufferedSetting(
-    "openai_base_url",
-    settings.openai_base_url,
-    settings.update,
-    open,
-  );
-
-  const runOllamaTest = async () => {
-    setOllamaTest({ kind: "testing" });
-    const seq = testSeq.current.ollama;
-    try {
-      const models = await ollamaListModels(settings.ollama_base_url);
-      if (testSeq.current.ollama === seq) setOllamaTest({ kind: "ok", modelCount: models.length });
-    } catch (e) {
-      if (testSeq.current.ollama !== seq) return;
-      setOllamaTest({
-        kind: "error",
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  };
-
-  const runOpenAITest = async () => {
-    setOpenaiTest({ kind: "testing" });
-    const seq = testSeq.current.openai;
-    try {
-      const models = await openaiListModels(settings.openai_base_url);
-      if (testSeq.current.openai === seq) setOpenaiTest({ kind: "ok", modelCount: models.length });
-    } catch (e) {
-      if (testSeq.current.openai !== seq) return;
-      setOpenaiTest({
-        kind: "error",
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  };
 
   return (
     <Dialog
@@ -272,235 +163,7 @@ export function SettingsDialog() {
               {/* pr-14 keeps the scrolling content clear of the dialog's absolute close X */}
 
               <TabsContent value="providers" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">
-                <SectionTitle>Providers</SectionTitle>
-
-                <div>
-                  <Label htmlFor="settings-ollama-url">Ollama base URL</Label>
-                  <Input
-                    id="settings-ollama-url"
-                    className="mt-1.5"
-                    value={ollamaUrlField.value}
-                    onChange={(e) => {
-                      ollamaUrlField.onChange(e.target.value);
-                      if (ollamaTest.kind !== "idle") setOllamaTest({ kind: "idle" });
-                    }}
-                    onBlur={ollamaUrlField.onBlur}
-                    placeholder="http://localhost:11434"
-                    aria-invalid={!!ollamaUrlField.error}
-                  />
-                  {ollamaUrlField.error && (
-                    <p className="mt-1.5 text-xs text-destructive">{ollamaUrlField.error}</p>
-                  )}
-                  <p className="mt-1.5 text-xs text-foreground/50">
-                    Auto-detected on app launch. Leave default unless you run Ollama remotely.
-                  </p>
-                  <div className="mt-3 flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void runOllamaTest()}
-                      disabled={ollamaTest.kind === "testing"}
-                      className="gap-1.5"
-                    >
-                      {ollamaTest.kind === "testing" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Plug className="h-3.5 w-3.5" />
-                      )}
-                      Test connection
-                    </Button>
-                  </div>
-                  {ollamaTest.kind !== "idle" && ollamaTest.kind !== "testing" && (
-                    <ConnTestResult className="mt-2.5" result={ollamaTest} provider="ollama" providerLabel="Ollama" />
-                  )}
-                </div>
-
-                <div>
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <Label htmlFor="setting-ollama-auto-launch" className="flex items-center gap-1.5">
-                        <Play className="h-3.5 w-3.5 text-foreground/60" />
-                        Auto-launch Ollama
-                      </Label>
-                      <p className="mt-1 text-xs text-foreground/50">
-                        Start Ollama when Loach opens, if it isn't already
-                        running. Only works when the base URL above points at
-                        this computer. You can always start it by hand from the
-                        model picker.
-                      </p>
-                    </div>
-                    <Switch id="setting-ollama-auto-launch"
-                      checked={settings.ollama_auto_launch}
-                      onCheckedChange={(next) =>
-                        settings.update("ollama_auto_launch", next)
-                      }
-                      className="shrink-0"
-                      aria-label={
-                        settings.ollama_auto_launch
-                          ? "Disable auto-launching Ollama"
-                          : "Enable auto-launching Ollama"
-                      }
-                    />
-                  </div>
-                </div>
-
-                <Separator />
-
-                <div>
-                  <Label htmlFor="settings-openai-url">API base URL</Label>
-                  <div className="relative mt-1.5">
-                    <Input
-                      id="settings-openai-url"
-                      className="pr-10"
-                      value={openaiUrlField.value}
-                      onChange={(e) => {
-                        openaiUrlField.onChange(e.target.value);
-                        if (openaiTest.kind !== "idle") setOpenaiTest({ kind: "idle" });
-                      }}
-                      onBlur={openaiUrlField.onBlur}
-                      placeholder="https://api.openai.com/v1"
-                      aria-invalid={!!openaiUrlField.error}
-                    />
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label="Choose a preset endpoint"
-                          title="Preset endpoints"
-                          className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-foreground/55 transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/25"
-                        >
-                          <ChevronDown className="h-4 w-4" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-72">
-                        {API_BASE_URL_PRESETS.map((p) => (
-                          <DropdownMenuItem
-                            key={p.label}
-                            onSelect={() => {
-                              settings.update("openai_base_url", p.url);
-                              if (openaiTest.kind !== "idle") setOpenaiTest({ kind: "idle" });
-                            }}
-                            className="flex flex-col items-start gap-0.5"
-                          >
-                            <span className="text-[13px]">{p.label}</span>
-                            <span className="font-mono text-xs text-foreground/55">
-                              {p.url}
-                            </span>
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                  {openaiUrlField.error && (
-                    <p className="mt-1.5 text-xs text-destructive">{openaiUrlField.error}</p>
-                  )}
-                  <p className="mt-1.5 text-xs text-foreground/50">
-                    Set an OpenAI-compatible API endpoint.
-                  </p>
-                </div>
-
-                <div>
-                  <Label htmlFor="settings-openai-key">OpenAI API key</Label>
-                  <div className="mt-1.5 flex gap-2">
-                    <Input
-                      id="settings-openai-key"
-                      type="password"
-                      placeholder={settings.openai_key_set ? "•••••••• (stored)" : "sk-…"}
-                      value={pendingKey}
-                      onChange={(e) => setPendingKey(e.target.value)}
-                    />
-                    <Button
-                      disabled={busy || !pendingKey}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await settings.setOpenAIKey(pendingKey);
-                          setPendingKey("");
-                          if (openaiTest.kind !== "idle") setOpenaiTest({ kind: "idle" });
-                        } catch (e) {
-                          // Keep `pendingKey` (it's only cleared on success
-                          // above) so the user can retry without retyping.
-                          useToastStore.getState().push({
-                            kind: "error",
-                            title: "Couldn't save API key",
-                            body: e instanceof Error ? e.message : String(e),
-                          });
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      Save
-                    </Button>
-                    {settings.openai_key_set && (
-                      <Button
-                        variant="outline"
-                        disabled={busy}
-                        onClick={async () => {
-                          // Loach never shows a stored key, and most hosted
-                          // providers won't show it again either: right
-                          // beside Save, one slip cost a new key.
-                          const ok = await confirm({
-                            title: "Remove the stored API key?",
-                            body: "Loach can't show it again: you'll need to paste it in again to use this endpoint.",
-                            confirmLabel: "Remove key",
-                            destructive: true,
-                          });
-                          if (!ok) return;
-                          setBusy(true);
-                          try {
-                            await settings.clearOpenAIKey();
-                            if (openaiTest.kind !== "idle") setOpenaiTest({ kind: "idle" });
-                          } catch (e) {
-                            useToastStore.getState().push({
-                              kind: "error",
-                              title: "Couldn't clear API key",
-                              body: e instanceof Error ? e.message : String(e),
-                            });
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        Clear
-                      </Button>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-xs text-foreground/50">
-                    Leave blank for local servers (llama.cpp, LM Studio, vLLM).
-                    Only required for hosted providers like OpenAI.
-                  </p>
-                  <div className="mt-3 flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void runOpenAITest()}
-                      disabled={openaiTest.kind === "testing" || pendingKey.length > 0}
-                      className="gap-1.5"
-                      title={
-                        pendingKey.length > 0
-                          ? "Save the key first, then test."
-                          : undefined
-                      }
-                    >
-                      {openaiTest.kind === "testing" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Plug className="h-3.5 w-3.5" />
-                      )}
-                      Test connection
-                    </Button>
-                    {pendingKey.length > 0 && (
-                      <span className="text-xs text-foreground/55">
-                        Save the key first, then test.
-                      </span>
-                    )}
-                  </div>
-                  {openaiTest.kind !== "idle" && openaiTest.kind !== "testing" && (
-                    <ConnTestResult className="mt-2.5" result={openaiTest} provider="openai" providerLabel="OpenAI" />
-                  )}
-                </div>
-
+                <ProvidersTab />
               </TabsContent>
 
               <TabsContent value="general" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">

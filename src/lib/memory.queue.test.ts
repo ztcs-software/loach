@@ -73,7 +73,6 @@ function queue(
     sessionId,
     provider: "ollama",
     model: "m",
-    baseUrl: "",
     turn: {
       userText: `question ${n}`,
       assistantText: `answer ${n}`,

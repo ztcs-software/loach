@@ -13,7 +13,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
   return {
     ...actual,
-    ollamaListModels: vi.fn(async () => listed.models),
+    providerModels: vi.fn(async () => listed.models),
     // Fails at once, the way a dropped connection or a full disk ends a pull.
     ollamaPullModel: vi.fn(async (args: { stream_id: string }, onEvent: (ev: unknown) => void) => {
       onEvent({ kind: "error", message: "disk full" });
@@ -23,6 +23,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 });
 
 import { useModelsStore, type AdminProgress } from "./modelsStore";
+import { useProvidersStore } from "./providersStore";
 import { useSettingsStore } from "./settingsStore";
 
 const pull = (target: string, finished: AdminProgress["finished"]): AdminProgress => ({
@@ -37,6 +38,15 @@ const pull = (target: string, finished: AdminProgress["finished"]): AdminProgres
 
 beforeEach(() => {
   useSettingsStore.setState({ default_provider: "ollama", default_model: "qwen3.5:27b" });
+  // The connection the refresh after the pull lists.
+  useProvidersStore.setState({
+    connections: [
+      {
+        id: "ollama", kind: "ollama", preset: null, name: "Ollama", base_url: "http://localhost:11434",
+        enabled: true, sort_order: 0, options_json: null, created_at: 0, updated_at: 0,
+      },
+    ],
+  });
 });
 
 describe("a pull that held the default and failed", () => {

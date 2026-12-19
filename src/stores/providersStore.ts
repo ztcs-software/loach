@@ -1,0 +1,132 @@
+import { create } from "zustand";
+import { logger } from "@/lib/logger";
+import { OPENAI_BASE_URL } from "@/lib/providerPresets";
+import {
+  providerClearKey,
+  providerDelete,
+  providerSave,
+  providerSetKey,
+  providersKeyStatus,
+  providersList,
+} from "@/lib/tauri";
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  OLLAMA_ID,
+  type ProviderConnection,
+  type ProviderId,
+  type ProviderInput,
+  type ProviderKind,
+} from "@/types";
+
+/**
+ * The provider registry as the renderer sees it: the named connections
+ * (Settings → Providers) and which of them have an API key stored. The model
+ * lists and whether each connection answers live in `modelsStore`, which
+ * lists them per connection.
+ */
+interface ProvidersState {
+  /** In the order the pickers show them: Ollama first, then as added. */
+  connections: ProviderConnection[];
+  /** Whether each connection that takes a key has one stored, by id. */
+  keySet: Record<string, boolean>;
+  hydrated: boolean;
+  hydrate: () => Promise<void>;
+  /** Ask the OS keyring which connections have a key (`keySet`). Kept out of
+   *  `hydrate`: the read can sit behind an OS prompt — the macOS Keychain
+   *  asks again after an update — or a slow Secret Service, and only the
+   *  model listing and the Providers tab need the answer. */
+  hydrateKeys: () => Promise<void>;
+  /** Add (no `id`) or save a connection. Resolves with the stored row. */
+  save: (input: ProviderInput) => Promise<ProviderConnection>;
+  remove: (id: ProviderId) => Promise<void>;
+  setKey: (id: ProviderId, key: string) => Promise<void>;
+  clearKey: (id: ProviderId) => Promise<void>;
+}
+
+export const useProvidersStore = create<ProvidersState>((set, get) => ({
+  connections: [],
+  keySet: {},
+  hydrated: false,
+
+  hydrate: async () => {
+    try {
+      set({ connections: await providersList(), hydrated: true });
+    } catch (e) {
+      logger.error("provider connections hydrate failed", e);
+      set({ hydrated: true });
+    }
+  },
+
+  hydrateKeys: async () => {
+    // A keyring that can't be read counts as no key stored.
+    const keySet = await providersKeyStatus().catch(() => ({}));
+    set({ keySet });
+  },
+
+  save: async (input) => {
+    const saved = await providerSave(input);
+    const rest = get().connections.filter((c) => c.id !== saved.id);
+    // In place when it was there; a new one goes last, as the backend orders it.
+    const at = get().connections.findIndex((c) => c.id === saved.id);
+    set({ connections: at < 0 ? [...rest, saved] : [...rest.slice(0, at), saved, ...rest.slice(at)] });
+    return saved;
+  },
+
+  remove: async (id) => {
+    await providerDelete(id);
+    const { [id]: _gone, ...keySet } = get().keySet;
+    set({ connections: get().connections.filter((c) => c.id !== id), keySet });
+  },
+
+  setKey: async (id, key) => {
+    await providerSetKey(id, key);
+    set({ keySet: { ...get().keySet, [id]: true } });
+  },
+
+  clearKey: async (id) => {
+    await providerClearKey(id);
+    set({ keySet: { ...get().keySet, [id]: false } });
+  },
+}));
+
+/** The connection `id` names, if it exists. */
+export function connectionOf(id: ProviderId | null | undefined): ProviderConnection | undefined {
+  return id ? useProvidersStore.getState().connections.find((c) => c.id === id) : undefined;
+}
+
+/** How `id` is talked to. One that isn't loaded (yet, or any more) reads as
+ *  Ollama only under Ollama's own id — the singleton's id never changes. */
+export function kindOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): ProviderKind {
+  const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
+  return c?.kind ?? (id === OLLAMA_ID ? "ollama" : "openai");
+}
+
+/** The name to show for `id`: the connection's own, else the id itself (a
+ *  connection that was removed). */
+export function labelOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): string {
+  if (!id) return "";
+  const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
+  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id);
+}
+
+/** The Ollama connection's server — what every Ollama-only call (pull,
+ *  preload, start, …) goes to. Its default until the connections load. */
+export function ollamaBaseUrl(): string {
+  return connectionOf(OLLAMA_ID)?.base_url ?? DEFAULT_OLLAMA_BASE_URL;
+}
+
+/** {@link ollamaBaseUrl} for a component: re-renders when it changes. */
+export function useOllamaBaseUrl(): string {
+  return useProvidersStore(
+    (s) => s.connections.find((c) => c.id === OLLAMA_ID)?.base_url ?? DEFAULT_OLLAMA_BASE_URL,
+  );
+}
+
+/** Whether to ask `c` for its models: switched on, and either Ollama, or
+ *  holding a key, or aimed somewhere other than OpenAI's own API — local
+ *  servers (llama-server, LM Studio, vLLM) take no key, while OpenAI without
+ *  one can only answer 401. */
+export function isListable(c: ProviderConnection, keySet: Record<string, boolean>): boolean {
+  if (!c.enabled) return false;
+  return c.kind === "ollama" || !!keySet[c.id] || c.base_url.trim() !== OPENAI_BASE_URL;
+}

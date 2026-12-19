@@ -32,12 +32,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::db::{Database, Session};
-
-/// Matches the frontend default for `Settings.ollama_base_url` in
-/// `src/types.ts`. Used only when the settings row is missing entirely
-/// (fresh install on first launch — at which point `default_model_preload`
-/// will also be `false`, so we won't actually fire anything).
-const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434";
+use crate::providers::registry;
 
 /// Best-effort speculative preload. Called from `lib.rs::setup` after the
 /// DB is open and the HTTP client is built. Spawns a background task and
@@ -101,10 +96,6 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client) {
             .cloned()
             .unwrap_or_else(|| "ollama".to_string());
         let default_model = settings.get("default_model").cloned().unwrap_or_default();
-        let base_url = settings
-            .get("ollama_base_url")
-            .cloned()
-            .unwrap_or_else(|| DEFAULT_OLLAMA_BASE_URL.to_string());
 
         // The session list is only consulted by `provider:` choices; skip
         // the read otherwise. `list_sessions` returns rows ordered by
@@ -136,9 +127,15 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client) {
         // (see `pool_max_idle_per_host` / `tcp_keepalive` in lib.rs) and
         // costs an extra /v1/models call on every launch with no
         // guaranteed payoff.
-        if provider != "ollama" || model.is_empty() {
+        if provider != registry::OLLAMA_ID || model.is_empty() {
             return;
         }
+        // The Ollama connection's server. Switched off in Settings →
+        // Providers, there's nothing to warm.
+        let base_url = match db.get_provider_connection(registry::OLLAMA_ID) {
+            Ok(Some(c)) if c.enabled => c.base_url,
+            _ => return,
+        };
 
         // Refuse to fire the speculative warm at anything other than a
         // loopback or private-LAN host. Preload runs before the app-lock
@@ -343,7 +340,7 @@ fn resolve_default_model_choice(
         if let Some(sep) = rest.find(':') {
             let p = &rest[..sep];
             let m = &rest[sep + 1..];
-            if (p == "ollama" || p == "openai") && !m.is_empty() {
+            if registry::is_valid_id(p) && !m.is_empty() {
                 return Some((p.to_string(), m.to_string()));
             }
         }
@@ -353,7 +350,7 @@ fn resolve_default_model_choice(
 
     // "provider:<id>" — most recent session for that provider.
     if let Some(p) = choice.strip_prefix("provider:") {
-        if p == "ollama" || p == "openai" {
+        if registry::is_valid_id(p) {
             // sessions arrive in `updated_at DESC` order from
             // `Database::list_sessions`, so the first match here is already
             // the most recent. The caller re-sorts anyway rather than rely on
@@ -467,13 +464,14 @@ mod tests {
     }
 
     #[test]
-    fn unknown_provider_in_model_choice_falls_back_to_recent() {
-        let got = resolve_default_model_choice(
-            "model:anthropic:claude-3",
-            "ollama",
-            "phi",
-            &[],
-        );
+    fn any_connection_id_is_a_provider_but_a_malformed_one_falls_back_to_recent() {
+        // Any connection's id, not just the two 1.8.0 knew — as
+        // `decodeModelChoice` reads it.
+        let got = resolve_default_model_choice("model:lm-studio:qwen3:8b", "ollama", "phi", &[]);
+        assert_eq!(got, Some(("lm-studio".into(), "qwen3:8b".into())));
+        let got = resolve_default_model_choice("model:Not An Id:claude-3", "ollama", "phi", &[]);
+        assert_eq!(got, Some(("ollama".into(), "phi".into())));
+        let got = resolve_default_model_choice("provider:a/b", "ollama", "phi", &[]);
         assert_eq!(got, Some(("ollama".into(), "phi".into())));
     }
 

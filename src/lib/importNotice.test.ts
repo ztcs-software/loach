@@ -23,7 +23,7 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
   agents: 0,
   mcp_disabled: [],
   mcp_renamed: [],
-  openai_base_url_kept: false,
+  provider_urls_kept: [],
   ...fields,
 });
 
@@ -39,9 +39,10 @@ describe("importNoticeText", () => {
     expect(importNoticeText(stats({ mcp_disabled: ["files"] }))).toMatch(/^1 MCP server was .* Turn it on/);
   });
 
-  it("mentions renames and a kept OpenAI-compatible address", () => {
-    const text = importNoticeText(stats({ mcp_renamed: ['"a b" → "a-b"'], openai_base_url_kept: true }))!;
+  it("mentions renames and the connections whose address was kept", () => {
+    const text = importNoticeText(stats({ mcp_renamed: ['"a b" → "a-b"'], provider_urls_kept: ["OpenRouter"] }))!;
     expect(text).toMatch(/"a b" → "a-b"/);
-    expect(text).toMatch(/server address was kept/);
+    expect(text).toMatch(/server address of OpenRouter was kept: an API key is stored for it/);
+    expect(importNoticeText(stats({ provider_urls_kept: ["A", "B"] }))).toMatch(/of A, B was kept: .* for them/);
   });
 });

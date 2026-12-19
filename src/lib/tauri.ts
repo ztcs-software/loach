@@ -31,6 +31,9 @@ import type {
   MessageHit,
   ModelInfo,
   OllamaShowResponse,
+  ProviderConnection,
+  ProviderInput,
+  ProviderTestArgs,
   RagDocRef,
   RagSearchResult,
   RetrievalMode,
@@ -672,19 +675,64 @@ export function setSetting(key: string, value: string): Promise<void> {
   return invoke("set_setting", { key, value });
 }
 
-export function setOpenAIKey(key: string): Promise<void> {
-  if (!isTauri) return notInTauri(undefined);
-  return invoke("set_openai_key", { key });
+// ------------ provider connections ------------
+
+/** What a fresh backend lists, for previews outside the Tauri shell. */
+const PREVIEW_CONNECTIONS: ProviderConnection[] = [
+  {
+    id: "ollama", kind: "ollama", preset: null, name: "Ollama", base_url: "http://localhost:11434",
+    enabled: true, sort_order: 0, options_json: null, created_at: 0, updated_at: 0,
+  },
+  {
+    id: "openai", kind: "openai", preset: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1",
+    enabled: true, sort_order: 1, options_json: null, created_at: 0, updated_at: 0,
+  },
+];
+
+export function providersList(): Promise<ProviderConnection[]> {
+  if (!isTauri) return notInTauri(PREVIEW_CONNECTIONS);
+  return invoke("providers_list");
 }
 
-export function getOpenAIKeyStatus(): Promise<boolean> {
-  if (!isTauri) return notInTauri(false);
-  return invoke("get_openai_key_status");
+/** Whether each connection that takes a key has one stored, by id. A keyring
+ *  read — it can sit behind an OS prompt, so it isn't part of the list. */
+export function providersKeyStatus(): Promise<Record<string, boolean>> {
+  if (!isTauri) return notInTauri({});
+  return invoke("providers_key_status");
 }
 
-export function clearOpenAIKey(): Promise<void> {
+export function providerSave(input: ProviderInput): Promise<ProviderConnection> {
+  if (!isTauri) return Promise.reject(new Error("Connections can only be saved in the Loach app."));
+  return invoke("provider_save", { input });
+}
+
+export function providerDelete(id: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
-  return invoke("clear_openai_key");
+  return invoke("provider_delete", { id });
+}
+
+export function providerSetKey(id: string, key: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("provider_set_key", { id, key });
+}
+
+export function providerClearKey(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("provider_clear_key", { id });
+}
+
+/** The models a saved connection serves, with its stored key. Rejects when
+ *  it can't be reached (or is switched off). */
+export function providerModels(id: string): Promise<ModelInfo[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("provider_models", { id });
+}
+
+/** List the models at a connection as typed — "Test connection", and
+ *  onboarding checking a key before anything is stored. */
+export function providerTest(args: ProviderTestArgs): Promise<ModelInfo[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("provider_test", { args });
 }
 
 // ------------ security (app lock) ------------
@@ -786,22 +834,12 @@ export function systemInfo(): Promise<SystemInfo | null> {
 
 // ------------ providers ------------
 
-export function ollamaProbe(baseUrl: string): Promise<boolean> {
-  if (!isTauri) return notInTauri(false);
-  return invoke("ollama_probe", { baseUrl });
-}
-
 /** Start a local `ollama serve` if nothing is answering at `baseUrl`, and
  *  resolve once it does. Rejects with a user-facing message when Ollama
  *  can't be found, the URL isn't local, or the server never comes up. */
 export function ollamaStart(baseUrl: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
   return invoke("ollama_start", { baseUrl });
-}
-
-export function ollamaListModels(baseUrl: string): Promise<ModelInfo[]> {
-  if (!isTauri) return notInTauri([]);
-  return invoke("ollama_list_models", { baseUrl });
 }
 
 export function ollamaUnloadModel(baseUrl: string, model: string): Promise<void> {
@@ -824,18 +862,6 @@ export function ollamaPreloadModel(
     numCtx: numCtx ?? null,
     numGpu: numGpu ?? null,
   });
-}
-
-export function openaiListModels(baseUrl: string): Promise<ModelInfo[]> {
-  if (!isTauri) return notInTauri([]);
-  return invoke("openai_list_models", { baseUrl });
-}
-
-/** {@link openaiListModels} with `apiKey` in place of the stored key — checks
- *  a key the user just typed before anything is stored. */
-export function openaiListModelsWithKey(baseUrl: string, apiKey: string): Promise<ModelInfo[]> {
-  if (!isTauri) return notInTauri([]);
-  return invoke("openai_list_models_with_key", { baseUrl, apiKey });
 }
 
 // ------------ ollama model admin ------------

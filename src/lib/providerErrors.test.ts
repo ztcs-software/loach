@@ -11,7 +11,7 @@ import type { ProviderId } from "@/types";
 describe("formatProviderError", () => {
   it("formats the connection-refused family with provider label and URL", () => {
     const out = formatProviderError({
-      provider: "ollama",
+      provider: "ollama", label: "Ollama",
       baseUrl: "http://localhost:11434",
       raw: "tcp connect error: Connection refused (os error 10061)",
     });
@@ -21,7 +21,7 @@ describe("formatProviderError", () => {
   });
 
   it("omits the parenthesised URL when none is supplied", () => {
-    const out = formatProviderError({ provider: "openai", raw: "401 Unauthorized" });
+    const out = formatProviderError({ provider: "openai", label: "OpenAI", raw: "401 Unauthorized" });
     expect(out).toBe("OpenAI — API key invalid or expired. Re-enter your key in Settings.");
   });
 
@@ -29,19 +29,19 @@ describe("formatProviderError", () => {
     // ":5000" contains "500" but digit-adjacent — must NOT classify as a
     // server error; with no other rule matching, the raw text passes through.
     const raw = "listening on :5000 went wrong somehow";
-    const out = formatProviderError({ provider: "ollama", raw });
+    const out = formatProviderError({ provider: "ollama", label: "Ollama", raw });
     expect(out).toBe(`Ollama — ${raw}`);
 
     // The same code as a standalone token DOES classify.
     expect(
-      formatProviderError({ provider: "ollama", raw: "HTTP status 500 from upstream" }),
+      formatProviderError({ provider: "ollama", label: "Ollama", raw: "HTTP status 500 from upstream" }),
     ).toContain("the upstream server returned an error");
   });
 
   it("applies the first matching rule when several could fire", () => {
     // Both "timed out" and "429" appear; the timeout rule is declared first.
     const out = formatProviderError({
-      provider: "openai",
+      provider: "openai", label: "OpenAI",
       raw: "request timed out after 429 ms",
     });
     expect(out).toContain("the request timed out");
@@ -50,7 +50,7 @@ describe("formatProviderError", () => {
 
   it("keeps the withheld-key hint instead of reading as a wrong key", () => {
     const out = formatProviderError({
-      provider: "openai",
+      provider: "openai", label: "OpenAI",
       baseUrl: "http://192.168.1.20:8000/v1",
       raw:
         'OpenAI HTTP 401 Unauthorized: {"error":"missing key"} (API key withheld because the ' +
@@ -68,7 +68,7 @@ describe("formatProviderError", () => {
       "llama runner process has terminated: error loading model: unable to allocate CUDA0 buffer",
     ]) {
       const out = formatProviderError({
-        provider: "ollama",
+        provider: "ollama", label: "Ollama",
         raw: `Ollama HTTP 500 Internal Server Error: {"error":"${body}"}`,
       });
       expect(out, body).toContain("ran out of memory");
@@ -78,18 +78,23 @@ describe("formatProviderError", () => {
 
   it("classifies context-window overflows", () => {
     const out = formatProviderError({
-      provider: "openai",
+      provider: "openai", label: "OpenAI",
       raw: "This model's maximum context length is 8192 tokens",
     });
     expect(out).toContain("too long for this model's context window");
   });
 
   it("keeps the raw message on fallthrough, stripping a leading 'Error: '", () => {
-    const out = formatProviderError({ provider: "ollama", raw: "Error: kaboom xyz" });
+    const out = formatProviderError({ provider: "ollama", label: "Ollama", raw: "Error: kaboom xyz" });
     expect(out).toBe("Ollama — kaboom xyz");
   });
 
-  it("falls back to the raw provider id for unknown providers", () => {
+  it("names the connection by its own name", () => {
+    const out = formatProviderError({ provider: "lm-studio", label: "LM Studio", raw: "anything" });
+    expect(out).toBe("LM Studio — anything");
+  });
+
+  it("falls back to the provider id without a name (a removed connection)", () => {
     const out = formatProviderError({
       provider: "lmstudio" as ProviderId,
       raw: "anything",

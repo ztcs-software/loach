@@ -8,6 +8,7 @@ import { describe, it, expect } from "vitest";
 import {
   capacityBasis,
   classifyFit,
+  decodeModelChoice,
   formatGb,
   fullOllamaTag,
   rankChatModels,
@@ -338,5 +339,29 @@ describe("fullOllamaTag", () => {
     expect(fullOllamaTag("llama3:latest")).toBe("llama3:latest");
     expect(fullOllamaTag("hf.co/user/repo:Q4_K_M")).toBe("hf.co/user/repo:Q4_K_M");
     expect(fullOllamaTag("localhost:5000/team/model")).toBe("localhost:5000/team/model:latest");
+  });
+});
+
+// The default-model setting names a connection by id: any connection's, not
+// only the two 1.8 knew. `preload.rs` reads it the same way.
+describe("decodeModelChoice", () => {
+  it("reads a pinned model on any connection, keeping colons in the model id", () => {
+    expect(decodeModelChoice("model:ollama:llama3:8b")).toEqual({ kind: "model", provider: "ollama", model: "llama3:8b" });
+    expect(decodeModelChoice("model:lm-studio:qwen/qwen3-8b")).toEqual({
+      kind: "model",
+      provider: "lm-studio",
+      model: "qwen/qwen3-8b",
+    });
+  });
+
+  it("reads a pin to any connection's most recent model", () => {
+    expect(decodeModelChoice("provider:openai")).toEqual({ kind: "provider", provider: "openai" });
+    expect(decodeModelChoice("provider:gemini-2")).toEqual({ kind: "provider", provider: "gemini-2" });
+  });
+
+  it("falls back to the most recent for anything else", () => {
+    for (const choice of ["recent", "", "model:ollama:", "model:Not An Id:x", "provider:a/b", "provider:", "nonsense"]) {
+      expect(decodeModelChoice(choice), choice).toEqual({ kind: "recent" });
+    }
   });
 });

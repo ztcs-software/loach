@@ -33,12 +33,14 @@ import { useModelsStore, type AdminProgress } from "@/stores/modelsStore";
 import { useOnboardingStore } from "@/stores/onboardingStore";
 import {
   openExternal,
-  ollamaListModels,
   ollamaStart,
-  openaiListModels,
-  openaiListModelsWithKey,
+  providerModels,
+  providerTest,
   systemInfo,
 } from "@/lib/tauri";
+import { OPENAI_BASE_URL } from "@/lib/providerPresets";
+import { connectionOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { useToastStore } from "@/stores/toastStore";
 import {
   bytesToGb,
   capacityBasis,
@@ -53,7 +55,7 @@ import {
 } from "@/lib/modelChoice";
 import { pullPercent, useLivePulls } from "@/lib/usePullRuns";
 import { PullProgress } from "@/components/PullProgress";
-import type { ModelInfo, ProviderId } from "@/types";
+import { OLLAMA_ID, type ModelInfo, type ProviderId } from "@/types";
 import { cn, prefersReducedMotion } from "@/lib/utils";
 import { StepShell } from "./StepShell";
 
@@ -361,8 +363,7 @@ function OllamaPath({
   onProvisioned: () => void;
   onUnprovisioned: () => void;
 }) {
-  const baseUrl = useSettingsStore((s) => s.ollama_base_url);
-  const update = useSettingsStore((s) => s.update);
+  const baseUrl = useOllamaBaseUrl();
   const setProviderDefault = useSettingsStore((s) => s.setProviderDefault);
   const pinnedModel = useSettingsStore((s) => s.default_model);
   const refreshModels = useModelsStore((s) => s.refresh);
@@ -385,7 +386,7 @@ function OllamaPath({
     // few seconds — the user would watch it strobe between two states.
     if (!opts?.quiet) setProbe({ kind: "probing" });
     try {
-      const list = await ollamaListModels(baseUrl);
+      const list = await providerModels(OLLAMA_ID);
       setProbe({ kind: "up", models: list });
       if (list.length > 0) {
         // Pre-existing models — pin the first as the default so Continue is
@@ -464,7 +465,19 @@ function OllamaPath({
   const handleUrlSave = async () => {
     const next = urlDraft.trim();
     if (!next) return;
-    await update("ollama_base_url", next);
+    const ollama = connectionOf(OLLAMA_ID);
+    try {
+      await useProvidersStore
+        .getState()
+        .save({ id: OLLAMA_ID, name: ollama?.name ?? "Ollama", base_url: next, enabled: ollama?.enabled ?? true });
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't save the address",
+        body: e instanceof Error ? e.message : String(e),
+      });
+      return;
+    }
     setEditingUrl(false);
     // Probe will re-fire via the baseUrl effect.
   };
@@ -1296,6 +1309,21 @@ function fmtPct(run: AdminProgress) {
 
 /* ───────────────────────── OpenAI path ───────────────────────── */
 
+/** The connection the OpenAI path sets up: 1.8's one OpenAI-compatible
+ *  provider, kept under its id. */
+const OPENAI_ID = "openai";
+
+/** Point the `openai` connection at `url`, adding it (from the OpenAI
+ *  preset, which gives it that id) if it was removed. */
+async function saveOpenAIConnection(url: string): Promise<void> {
+  const c = connectionOf(OPENAI_ID);
+  await useProvidersStore.getState().save(
+    c
+      ? { id: c.id, name: c.name, base_url: url, enabled: true }
+      : { kind: "openai", preset: "openai", name: "OpenAI", base_url: url, enabled: true },
+  );
+}
+
 /** A reachable endpoint with nothing to chat with — LM Studio with no model
  *  loaded answers `{"data":[]}`. "You're ready to chat" there ended the wizard
  *  with no model. */
@@ -1308,11 +1336,12 @@ function OpenAIPath({
   onProvisioned: () => void;
   onUnprovisioned: () => void;
 }) {
-  const baseUrl = useSettingsStore((s) => s.openai_base_url);
-  const keySet = useSettingsStore((s) => s.openai_key_set);
+  // The `openai` connection — the one this path has always set up.
+  const baseUrl = useProvidersStore(
+    (s) => s.connections.find((c) => c.id === OPENAI_ID)?.base_url ?? OPENAI_BASE_URL,
+  );
+  const keySet = useProvidersStore((s) => !!s.keySet[OPENAI_ID]);
   const pinnedModel = useSettingsStore((s) => s.default_model);
-  const update = useSettingsStore((s) => s.update);
-  const setOpenAIKey = useSettingsStore((s) => s.setOpenAIKey);
   const setProviderDefault = useSettingsStore((s) => s.setProviderDefault);
   const refreshModels = useModelsStore((s) => s.refresh);
 
@@ -1334,10 +1363,10 @@ function OpenAIPath({
   // back), the parent's `provisioned` flag has reset. Re-check that key
   // and mark provisioned once it answers, so Continue re-enables without
   // forcing a full re-type. Snapshot the flag at MOUNT rather than
-  // subscribing to it: `setOpenAIKey` flips `openai_key_set` true partway
-  // through a save, so a live subscription would fire mid-save and enable
-  // Continue before the rest of the save has landed.
-  const keySetAtMount = useRef(useSettingsStore.getState().openai_key_set);
+  // subscribing to it: `setKey` flips `keySet` true partway through a save,
+  // so a live subscription would fire mid-save and enable Continue before
+  // the rest of the save has landed.
+  const keySetAtMount = useRef(!!useProvidersStore.getState().keySet[OPENAI_ID]);
   useEffect(() => {
     if (!keySetAtMount.current) return;
     // The probe also re-loads the catalog. `catalog` is otherwise only
@@ -1351,7 +1380,7 @@ function OpenAIPath({
     // fresh arrow and re-ran the effect — a second, redundant `/v1/models`
     // request on every entry to this path. Reading `baseUrl` from the mount
     // closure is deliberate for the same reason the key snapshot above is.
-    void openaiListModels(baseUrl)
+    void providerTest({ id: OPENAI_ID, kind: "openai", base_url: baseUrl })
       .then((list) => {
         if (superseded.current) return;
         const ranked = rankChatModels(list);
@@ -1387,16 +1416,20 @@ function OpenAIPath({
       // key is checked as typed, before anything is saved: a failed check
       // then leaves the stored URL and key — possibly a working pair, which
       // the parent's `provisioned` flag still vouches for — as they were.
-      // Nothing typed probes with whatever is stored: usually nothing, the
-      // keyless local-server case, or a stored key re-verified without a
+      // Nothing typed probes with the stored key while the URL is still the
+      // stored one (the backend never sends it elsewhere): usually nothing,
+      // the keyless local-server case, or a stored key re-verified without a
       // re-type.
-      const list = newKey
-        ? await openaiListModelsWithKey(url, newKey)
-        : await openaiListModels(url);
-      if (url !== baseUrl) await update("openai_base_url", url);
+      const list = await providerTest({
+        id: OPENAI_ID,
+        kind: "openai",
+        base_url: url,
+        api_key: newKey || undefined,
+      });
+      if (url !== baseUrl || !connectionOf(OPENAI_ID)) await saveOpenAIConnection(url);
       if (newKey) {
         try {
-          await setOpenAIKey(newKey);
+          await useProvidersStore.getState().setKey(OPENAI_ID, newKey);
         } catch (e) {
           // The key just worked: it's the OS credential store that refused
           // it (no Secret Service running, say) — not the key, nor the URL.

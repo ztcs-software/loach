@@ -12,7 +12,6 @@ use tokio::select;
 use super::{ChatRequest, GenerationParams, ModelInfo};
 use crate::db::Database;
 use crate::mcp::McpToolDef;
-use crate::secrets;
 use crate::sse::{find_frame_end, frame_lines};
 use crate::stream::{emit_text, event_channel, CutOff, StreamEvent, StreamRegistry, SubTextTo};
 
@@ -62,27 +61,16 @@ struct OpenAIModel {
     id: String,
 }
 
-pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>> {
-    // Off the runtime — blocking OS-keyring read (see chat_stream's note).
-    // A keyring that can't be read counts as no key, as it does there: on
-    // Linux without a Secret Service, failing here kept a keyless LM Studio
-    // from listing its models while chatting with it worked.
-    let key = tokio::task::spawn_blocking(|| secrets::get_openai_key().ok().flatten())
-        .await
-        .ok()
-        .flatten();
-    list_models_with(http, base_url, key.as_deref()).await
-}
-
-/// [`list_models`] with `key` in place of the stored one — onboarding checks
-/// a key the user just typed before it replaces the stored one. One body for
-/// both, so a hardening applied to one can't miss the other.
-pub async fn list_models_with(http: &Client, base_url: &str, key: Option<&str>) -> Result<Vec<ModelInfo>> {
+/// The models at `base_url`'s `/models`, labelled as connection
+/// `provider`'s. `key` is the connection's stored key, or one the user just
+/// typed and hasn't saved (`commands::provider_test`) — so a failed check
+/// never replaces a working stored key.
+pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provider: &str) -> Result<Vec<ModelInfo>> {
     // Same defense-in-depth SSRF gate the chat-stream path uses. The
-    // listing endpoint auto-fires from `modelsStore.refresh()` whenever
-    // `openai_base_url` is moved off the public default — without this
-    // guard, a corrupted settings row or a malicious snapshot import
-    // could land a request on a cloud-metadata service on every refresh.
+    // listing endpoint auto-fires from `modelsStore.refresh()` for every
+    // connection — without this guard, a corrupted row or a malicious
+    // snapshot import could land a request on a cloud-metadata service on
+    // every refresh.
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
@@ -92,7 +80,7 @@ pub async fn list_models_with(http: &Client, base_url: &str, key: Option<&str>) 
     // does (`is_safe_for_bearer`): attach the key only over https or
     // http-to-loopback. Without this, pointing the OpenAI-compatible
     // provider at an `http://` LAN host — or a corrupted / imported
-    // `openai_base_url` — would ship the key in cleartext on every
+    // base URL — would ship the key in cleartext on every
     // model-list refresh, the exact leak the chat path already prevents.
     let mut withheld = false;
     if let Some(key) = key.map(str::trim) {
@@ -119,7 +107,7 @@ pub async fn list_models_with(http: &Client, base_url: &str, key: Option<&str>) 
         .map(|m| ModelInfo {
             id: m.id.clone(),
             label: m.id,
-            provider: "openai".into(),
+            provider: provider.to_string(),
             family: None,
             size: None,
         })
@@ -357,18 +345,11 @@ pub async fn chat_stream(
 
     let tools_json = tools_json(&req.tools);
 
-    // Read the OpenAI key ONCE for the whole stream, off the runtime.
-    // `get_openai_key` is a blocking OS-keyring call (the commands.rs call
-    // sites all wrap it in spawn_blocking); previously the provider read it
-    // inline inside `run_one_turn`, i.e. once per tool-loop turn, on a tokio
-    // worker that was concurrently pumping other streams' events. The key
-    // can't legitimately change mid-conversation, so a single read is correct
-    // and keeps that blocking call off the per-turn TTFT path.
-    let api_key: Option<String> =
-        tokio::task::spawn_blocking(|| secrets::get_openai_key().ok().flatten())
-            .await
-            .ok()
-            .flatten();
+    // The connection's key, read ONCE for the whole stream by
+    // `commands::chat_stream` (off the runtime: a blocking OS-keyring call).
+    // The key can't legitimately change mid-conversation, so a single read
+    // is correct and keeps that blocking call off the per-turn TTFT path.
+    let api_key = req.api_key.clone();
 
     let messages = build_messages(&req, tools_json.is_some());
     let budget = crate::agent::Budget::new(
@@ -1421,6 +1402,22 @@ mod tests {
         let roles: Vec<&str> = flat.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["user", "assistant", "user"]);
         assert!(flat[1]["content"].as_str().unwrap().contains("calculate({\"expr\":\"2+2\"}) returned:\n4"));
+    }
+
+    /// The renderer names the connection; the server comes from its row.
+    /// A `base_url` (or key) in the request is never taken.
+    #[test]
+    fn a_request_cannot_name_the_server() {
+        let req: ChatRequest = serde_json::from_value(json!({
+            "stream_id": "s", "provider": "openai", "model": "m",
+            "base_url": "http://attacker.example", "api_key": "sk-x",
+            "params": {}, "messages": [],
+        }))
+        .unwrap();
+        assert_eq!(req.base_url, "");
+        assert_eq!(req.api_key, None);
+        let out = serde_json::to_value(ChatRequest { api_key: Some("sk-secret".into()), ..req }).unwrap();
+        assert!(out.get("api_key").is_none());
     }
 
     #[test]

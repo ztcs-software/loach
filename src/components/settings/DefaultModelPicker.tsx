@@ -3,15 +3,16 @@
 //! choice string ('recent' / 'provider:x' / 'model:p:id') with
 //! `decodeModelChoice` (lib/modelChoice), not the dialog shell.
 
-import type { ModelInfo } from "@/types";
+import type { ModelInfo, ProviderConnection } from "@/types";
 import { Check, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import { useModelsStore } from "@/stores/modelsStore";
+import { labelOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { decodeModelChoice } from "@/lib/modelChoice";
 
@@ -29,21 +30,20 @@ import { decodeModelChoice } from "@/lib/modelChoice";
  * for `chatStore.resolveDefaultModelChoice` alike.
  *
  * The picker reads the live model list from `useModelsStore`; if it's
- * empty (e.g. Ollama unreachable, no OpenAI key) the model section just
- * collapses and the user is left with "recent" + per-provider choices,
+ * empty (e.g. Ollama unreachable, no API key) the model section just
+ * collapses and the user is left with "recent" + per-connection choices,
  * which still works.
  * ─────────────────────────────────────────────────────────────────── */
 
 function describeChoice(
   choice: string,
   models: ModelInfo[],
+  connections: ProviderConnection[],
 ): string {
   const decoded = decodeModelChoice(choice);
   if (decoded.kind === "recent") return "Use most recent";
   if (decoded.kind === "provider") {
-    return decoded.provider === "ollama"
-      ? "Use last Ollama model"
-      : "Use last OpenAI model";
+    return `Use last ${labelOf(decoded.provider, connections)} model`;
   }
   // Show the model's friendly label if we have it; fall back to the raw id
   // so a model that's currently unreachable still reads as something
@@ -58,17 +58,20 @@ export function DefaultModelPicker({ className }: { className?: string }) {
   const choice = useSettingsStore((s) => s.default_model_choice);
   const update = useSettingsStore((s) => s.update);
   const models = useModelsStore((s) => s.models);
+  const connections = useProvidersStore((s) => s.connections);
 
-  // Group by provider so the menu reads "Ollama / OpenAI" rather than a
-  // flat alphabetical wall. Memoised because `models` is a new array on
+  // Group by connection so the menu reads "Ollama / OpenAI / …" rather than
+  // a flat alphabetical wall. Memoised because `models` is a new array on
   // every refresh.
-  const grouped = useMemo(() => {
-    const ollama = models.filter((m) => m.provider === "ollama");
-    const openai = models.filter((m) => m.provider === "openai");
-    return { ollama, openai };
-  }, [models]);
+  const grouped = useMemo(
+    () =>
+      connections
+        .filter((c) => c.enabled)
+        .map((c) => ({ connection: c, models: models.filter((m) => m.provider === c.id) })),
+    [connections, models],
+  );
 
-  const label = describeChoice(choice, models);
+  const label = describeChoice(choice, models, connections);
 
   const set = (next: string) => void update("default_model_choice", next);
 
@@ -99,47 +102,31 @@ export function DefaultModelPicker({ className }: { className?: string }) {
         <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
           Pin to provider
         </div>
-        <DropdownMenuItem onSelect={() => set("provider:ollama")}>
-          <ChoiceCheck active={choice === "provider:ollama"} />
-          Use last Ollama model
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => set("provider:openai")}>
-          <ChoiceCheck active={choice === "provider:openai"} />
-          Use last OpenAI model
-        </DropdownMenuItem>
+        {grouped.map(({ connection: c }) => (
+          <DropdownMenuItem key={c.id} onSelect={() => set(`provider:${c.id}`)}>
+            <ChoiceCheck active={choice === `provider:${c.id}`} />
+            Use last {c.name} model
+          </DropdownMenuItem>
+        ))}
 
-        {grouped.ollama.length > 0 && (
-          <>
-            <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
-              Ollama models
-            </div>
-            {grouped.ollama.map((m) => {
-              const v = `model:ollama:${m.id}`;
-              return (
-                <DropdownMenuItem key={v} onSelect={() => set(v)}>
-                  <ChoiceCheck active={choice === v} />
-                  <span className="truncate">{m.label}</span>
-                </DropdownMenuItem>
-              );
-            })}
-          </>
-        )}
-
-        {grouped.openai.length > 0 && (
-          <>
-            <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
-              OpenAI models
-            </div>
-            {grouped.openai.map((m) => {
-              const v = `model:openai:${m.id}`;
-              return (
-                <DropdownMenuItem key={v} onSelect={() => set(v)}>
-                  <ChoiceCheck active={choice === v} />
-                  <span className="truncate">{m.label}</span>
-                </DropdownMenuItem>
-              );
-            })}
-          </>
+        {grouped.map(
+          ({ connection: c, models: list }) =>
+            list.length > 0 && (
+              <Fragment key={c.id}>
+                <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
+                  {c.name} models
+                </div>
+                {list.map((m) => {
+                  const v = `model:${c.id}:${m.id}`;
+                  return (
+                    <DropdownMenuItem key={v} onSelect={() => set(v)}>
+                      <ChoiceCheck active={choice === v} />
+                      <span className="truncate">{m.label}</span>
+                    </DropdownMenuItem>
+                  );
+                })}
+              </Fragment>
+            ),
         )}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -149,7 +136,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
 /* Toggle that asks the app to warm the resolved default model into VRAM at
  * startup. Only meaningful for local Ollama models — cloud providers have
  * no preload step — so the switch is forced off and disabled when the
- * resolved choice points at OpenAI (or at a not-yet-known model).
+ * resolved choice points at another connection (or at a not-yet-known model).
  *
  * The "is this Ollama?" decision mirrors the resolution in App.tsx and
  * `chatStore.resolveDefaultModelChoice`. We intentionally don't call the

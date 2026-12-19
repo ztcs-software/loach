@@ -243,9 +243,16 @@ export function rankChatModels(models: ModelInfo[]): ModelInfo[] {
  *  `llama3` and `llama3:latest` compare equal — one is already installed, or
  *  already downloading, when the other is. Only the last path segment counts:
  *  a registry host's `:port` isn't a tag. */
+/** A well-formed connection id, as `registry::is_valid_id` checks it: it sits
+ *  inside `model:<id>:<model>` and `<id>/<model>`, so no `:` or `/`. */
+export function isProviderId(id: string): boolean {
+  return /^[a-z0-9][a-z0-9-]{0,31}$/.test(id);
+}
+
 /** The default-model setting (Settings → General) decoded: "recent",
- *  "provider:<id>" or "model:<provider>:<id>". One decoder for the picker
- *  that writes it and the new chat that reads it, which each had a copy. */
+ *  "provider:<id>" or "model:<provider>:<id>", where the provider is any
+ *  connection's id. One decoder for the picker that writes it and the new
+ *  chat that reads it, which each had a copy; `preload.rs` mirrors it. */
 export function decodeModelChoice(
   choice: string,
 ):
@@ -258,14 +265,14 @@ export function decodeModelChoice(
     if (sep > 0) {
       const p = rest.slice(0, sep);
       const m = rest.slice(sep + 1);
-      if ((p === "ollama" || p === "openai") && m) {
+      if (isProviderId(p) && m) {
         return { kind: "model", provider: p, model: m };
       }
     }
   }
   if (choice.startsWith("provider:")) {
     const p = choice.slice("provider:".length);
-    if (p === "ollama" || p === "openai") {
+    if (isProviderId(p)) {
       return { kind: "provider", provider: p };
     }
   }

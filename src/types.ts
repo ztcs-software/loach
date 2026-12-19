@@ -1,4 +1,61 @@
-export type ProviderId = "ollama" | "openai";
+/** A provider connection's id (`ProviderConnection.id`): what a chat, agent,
+ *  Space, snippet or setting stores as its provider. `"ollama"` is the Ollama
+ *  connection, always; `"openai"` is the OpenAI-compatible one 1.8 had. */
+export type ProviderId = string;
+
+/** How Loach talks to a connection. Mirrors
+ *  `src-tauri/src/providers/registry.rs::ProviderKind`. */
+export type ProviderKind = "ollama" | "openai";
+
+/** The Ollama connection's id. Fixed: Ollama is a singleton, and every
+ *  Ollama-only feature looks it up by this id. */
+export const OLLAMA_ID = "ollama";
+
+/** A named provider connection (Settings → Providers). Mirrors
+ *  `src-tauri/src/db.rs::ProviderConnection`. Its API key is never here —
+ *  it stays in the OS keyring (`providersStore.keySet` says whether one is
+ *  stored). */
+export interface ProviderConnection {
+  id: ProviderId;
+  kind: ProviderKind;
+  /** The preset it was added from (`PROVIDER_PRESETS`), for the UI only. */
+  preset: string | null;
+  name: string;
+  base_url: string;
+  /** Off: hidden from the pickers and never listed; a chat on it is refused
+   *  until it's switched back on. */
+  enabled: boolean;
+  sort_order: number;
+  /** Per-connection options as JSON, or null for the defaults. */
+  options_json: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/** What `provider_save` takes: `id` to save a connection, none to add one
+ *  (`kind` and `preset` are read only then). */
+export interface ProviderInput {
+  id?: ProviderId;
+  kind?: ProviderKind;
+  preset?: string | null;
+  name: string;
+  base_url: string;
+  enabled: boolean;
+}
+
+/** What `provider_test` takes: a connection as typed. The stored key of `id`
+ *  goes along only while `base_url` is still its saved one; `api_key` is a
+ *  key typed and not saved yet. */
+export interface ProviderTestArgs {
+  id?: ProviderId;
+  kind: ProviderKind;
+  base_url: string;
+  api_key?: string;
+}
+
+/** What the Ollama connection's URL defaulted to, for the moments before the
+ *  connections load. */
+export const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434";
 
 /** Colour a chat can be marked with. The id is what's persisted — the actual
  *  swatch colours live in `src/lib/labels.ts`. */
@@ -549,9 +606,10 @@ export interface PlanStep {
 
 export interface ChatRequest {
   stream_id: string;
+  /** The connection the turn goes to. The backend reads its server and key
+   *  from the connection's row — there's no way to send a URL. */
   provider: ProviderId;
   model: string;
-  base_url: string;
   system_prompt: string | null;
   messages: ChatMessageIn[];
   params: GenerationParams;
@@ -694,15 +752,13 @@ export interface Settings {
    *  in `globals.css` reads to scale both rem-based and absolute pixel
    *  text sizes via the `--font-scale` variable. */
   font_size: FontSize;
-  ollama_base_url: string;
   /** When true, Loach starts `ollama serve` at launch if nothing is already
-   *  answering at `ollama_base_url`. Off by default — starting a background
+   *  answering at the Ollama connection's URL. Off by default — starting a background
    *  service on someone's machine is an opt-in. Only applies to a loopback
    *  base URL; a remote Ollama isn't ours to start. The "Start Ollama"
    *  button in the model picker does the same thing on demand and ignores
    *  this setting. */
   ollama_auto_launch: boolean;
-  openai_base_url: string;
   /** Free-text instructions injected as the system prompt of every new chat.
    *  Keyed `global_system_prompt` for backwards compat with the on-disk KV
    *  table; the UI now surfaces it as "Custom instructions". */
@@ -714,8 +770,7 @@ export interface Settings {
   default_model: string;
   /** How `New chat` picks its initial model. Encoded as one of:
    *   - `"recent"`              — use the last (provider, model) pair (default)
-   *   - `"provider:ollama"`     — same, but pinned to a single provider
-   *   - `"provider:openai"`
+   *   - `"provider:<id>"`       — same, but pinned to one connection
    *   - `"model:<provider>:<model_id>"` — always start in this exact model
    *  Stored as a single string so it round-trips through the string-keyed KV
    *  settings table without bespoke serialisation. */
@@ -843,8 +898,8 @@ export interface Settings {
    *  focus but leaves the document visible, so a focus-based trigger would
    *  relock the app every time the user exported a chat or attached a file. */
   lock_on_hide: boolean;
-  /** Provider serving the embedding model the Library's retrieval index
-   *  uses: `"ollama"` or `"openai"` (the OpenAI-compatible endpoint). */
+  /** Connection serving the embedding model the Library's retrieval index
+   *  uses (a connection id; unset means Ollama). */
   embedding_provider: ProviderId;
   /** Embedding model name, or `""` for none — retrieval then ranks by
    *  keyword only. */
@@ -873,9 +928,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   background_style: "gradient",
   font_size: "normal",
-  ollama_base_url: "http://localhost:11434",
   ollama_auto_launch: false,
-  openai_base_url: "https://api.openai.com/v1",
   global_system_prompt: "",
   default_provider: "ollama",
   default_model: "",
@@ -1144,9 +1197,9 @@ export interface ImportStats {
   mcp_disabled: string[];
   /** MCP servers renamed to fit the naming rule, as `"old" → "new"`. */
   mcp_renamed: string[];
-  /** The backup's OpenAI-compatible URL was set aside: a key is stored for
-   *  the current one. */
-  openai_base_url_kept: boolean;
+  /** Connections whose base URL the backup would have changed, kept as they
+   *  are because an API key is stored for them. */
+  provider_urls_kept: string[];
 }
 
 /** Storage usage for the Settings → Data tile, from `storage_stats`.

@@ -93,6 +93,12 @@ describe("the panel's merge", () => {
     expect(layerParams({ ...base, provider: "openai" }).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
     expect((await paramsFor(chat({}))).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
   });
+  // The assumed 32k window is the kind's, not the one connection's: a chat on
+  // a second OpenAI-compatible connection gets it too, Ollama never does.
+  it("gives every OpenAI-compatible connection that window, and Ollama the app's", () => {
+    expect(layerParams({ ...base, provider: "lm-studio" }).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
+    expect(layerParams({ ...base, provider: "ollama" }).num_ctx).toBe(8192);
+  });
   it("drops wrong-typed stored values instead of handing them to a slider", () => {
     expect(parseOverrides(JSON.stringify({ temperature: "0.7", top_k: 20 }))).toEqual({ top_k: 20 });
     expect(parseOverrides("null")).toEqual({});

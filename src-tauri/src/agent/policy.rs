@@ -251,8 +251,10 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
     a.model = a.model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
     match (a.provider.as_deref(), a.model.as_deref()) {
         (None, None) => {}
-        (Some(p), Some(_)) if crate::db::is_provider(p) => {}
-        (Some(p), Some(_)) => return Err(format!("unknown provider `{p}` (expected ollama or openai)")),
+        // Its shape here; that the connection exists, where it's saved
+        // (`commands::check_agent_provider`).
+        (Some(p), Some(_)) if crate::providers::registry::is_valid_id(p) => {}
+        (Some(p), Some(_)) => return Err(format!("unknown provider `{p}`")),
         _ => return Err("An agent's model needs both a provider and a model, or neither.".into()),
     }
     if let Some(json) = a.params_json.as_deref() {
@@ -521,7 +523,9 @@ mod tests {
             AgentFields { name: " ".into(), ..fields(None, 10) },
             AgentFields { icon: "Bad Icon".into(), ..fields(None, 10) },
             AgentFields { provider: Some("ollama".into()), ..fields(None, 10) },
-            AgentFields { provider: Some("x".into()), model: Some("m".into()), ..fields(None, 10) },
+            // Not a connection id at all. (One that's well-formed but not set
+            // up is refused where the agent is saved.)
+            AgentFields { provider: Some("Not An Id".into()), model: Some("m".into()), ..fields(None, 10) },
             AgentFields { params_json: Some(r#"{"temperature":"hot"}"#.into()), ..fields(None, 10) },
             fields(Some(r#"["calculate"]"#), 10),
             AgentFields { description: "x".repeat(MAX_DESCRIPTION_CHARS + 1), ..fields(None, 10) },

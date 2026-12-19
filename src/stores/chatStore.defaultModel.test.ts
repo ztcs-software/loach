@@ -45,6 +45,23 @@ describe("a provider pin (\"Use last Ollama model\")", () => {
   });
 });
 
+// Any connection's id is a provider, so a pin to a second OpenAI-compatible
+// connection lands on it, apart from the one 1.8 named "openai".
+describe("a pin to another connection", () => {
+  const sessions = [chat("lm-studio", "qwen3-8b", 3), chat("openai", "gpt-4o", 2)];
+
+  it("takes that connection's most recent model, or its pinned one", () => {
+    expect(resolveDefaultModelChoice("provider:lm-studio", "ollama", "phi", sessions)).toEqual({
+      provider: "lm-studio",
+      model: "qwen3-8b",
+    });
+    expect(resolveDefaultModelChoice("model:lm-studio:qwen3:8b", "ollama", "phi", sessions)).toEqual({
+      provider: "lm-studio",
+      model: "qwen3:8b",
+    });
+  });
+});
+
 describe("starting and switching chats", () => {
   beforeEach(() => {
     useSettingsStore.setState({ default_model_choice: "recent", default_provider: "ollama", default_model: "old:1b" });

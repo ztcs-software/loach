@@ -30,30 +30,24 @@ export function baseUrlProblem(url: string): string | null {
  * on unmount.
  *
  * These fields used to call `settings.update` on EVERY keystroke, so typing
- * a base URL meant an IPC round-trip plus a SQLite write per character — and
- * every consumer keyed on that value (the model picker's Ollama probe, for
- * one) re-ran against each half-typed prefix. It also meant a crash
- * mid-typing persisted a partial URL as if the user had chosen it.
+ * meant an IPC round-trip plus a SQLite write per character — and every
+ * consumer keyed on that value re-ran against each half-typed prefix. It also
+ * meant a crash mid-typing persisted a partial value as if the user had
+ * chosen it.
  *
- * `dialogOpen` is what makes "type, then immediately hit Escape" safe. It is
- * NOT enough to flush on unmount: this hook lives on `SettingsDialog`, which
- * stays mounted for the app's lifetime — Radix only unmounts the *content* —
- * so the cleanup never runs on close. Watching the open flag flip to false is
- * the event that actually corresponds to the user leaving. Blur covers "type,
- * then click Test connection"; the store's optimistic `set` is synchronous,
- * so the button reads the new value.
+ * `dialogOpen` is what makes "type, then immediately hit Escape" safe:
+ * watching the open flag flip to false is the event that actually
+ * corresponds to the user leaving, whatever Radix keeps mounted. Blur covers
+ * "type, then click elsewhere"; the store's optimistic `set` is synchronous,
+ * so what reads it next sees the new value.
  */
 export function useBufferedSetting(
-  key: "ollama_base_url" | "openai_base_url" | "user_name" | "global_system_prompt",
+  key: "user_name" | "global_system_prompt",
   committed: string,
   update: <K extends keyof Settings>(k: K, v: Settings[K]) => Promise<void>,
   dialogOpen: boolean,
 ) {
   const [draft, setDraft] = useState(committed);
-  // Base URLs are trimmed and checked before they're saved; one that fails
-  // stays in the field with this message, and isn't saved.
-  const isUrl = key === "ollama_base_url" || key === "openai_base_url";
-  const [error, setError] = useState<string | null>(null);
   const dirty = useRef(false);
   const latest = useRef(committed);
   const timer = useRef<number | null>(null);
@@ -64,38 +58,26 @@ export function useBufferedSetting(
     if (!dirty.current) {
       latest.current = committed;
       setDraft(committed);
-      setError(null);
     }
   }, [committed]);
 
-  /** Save what's pending. False when it was refused (an unusable URL). */
+  /** Save what's pending. */
   const flush = useCallback(() => {
     if (timer.current !== null) {
       window.clearTimeout(timer.current);
       timer.current = null;
     }
-    if (!dirty.current) return true;
+    if (!dirty.current) return;
     dirty.current = false;
-    const value = isUrl ? latest.current.trim() : latest.current;
-    const problem = isUrl ? baseUrlProblem(value) : null;
-    setError(problem);
-    if (problem) return false;
-    void update(key, value);
-    return true;
-  }, [key, update, isUrl]);
+    void update(key, latest.current);
+  }, [key, update]);
 
-  // Closing the dialog commits whatever is pending — or, when that was
-  // refused, puts back the value still in use, so reopening doesn't show
-  // the rejected one as if it were saved.
+  // Closing the dialog commits whatever is pending.
   const wasOpen = useRef(dialogOpen);
   useEffect(() => {
-    if (wasOpen.current && !dialogOpen && !flush()) {
-      latest.current = committed;
-      setDraft(committed);
-      setError(null);
-    }
+    if (wasOpen.current && !dialogOpen) flush();
     wasOpen.current = dialogOpen;
-  }, [dialogOpen, flush, committed]);
+  }, [dialogOpen, flush]);
 
   // Backstop for a real unmount (hot reload, an ErrorBoundary reset).
   useEffect(() => () => void flush(), [flush]);
@@ -108,7 +90,7 @@ export function useBufferedSetting(
     timer.current = window.setTimeout(flush, SETTING_DEBOUNCE_MS);
   };
 
-  return { value: draft, onChange, onBlur: () => void flush(), error };
+  return { value: draft, onChange, onBlur: () => void flush() };
 }
 
 export function SectionTitle({ children }: { children: React.ReactNode }) {

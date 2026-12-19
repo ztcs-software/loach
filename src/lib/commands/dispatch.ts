@@ -4,6 +4,7 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { connectionLabel, useMcpStore } from "@/stores/mcpStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
+import { ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
@@ -428,13 +429,13 @@ async function runModel(rest: string): Promise<CommandResult> {
   }
   const models = useModelsStore.getState().models;
   const lower = query.toLowerCase();
-  // `ollama/llama3` or `openai/llama3` names the provider as well, for an id
-  // both serve. Read as such only after the query as a whole, since an
-  // OpenAI-compatible server's ids carry slashes of their own (OpenRouter's
-  // `openai/gpt-4o`).
+  // `<connection>/<model>` — `ollama/llama3`, `lm-studio/llama3` — names
+  // the connection as well, for an id several serve. Read as such only after
+  // the query as a whole, since an OpenAI-compatible server's ids carry
+  // slashes of their own (OpenRouter's `openai/gpt-4o`).
   const readings: [readonly ModelInfo[], string][] = [[models, lower]];
-  const prefixed = /^(ollama|openai)\/(.+)$/.exec(lower);
-  if (prefixed) {
+  const prefixed = /^([a-z0-9][a-z0-9-]{0,31})\/(.+)$/.exec(lower);
+  if (prefixed && models.some((m) => m.provider === prefixed[1])) {
     readings.push([models.filter((m) => m.provider === prefixed[1]), prefixed[2]!]);
   }
   const find = (hit: (field: string, q: string) => boolean): ModelInfo[] => {
@@ -458,7 +459,7 @@ async function runModel(rest: string): Promise<CommandResult> {
     );
   }
   const picked = matches[0]!;
-  const provider = picked.provider === "openai" ? "openai" : "ollama";
+  const provider = picked.provider;
   await useChatStore.getState().setSessionModel(session.id, provider, picked.id);
   // `setSessionModel` toasts its own failure and leaves the chat as it was.
   if (!sessionHas(session.id, (s) => s.provider === provider && s.model === picked.id)) {
@@ -628,15 +629,15 @@ async function runList(rest: string): Promise<CommandResult> {
       );
     }
     case "providers": {
-      const s = useSettingsStore.getState();
-      return listItems("Providers", [
-        { label: "ollama", hint: s.ollama_base_url },
-        {
-          label: "openai",
-          detail: s.openai_key_set ? "key set" : undefined,
-          hint: s.openai_base_url,
-        },
-      ]);
+      const { connections, keySet } = useProvidersStore.getState();
+      return listItems(
+        "Providers",
+        connections.map((c) => ({
+          label: c.id,
+          detail: !c.enabled ? "off" : keySet[c.id] ? "key set" : undefined,
+          hint: c.base_url,
+        })),
+      );
     }
     case "memories": {
       const scope = memoryScope();
@@ -1386,7 +1387,7 @@ async function runUnload(): Promise<CommandResult> {
   }
   // Ollama expires the runner without loading anything first; if a reply is
   // still using the model, it goes once that reply ends.
-  await ollamaUnloadModel(useSettingsStore.getState().ollama_base_url, session.model);
+  await ollamaUnloadModel(ollamaBaseUrl(), session.model);
   return ok("Unloaded model", `${session.model} — it loads again on your next message`);
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   Ban,
   CircleAlert,
@@ -27,6 +27,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import type { AdminProgress } from "@/stores/modelsStore";
+import { useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import { fullOllamaTag } from "@/lib/modelChoice";
@@ -73,9 +74,15 @@ export function ModelsLibrary() {
     () => models.filter((m) => m.provider === "ollama"),
     [models],
   );
-  const openaiModels = useMemo(
-    () => models.filter((m) => m.provider === "openai"),
-    [models],
+  // Every other connection's catalog, one section each, in connection order.
+  const connections = useProvidersStore((s) => s.connections);
+  const catalogs = useMemo(
+    () =>
+      connections
+        .filter((c) => c.kind !== "ollama")
+        .map((c) => ({ connection: c, models: models.filter((m) => m.provider === c.id) }))
+        .filter((g) => g.models.length > 0),
+    [connections, models],
   );
 
   const activeRuns = Object.entries(runs);
@@ -268,20 +275,20 @@ export function ModelsLibrary() {
         </div>
       )}
 
-      {/* OpenAI section — read-only catalog */}
-      {openaiModels.length > 0 && (
-        <>
+      {/* OpenAI-compatible sections — read-only catalogs */}
+      {catalogs.map(({ connection, models: list }) => (
+        <Fragment key={connection.id}>
           <div className="mt-10">
             <SectionHeading
-              title="OpenAI"
-              count={openaiModels.length}
-              hint="Read-only catalog from your OpenAI-compatible endpoint"
+              title={connection.name}
+              count={list.length}
+              hint="Read-only catalog from this OpenAI-compatible endpoint"
             />
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {openaiModels.map((m) => (
+            {list.map((m) => (
               <div
-                key={`openai-${m.id}`}
+                key={`${connection.id}-${m.id}`}
                 className="flex items-center gap-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2 text-sm text-foreground/75"
                 title="OpenAI-compatible models are read-only"
               >
@@ -290,8 +297,8 @@ export function ModelsLibrary() {
               </div>
             ))}
           </div>
-        </>
-      )}
+        </Fragment>
+      ))}
     </Page>
   );
 }

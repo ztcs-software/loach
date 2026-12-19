@@ -4,19 +4,18 @@ import {
   ollamaCopyModel,
   ollamaCreateModel,
   ollamaDeleteModel,
-  ollamaListModels,
   ollamaShowModel,
   ollamaPullModel,
-  openaiListModels,
+  providerModels,
   makeRequestId,
 } from "@/lib/tauri";
 import { useSettingsStore } from "./settingsStore";
+import { isListable, kindOf, ollamaBaseUrl, useProvidersStore } from "./providersStore";
 import { useSpaceStore } from "./spaceStore";
 import { useToastStore } from "./toastStore";
 import { defaultNumCtx, modelContextLength, parseModelParameters } from "@/lib/modelParams";
 import { fullOllamaTag } from "@/lib/modelChoice";
 import {
-  DEFAULT_SETTINGS,
   OPENAI_COMPAT_NUM_CTX,
   type AdminEvent,
   type GenerationParams,
@@ -25,8 +24,8 @@ import {
   type ProviderId,
 } from "@/types";
 
-// Monotonic token guarding `refresh()` against overlapping runs — a base-URL /
-// key change or rapid Refresh clicks can start a second listing before the
+// Monotonic token guarding `refresh()` against overlapping runs — a connection
+// or key change or rapid Refresh clicks can start a second listing before the
 // first resolves. Only the latest-initiated run commits its result, so a slow
 // earlier response can't clobber a newer catalog (or clear `loading` early).
 let refreshSeq = 0;
@@ -56,8 +55,13 @@ interface AdminRun {
 }
 
 interface ModelsState {
-  /** Flat list combining Ollama + OpenAI models. `provider` disambiguates. */
+  /** Flat list of every connection's models, in connection order.
+   *  `provider` names the connection. */
   models: ModelInfo[];
+  /** Whether each connection listed on the last refresh answered, by id. A
+   *  connection that wasn't asked (switched off, or OpenAI without a key) has
+   *  no entry. */
+  reachable: Record<string, boolean>;
   loading: boolean;
   /** Last error string from a refresh attempt. Shown inline in the panel so
    *  users who forget to start `ollama serve` get a clear message. */
@@ -200,6 +204,7 @@ function forgetModel(
 
 export const useModelsStore = create<ModelsState>((set, get) => ({
   models: [],
+  reachable: {},
   loading: false,
   error: null,
   viewingModel: null,
@@ -230,72 +235,57 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
   refresh: async () => {
     const seq = ++refreshSeq;
     set({ loading: true, error: null });
-    const s = useSettingsStore.getState();
+    const { connections, keySet } = useProvidersStore.getState();
+    const ollamaUrl = ollamaBaseUrl();
     // Another Ollama server's Modelfile values and capabilities aren't this
     // one's: the same tag there can be another build (the Rust embedding
     // cache keys by server for the same reason). Dropped when the URL
     // changed, in-flight reads included.
-    if (cachedFromBase !== null && cachedFromBase !== s.ollama_base_url) {
+    if (cachedFromBase !== null && cachedFromBase !== ollamaUrl) {
       for (const k of [...pendingDefaults.keys(), ...Object.keys(get().modelDefaults)]) {
         defaultsGeneration.set(k, (defaultsGeneration.get(k) ?? 0) + 1);
       }
       pendingDefaults.clear();
       set({ modelDefaults: {}, modelCapabilities: {}, modelContextMax: {} });
     }
-    cachedFromBase = s.ollama_base_url;
+    cachedFromBase = ollamaUrl;
 
-    // Try the OpenAI-compatible listing if either a key is stored or the base
-    // URL has been pointed away from the public default — local/proxy servers
-    // (llama-server, LM Studio, vLLM, LiteLLM) don't require auth, so gating
-    // purely on `openai_key_set` would hide their models from the picker.
-    const baseChanged = s.openai_base_url !== DEFAULT_SETTINGS.openai_base_url;
-    const wantOpenai = s.openai_key_set || baseChanged;
+    // Every connection worth asking (`isListable`), all at once — a slow or
+    // unreachable Ollama (connect timeout) used to hold the cloud list behind
+    // its sequential await. `allSettled` so one failing never rejects the
+    // others.
+    const listed = connections.filter((c) => isListable(c, keySet));
+    const results = await Promise.allSettled(listed.map((c) => providerModels(c.id)));
 
-    // Fire both listings concurrently — a slow or unreachable Ollama (connect
-    // timeout) used to block the cloud list behind its sequential await.
-    // `allSettled` so one failing never rejects the other.
-    const [ollamaRes, openaiRes] = await Promise.allSettled([
-      ollamaListModels(s.ollama_base_url),
-      wantOpenai ? openaiListModels(s.openai_base_url) : Promise.resolve([]),
-    ]);
-
-    // Assemble in fixed order (Ollama first) and preserve the error priority:
-    // a real Ollama failure wins, OpenAI only fills in if nothing failed yet.
+    // Assembled in connection order (Ollama first), and the first failure
+    // wins the error line: Ollama unreachable is the common "not running"
+    // state, surfaced softly (the Models tab shows it inline) without hiding
+    // the other lists.
     const out: ModelInfo[] = [];
+    const reachable: Record<string, boolean> = {};
     let err: string | null = null;
-    if (ollamaRes.status === "fulfilled") {
-      out.push(...ollamaRes.value);
-    } else {
-      // Ollama unreachable is a common "not running" state — surface it as a
-      // soft error (the Models tab shows the error inline) without
-      // hiding the OpenAI list.
-      err =
-        ollamaRes.reason instanceof Error
-          ? ollamaRes.reason.message
-          : String(ollamaRes.reason);
-    }
-    if (openaiRes.status === "fulfilled") {
-      out.push(...openaiRes.value);
-    } else if (!err) {
-      // Don't clobber a more meaningful Ollama error with a minor OpenAI hiccup.
-      err =
-        openaiRes.reason instanceof Error
-          ? openaiRes.reason.message
-          : String(openaiRes.reason);
-    }
+    results.forEach((r, i) => {
+      const id = listed[i].id;
+      reachable[id] = r.status === "fulfilled";
+      if (r.status === "fulfilled") {
+        out.push(...r.value);
+      } else if (!err) {
+        err = r.reason instanceof Error ? r.reason.message : String(r.reason);
+      }
+    });
 
     // Drop the result if a newer refresh superseded this run — otherwise a
     // slow earlier listing could overwrite the fresher one (and clear
     // `loading` while the newer run is still in flight).
     if (seq === refreshSeq) {
-      set({ models: out, loading: false, error: err });
+      set({ models: out, reachable, loading: false, error: err });
     }
   },
 
   setViewingModel: (name) => set({ viewingModel: name }),
 
   showModel: async (name) => {
-    const base = useSettingsStore.getState().ollama_base_url;
+    const base = ollamaBaseUrl();
     return ollamaShowModel(base, name);
   },
 
@@ -325,7 +315,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
       return {};
     }
 
-    const base = useSettingsStore.getState().ollama_base_url;
+    const base = ollamaBaseUrl();
     const generation = defaultsGeneration.get(modelId) ?? 0;
     const load = (async () => {
       let patch: Partial<GenerationParams>;
@@ -369,7 +359,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
   },
 
   deleteModel: async (name) => {
-    const base = useSettingsStore.getState().ollama_base_url;
+    const base = ollamaBaseUrl();
     try {
       await ollamaDeleteModel(base, name);
     } catch (e) {
@@ -389,7 +379,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
   },
 
   copyModel: async (source, destination) => {
-    const base = useSettingsStore.getState().ollama_base_url;
+    const base = ollamaBaseUrl();
     try {
       await ollamaCopyModel({ base_url: base, source, destination });
     } catch (e) {
@@ -408,7 +398,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
   },
 
   pullModel: async (name) => {
-    const base = useSettingsStore.getState().ollama_base_url;
+    const base = ollamaBaseUrl();
     const streamId = makeRequestId();
 
     set((s) => ({
@@ -444,7 +434,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
   },
 
   createModel: async (name, modelfile) => {
-    const base = useSettingsStore.getState().ollama_base_url;
+    const base = ollamaBaseUrl();
     const streamId = makeRequestId();
 
     set((s) => ({
@@ -728,5 +718,6 @@ export function useModelNumCtx(provider: ProviderId | undefined, model: string |
   const own = useModelsStore((s) =>
     provider === "ollama" && model ? s.modelDefaults[model]?.num_ctx : undefined,
   );
-  return provider === "openai" ? OPENAI_COMPAT_NUM_CTX : (own ?? fallback);
+  const openaiKind = useProvidersStore((s) => !!provider && kindOf(provider, s.connections) === "openai");
+  return openaiKind ? OPENAI_COMPAT_NUM_CTX : (own ?? fallback);
 }

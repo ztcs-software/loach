@@ -12,6 +12,7 @@ import { layerParams, parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useAgentStore } from "@/stores/agentStore";
 import { agentToneOf } from "@/lib/agents";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
+import { kindOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -83,6 +84,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // Global Thinking default (Settings → Features). Mirrors the chatStore
   // merge order so the panel shows the same value the request will send.
   const thinkingDefault = useSettingsStore((s) => s.thinking_default);
+  const connections = useProvidersStore((s) => s.connections);
   // Settings' default context length, capped at the model's maximum.
   const appNumCtx = useDefaultNumCtx(session?.provider, session?.model);
 
@@ -272,7 +274,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
 
   if (!open) return null;
 
-  const isOpenAI = session?.provider === "openai";
+  // Any OpenAI-compatible connection, not just the one named "openai".
+  const isOpenAI = !!session && kindOf(session.provider, connections) === "openai";
   const hasModelDefaults =
     !!modelDefaults && Object.keys(modelDefaults).length > 0;
   // A chat can sit on no model at all — first run before anything is pulled,

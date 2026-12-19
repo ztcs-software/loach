@@ -1,8 +1,9 @@
 //! Embedding calls for the retrieval index: Ollama's `/api/embed` or an
-//! OpenAI-compatible `/embeddings`, chosen in Settings → Library.
+//! OpenAI-compatible `/embeddings`, on the connection chosen in Settings →
+//! Library.
 //!
 //! Both go through the shared provider client with the same guards the chat
-//! path uses: link-local hosts are refused, and the OpenAI key only travels
+//! path uses: link-local hosts are refused, and an API key only travels
 //! over https or to loopback.
 
 use std::time::Duration;
@@ -10,10 +11,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::db::Database;
-
-/// Mirrors the frontend defaults in `src/types.ts`.
-const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434";
-const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+use crate::providers::registry::{self, ProviderKind};
 
 /// Long enough for Ollama to load the model on the first batch.
 const EMBED_TIMEOUT: Duration = Duration::from_secs(120);
@@ -55,33 +53,32 @@ pub fn is_refusal(status: u16, message: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbedConfig {
-    /// `"ollama"` or `"openai"`.
+    /// The connection's id (`embedding_provider`).
     pub provider: String,
+    /// How to talk to it. Not part of the index key: the id and the server
+    /// already name it.
+    pub kind: ProviderKind,
     pub model: String,
     pub base_url: String,
 }
 
 impl EmbedConfig {
     /// The configured embedding model, or `None` when none is set — the
-    /// index then stays keyword-only.
+    /// index then stays keyword-only. So it does while the connection is
+    /// gone or switched off.
     pub fn from_db(db: &Database) -> Option<Self> {
         let get = |k: &str| db.get_setting(k).ok().flatten().unwrap_or_default();
         let model = get("embedding_model").trim().to_string();
         if model.is_empty() {
             return None;
         }
-        let provider = match get("embedding_provider").as_str() {
-            "openai" => "openai",
-            _ => "ollama",
+        // Unset means Ollama, as it did before connections.
+        let id = match get("embedding_provider") {
+            id if id.is_empty() => registry::OLLAMA_ID.to_string(),
+            id => id,
         };
-        let base_url = if provider == "openai" {
-            Some(get("openai_base_url")).filter(|s| !s.is_empty())
-                .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string())
-        } else {
-            Some(get("ollama_base_url")).filter(|s| !s.is_empty())
-                .unwrap_or_else(|| DEFAULT_OLLAMA_BASE_URL.to_string())
-        };
-        Some(Self { provider: provider.to_string(), model, base_url })
+        let endpoint = registry::endpoint(db, &id).ok()?;
+        Some(Self { provider: endpoint.id, kind: endpoint.kind, model, base_url: endpoint.base_url })
     }
 
     /// `provider:model`, as the index status names the model.
@@ -178,7 +175,7 @@ async fn embed(
 ) -> Result<Vec<Vec<f32>>, EmbedError> {
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
     let base = cfg.base_url.trim_end_matches('/');
-    let vectors = if cfg.provider == "openai" {
+    let vectors = if cfg.kind == ProviderKind::OpenAi {
         let mut req = http
             .post(format!("{base}/embeddings"))
             .timeout(timeout)
@@ -188,7 +185,8 @@ async fn embed(
         // and in model listing: on Linux without a Secret Service, failing
         // here left a keyless LM Studio unable to embed anything — every
         // search keyword-only — while chatting with it worked.
-        let key = tokio::task::spawn_blocking(|| crate::secrets::get_openai_key().ok().flatten())
+        let id = cfg.provider.clone();
+        let key = tokio::task::spawn_blocking(move || crate::secrets::get_provider_key(&id).ok().flatten())
             .await
             .ok()
             .flatten();
@@ -262,7 +260,7 @@ mod tests {
     use super::*;
 
     fn cfg(model: &str) -> EmbedConfig {
-        EmbedConfig { provider: "ollama".into(), model: model.into(), base_url: String::new() }
+        EmbedConfig { provider: "ollama".into(), kind: ProviderKind::Ollama, model: model.into(), base_url: String::new() }
     }
 
     #[test]
@@ -284,6 +282,70 @@ mod tests {
         // A trailing slash is the same server.
         assert_eq!(at("http://lan:11434/").model_key(), at("http://lan:11434").model_key());
         assert_eq!(at("http://lan:11434").model_label(), "ollama:bge-m3");
+    }
+
+    /// A 1.8.0 database the way it stored the embedding setup: the provider
+    /// a name, the server a setting. Upgrading turns the setting into the
+    /// connection's row, so the index key must come out the same —
+    /// otherwise every document is re-embedded on the first launch of 2.0.
+    fn upgraded_db(settings: &[(&str, &str)]) -> (Database, tempfile::TempDir) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("loach.db")).unwrap();
+        db.migrate().unwrap();
+        // Back to the 1.8.0 schema: no connections, the URLs in settings.
+        db.drop_provider_connections_for_test();
+        for (k, v) in settings {
+            db.set_setting(k, v).unwrap();
+        }
+        db.migrate().unwrap();
+        (db, dir)
+    }
+
+    #[test]
+    fn the_index_key_survives_the_upgrade_from_1_8() {
+        // What 1.8.0's `model_key` gave for each setup, spelled out.
+        let cases: &[(&[(&str, &str)], &str)] = &[
+            // Ollama with no URL saved: the default.
+            (&[("embedding_model", "bge-m3")], "ollama:bge-m3@http://localhost:11434"),
+            (
+                &[("embedding_provider", "ollama"), ("embedding_model", "bge-m3"), ("ollama_base_url", "")],
+                "ollama:bge-m3@http://localhost:11434",
+            ),
+            (
+                &[("embedding_model", "nomic-embed-text"), ("ollama_base_url", "http://gpu.lan:11434/")],
+                "ollama:nomic-embed-text@http://gpu.lan:11434",
+            ),
+            (
+                &[("embedding_provider", "openai"), ("embedding_model", "text-embedding-3-small")],
+                "openai:text-embedding-3-small@https://api.openai.com/v1",
+            ),
+            (
+                &[
+                    ("embedding_provider", "openai"),
+                    ("embedding_model", "nomic-embed"),
+                    ("openai_base_url", "http://localhost:1234/v1/"),
+                ],
+                "openai:nomic-embed@http://localhost:1234/v1",
+            ),
+        ];
+        for (settings, key) in cases {
+            let (db, _dir) = upgraded_db(settings);
+            let cfg = EmbedConfig::from_db(&db).expect("an embedding model is set");
+            assert_eq!(cfg.model_key(), *key, "{settings:?}");
+        }
+        // And the kind follows the connection, not the name.
+        let (db, _dir) = upgraded_db(&[("embedding_provider", "openai"), ("embedding_model", "m")]);
+        assert_eq!(EmbedConfig::from_db(&db).unwrap().kind, ProviderKind::OpenAi);
+    }
+
+    #[test]
+    fn a_missing_or_switched_off_connection_leaves_the_index_keyword_only() {
+        let (db, _dir) = upgraded_db(&[("embedding_provider", "gone"), ("embedding_model", "m")]);
+        assert_eq!(EmbedConfig::from_db(&db), None);
+        db.set_setting("embedding_provider", "openai").unwrap();
+        assert!(EmbedConfig::from_db(&db).is_some());
+        db.update_provider_connection("openai", "OpenAI", "https://api.openai.com/v1", false).unwrap();
+        assert_eq!(EmbedConfig::from_db(&db), None);
     }
 
     #[test]

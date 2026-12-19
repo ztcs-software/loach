@@ -68,7 +68,6 @@ async function runTo(end: { kind: string; message?: string }) {
     request: {
       provider: "ollama",
       model: "test-model",
-      base_url: "http://localhost:11434",
       system_prompt: null,
       messages: [],
       params: {},

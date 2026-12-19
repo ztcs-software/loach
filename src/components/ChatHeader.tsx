@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { logger } from "@/lib/logger";
 import {
@@ -48,12 +48,11 @@ import { ChatLabelSubmenu } from "@/components/ChatLabelMenu";
 import { ChatSpaceSubmenu } from "@/components/ChatSpaceMenu";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { isPreparingSend, useChatStore } from "@/stores/chatStore";
-import { useModelsStore } from "@/stores/modelsStore";
-import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
-import { useProviderModels } from "@/lib/useProviderModels";
+import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
+import { labelOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { cn } from "@/lib/utils";
 import { exportSession, ollamaStart } from "@/lib/tauri";
 import { EyeOff, Layers } from "lucide-react";
@@ -92,15 +91,8 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
   const setSidebarTab = useUIStore((s) => s.setSidebarTab);
   const openSettingsTab = useUIStore((s) => s.openSettingsTab);
   const setViewingSpace = useSpaceStore((s) => s.setViewingSpace);
-  // Subscribe only to the four fields actually used here. Pulling the
-  // whole store (`useSettingsStore()`) makes this component re-render on
-  // every settings change anywhere in the app — including every keystroke
-  // in the SettingsDialog textareas — for no visible benefit.
-  const ollamaBaseUrl = useSettingsStore((s) => s.ollama_base_url);
-  const openaiKeySet = useSettingsStore((s) => s.openai_key_set);
-
-  const { ollamaModels, openaiModels, ollamaUp, loading, refresh } =
-    useProviderModels();
+  const { groups, loading, refresh } = useProviderModels();
+  const providerLabel = useProvidersStore((s) => labelOf(session?.provider, s.connections));
 
   /** Controlled open state for the model picker. Mostly self-driven, but the
    *  onboarding-finish path sets a `pendingOpenModelPicker` flag on uiStore so
@@ -377,11 +369,10 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
     setStarting(true);
     setStartError(null);
     try {
-      await ollamaStart(ollamaBaseUrl);
+      await ollamaStart(ollamaBaseUrl());
+      // The pickers and the Models panel share one catalog: this clears the
+      // "Ollama unreachable" from before the launch for all of them.
       await refresh();
-      // The Models panel keeps its own catalog; without this it would still
-      // be showing the "Ollama unreachable" error from before the launch.
-      void useModelsStore.getState().refresh();
     } catch (e) {
       setStartError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -389,9 +380,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
     }
   };
 
-  // Display provider name in its canonical brand-cased form; the underlying
-  // `session.provider` value is the lower-case id.
-  const providerLabel = session?.provider === "openai" ? "OpenAI" : "Ollama";
+  // The connection's own name; `session.provider` is its id.
   const currentLabel = session
     ? `${session.model || "(no model)"} · ${providerLabel}`
     : "Select a chat";
@@ -490,69 +479,76 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 <RefreshCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
               </DropdownMenuItem>
             </div>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="flex items-center gap-1.5">
-              {ollamaUp ? (
-                <CircleCheck className="h-3 w-3 text-emerald-500" />
-              ) : (
-                <CircleAlert className="h-3 w-3 text-amber-500" />
-              )}
-              Ollama
-            </DropdownMenuLabel>
-            {ollamaModels.length === 0 && (
-              <DropdownMenuItem disabled>
-                {ollamaUp ? "No models installed" : "Not running"}
-              </DropdownMenuItem>
-            )}
-            {/* `=== false` rather than `!ollamaUp`: the probe starts as null
-                and we don't want the button flickering in before we know. */}
-            {ollamaUp === false && (
-              <>
-                <DropdownMenuItem
-                  disabled={starting}
-                  // Keep the menu open across the launch so the user sees the
-                  // spinner turn into their model list (or an error).
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    void startOllama();
-                  }}
-                  className="gap-1.5"
-                >
-                  {starting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
+            {groups.map((g) =>
+              g.connection.kind === "ollama" ? (
+                <Fragment key={g.connection.id}>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="flex items-center gap-1.5">
+                    {g.up ? (
+                      <CircleCheck className="h-3 w-3 text-emerald-500" />
+                    ) : (
+                      <CircleAlert className="h-3 w-3 text-amber-500" />
+                    )}
+                    {g.connection.name}
+                  </DropdownMenuLabel>
+                  {g.models.length === 0 && (
+                    <DropdownMenuItem disabled>
+                      {g.up ? "No models installed" : "Not running"}
+                    </DropdownMenuItem>
                   )}
-                  {starting ? "Starting Ollama…" : "Start Ollama"}
-                </DropdownMenuItem>
-                {startError && (
-                  <p className="px-2 pb-1 text-xs text-destructive">
-                    {startError}
-                  </p>
-                )}
-              </>
+                  {/* `=== false` rather than `!g.up`: it starts as null and we
+                      don't want the button flickering in before we know. */}
+                  {g.up === false && (
+                    <>
+                      <DropdownMenuItem
+                        disabled={starting}
+                        // Keep the menu open across the launch so the user sees the
+                        // spinner turn into their model list (or an error).
+                        onSelect={(e) => {
+                          e.preventDefault();
+                          void startOllama();
+                        }}
+                        className="gap-1.5"
+                      >
+                        {starting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" />
+                        )}
+                        {starting ? "Starting Ollama…" : "Start Ollama"}
+                      </DropdownMenuItem>
+                      {startError && (
+                        <p className="px-2 pb-1 text-xs text-destructive">
+                          {startError}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {g.models.map((m) => (
+                    <DropdownMenuItem key={`${g.connection.id}:${m.id}`} onSelect={() => select(g.connection.id, m.id)}>
+                      {m.label}
+                    </DropdownMenuItem>
+                  ))}
+                </Fragment>
+              ) : (
+                <Fragment key={g.connection.id}>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>{g.connection.name}</DropdownMenuLabel>
+                  {g.models.length === 0 && (
+                    <DropdownMenuItem disabled>{emptyConnectionLabel(g)}</DropdownMenuItem>
+                  )}
+                  {/* All of them: the menu scrolls, and typing a model's first
+                      letters jumps to it. A cap at 30 left OpenRouter's and
+                      OpenAI's later models with no way in. */}
+                  {g.models.map((m) => (
+                    <DropdownMenuItem key={`${g.connection.id}:${m.id}`} onSelect={() => select(g.connection.id, m.id)}>
+                      {m.label}
+                    </DropdownMenuItem>
+                  ))}
+                </Fragment>
+              ),
             )}
-            {ollamaModels.map((m) => (
-              <DropdownMenuItem key={`ollama:${m.id}`} onSelect={() => select("ollama", m.id)}>
-                {m.label}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>API</DropdownMenuLabel>
-            {openaiModels.length === 0 && (
-              <DropdownMenuItem disabled>
-                {openaiKeySet ? "No models" : "Not connected"}
-              </DropdownMenuItem>
-            )}
-            {/* All of them: the menu scrolls, and typing a model's first
-                letters jumps to it. A cap at 30 left OpenRouter's and
-                OpenAI's later models with no way in. */}
-            {openaiModels.map((m) => (
-              <DropdownMenuItem key={`openai:${m.id}`} onSelect={() => select("openai", m.id)}>
-                {m.label}
-              </DropdownMenuItem>
-            ))}
-            {ollamaModels.length === 0 && !openaiKeySet && (
+            {groups.every((g) => g.models.length === 0) && !groups.some((g) => g.keySet) && (
               <>
                 <DropdownMenuSeparator />
                 <div className="px-2 py-1.5">

@@ -6,18 +6,11 @@ import {
   type ProviderId,
   type Settings,
 } from "@/types";
-import {
-  getOpenAIKeyStatus,
-  getSettings,
-  setOpenAIKey as setOpenAIKeyCmd,
-  clearOpenAIKey as clearOpenAIKeyCmd,
-  setSetting,
-} from "@/lib/tauri";
+import { getSettings, setSetting } from "@/lib/tauri";
 import { pushRecentCommand } from "@/lib/commands/recency";
 import { useToastStore } from "./toastStore";
 
 interface SettingsState extends Settings {
-  openai_key_set: boolean;
   hydrated: boolean;
   /** Why the last hydrate couldn't read the settings, or null. The store
    *  then holds the defaults — `onboarding_completed: false` among them —
@@ -25,14 +18,7 @@ interface SettingsState extends Settings {
    *  or it writes its prompt and base URLs over the user's real ones. */
   loadError: string | null;
   hydrate: () => Promise<void>;
-  /** Ask the OS keyring whether an OpenAI key is stored (`openai_key_set`).
-   *  Kept out of `hydrate`: the read can sit behind an OS prompt — the macOS
-   *  Keychain asks again after an update — or a slow Secret Service, and only
-   *  the OpenAI model listing needs the answer. */
-  hydrateOpenAIKey: () => Promise<void>;
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => Promise<void>;
-  setOpenAIKey: (key: string) => Promise<void>;
-  clearOpenAIKey: () => Promise<void>;
   setProviderDefault: (provider: ProviderId, model: string) => Promise<void>;
   /** Note that a slash command just ran, so the palette can float it to the
    *  top next time. Fire-and-forget by design — see the implementation. */
@@ -41,7 +27,6 @@ interface SettingsState extends Settings {
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   ...DEFAULT_SETTINGS,
-  openai_key_set: false,
   hydrated: false,
   loadError: null,
 
@@ -80,12 +65,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 
-  hydrateOpenAIKey: async () => {
-    // A keyring that can't be read counts as no key stored.
-    const hasKey = await getOpenAIKeyStatus().catch(() => false);
-    set({ openai_key_set: hasKey });
-  },
-
   update: async (key, value) => {
     // Optimistic update so toggles / dropdowns feel instant (the SQLite write
     // is sub-millisecond but the React render shouldn't wait on the IPC
@@ -113,16 +92,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       if (key === "font_size") applyFontSize(prev as Settings["font_size"]);
       if (key === "background_style") applyBackground(prev as BackgroundStyle);
     }
-  },
-
-  setOpenAIKey: async (key: string) => {
-    await setOpenAIKeyCmd(key);
-    set({ openai_key_set: true });
-  },
-
-  clearOpenAIKey: async () => {
-    await clearOpenAIKeyCmd();
-    set({ openai_key_set: false });
   },
 
   setProviderDefault: async (provider, model) => {

@@ -1,0 +1,459 @@
+//! Settings → Providers: the named connections (`providersStore`). Ollama's
+//! card is always there (it can be switched off, not removed); any number of
+//! OpenAI-compatible connections can be added from a preset, edited, tested
+//! and removed, each with its own API key in the OS keyring.
+
+import { useRef, useState } from "react";
+import { ChevronDown, Loader2, Play, Plug, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { ConnTestResult, type ConnTestState } from "@/components/settings/ConnTest";
+import { SectionTitle, baseUrlProblem } from "@/components/settings/shared";
+import { PROVIDER_PRESETS, type ProviderPreset } from "@/lib/providerPresets";
+import { providerTest } from "@/lib/tauri";
+import { useModelsStore } from "@/stores/modelsStore";
+import { useProvidersStore } from "@/stores/providersStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { useToastStore } from "@/stores/toastStore";
+import type { ProviderConnection, ProviderKind } from "@/types";
+
+function toastError(title: string, e: unknown) {
+  useToastStore.getState().push({ kind: "error", title, body: e instanceof Error ? e.message : String(e) });
+}
+
+/** A new connection being filled in, from `preset`. */
+interface Draft {
+  preset: ProviderPreset;
+  name: string;
+  base_url: string;
+  key: string;
+}
+
+export function ProvidersTab() {
+  const connections = useProvidersStore((s) => s.connections);
+  const [draft, setDraft] = useState<Draft | null>(null);
+
+  return (
+    <>
+      <SectionTitle>Providers</SectionTitle>
+      <p className="-mt-3 text-[13px] text-foreground/55">
+        The servers Loach sends chats to. Each model picker lists the models of every connection switched on here.
+      </p>
+
+      {connections.map((c) => (
+        <ConnectionCard key={c.id} connection={c} />
+      ))}
+
+      {draft ? (
+        <DraftCard draft={draft} onChange={setDraft} onDone={() => setDraft(null)} />
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className="gap-1.5">
+              <Plus className="h-4 w-4" />
+              Add a connection
+              <ChevronDown className="h-4 w-4 opacity-60" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            {PROVIDER_PRESETS.map((p) => (
+              <DropdownMenuItem
+                key={p.id}
+                onSelect={() => setDraft({ preset: p, name: p.label, base_url: p.base_url, key: "" })}
+                className="flex flex-col items-start gap-0.5"
+              >
+                <span className="text-[13px]">{p.label}</span>
+                {p.base_url && <span className="font-mono text-xs text-foreground/55">{p.base_url}</span>}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
+  );
+}
+
+/** "Test connection" for a connection as typed. Results land only on the
+ *  run the latest edit belongs to: `bump` on every change. */
+function useConnTest() {
+  const [state, setState] = useState<ConnTestState>({ kind: "idle" });
+  // Bumped by every change to the card, so the old URL's answer can't
+  // arrive after an edit as if current.
+  const seq = useRef(0);
+  const bump = () => {
+    seq.current++;
+    setState({ kind: "idle" });
+  };
+  const run = async (args: Parameters<typeof providerTest>[0]) => {
+    const mine = ++seq.current;
+    setState({ kind: "testing" });
+    try {
+      const models = await providerTest(args);
+      if (seq.current === mine) setState({ kind: "ok", modelCount: models.length });
+    } catch (e) {
+      if (seq.current === mine) setState({ kind: "error", error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  return { state, bump, run };
+}
+
+function Card({ children }: { children: React.ReactNode }) {
+  return <div className="space-y-3 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">{children}</div>;
+}
+
+function KindTag({ kind }: { kind: ProviderKind }) {
+  return (
+    <span className="shrink-0 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] font-medium text-foreground/55">
+      {kind === "ollama" ? "Ollama" : "OpenAI-compatible"}
+    </span>
+  );
+}
+
+function TestButton({ test, disabled, onClick }: { test: ConnTestState; disabled?: boolean; onClick: () => void }) {
+  return (
+    <Button variant="outline" size="sm" onClick={onClick} disabled={disabled || test.kind === "testing"} className="gap-1.5">
+      {test.kind === "testing" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
+      Test connection
+    </Button>
+  );
+}
+
+function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
+  const save = useProvidersStore((s) => s.save);
+  const remove = useProvidersStore((s) => s.remove);
+  const setKey = useProvidersStore((s) => s.setKey);
+  const clearKey = useProvidersStore((s) => s.clearKey);
+  const keySet = useProvidersStore((s) => !!s.keySet[c.id]);
+  const autoLaunch = useSettingsStore((s) => s.ollama_auto_launch);
+  const updateSetting = useSettingsStore((s) => s.update);
+  const { confirm } = useConfirm();
+
+  const [name, setName] = useState(c.name);
+  const [url, setUrl] = useState(c.base_url);
+  const [pendingKey, setPendingKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const test = useConnTest();
+
+  const urlProblem = url.trim() === c.base_url ? null : baseUrlProblem(url.trim());
+  const dirty = name.trim() !== c.name || url.trim() !== c.base_url;
+  const takesKey = c.kind === "openai";
+
+  // Anything that changes what the connection reaches refreshes the pickers'
+  // lists and the Models page.
+  const refreshModels = () => void useModelsStore.getState().refresh();
+
+  const persist = async (fields: { name: string; base_url: string; enabled: boolean }) => {
+    setBusy(true);
+    try {
+      const saved = await save({ id: c.id, ...fields });
+      setName(saved.name);
+      setUrl(saved.base_url);
+      refreshModels();
+    } catch (e) {
+      toastError("Couldn't save the connection", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onRemove = async () => {
+    const ok = await confirm({
+      title: `Remove ${c.name}?`,
+      body: "Its API key is deleted from this computer. Chats, agents and Spaces using it keep their messages, and ask for another model on their next send.",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await remove(c.id);
+      refreshModels();
+    } catch (e) {
+      toastError("Couldn't remove the connection", e);
+    }
+  };
+
+  const onSaveKey = async () => {
+    setBusy(true);
+    try {
+      await setKey(c.id, pendingKey);
+      setPendingKey("");
+      test.bump();
+      refreshModels();
+    } catch (e) {
+      // Keep `pendingKey` so the user can retry without retyping.
+      toastError("Couldn't save API key", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onClearKey = async () => {
+    // Loach never shows a stored key, and most hosted providers won't show it
+    // again either: right beside Save, one slip cost a new key.
+    const ok = await confirm({
+      title: "Remove the stored API key?",
+      body: "Loach can't show it again: you'll need to paste it in again to use this endpoint.",
+      confirmLabel: "Remove key",
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await clearKey(c.id);
+      test.bump();
+      refreshModels();
+    } catch (e) {
+      toastError("Couldn't clear API key", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Connection name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="h-8 max-w-[240px] font-medium"
+        />
+        <KindTag kind={c.kind} />
+        <div className="ml-auto flex items-center gap-2">
+          <Switch
+            checked={c.enabled}
+            disabled={busy}
+            onCheckedChange={(next) => void persist({ name: c.name, base_url: c.base_url, enabled: next })}
+            aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+          />
+          {c.kind !== "ollama" && (
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/55" onClick={() => void onRemove()} aria-label={`Remove ${c.name}`}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div>
+        <Label htmlFor={`provider-url-${c.id}`}>Base URL</Label>
+        <Input
+          id={`provider-url-${c.id}`}
+          className="mt-1.5"
+          value={url}
+          onChange={(e) => {
+            setUrl(e.target.value);
+            test.bump();
+          }}
+          placeholder={c.kind === "ollama" ? "http://localhost:11434" : "https://api.openai.com/v1"}
+          aria-invalid={!!urlProblem}
+          spellCheck={false}
+        />
+        {urlProblem && <p className="mt-1.5 text-xs text-destructive">{urlProblem}</p>}
+        {c.kind === "ollama" && (
+          <p className="mt-1.5 text-xs text-foreground/50">
+            Auto-detected on app launch. Leave default unless you run Ollama remotely.
+          </p>
+        )}
+      </div>
+
+      {takesKey && (
+        <div>
+          <Label htmlFor={`provider-key-${c.id}`}>API key</Label>
+          <div className="mt-1.5 flex gap-2">
+            <Input
+              id={`provider-key-${c.id}`}
+              type="password"
+              placeholder={keySet ? "•••••••• (stored)" : "sk-…"}
+              value={pendingKey}
+              onChange={(e) => setPendingKey(e.target.value)}
+            />
+            <Button disabled={busy || !pendingKey} onClick={() => void onSaveKey()}>
+              Save
+            </Button>
+            {keySet && (
+              <Button variant="outline" disabled={busy} onClick={() => void onClearKey()}>
+                Clear
+              </Button>
+            )}
+          </div>
+          <p className="mt-1.5 text-xs text-foreground/50">
+            Leave blank for local servers (llama.cpp, LM Studio, vLLM). Only required for hosted providers.
+          </p>
+        </div>
+      )}
+
+      {c.kind === "ollama" && (
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <Label htmlFor="setting-ollama-auto-launch" className="flex items-center gap-1.5">
+              <Play className="h-3.5 w-3.5 text-foreground/60" />
+              Auto-launch Ollama
+            </Label>
+            <p className="mt-1 text-xs text-foreground/50">
+              Start Ollama when Loach opens, if it isn't already running. Only works when the base URL above points at
+              this computer. You can always start it by hand from the model picker.
+            </p>
+          </div>
+          <Switch
+            id="setting-ollama-auto-launch"
+            checked={autoLaunch}
+            onCheckedChange={(next) => void updateSetting("ollama_auto_launch", next)}
+            className="shrink-0"
+            aria-label={autoLaunch ? "Disable auto-launching Ollama" : "Enable auto-launching Ollama"}
+          />
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <TestButton
+          test={test.state}
+          disabled={!!urlProblem}
+          onClick={() =>
+            void test.run({ id: c.id, kind: c.kind, base_url: url.trim(), api_key: pendingKey || undefined })
+          }
+        />
+        {dirty && (
+          <>
+            <Button
+              size="sm"
+              disabled={busy || !!urlProblem || !name.trim()}
+              onClick={() => void persist({ name: name.trim(), base_url: url.trim(), enabled: c.enabled })}
+            >
+              Save changes
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setName(c.name);
+                setUrl(c.base_url);
+                test.bump();
+              }}
+            >
+              Cancel
+            </Button>
+          </>
+        )}
+      </div>
+      {test.state.kind !== "idle" && test.state.kind !== "testing" && (
+        <ConnTestResult result={test.state} kind={c.kind} providerLabel={name.trim() || c.name} />
+      )}
+    </Card>
+  );
+}
+
+function DraftCard({
+  draft,
+  onChange,
+  onDone,
+}: {
+  draft: Draft;
+  onChange: (d: Draft) => void;
+  onDone: () => void;
+}) {
+  const save = useProvidersStore((s) => s.save);
+  const setKey = useProvidersStore((s) => s.setKey);
+  const [busy, setBusy] = useState(false);
+  const test = useConnTest();
+  const url = draft.base_url.trim();
+  const urlProblem = url ? baseUrlProblem(url) : null;
+
+  const edit = (patch: Partial<Draft>) => {
+    onChange({ ...draft, ...patch });
+    test.bump();
+  };
+
+  const add = async () => {
+    setBusy(true);
+    try {
+      const saved = await save({
+        kind: "openai",
+        preset: draft.preset.id,
+        name: draft.name.trim(),
+        base_url: url,
+        enabled: true,
+      });
+      if (draft.key.trim()) {
+        try {
+          await setKey(saved.id, draft.key);
+        } catch (e) {
+          // The connection is there; only its key isn't. Its card offers Save.
+          toastError(`${saved.name} was added, but its API key couldn't be saved`, e);
+        }
+      }
+      void useModelsStore.getState().refresh();
+      onDone();
+    } catch (e) {
+      toastError("Couldn't add the connection", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Connection name"
+          value={draft.name}
+          onChange={(e) => edit({ name: e.target.value })}
+          className="h-8 max-w-[240px] font-medium"
+          autoFocus
+        />
+        <KindTag kind="openai" />
+      </div>
+      <div>
+        <Label htmlFor="provider-url-new">Base URL</Label>
+        <Input
+          id="provider-url-new"
+          className="mt-1.5"
+          value={draft.base_url}
+          onChange={(e) => edit({ base_url: e.target.value })}
+          placeholder="https://…/v1"
+          aria-invalid={!!urlProblem}
+          spellCheck={false}
+        />
+        {urlProblem && <p className="mt-1.5 text-xs text-destructive">{urlProblem}</p>}
+      </div>
+      <div>
+        <Label htmlFor="provider-key-new">API key</Label>
+        <Input
+          id="provider-key-new"
+          className="mt-1.5"
+          type="password"
+          placeholder="sk-…"
+          value={draft.key}
+          onChange={(e) => edit({ key: e.target.value })}
+        />
+        <p className="mt-1.5 text-xs text-foreground/50">
+          Leave blank for local servers (llama.cpp, LM Studio, vLLM). Only required for hosted providers.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <TestButton
+          test={test.state}
+          disabled={!url || !!urlProblem}
+          onClick={() => void test.run({ kind: "openai", base_url: url, api_key: draft.key || undefined })}
+        />
+        <Button size="sm" disabled={busy || !url || !!urlProblem || !draft.name.trim()} onClick={() => void add()}>
+          Add connection
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+      {test.state.kind !== "idle" && test.state.kind !== "testing" && (
+        <ConnTestResult result={test.state} kind="openai" providerLabel={draft.name.trim() || draft.preset.label} />
+      )}
+    </Card>
+  );
+}

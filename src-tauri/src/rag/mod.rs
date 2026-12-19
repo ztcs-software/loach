@@ -580,7 +580,7 @@ mod tests {
     // query timeout before falling back to keyword search.
     #[test]
     fn a_failed_query_embedding_holds_off_the_next_for_a_while() {
-        let cfg = |url: &str| embed::EmbedConfig { provider: "ollama".into(), model: "m".into(), base_url: url.into() };
+        let cfg = |url: &str| embed::EmbedConfig { provider: "ollama".into(), kind: crate::providers::registry::ProviderKind::Ollama, model: "m".into(), base_url: url.into() };
         let (lan, local) = (cfg("http://lan:11434"), cfg("http://localhost:11434"));
         let down = embed::EmbedError { message: "error sending request".into(), refused: false };
         let t0 = Instant::now();

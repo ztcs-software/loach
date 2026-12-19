@@ -70,7 +70,7 @@ function makeTask() {
     id: "task-A",
     sessionId: "sess-A",
     userMsgId: "user-A",
-    request: { provider: "ollama", model: "m", base_url: "http://x", system_prompt: null, messages: [], params: {} },
+    request: { provider: "ollama", model: "m", system_prompt: null, messages: [], params: {} },
   } as unknown as Parameters<typeof __testing.startTask>[0];
 }
 

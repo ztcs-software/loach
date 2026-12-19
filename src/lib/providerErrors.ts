@@ -16,11 +16,6 @@
 
 import type { ProviderId } from "@/types";
 
-const PROVIDER_LABEL: Record<ProviderId, string> = {
-  ollama: "Ollama",
-  openai: "OpenAI",
-};
-
 interface Mapping {
   /** Substrings searched in the raw error message (lowercased). The order of
    *  the rules matters — first match wins, so put the most specific ones
@@ -165,20 +160,21 @@ export function replayableReply(content: string): string {
  * Build the `_⚠ … _` Markdown-italicised error line that ends up inside the
  * assistant message bubble. The line is always:
  *
- *   `_⚠ <Provider>[ (<url>)] — <friendly>_`
+ *   `_⚠ <Connection>[ (<url>)] — <friendly>_`
  *
- * with an optional bracketed URL when the call site knows it (we usually do
- * for Ollama; OpenAI uses the user-configured base URL too). When no rule
- * matches, the friendly tail is just the original `raw` message — we never
- * blank out information the provider gave us.
+ * named by the connection's own name (`label`; its id when the call site has
+ * none), with an optional bracketed URL when the call site knows it. When no
+ * rule matches, the friendly tail is just the original `raw` message — we
+ * never blank out information the provider gave us.
  */
 export function formatProviderError(opts: {
   provider: ProviderId;
+  label?: string;
   baseUrl?: string;
   raw: string;
 }): string {
   const { provider, baseUrl, raw } = opts;
-  const label = PROVIDER_LABEL[provider] ?? provider;
+  const label = opts.label || provider;
   const hay = raw.toLowerCase();
   const matched = MAPPINGS.find((m) =>
     m.match.some((needle) => matchNeedle(hay, needle)),

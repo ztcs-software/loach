@@ -364,7 +364,7 @@ mod tests {
     // kept searches on the new one from embedding their query.
     #[test]
     fn an_error_holds_only_for_the_server_it_came_from() {
-        let cfg = |url: &str| EmbedConfig { provider: "ollama".into(), model: "m".into(), base_url: url.into() };
+        let cfg = |url: &str| EmbedConfig { provider: "ollama".into(), kind: crate::providers::registry::ProviderKind::Ollama, model: "m".into(), base_url: url.into() };
         let (old, new) = (cfg("http://lan:11434"), cfg("http://localhost:11434"));
         let status = IndexStatus {
             model: Some(old.model_label()),

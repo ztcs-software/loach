@@ -20,8 +20,7 @@ const VERSION =
 const WRAP = [
   "startChatStream",
   "getSettings",
-  "ollamaProbe",
-  "ollamaListModels",
+  "providerModels",
   "ollamaShowModel",
   "listAgents",
   "systemInfo",

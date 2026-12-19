@@ -35,7 +35,8 @@ import { ChipDivider, PersonaChip, ToneChip } from "./ComposerChip";
 import { Markdown, StreamingMarkdown } from "./Markdown";
 import { fileToAttachment, FileTooLargeError } from "@/lib/files";
 import { logger } from "@/lib/logger";
-import { ollamaListModels, ollamaProbe } from "@/lib/tauri";
+import { providerModels } from "@/lib/tauri";
+import { useOllamaBaseUrl } from "@/stores/providersStore";
 import {
   DEFAULT_PERSONA_ID,
   getPersona,
@@ -54,6 +55,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpeechStore } from "@/stores/speechStore";
 import {
   DEFAULT_PARAMS,
+  OLLAMA_ID,
   type Attachment,
   type GenerationParams,
   type ModelInfo,
@@ -222,7 +224,7 @@ function isLoopbackUrl(baseUrl: string): boolean {
 function ModelPicker() {
   const model = usePrivateChatStore((s) => s.model);
   const setModel = usePrivateChatStore((s) => s.setModel);
-  const ollamaBaseUrl = useSettingsStore((s) => s.ollama_base_url);
+  const ollamaBaseUrl = useOllamaBaseUrl();
 
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [up, setUp] = useState<boolean | null>(null);
@@ -234,16 +236,14 @@ function ModelPicker() {
       const id = ++reqId.current;
       setLoading(true);
       try {
-        const probe = await ollamaProbe(ollamaBaseUrl).catch(() => false);
+        // A listing that fails is a server that's down (or switched off).
+        const listed = await providerModels(OLLAMA_ID).catch(() => null);
         if (id !== reqId.current) return;
-        setUp(probe);
-        if (probe) {
+        setUp(listed !== null);
+        if (listed) {
           // Cloud tags are left out: Ollama forwards them to ollama.com, and
           // nothing typed here should leave the Ollama server.
-          const m = (await ollamaListModels(ollamaBaseUrl).catch(() => [])).filter(
-            (x) => !isCloudModel(x.id),
-          );
-          if (id !== reqId.current) return;
+          const m = listed.filter((x) => !isCloudModel(x.id));
           setModels(m);
           // Auto-pick a default model if none chosen yet — the user shouldn't
           // have to open the dropdown just to send their first message. Prefer
@@ -270,12 +270,13 @@ function ModelPicker() {
         setLoading(false);
       }
     },
-    [ollamaBaseUrl, setModel],
+    [setModel],
   );
 
+  // Again whenever the Ollama connection's server changes.
   useEffect(() => {
     refresh();
-  }, [refresh]);
+  }, [refresh, ollamaBaseUrl]);
 
   // Warm modelDefaults + modelCapabilities for the picked model so the
   // sidebar's source-info banner and the Thinking row can read them
@@ -404,7 +405,7 @@ function PrivateChatBody() {
   const messages = usePrivateChatStore((s) => s.messages);
   const isStreaming = usePrivateChatStore((s) => s.isStreaming);
   const streamingId = usePrivateChatStore((s) => s.streamingMessageId);
-  const ollamaBaseUrl = useSettingsStore((s) => s.ollama_base_url);
+  const ollamaBaseUrl = useOllamaBaseUrl();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 

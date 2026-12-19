@@ -1,0 +1,165 @@
+// The provider registry as the renderer holds it (`providersStore`):
+//
+//   - The connections load without asking the keyring. Inside the settings
+//     hydrate, the OpenAI-key read held back the theme, onboarding and the
+//     model preload for as long as the OS keyring took — a macOS Keychain
+//     prompt after an update; the same goes for every connection's key now.
+//   - Saving keeps the list in the backend's order; removing drops the key
+//     flag with the row.
+//   - Which connections the model listing asks, and how an id reads when its
+//     connection isn't loaded.
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { ProviderConnection } from "@/types";
+
+const conn = (id: string, fields: Partial<ProviderConnection> = {}): ProviderConnection => ({
+  id,
+  kind: id === "ollama" ? "ollama" : "openai",
+  preset: null,
+  name: id.toUpperCase(),
+  base_url: `http://${id}.lan/v1`,
+  enabled: true,
+  sort_order: 0,
+  options_json: null,
+  created_at: 0,
+  updated_at: 0,
+  ...fields,
+});
+
+const mocks = vi.hoisted(() => ({
+  providersList: vi.fn<() => Promise<ProviderConnection[]>>(),
+  providersKeyStatus: vi.fn<() => Promise<Record<string, boolean>>>(),
+  providerSave: vi.fn(),
+  providerDelete: vi.fn(() => Promise.resolve()),
+  providerSetKey: vi.fn(() => Promise.resolve()),
+  providerClearKey: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock("@/lib/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/tauri")>();
+  return { ...actual, ...mocks };
+});
+
+import {
+  isListable,
+  kindOf,
+  labelOf,
+  ollamaBaseUrl,
+  useProvidersStore,
+} from "./providersStore";
+
+beforeEach(() => {
+  for (const m of Object.values(mocks)) m.mockReset();
+  mocks.providerDelete.mockResolvedValue(undefined);
+  mocks.providerSetKey.mockResolvedValue(undefined);
+  mocks.providerClearKey.mockResolvedValue(undefined);
+  useProvidersStore.setState({ connections: [], keySet: {}, hydrated: false });
+});
+
+describe("hydrating the connections", () => {
+  it("loads them without asking the keyring", async () => {
+    mocks.providersList.mockResolvedValue([conn("ollama"), conn("openai")]);
+    mocks.providersKeyStatus.mockReturnValue(new Promise(() => {})); // a prompt nobody answers
+    await useProvidersStore.getState().hydrate();
+    const s = useProvidersStore.getState();
+    expect(s.hydrated).toBe(true);
+    expect(s.connections.map((c) => c.id)).toEqual(["ollama", "openai"]);
+    expect(mocks.providersKeyStatus).not.toHaveBeenCalled();
+  });
+
+  it("reads the key flags from the keyring, and an unreadable keyring as none", async () => {
+    mocks.providersKeyStatus.mockResolvedValue({ openai: true, gemini: false });
+    await useProvidersStore.getState().hydrateKeys();
+    expect(useProvidersStore.getState().keySet).toEqual({ openai: true, gemini: false });
+
+    mocks.providersKeyStatus.mockRejectedValue(new Error("Secret Service unavailable"));
+    await useProvidersStore.getState().hydrateKeys();
+    expect(useProvidersStore.getState().keySet).toEqual({});
+  });
+
+  it("still finishes when the list can't be read", async () => {
+    mocks.providersList.mockRejectedValue(new Error("db locked"));
+    await useProvidersStore.getState().hydrate();
+    expect(useProvidersStore.getState().hydrated).toBe(true);
+  });
+});
+
+describe("changing connections", () => {
+  beforeEach(() => {
+    useProvidersStore.setState({
+      connections: [conn("ollama"), conn("openai"), conn("gemini")],
+      keySet: { openai: true, gemini: true },
+    });
+  });
+
+  it("saves a connection in place, and adds a new one last", async () => {
+    mocks.providerSave.mockResolvedValueOnce(conn("openai", { name: "OpenRouter" }));
+    await useProvidersStore.getState().save({ id: "openai", name: "OpenRouter", base_url: "x", enabled: true });
+    expect(useProvidersStore.getState().connections.map((c) => c.name)).toEqual(["OLLAMA", "OpenRouter", "GEMINI"]);
+
+    mocks.providerSave.mockResolvedValueOnce(conn("lm-studio"));
+    const added = await useProvidersStore
+      .getState()
+      .save({ kind: "openai", preset: "lmstudio", name: "LM Studio", base_url: "x", enabled: true });
+    expect(added.id).toBe("lm-studio");
+    expect(useProvidersStore.getState().connections.map((c) => c.id)).toEqual(["ollama", "openai", "gemini", "lm-studio"]);
+  });
+
+  it("leaves the list as it was when a save is refused", async () => {
+    mocks.providerSave.mockRejectedValueOnce(new Error("Enter a full base URL"));
+    await expect(
+      useProvidersStore.getState().save({ id: "openai", name: "x", base_url: "nope", enabled: true }),
+    ).rejects.toThrow("base URL");
+    expect(useProvidersStore.getState().connections.map((c) => c.name)).toEqual(["OLLAMA", "OPENAI", "GEMINI"]);
+  });
+
+  it("removes a connection with its key flag", async () => {
+    await useProvidersStore.getState().remove("gemini");
+    const s = useProvidersStore.getState();
+    expect(s.connections.map((c) => c.id)).toEqual(["ollama", "openai"]);
+    expect(s.keySet).toEqual({ openai: true });
+    expect(mocks.providerDelete).toHaveBeenCalledWith("gemini");
+  });
+
+  it("flips a key flag only once the keyring took the change", async () => {
+    mocks.providerSetKey.mockRejectedValueOnce(new Error("keyring locked"));
+    await expect(useProvidersStore.getState().setKey("ollama", "k")).rejects.toThrow();
+    expect(useProvidersStore.getState().keySet.ollama).toBeUndefined();
+    await useProvidersStore.getState().clearKey("openai");
+    expect(useProvidersStore.getState().keySet.openai).toBe(false);
+  });
+});
+
+describe("reading a connection by id", () => {
+  it("names and types a loaded one by its row", () => {
+    useProvidersStore.setState({ connections: [conn("ollama", { base_url: "http://gpu:11434" }), conn("lm-studio", { name: "LM Studio" })] });
+    expect(labelOf("lm-studio")).toBe("LM Studio");
+    expect(kindOf("lm-studio")).toBe("openai");
+    expect(kindOf("ollama")).toBe("ollama");
+    expect(ollamaBaseUrl()).toBe("http://gpu:11434");
+  });
+
+  it("falls back sensibly for one that isn't loaded (yet, or any more)", () => {
+    expect(labelOf("ollama")).toBe("Ollama");
+    expect(labelOf("gone")).toBe("gone");
+    expect(labelOf(null)).toBe("");
+    // Only Ollama's own id reads as Ollama.
+    expect(kindOf("ollama")).toBe("ollama");
+    expect(kindOf("gone")).toBe("openai");
+    expect(ollamaBaseUrl()).toBe("http://localhost:11434");
+  });
+});
+
+describe("which connections the model listing asks", () => {
+  it("asks Ollama, one with a key, and one on a server of its own", () => {
+    expect(isListable(conn("ollama"), {})).toBe(true);
+    expect(isListable(conn("lm-studio", { base_url: "http://localhost:1234/v1" }), {})).toBe(true);
+    expect(isListable(conn("openai", { base_url: "https://api.openai.com/v1" }), { openai: true })).toBe(true);
+  });
+
+  it("skips OpenAI itself without a key, and anything switched off", () => {
+    expect(isListable(conn("openai", { base_url: "https://api.openai.com/v1" }), {})).toBe(false);
+    expect(isListable(conn("ollama", { enabled: false }), {})).toBe(false);
+    expect(isListable(conn("openai", { enabled: false }), { openai: true })).toBe(false);
+  });
+});

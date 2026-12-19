@@ -2,9 +2,12 @@ use anyhow::{anyhow, Result};
 use keyring::Entry;
 
 const SERVICE: &str = "dev.loach.app";
-const OPENAI_ACCOUNT: &str = "openai_api_key";
+/// The account 1.8.0 kept its one OpenAI-compatible key under. It stays the
+/// account of the connection with that id, `openai`, so upgrading needs no
+/// keyring migration.
+const LEGACY_OPENAI_ACCOUNT: &str = "openai_api_key";
 
-/// Hard cap on the stored OpenAI API key. Real keys are a few dozen
+/// Hard cap on a stored API key. Real keys are a few dozen
 /// characters; this gives a lot of headroom for future longer-key formats
 /// while still rejecting a renderer that tries to OOM the keyring (or
 /// log file) by stuffing megabytes of garbage in.
@@ -27,8 +30,8 @@ fn key_fits(key: &str) -> bool {
 /// `LazyLock`) and keeps a failure for good. On Linux that's a Secret Service
 /// connect, so a session bus or keyring daemon that wasn't up yet at the first
 /// call failed every later one with `NoDefaultStore` until a restart — the
-/// lock read as unconfigured on installs without the marker file, and the
-/// OpenAI key couldn't be read or saved. keyring-core's default store can be
+/// lock read as unconfigured on installs without the marker file, and API
+/// keys couldn't be read or saved. keyring-core's default store can be
 /// replaced at any time, so on that error connect again and build the entry
 /// on the new store; a connect that still fails is retried on the next call.
 pub fn keyring_entry(service: &str, user: &str) -> keyring::Result<Entry> {
@@ -45,31 +48,41 @@ pub fn keyring_entry(service: &str, user: &str) -> keyring::Result<Entry> {
     entry
 }
 
-fn entry() -> Result<Entry> {
-    Ok(keyring_entry(SERVICE, OPENAI_ACCOUNT)?)
+/// The keyring account of connection `id`'s API key: `provider_key:<id>`,
+/// or the legacy account for `openai`.
+fn account(id: &str) -> String {
+    if id == crate::providers::registry::LEGACY_OPENAI_ID {
+        LEGACY_OPENAI_ACCOUNT.to_string()
+    } else {
+        format!("provider_key:{id}")
+    }
 }
 
-pub fn set_openai_key(key: &str) -> Result<()> {
+fn entry(id: &str) -> Result<Entry> {
+    Ok(keyring_entry(SERVICE, &account(id))?)
+}
+
+pub fn set_provider_key(id: &str, key: &str) -> Result<()> {
     // Reject empty strings up-front. The keyring would happily store
-    // `""` and `has_openai_key()` would then return `true`, leading to
-    // `bearer_auth("")` being sent to OpenAI on every request — confusing
-    // 401 to debug. Trim first so a key that's all whitespace also fails.
+    // `""` and `has_provider_key()` would then return `true`, leading to
+    // `bearer_auth("")` being sent on every request — a confusing 401 to
+    // debug. Trim first so a key that's all whitespace also fails.
     let trimmed = key.trim();
     if trimmed.is_empty() {
-        return Err(anyhow!("OpenAI API key is empty"));
+        return Err(anyhow!("The API key is empty"));
     }
     if !key_fits(trimmed) {
         return Err(anyhow!(
-            "OpenAI API key is unusually long ({} chars) — refusing to store",
+            "The API key is unusually long ({} chars) — refusing to store",
             trimmed.len()
         ));
     }
-    entry()?.set_password(trimmed)?;
+    entry(id)?.set_password(trimmed)?;
     Ok(())
 }
 
-pub fn get_openai_key() -> Result<Option<String>> {
-    match entry()?.get_password() {
+pub fn get_provider_key(id: &str) -> Result<Option<String>> {
+    match entry(id)?.get_password() {
         // Defensive: if an older build (or a manually-edited keyring
         // entry) somehow left an empty string in place, treat it as
         // "no key set" so callers don't send a bare `Authorization:
@@ -81,12 +94,12 @@ pub fn get_openai_key() -> Result<Option<String>> {
     }
 }
 
-pub fn has_openai_key() -> bool {
-    matches!(get_openai_key(), Ok(Some(_)))
+pub fn has_provider_key(id: &str) -> bool {
+    matches!(get_provider_key(id), Ok(Some(_)))
 }
 
-pub fn clear_openai_key() -> Result<()> {
-    match entry()?.delete_credential() {
+pub fn clear_provider_key(id: &str) -> Result<()> {
+    match entry(id)?.delete_credential() {
         Ok(_) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.into()),
@@ -99,6 +112,15 @@ mod tests {
 
     /// A key Windows Credential Manager can't hold is refused here with the
     /// friendly message, not by the keyring with a raw `TooLong`.
+    /// `openai` keeps 1.8.0's account, so its key is read without a
+    /// migration; every other connection gets its own.
+    #[test]
+    fn the_openai_connection_keeps_the_legacy_account() {
+        assert_eq!(account("openai"), "openai_api_key");
+        assert_eq!(account("gemini"), "provider_key:gemini");
+        assert_eq!(account("openai-2"), "provider_key:openai-2");
+    }
+
     #[test]
     fn key_length_matches_the_platform_limit() {
         assert!(key_fits("sk-proj-abc"));

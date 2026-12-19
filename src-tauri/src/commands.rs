@@ -13,6 +13,7 @@ use crate::db::{
 };
 use crate::rag::{self, indexer::IndexStatus};
 use crate::mcp::{self, McpTestResult};
+use crate::providers::registry::{self, ProviderKind};
 use crate::providers::{self, ChatRequest, ModelInfo};
 use crate::secrets;
 use crate::security::{self, LockMethod, LockStatus};
@@ -48,7 +49,7 @@ pub async fn create_session(
     state: State<'_, AppState>,
     args: CreateSessionArgs,
 ) -> Result<Session, String> {
-    validate_provider(&args.provider)?;
+    validate_provider(&state.db, &args.provider)?;
     crate::agent::check_ref(&state.db, args.agent_id.as_deref())?;
     let title = args.title.unwrap_or_else(|| "New chat".to_string());
     let mut session = state
@@ -113,7 +114,10 @@ pub async fn export_agent(app: AppHandle, state: State<'_, AppState>, id: String
 /// Read an agent file the user picks into fields for a new agent's editor
 /// — nothing is saved until they save it there. `None` when they cancel.
 #[tauri::command]
-pub async fn import_agent(app: AppHandle) -> Result<Option<crate::agent::file::ImportedAgent>, String> {
+pub async fn import_agent(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<crate::agent::file::ImportedAgent>, String> {
     use tauri_plugin_dialog::DialogExt;
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog().file().add_filter("Agent", &["md", "markdown"]).blocking_pick_file()
@@ -138,7 +142,9 @@ pub async fn import_agent(app: AppHandle) -> Result<Option<crate::agent::file::I
     })
     .await
     .map_err(|e| format!("read task panicked: {e}"))??;
-    crate::agent::file::parse(&text, &stem).map(Some)
+    let mut agent = crate::agent::file::parse(&text, &stem)?;
+    agent.forget_unknown_provider(|p| state.db.has_provider_connection(p));
+    Ok(Some(agent))
 }
 
 /// How many chats and Spaces name each agent, for its card and the delete
@@ -221,7 +227,7 @@ pub async fn update_session_model(
     state: State<'_, AppState>,
     args: UpdateSessionModelArgs,
 ) -> Result<(), String> {
-    validate_provider(&args.provider)?;
+    validate_provider(&state.db, &args.provider)?;
     state
         .db
         .update_session_model(&args.id, &args.provider, &args.model)
@@ -740,7 +746,17 @@ pub async fn list_agents(state: State<'_, AppState>) -> Result<Vec<Agent>, Strin
 #[tauri::command]
 pub async fn create_agent(state: State<'_, AppState>, fields: AgentFields) -> Result<Agent, String> {
     let fields = crate::agent::check_fields(fields)?;
+    check_agent_provider(&state.db, &fields)?;
     state.db.create_agent(&fields).map_err(err)
+}
+
+/// An agent's model names a connection that exists (`check_fields` has
+/// checked the rest).
+fn check_agent_provider(db: &crate::db::Database, fields: &AgentFields) -> Result<(), String> {
+    match fields.provider.as_deref() {
+        Some(p) if !db.has_provider_connection(p) => Err(format!("unknown provider `{p}`")),
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -750,6 +766,7 @@ pub async fn update_agent(
     fields: AgentFields,
 ) -> Result<(), String> {
     let fields = crate::agent::check_fields(fields)?;
+    check_agent_provider(&state.db, &fields)?;
     if state.db.update_agent(&id, &fields).map_err(err)? {
         Ok(())
     } else {
@@ -978,11 +995,12 @@ pub async fn export_session(
 /// clear validation error.
 /// A chat's provider, checked where one is stored (as `validate_role` is for
 /// messages): an unknown one was stored as given, and the chat could only
-/// fail on its next send.
-fn validate_provider(provider: &str) -> Result<(), String> {
-    match provider {
-        "ollama" | "openai" => Ok(()),
-        other => Err(format!("unknown provider `{other}` (expected ollama or openai)")),
+/// fail on its next send. Any connection that exists, switched off or not.
+fn validate_provider(db: &crate::db::Database, provider: &str) -> Result<(), String> {
+    if db.has_provider_connection(provider) {
+        Ok(())
+    } else {
+        Err(format!("unknown provider `{provider}`"))
     }
 }
 
@@ -1270,9 +1288,9 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, 
 /// adding a new user-facing setting.
 ///
 /// The allowlist is a defence against a compromised renderer planting
-/// arbitrary KV rows. It does not stop `openai_base_url` itself from being
-/// rewritten — that key is user-editable — so a snapshot import keeps the
-/// current value while a key is stored (`keep_current_openai_base_url`).
+/// arbitrary KV rows. Provider base URLs aren't settings: they live on the
+/// connection rows (`provider_save`), and a snapshot import keeps the URL of
+/// every connection with a stored key (`keep_keyed_connection_urls`).
 /// With this gate in place, the only
 /// way to write a setting from the UI is to use a known key — a future
 /// settings consumer that forgets its own validation can't be exploited
@@ -1283,9 +1301,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "theme",
     "background_style",
     "font_size",
-    "ollama_base_url",
     "ollama_auto_launch",
-    "openai_base_url",
     "global_system_prompt",
     "default_provider",
     "default_model",
@@ -1345,49 +1361,273 @@ pub async fn set_setting(
     if key == crate::tools::fs::SETTING_KEY && value != "true" {
         state.approvals.revoke_all();
     }
-    // A different embedding model (or endpoint) means different vectors.
-    if matches!(
-        key.as_str(),
-        "embedding_provider" | "embedding_model" | "ollama_base_url" | "openai_base_url"
-    ) {
+    // A different embedding model (or connection) means different vectors.
+    if matches!(key.as_str(), "embedding_provider" | "embedding_model") {
         state.indexer.wake();
     }
     Ok(())
 }
 
+// ---------- provider connections ----------
+//
+// The registry of named connections (`providers::registry`). Rows in
+// SQLite, keys in the OS keyring under the connection's id. Every keyring
+// call blocks on the OS credential store — on Linux a DBus round-trip to the
+// Secret Service that can stall for hundreds of ms if `gnome-keyring-daemon`
+// is unlocking a profile or the user is on a slow Polkit prompt — so each
+// runs on the blocking pool.
+
 #[tauri::command]
-pub async fn set_openai_key(state: State<'_, AppState>, key: String) -> Result<(), String> {
-    // Keyring calls block on the OS credential store — on Linux that's
-    // a DBus round-trip to the Secret Service which can stall for
-    // hundreds of ms if `gnome-keyring-daemon` is unlocking a profile or
-    // the user is on a slow Polkit prompt. Don't run that on the tokio
-    // runtime; offload to the blocking pool.
-    tokio::task::spawn_blocking(move || secrets::set_openai_key(&key))
+pub async fn providers_list(state: State<'_, AppState>) -> Result<Vec<crate::db::ProviderConnection>, String> {
+    state.db.list_provider_connections().map_err(err)
+}
+
+/// Which connections have an API key stored, by id, for every connection of
+/// a kind that takes one. Kept apart from `providers_list`: the read can sit
+/// behind an OS prompt — the macOS Keychain asks again after an update — or
+/// a slow Secret Service, and only the model listing and the Providers tab
+/// need the answer. A keyring that can't be read counts as no key.
+#[tauri::command]
+pub async fn providers_key_status(state: State<'_, AppState>) -> Result<HashMap<String, bool>, String> {
+    let ids: Vec<String> = state
+        .db
+        .list_provider_connections()
+        .map_err(err)?
+        .into_iter()
+        .filter(|c| ProviderKind::parse(&c.kind).is_some_and(ProviderKind::takes_key))
+        .map(|c| c.id)
+        .collect();
+    tokio::task::spawn_blocking(move || ids.into_iter().map(|id| {
+        let set = secrets::has_provider_key(&id);
+        (id, set)
+    }).collect())
+    .await
+    .map_err(|e| format!("providers_key_status task panicked: {e}"))
+}
+
+/// A connection as the Providers tab sends it: with `id` to save one, without
+/// to add one (`kind` and `preset` are read only then).
+#[derive(Debug, Deserialize)]
+pub struct ProviderInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub preset: Option<String>,
+    pub name: String,
+    pub base_url: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// A connection's name on one line, and its base URL trimmed: an http(s)
+/// URL that parses.
+fn check_provider_fields(name: &str, base_url: &str) -> Result<(String, String), String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err("Give the connection a name.".into());
+    }
+    if name.chars().count() > registry::MAX_NAME_CHARS {
+        return Err(format!("A connection's name can be at most {} characters.", registry::MAX_NAME_CHARS));
+    }
+    let base_url = base_url.trim().to_string();
+    if base_url.chars().count() > registry::MAX_BASE_URL_CHARS {
+        return Err("That base URL is too long.".into());
+    }
+    match reqwest::Url::parse(&base_url) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") => Ok((name, base_url)),
+        _ => Err("Enter a full base URL, starting with http:// or https://.".into()),
+    }
+}
+
+/// Add or save a connection. A new one is OpenAI-compatible (Ollama has its
+/// one connection already) and gets an id from its preset or name
+/// (`registry::new_id`).
+#[tauri::command]
+pub async fn provider_save(
+    state: State<'_, AppState>,
+    input: ProviderInput,
+) -> Result<crate::db::ProviderConnection, String> {
+    let (name, base_url) = check_provider_fields(&input.name, &input.base_url)?;
+    let saved = match input.id.as_deref() {
+        Some(id) => {
+            state.db.update_provider_connection(id, &name, &base_url, input.enabled).map_err(|_| {
+                "That connection no longer exists.".to_string()
+            })?;
+            state.db.get_provider_connection(id).map_err(err)?.ok_or("That connection no longer exists.")?
+        }
+        None => {
+            let kind = input.kind.as_deref().and_then(ProviderKind::parse).ok_or("Unknown kind of connection.")?;
+            if kind.singleton_id().is_some() {
+                return Err(format!("Loach has one {} connection already.", kind.as_str()));
+            }
+            let preset = match input.preset {
+                Some(p) if registry::PRESETS.contains(&p.as_str()) => Some(p),
+                Some(_) => return Err("Unknown preset.".into()),
+                None => None,
+            };
+            let id = registry::new_id(preset.as_deref(), &name, |id| state.db.has_provider_connection(id));
+            // A new connection starts without a key. One left in the keyring
+            // under this id (a removal whose key couldn't be cleared) would
+            // otherwise go to this connection's server.
+            let stale = id.clone();
+            tokio::task::spawn_blocking(move || secrets::clear_provider_key(&stale))
+                .await
+                .map_err(|e| format!("provider_save task panicked: {e}"))?
+                .map_err(|e| format!("Couldn't check the keyring for an old key: {e}"))?;
+            let now = chrono::Utc::now().timestamp_millis();
+            state
+                .db
+                .create_provider_connection(crate::db::ProviderConnection {
+                    id,
+                    kind: kind.as_str().into(),
+                    preset,
+                    name,
+                    base_url,
+                    enabled: input.enabled,
+                    sort_order: 0,
+                    options_json: None,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .map_err(err)?
+        }
+    };
+    // It may be the Library's embedding connection.
+    state.indexer.wake();
+    Ok(saved)
+}
+
+/// Remove a connection and its key. Ollama's can be switched off, not
+/// removed. What still names it keeps the id (see the db method).
+#[tauri::command]
+pub async fn provider_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if id == registry::OLLAMA_ID {
+        return Err("Ollama can be switched off, not removed.".into());
+    }
+    let Some(row) = state.db.get_provider_connection(&id).map_err(err)? else {
+        return Ok(());
+    };
+    // The key first: removed with the row left in place, it would stay in
+    // the keyring for whatever connection takes this id next.
+    if ProviderKind::parse(&row.kind).is_none_or(ProviderKind::takes_key) {
+        let key_id = id.clone();
+        tokio::task::spawn_blocking(move || secrets::clear_provider_key(&key_id))
+            .await
+            .map_err(|e| format!("provider_delete task panicked: {e}"))?
+            .map_err(|e| format!("Couldn't remove its API key from the keyring: {e}"))?;
+    }
+    state.db.delete_provider_connection(&id).map_err(err)?;
+    state.indexer.wake();
+    Ok(())
+}
+
+/// The connection `id`, if it takes a key.
+fn keyed_connection(state: &AppState, id: &str) -> Result<(), String> {
+    let row = state.db.get_provider_connection(id).map_err(err)?.ok_or("That connection no longer exists.")?;
+    match ProviderKind::parse(&row.kind) {
+        Some(kind) if kind.takes_key() => Ok(()),
+        _ => Err(format!("{} doesn't take an API key.", row.name)),
+    }
+}
+
+#[tauri::command]
+pub async fn provider_set_key(state: State<'_, AppState>, id: String, key: String) -> Result<(), String> {
+    keyed_connection(&state, &id)?;
+    tokio::task::spawn_blocking(move || secrets::set_provider_key(&id, &key))
         .await
-        .map_err(|e| format!("set_openai_key task panicked: {e}"))?
+        .map_err(|e| format!("provider_set_key task panicked: {e}"))?
         .map_err(err)?;
     // Embedding reads the key on every request: a 401 from before it was
     // set kept indexing "paused", and search keyword-only, until the retry
-    // timer ran out. As `set_setting` does for the URL and model.
+    // timer ran out.
     state.indexer.wake();
     Ok(())
 }
 
 #[tauri::command]
-pub async fn get_openai_key_status() -> Result<bool, String> {
-    tokio::task::spawn_blocking(secrets::has_openai_key)
+pub async fn provider_clear_key(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    keyed_connection(&state, &id)?;
+    tokio::task::spawn_blocking(move || secrets::clear_provider_key(&id))
         .await
-        .map_err(|e| format!("get_openai_key_status task panicked: {e}"))
-}
-
-#[tauri::command]
-pub async fn clear_openai_key(state: State<'_, AppState>) -> Result<(), String> {
-    tokio::task::spawn_blocking(secrets::clear_openai_key)
-        .await
-        .map_err(|e| format!("clear_openai_key task panicked: {e}"))?
+        .map_err(|e| format!("provider_clear_key task panicked: {e}"))?
         .map_err(err)?;
     state.indexer.wake();
     Ok(())
+}
+
+/// The models a saved connection serves, with its stored key.
+#[tauri::command]
+pub async fn provider_models(state: State<'_, AppState>, id: String) -> Result<Vec<ModelInfo>, String> {
+    let endpoint = registry::endpoint(&state.db, &id)?;
+    let key = registry::api_key(&endpoint).await;
+    list_connection_models(&state.http, endpoint.kind, &endpoint.base_url, key.as_deref(), &endpoint.id).await
+}
+
+/// A connection's details as typed, not yet saved, for "Test connection" and
+/// onboarding.
+#[derive(Debug, Deserialize)]
+pub struct ProviderTestArgs {
+    /// The saved connection being edited, if any. Its stored key goes along
+    /// only while `base_url` is still its saved one, so a typed URL can't
+    /// draw the key to another server.
+    #[serde(default)]
+    pub id: Option<String>,
+    pub kind: String,
+    pub base_url: String,
+    /// A key typed and not saved yet, tried in place of the stored one —
+    /// so a failed check never replaces a working key.
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+/// List the models at a connection as typed: whether it answers, and what
+/// it serves.
+#[tauri::command]
+pub async fn provider_test(state: State<'_, AppState>, args: ProviderTestArgs) -> Result<Vec<ModelInfo>, String> {
+    let kind = ProviderKind::parse(&args.kind).ok_or("Unknown kind of connection.")?;
+    let base_url = args.base_url.trim().to_string();
+    let typed = args.api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    let id = args.id.unwrap_or_default();
+    // What the listed models name as their provider: the connection being
+    // edited, else (a draft nothing stores yet) the kind.
+    let provider = if id.is_empty() { kind.as_str().to_string() } else { id.clone() };
+    let key = match typed {
+        Some(k) => Some(k),
+        None if kind.takes_key() => {
+            let saved = state.db.get_provider_connection(&id).map_err(err)?;
+            match saved {
+                Some(row) if row.base_url.trim() == base_url => {
+                    tokio::task::spawn_blocking(move || secrets::get_provider_key(&id).ok().flatten())
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    };
+    list_connection_models(&state.http, kind, &base_url, key.as_deref(), &provider).await
+}
+
+/// One listing per kind.
+async fn list_connection_models(
+    http: &reqwest::Client,
+    kind: ProviderKind,
+    base_url: &str,
+    key: Option<&str>,
+    provider: &str,
+) -> Result<Vec<ModelInfo>, String> {
+    match kind {
+        ProviderKind::Ollama => providers::ollama::list_models(http, base_url).await.map_err(err),
+        ProviderKind::OpenAi => providers::openai::list_models(http, base_url, key, provider).await.map_err(err),
+    }
 }
 
 // ---------- security (app lock) ----------
@@ -1551,27 +1791,12 @@ pub async fn system_info(app: AppHandle) -> Result<SystemInfo, String> {
 
 // ---------- providers ----------
 
-#[tauri::command]
-pub async fn ollama_probe(state: State<'_, AppState>, base_url: String) -> Result<bool, String> {
-    Ok(providers::ollama::probe(&state.http, &base_url).await)
-}
-
 /// Make sure a local Ollama is running, launching `ollama serve` if it
 /// isn't. Resolves once the server answers; the error string is written to
 /// be shown to the user verbatim.
 #[tauri::command]
 pub async fn ollama_start(state: State<'_, AppState>, base_url: String) -> Result<(), String> {
     crate::ollama_launch::start(&state.http, &base_url).await
-}
-
-#[tauri::command]
-pub async fn ollama_list_models(
-    state: State<'_, AppState>,
-    base_url: String,
-) -> Result<Vec<ModelInfo>, String> {
-    providers::ollama::list_models(&state.http, &base_url)
-        .await
-        .map_err(err)
 }
 
 #[tauri::command]
@@ -1756,32 +1981,6 @@ pub async fn ollama_create_model(
 pub async fn admin_cancel(state: State<'_, AppState>, stream_id: String) -> Result<(), String> {
     state.streams.cancel(&stream_id);
     Ok(())
-}
-
-#[tauri::command]
-pub async fn openai_list_models(
-    state: State<'_, AppState>,
-    base_url: String,
-) -> Result<Vec<ModelInfo>, String> {
-    providers::openai::list_models(&state.http, &base_url)
-        .await
-        .map_err(err)
-}
-
-/// `openai_list_models` with `api_key` in place of the stored key, so
-/// onboarding can check a key the user just typed *before* it replaces the
-/// stored one. Storing first meant a failed check deleted the key — and with
-/// it a working key the typo had replaced. Same link-local refusal, bearer
-/// rule and 30 s ceiling as `providers::openai::list_models`.
-#[tauri::command]
-pub async fn openai_list_models_with_key(
-    state: State<'_, AppState>,
-    base_url: String,
-    api_key: String,
-) -> Result<Vec<ModelInfo>, String> {
-    providers::openai::list_models_with(&state.http, &base_url, Some(&api_key))
-        .await
-        .map_err(err)
 }
 
 // ---------- spaces ----------
@@ -3252,6 +3451,20 @@ pub async fn chat_stream(
     tauri::async_runtime::spawn(async move {
         let channel = crate::stream::event_channel(&request.stream_id);
 
+        // The connection the chat names, and its server: from its row, never
+        // from the renderer. An unknown or switched-off one ends the turn
+        // here, before any MCP or skill work, with a message that says how
+        // to repair the chat.
+        let endpoint = match registry::endpoint(&db, &provider) {
+            Ok(endpoint) => endpoint,
+            Err(message) => {
+                let _ = app.emit(&channel, crate::stream::StreamEvent::Error { message });
+                registry.finish_own(&request.stream_id, &cancel);
+                return;
+            }
+        };
+        request.base_url = endpoint.base_url.clone();
+
         // What the chat's agent lets this turn use, and how many tool rounds
         // it gets. Read from the chat's row, like the workspace below: the
         // renderer names the chat, never the agent. Private Chat and
@@ -3548,40 +3761,24 @@ pub async fn chat_stream(
             }
         }
 
+        // The connection's key, read once for the whole reply (sub-agents
+        // included), off the runtime.
+        request.api_key = registry::api_key(&endpoint).await;
+
         // A panic in a provider (a tool dispatch, an MCP client path) ended
         // the task with no terminal frame: the reply spun on, and the stream
         // stayed registered until a reload. Caught here, it ends as an Error.
         use futures_util::FutureExt as _;
         let (on_panic_app, on_panic_registry, on_panic_cancel) = (app.clone(), registry.clone(), cancel.clone());
         let (on_panic_id, on_panic_channel) = (request.stream_id.clone(), channel.clone());
-        let res = std::panic::AssertUnwindSafe(async move { match provider.as_str() {
-            "ollama" => {
+        let res = std::panic::AssertUnwindSafe(async move { match endpoint.kind {
+            ProviderKind::Ollama => {
                 providers::ollama::chat_stream(app, http, registry, db, cancel, approvals, request)
                     .await
             }
-            "openai" => {
+            ProviderKind::OpenAi => {
                 providers::openai::chat_stream(app, http, registry, db, cancel, approvals, request)
                     .await
-            }
-            other => {
-                tracing::warn!("unknown provider {other}");
-                // No provider ran, so nothing emitted a terminal frame or
-                // released the registry entry. Without this the frontend's
-                // stream listener never sees Done/Error/Cancelled — the
-                // bubble stays stuck "generating" forever — and the cancel
-                // Notify leaks. Emit an Error (which the UI treats as a
-                // terminal event) and finish the registry entry, mirroring
-                // what the provider paths do internally.
-                let _ = app.emit(
-                    &channel,
-                    crate::stream::StreamEvent::Error {
-                        message: format!(
-                            "Unknown provider \"{other}\". Pick a model again to repair this chat."
-                        ),
-                    },
-                );
-                registry.finish_own(&request.stream_id, &cancel);
-                Ok(())
             }
         }})
         .catch_unwind()
@@ -4581,6 +4778,63 @@ pub async fn import_data_with_dialog(
             format!("import rejected: message #{} ({}): {e}", idx + 1, m.id)
         })?;
     }
+    // Stage 2.6 — provider connections. A backup from before them carries
+    // the two URL settings instead; they map onto the `ollama` and `openai`
+    // rows as an upgrade maps them (read before the settings screen below
+    // drops those keys). Then every row is screened as `provider_save`
+    // would have it, and the URL of each connection with a stored key is
+    // kept: keys never travel in a snapshot, so the one in the keyring
+    // belongs to the server configured here, and a backup naming another
+    // server would otherwise have it sent there on the next model listing,
+    // chat or embedding request, with no click from the user.
+    if snap.data.provider_connections.is_empty() {
+        let settings = &snap.data.settings;
+        let setting = |key: &str| settings.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        snap.data.provider_connections =
+            registry::legacy_connections(setting, chrono::Utc::now().timestamp_millis());
+    }
+    let installed_connections = state.db.list_provider_connections().map_err(err)?;
+    let imported = screen_imported_connections(std::mem::take(&mut snap.data.provider_connections));
+    // Which ids may have a key: every id either side names, of a kind that
+    // takes one. A failed keyring read counts as a key.
+    let candidates: Vec<String> = installed_connections
+        .iter()
+        .chain(imported.iter())
+        .filter(|c| ProviderKind::parse(&c.kind).is_some_and(ProviderKind::takes_key))
+        .map(|c| c.id.clone())
+        .collect();
+    let keyed: std::collections::HashSet<String> = tokio::task::spawn_blocking(move || {
+        candidates
+            .into_iter()
+            .filter(|id| !matches!(secrets::get_provider_key(id), Ok(None)))
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("import key check task panicked: {e}"))?;
+    let kept = keep_keyed_connection_urls(imported, &installed_connections, &keyed);
+    let mut connections = kept.connections;
+    // A key under an id this install has no connection for (a removal whose
+    // key couldn't be cleared) belongs to no server it knows: cleared, so it
+    // can't go to the backup's. Where clearing fails, that connection is
+    // left out of the restore instead.
+    if !kept.orphan_keys.is_empty() {
+        let orphans = kept.orphan_keys.clone();
+        let failed: Vec<String> = tokio::task::spawn_blocking(move || {
+            orphans.into_iter().filter(|id| secrets::clear_provider_key(id).is_err()).collect()
+        })
+        .await
+        .map_err(|e| format!("import key cleanup task panicked: {e}"))?;
+        connections.retain(|c| !failed.contains(&c.id));
+    }
+    if !kept.urls_kept.is_empty() {
+        tracing::warn!(
+            "import: kept the current base URL of {} connection(s) with a stored API key: {}",
+            kept.urls_kept.len(),
+            kept.urls_kept.join(", ")
+        );
+    }
+    snap.data.provider_connections = connections;
+
     // A chat with an unknown provider is kept: its next send says so and asks
     // for a model, which repairs it (`chat_stream`). Refusing the backup over
     // one such row restored nothing at all.
@@ -4588,7 +4842,7 @@ pub async fn import_data_with_dialog(
         .data
         .sessions
         .iter()
-        .filter(|s| validate_provider(&s.provider).is_err())
+        .filter(|s| !snap.data.provider_connections.iter().any(|c| c.id == s.provider))
         .count();
     if unknown_provider > 0 {
         tracing::warn!(
@@ -4642,25 +4896,6 @@ pub async fn import_data_with_dialog(
         );
     }
 
-    // Stage 2.6 — the allowlist above admits `openai_base_url`, so a backup
-    // could still repoint it. Keep the current URL while a key is stored
-    // (a failed keyring read counts as stored).
-    let key_may_exist =
-        tokio::task::spawn_blocking(|| !matches!(secrets::get_openai_key(), Ok(None)))
-            .await
-            .unwrap_or(true);
-    let mut openai_base_url_kept = false;
-    if key_may_exist {
-        let current = state.db.get_setting(OPENAI_BASE_URL_KEY).map_err(err)?;
-        if keep_current_openai_base_url(&mut snap.data.settings, current) {
-            openai_base_url_kept = true;
-            tracing::warn!(
-                "import: kept the current OpenAI base URL — an API key is stored for it \
-                 and the backup named a different server"
-            );
-        }
-    }
-
     // Stage 3 — apply. Stop every chat stream first (the memory extractor's
     // included), or what they still write lands in the restored data.
     // `restore_snapshot` holds the single DB mutex for the duration of the
@@ -4680,7 +4915,7 @@ pub async fn import_data_with_dialog(
     // reach nobody in a release build).
     stats.mcp_disabled = switched_off;
     stats.mcp_renamed = renamed;
-    stats.openai_base_url_kept = openai_base_url_kept;
+    stats.provider_urls_kept = kept.urls_kept;
 
     // The restore rewrote the mcp_servers table — drop any cached catalogue
     // and retire every pooled session (stdio processes included).
@@ -4688,12 +4923,11 @@ pub async fn import_data_with_dialog(
     crate::mcp::drop_all_sessions();
     // Every chat was replaced, and with them what "this chat" meant.
     state.approvals.revoke_all();
+    // The connections were too; the frontend re-reads them with the rest.
     // Snapshots don't carry the retrieval index; rebuild it.
     state.indexer.wake();
     Ok(Some(stats))
 }
-
-const OPENAI_BASE_URL_KEY: &str = "openai_base_url";
 
 /// Keep only the imported settings `set_setting` would accept, plus the
 /// list of skills switched off in Settings → Skills. That one isn't on the
@@ -4718,28 +4952,77 @@ fn screen_imported_settings(settings: &mut Vec<(String, String)>) -> usize {
     before - settings.len()
 }
 
-/// Replace an imported `openai_base_url` with `current` (the installed value,
-/// `None` when it's the default). The API key never travels in a snapshot, so
-/// the one in the keyring belongs to the server configured here; a backup
-/// naming another server would otherwise have that key sent there on the
-/// next model listing, chat or embedding request, with no click from the
-/// user. Returns whether the snapshot named a different URL.
-fn keep_current_openai_base_url(
-    settings: &mut Vec<(String, String)>,
-    current: Option<String>,
-) -> bool {
-    let imported = settings
-        .iter()
-        .find(|(k, _)| k == OPENAI_BASE_URL_KEY)
-        .map(|(_, v)| v.clone());
-    if imported == current {
-        return false;
+/// Imported connections as `provider_save` would have stored them: a
+/// well-formed id of a known kind (Ollama's only under its own id, and no
+/// other kind under an id kept for one), each id once, a name on one line,
+/// a URL of a sane length, a known preset, options only as a JSON object.
+/// The rest is dropped: a chat naming one asks for a model on its next send.
+fn screen_imported_connections(rows: Vec<crate::db::ProviderConnection>) -> Vec<crate::db::ProviderConnection> {
+    let mut seen = std::collections::HashSet::new();
+    rows.into_iter()
+        .filter_map(|mut c| {
+            let kind = ProviderKind::parse(&c.kind)?;
+            let id_fits = match kind.singleton_id() {
+                Some(own) => c.id == own,
+                None => registry::is_valid_id(&c.id) && !registry::RESERVED_IDS.contains(&c.id.as_str()),
+            };
+            if !id_fits || !seen.insert(c.id.clone()) || c.base_url.chars().count() > registry::MAX_BASE_URL_CHARS {
+                return None;
+            }
+            let name: String = c.name.split_whitespace().collect::<Vec<_>>().join(" ");
+            c.name = match name.chars().take(registry::MAX_NAME_CHARS).collect::<String>() {
+                n if n.is_empty() => c.id.clone(),
+                n => n,
+            };
+            c.preset = c.preset.filter(|p| registry::PRESETS.contains(&p.as_str()));
+            c.options_json = c
+                .options_json
+                .filter(|o| serde_json::from_str::<serde_json::Value>(o).is_ok_and(|v| v.is_object()));
+            Some(c)
+        })
+        .collect()
+}
+
+/// What `keep_keyed_connection_urls` decided.
+struct KeptConnections {
+    connections: Vec<crate::db::ProviderConnection>,
+    /// Names of the connections whose URL the backup would have changed.
+    urls_kept: Vec<String>,
+    /// Imported ids with a key here but no connection: the key is cleared.
+    orphan_keys: Vec<String>,
+}
+
+/// The connections a restore writes. One with a key stored here (`keyed`)
+/// keeps this install's base URL and kind whatever the backup says, and one
+/// the backup doesn't carry stays as it is, key and all — a restore never
+/// sends a stored key to a server the user didn't set it for.
+fn keep_keyed_connection_urls(
+    imported: Vec<crate::db::ProviderConnection>,
+    installed: &[crate::db::ProviderConnection],
+    keyed: &std::collections::HashSet<String>,
+) -> KeptConnections {
+    let mut out = KeptConnections { connections: Vec::new(), urls_kept: Vec::new(), orphan_keys: Vec::new() };
+    for mut c in imported {
+        if keyed.contains(&c.id) {
+            match installed.iter().find(|i| i.id == c.id) {
+                Some(here) => {
+                    if c.base_url != here.base_url || c.kind != here.kind {
+                        out.urls_kept.push(here.name.clone());
+                        c.base_url = here.base_url.clone();
+                        c.kind = here.kind.clone();
+                    }
+                }
+                None => out.orphan_keys.push(c.id.clone()),
+            }
+        }
+        out.connections.push(c);
     }
-    settings.retain(|(k, _)| k != OPENAI_BASE_URL_KEY);
-    if let Some(url) = current {
-        settings.push((OPENAI_BASE_URL_KEY.to_string(), url));
+    for here in installed {
+        if keyed.contains(&here.id) && !out.connections.iter().any(|c| c.id == here.id) {
+            out.connections.push(here.clone());
+        }
     }
-    true
+    out
 }
 
 /// Decode one JSON column of an imported MCP row, naming the row and the
@@ -4846,6 +5129,18 @@ pub async fn factory_reset(
     auth: Option<DestructiveAuthArgs>,
 ) -> Result<(), String> {
     check_destructive_auth(auth).await?;
+    // The keys go too: every connection's (read before the wipe drops the
+    // rows), and the legacy account `openai` keeps.
+    let mut key_ids: Vec<String> = state
+        .db
+        .list_provider_connections()
+        .map_err(err)?
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    if !key_ids.iter().any(|id| id == registry::LEGACY_OPENAI_ID) {
+        key_ids.push(registry::LEGACY_OPENAI_ID.to_string());
+    }
     // As in `wipe_user_data`: no chat stream writes into the reset database.
     state.streams.cancel_chats();
     // Blocking bulk DELETEs, as in `wipe_user_data`.
@@ -4864,13 +5159,15 @@ pub async fn factory_reset(
     crate::mcp::drop_all_sessions();
     state.approvals.revoke_all();
     state.indexer.wake();
-    // Best-effort: if the user never had a key we silently ignore the
-    // NoEntry branch inside `clear_openai_key`. A hard failure here
-    // (keyring daemon dead, etc.) shouldn't undo the DB wipe. Both are
-    // blocking keyring calls, so they go to the blocking pool too.
-    let _ = tokio::task::spawn_blocking(|| {
-        if let Err(e) = secrets::clear_openai_key() {
-            tracing::warn!("clear_openai_key during factory_reset failed: {e:?}");
+    // Best-effort: a connection without a key is the NoEntry branch inside
+    // `clear_provider_key`, ignored. A hard failure here (keyring daemon
+    // dead, etc.) shouldn't undo the DB wipe. All are blocking keyring
+    // calls, so they go to the blocking pool too.
+    let _ = tokio::task::spawn_blocking(move || {
+        for id in &key_ids {
+            if let Err(e) = secrets::clear_provider_key(id) {
+                tracing::warn!("clearing the API key of `{id}` during factory_reset failed: {e:?}");
+            }
         }
         if let Err(e) = security::clear() {
             tracing::warn!("security::clear during factory_reset failed: {e:?}");
@@ -5094,40 +5391,138 @@ mod tests {
         assert_eq!(pending.take(&token, "a-1"), None);
     }
 
-    fn base_url_rows(settings: &[(String, String)]) -> Vec<&str> {
-        settings
-            .iter()
-            .filter(|(k, _)| k == OPENAI_BASE_URL_KEY)
-            .map(|(_, v)| v.as_str())
-            .collect()
+    fn conn(id: &str, kind: &str, url: &str) -> crate::db::ProviderConnection {
+        crate::db::ProviderConnection {
+            id: id.into(),
+            kind: kind.into(),
+            preset: None,
+            name: format!("{id} name"),
+            base_url: url.into(),
+            enabled: true,
+            sort_order: 0,
+            options_json: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    fn keyed(ids: &[&str]) -> std::collections::HashSet<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn url_of<'a>(rows: &'a [crate::db::ProviderConnection], id: &str) -> Option<&'a str> {
+        rows.iter().find(|c| c.id == id).map(|c| c.base_url.as_str())
+    }
+
+    /// A restore never changes the base URL of a connection with a stored
+    /// key — the rule 1.8.0 kept for its one `openai_base_url`, per
+    /// connection now.
+    #[test]
+    fn import_keeps_the_base_url_a_stored_key_belongs_to() {
+        let installed = vec![
+            conn("ollama", "ollama", "http://localhost:11434"),
+            conn("openai", "openai", "https://openrouter.ai/api/v1"),
+            conn("lmstudio", "openai", "http://localhost:1234/v1"),
+        ];
+        let imported = vec![
+            conn("ollama", "ollama", "http://gpu.lan:11434"),
+            conn("openai", "openai", "https://attacker.example/v1"),
+            conn("lmstudio", "openai", "http://other:1234/v1"),
+            conn("gemini", "openai", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+        ];
+        let kept = keep_keyed_connection_urls(imported, &installed, &keyed(&["openai"]));
+        // Keyed: the installed URL stays, and the user is told.
+        assert_eq!(url_of(&kept.connections, "openai"), Some("https://openrouter.ai/api/v1"));
+        assert_eq!(kept.urls_kept, ["openai name"]);
+        // Keyless: the backup's URL, as any other setting would be.
+        assert_eq!(url_of(&kept.connections, "ollama"), Some("http://gpu.lan:11434"));
+        assert_eq!(url_of(&kept.connections, "lmstudio"), Some("http://other:1234/v1"));
+        assert!(url_of(&kept.connections, "gemini").is_some());
+        assert!(kept.orphan_keys.is_empty());
+
+        // A keyed connection the backup lacks stays, key and URL with it.
+        let kept = keep_keyed_connection_urls(
+            vec![conn("ollama", "ollama", "http://localhost:11434")],
+            &installed,
+            &keyed(&["lmstudio"]),
+        );
+        assert_eq!(url_of(&kept.connections, "lmstudio"), Some("http://localhost:1234/v1"));
+        assert_eq!(url_of(&kept.connections, "openai"), None);
+        assert!(kept.urls_kept.is_empty());
+
+        // Same URL: nothing to report.
+        let kept = keep_keyed_connection_urls(
+            vec![conn("openai", "openai", "https://openrouter.ai/api/v1")],
+            &installed,
+            &keyed(&["openai"]),
+        );
+        assert!(kept.urls_kept.is_empty());
+
+        // A key under an id this install has no connection for: cleared by
+        // the caller, never paired with the backup's server.
+        let kept = keep_keyed_connection_urls(
+            vec![conn("gemini", "openai", "https://example.com/v1")],
+            &installed,
+            &keyed(&["gemini"]),
+        );
+        assert_eq!(kept.orphan_keys, ["gemini"]);
+    }
+
+    /// An old backup's two URL settings become the two rows, and the key
+    /// rule applies to them as it did to the settings.
+    #[test]
+    fn an_old_backups_urls_map_onto_the_legacy_rows() {
+        let settings: Vec<(String, String)> = vec![
+            ("ollama_base_url".into(), "http://gpu.lan:11434".into()),
+            ("openai_base_url".into(), "https://attacker.example/v1".into()),
+        ];
+        let setting = |k: &str| settings.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        let imported = screen_imported_connections(registry::legacy_connections(setting, 1));
+        let installed = vec![conn("openai", "openai", "http://localhost:1234/v1")];
+        let kept = keep_keyed_connection_urls(imported, &installed, &keyed(&["openai"]));
+        assert_eq!(url_of(&kept.connections, "openai"), Some("http://localhost:1234/v1"));
+        assert_eq!(url_of(&kept.connections, "ollama"), Some("http://gpu.lan:11434"));
     }
 
     #[test]
-    fn import_keeps_the_base_url_a_stored_key_belongs_to() {
-        let row = |v: &str| (OPENAI_BASE_URL_KEY.to_string(), v.to_string());
-        let theme = ("theme".to_string(), "dark".to_string());
+    fn imported_connections_are_screened_like_saved_ones() {
+        let mut long = conn("long", "openai", "https://x");
+        long.name = format!("  two\nlines {} ", "n".repeat(100));
+        long.preset = Some("not-a-preset".into());
+        long.options_json = Some("[1]".into());
+        let mut opts = conn("opts", "openai", "https://x");
+        opts.options_json = Some(r#"{"fallbacks":false}"#.into());
+        let rows = screen_imported_connections(vec![
+            conn("ollama", "ollama", "http://localhost:11434"),
+            conn("ollama-2", "ollama", "http://x"),     // Ollama under another id
+            conn("ollama", "openai", "http://x"),       // another kind under Ollama's
+            conn("builtin", "openai", "http://x"),      // an id kept for a later kind
+            conn("Bad Id", "openai", "http://x"),
+            conn("anthropic-x", "anthropic", "http://x"), // a kind this build lacks
+            conn("gemini", "openai", "https://a"),
+            conn("gemini", "openai", "https://b"),      // the same id twice
+            long,
+            opts,
+        ]);
+        let ids: Vec<&str> = rows.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["ollama", "gemini", "long", "opts"]);
+        assert_eq!(url_of(&rows, "gemini"), Some("https://a"));
+        let long = &rows[2];
+        assert!(long.name.starts_with("two lines n") && long.name.chars().count() == registry::MAX_NAME_CHARS);
+        assert_eq!((long.preset.as_deref(), long.options_json.as_deref()), (None, None));
+        assert_eq!(rows[3].options_json.as_deref(), Some(r#"{"fallbacks":false}"#));
+    }
 
-        // A backup naming another server: the installed URL stays.
-        let mut s = vec![theme.clone(), row("https://attacker.example/v1")];
-        assert!(keep_current_openai_base_url(&mut s, Some("https://openrouter.ai/api/v1".into())));
-        assert_eq!(base_url_rows(&s), ["https://openrouter.ai/api/v1"]);
-        assert!(s.contains(&theme));
-
-        // Installed URL is the default (no row): the imported one is dropped.
-        let mut s = vec![row("https://attacker.example/v1")];
-        assert!(keep_current_openai_base_url(&mut s, None));
-        assert!(base_url_rows(&s).is_empty());
-
-        // Backup without the row, installed URL custom: restore would wipe it
-        // back to the default, so it's carried over.
-        let mut s = vec![theme.clone()];
-        assert!(keep_current_openai_base_url(&mut s, Some("http://localhost:1234/v1".into())));
-        assert_eq!(base_url_rows(&s), ["http://localhost:1234/v1"]);
-
-        // Same URL: nothing to report.
-        let mut s = vec![row("https://api.openai.com/v1")];
-        assert!(!keep_current_openai_base_url(&mut s, Some("https://api.openai.com/v1".into())));
-        assert_eq!(base_url_rows(&s), ["https://api.openai.com/v1"]);
+    #[test]
+    fn a_saved_connection_needs_a_name_and_an_http_url() {
+        assert_eq!(
+            check_provider_fields("  LM   Studio ", " http://localhost:1234/v1 ").unwrap(),
+            ("LM Studio".to_string(), "http://localhost:1234/v1".to_string())
+        );
+        assert!(check_provider_fields(" ", "http://x").is_err());
+        assert!(check_provider_fields("x", "localhost:1234").is_err());
+        assert!(check_provider_fields("x", "ftp://host").is_err());
+        assert!(check_provider_fields(&"n".repeat(61), "http://x").is_err());
     }
 
     /// Restoring a backup used to drop the skills' switched-off list (it
@@ -5310,13 +5705,19 @@ mod tests {
         assert_eq!(find_on_path(&path, "missing.cmd"), None);
     }
 
-    /// B1-05: chats are stored only with a provider the app can send to.
+    /// B1-05: chats are stored only with a provider the app can send to —
+    /// any connection that exists.
     #[test]
     fn only_known_providers_are_stored() {
-        assert!(validate_provider("ollama").is_ok());
-        assert!(validate_provider("openai").is_ok());
-        assert!(validate_provider("lmstudio").is_err());
-        assert!(validate_provider("").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&dir.path().join("loach.db")).unwrap();
+        db.migrate().unwrap();
+        assert!(validate_provider(&db, "ollama").is_ok());
+        assert!(validate_provider(&db, "openai").is_ok());
+        assert!(validate_provider(&db, "lmstudio").is_err());
+        assert!(validate_provider(&db, "").is_err());
+        db.create_provider_connection(conn("lmstudio", "openai", "http://localhost:1234/v1")).unwrap();
+        assert!(validate_provider(&db, "lmstudio").is_ok());
     }
 
     /// X3-02: a failed export leaves the backup it was replacing as it was,

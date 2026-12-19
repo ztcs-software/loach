@@ -1,5 +1,6 @@
 pub mod ollama;
 pub mod openai;
+pub mod registry;
 
 use std::time::Duration;
 
@@ -782,9 +783,20 @@ pub struct HistoryToolCall {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ChatRequest {
     pub stream_id: String,
-    pub provider: String, // "ollama" | "openai"
+    /// The connection the turn goes to (`registry`): what the chat stores as
+    /// its provider.
+    pub provider: String,
     pub model: String,
+    /// That connection's server, read from its row by `chat_stream`.
+    /// `skip_deserializing` like `tools`: the renderer names the connection,
+    /// never the URL, so it can't send a stored key to a server of its
+    /// choosing.
+    #[serde(default, skip_deserializing)]
     pub base_url: String,
+    /// That connection's API key, read from the keyring by `chat_stream`.
+    /// Never sent by the renderer, never serialized.
+    #[serde(skip)]
+    pub api_key: Option<String>,
     pub system_prompt: Option<String>,
     pub messages: Vec<ChatMessageIn>,
     pub params: GenerationParams,

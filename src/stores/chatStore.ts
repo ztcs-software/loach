@@ -115,6 +115,7 @@ import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
 import { useLibraryStore } from "./libraryStore";
 import { useModelsStore } from "./modelsStore";
+import { connectionOf, kindOf, labelOf, ollamaBaseUrl } from "./providersStore";
 import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
@@ -144,7 +145,6 @@ interface QueueTask {
   request: {
     provider: ProviderId;
     model: string;
-    base_url: string;
     system_prompt: string | null;
     messages: ChatMessageIn[];
     params: GenerationParams;
@@ -713,11 +713,12 @@ export function layerParams(l: {
     // per-chat setting still wins.
     ...(isOllama ? { think: l.thinkingDefault } : {}),
     // An OpenAI-compatible model has no Modelfile; its stand-in default is
-    // the assumed window. The provider ignores it, but sources are sized by
-    // it and a reply's earlier tool results trimmed to it (`agent/context.rs`).
+    // the assumed window, on every such connection. The provider ignores it,
+    // but sources are sized by it and a reply's earlier tool results trimmed
+    // to it (`agent/context.rs`).
     ...(isOllama
       ? (l.modelDefaults ?? {})
-      : l.provider === "openai"
+      : kindOf(l.provider) === "openai"
         ? { num_ctx: OPENAI_COMPAT_NUM_CTX }
         : {}),
     ...(l.thinkPref === undefined ? {} : { think: l.thinkPref }),
@@ -799,7 +800,7 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   if (state.isStreaming) return;
   const session = state.sessions.find((s) => s.id === sessionId);
   if (!session || session.provider !== "ollama" || !session.model) return;
-  const baseUrl = useSettingsStore.getState().ollama_base_url;
+  const baseUrl = ollamaBaseUrl();
   const sized = () => {
     const { num_ctx, num_gpu } = readSessionParams(session);
     return { num_ctx, num_gpu, key: JSON.stringify([baseUrl, session.model, num_ctx, num_gpu]) };
@@ -943,11 +944,6 @@ Conversation:
 ${transcript}
 ---`;
 
-  const settings = useSettingsStore.getState();
-  const baseUrl =
-    session.provider === "ollama"
-      ? settings.ollama_base_url
-      : settings.openai_base_url;
   await warmModelDefaults(session);
   const params = readSessionParams(session);
   // Only the answer is kept (`token` frames): reasoning would be generated
@@ -984,7 +980,6 @@ ${transcript}
           stream_id: makeRequestId(),
           provider: session.provider,
           model: session.model,
-          base_url: baseUrl,
           system_prompt: null,
           messages: [{ role: "user", content: summaryPrompt, images: [] }],
           params,
@@ -1079,10 +1074,6 @@ async function buildTaskRequest(
   triggerAttachments: Attachment[],
 ): Promise<{ request: QueueTask["request"]; preToolCalls: ToolCallRecord[]; memory: boolean }> {
   const settings = useSettingsStore.getState();
-  const baseUrl =
-    session.provider === "ollama"
-      ? settings.ollama_base_url
-      : settings.openai_base_url;
   await warmModelDefaults(session);
   const params = readSessionParams(session);
 
@@ -1262,7 +1253,6 @@ async function buildTaskRequest(
     request: {
       provider: session.provider,
       model: session.model,
-      base_url: baseUrl,
       system_prompt: effectiveSystemPrompt,
       messages: chatMessages,
       params,
@@ -1491,7 +1481,6 @@ function finishRunning(
       sessionId: finishedId,
       provider: running.request.provider,
       model: running.request.model,
-      baseUrl: running.request.base_url,
       turn: {
         // What the user typed, not the attachments and fetched pages the
         // send inlined after it: the extractor records what "the user
@@ -1798,7 +1787,6 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
         stream_id: streamId,
         provider: task.request.provider,
         model: task.request.model,
-        base_url: task.request.base_url,
         system_prompt: task.request.system_prompt,
         messages: task.request.messages,
         params: task.request.params,
@@ -1945,11 +1933,13 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           saveReplySoFar(get);
         } else if (ev.kind === "error") {
           // Wrap raw provider error in a sentence the user can act on. We
-          // know the provider + URL here from `task.request`, so the result
-          // tells the user which endpoint failed and (often) how to fix it.
+          // know the connection from `task.request`, so the result tells the
+          // user which endpoint failed (its name and URL) and often how to
+          // fix it.
           const friendly = formatProviderError({
             provider: task.request.provider,
-            baseUrl: task.request.base_url,
+            label: labelOf(task.request.provider),
+            baseUrl: connectionOf(task.request.provider)?.base_url,
             raw: ev.message,
           });
           buf.content += `\n\n_⚠ ${friendly}_`;
@@ -2030,7 +2020,8 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     // failures all arrive later as `kind: error` events.
     const friendly = formatProviderError({
       provider: task.request.provider,
-      baseUrl: task.request.base_url,
+      label: labelOf(task.request.provider),
+      baseUrl: connectionOf(task.request.provider)?.base_url,
       raw: errorMsg,
     });
     const errorContent = `_⚠ ${friendly}_`;
@@ -2789,8 +2780,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       !usesPrev(get().runningTask) &&
       !get().queue.some(usesPrev)
     ) {
-      const baseUrl = useSettingsStore.getState().ollama_base_url;
-      ollamaUnloadModel(baseUrl, prev.model).catch(() => {});
+      ollamaUnloadModel(ollamaBaseUrl(), prev.model).catch(() => {});
     }
     // Warm the new model's defaults so the parameter panel snaps to its
     // values once the user opens it.

@@ -34,6 +34,22 @@ pub struct ImportedAgent {
     pub notes: Vec<String>,
 }
 
+impl ImportedAgent {
+    /// Drop a model whose provider isn't a connection here (`known`): the
+    /// file came from another install, whose connections may not exist on
+    /// this one. The agent then uses the chat's model, and the notes say so.
+    pub fn forget_unknown_provider(&mut self, known: impl Fn(&str) -> bool) {
+        let Some(provider) = self.fields.provider.as_deref().filter(|p| !known(p)) else {
+            return;
+        };
+        let model = self.fields.model.take().unwrap_or_default();
+        self.notes.push(format!(
+            "`{provider}/{model}` uses a provider that isn't set up here, so the agent uses the chat's model."
+        ));
+        self.fields.provider = None;
+    }
+}
+
 /// Claude Code's tools that Loach has, by the name Loach gives them.
 const CLAUDE_CODE_TOOLS: &[(&str, &str)] = &[
     ("Read", "builtin:read_file"),
@@ -174,7 +190,9 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
             }
             "icon" if key(v) => fields.icon = v.to_string(),
             "model" => match v.split_once('/') {
-                Some((provider, model)) if crate::db::is_provider(provider) && !model.trim().is_empty() => {
+                Some((provider, model))
+                    if crate::providers::registry::is_valid_id(provider) && !model.trim().is_empty() =>
+                {
                     fields.provider = Some(provider.to_string());
                     fields.model = Some(model.trim().to_string());
                 }
@@ -363,6 +381,23 @@ mod tests {
         assert_eq!(parse(&render(&a), "x").unwrap().fields.tools_json.as_deref(), Some("[]"));
         a.tools_json = None;
         assert_eq!(parse(&render(&a), "x").unwrap().fields.tools_json, None);
+    }
+
+    /// `provider/model` names a connection, which another install may not
+    /// have: the model is dropped with a note, the rest of the agent kept.
+    #[test]
+    fn a_model_on_a_connection_not_set_up_here_is_dropped_with_a_note() {
+        let mut got = parse("---\nname: a\nmodel: \"lm-studio/qwen3\"\n---\nHi.", "x").unwrap();
+        assert_eq!(got.fields.provider.as_deref(), Some("lm-studio"));
+        got.forget_unknown_provider(|p| p == "ollama");
+        assert_eq!((got.fields.provider, got.fields.model), (None, None));
+        assert!(got.notes.iter().any(|n| n.contains("lm-studio/qwen3")), "{:?}", got.notes);
+        assert_eq!(got.fields.instructions, "Hi.");
+
+        let mut kept = parse("---\nname: a\nmodel: \"ollama/qwen3:8b\"\n---\n", "x").unwrap();
+        kept.forget_unknown_provider(|p| p == "ollama");
+        assert_eq!(kept.fields.model.as_deref(), Some("qwen3:8b"));
+        assert!(kept.notes.is_empty());
     }
 
     #[test]

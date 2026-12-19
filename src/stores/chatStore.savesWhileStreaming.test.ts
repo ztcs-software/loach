@@ -59,7 +59,7 @@ async function start() {
     id: "task-1",
     sessionId: "c",
     userMsgId: "u1",
-    request: { provider: "ollama", model: "m", base_url: "http://localhost:11434", system_prompt: null, messages: [], params: {} },
+    request: { provider: "ollama", model: "m", system_prompt: null, messages: [], params: {} },
     memoryScope: { kind: "global" },
   } as unknown as Parameters<typeof __testing.startTask>[0];
   await __testing.startTask(task, get, set);

@@ -113,7 +113,6 @@ const run = (runnerOptions?: (sessionId: string, model: string) => Promise<Runne
     sessionId: "chat-1",
     provider: "ollama",
     model: "m",
-    baseUrl: "",
     turn: { userText: "hi", assistantText: "hello", userMessageId: "u1", assistantMessageId: "a1" },
   });
   return extractMemories(runnerOptions);

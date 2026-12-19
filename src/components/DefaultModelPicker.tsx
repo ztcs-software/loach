@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Check, ChevronDown, CircleAlert, CircleCheck, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,19 +9,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useProviderModels } from "@/lib/useProviderModels";
+import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
 import { cn } from "@/lib/utils";
-import { useSettingsStore } from "@/stores/settingsStore";
+import { labelOf, useProvidersStore } from "@/stores/providersStore";
 import type { ProviderId } from "@/types";
 
 /** What a snippet or Space without a pinned model shows — on its card, its
  *  meta chip and this picker alike. */
 export const DEFAULT_MODEL_LABEL = "Default model";
-
-/** Provider as the chat header's model button names it. */
-function providerName(provider: ProviderId): string {
-  return provider === "openai" ? "OpenAI" : "Ollama";
-}
 
 /**
  * Pin a model, or go back to the default, for a snippet or a Space. One
@@ -44,11 +40,9 @@ export function DefaultModelPicker({
   unpinnedLabel?: string;
   unpinnedHint?: string;
 }) {
-  // Slice the store: only the field that gates the API section. A full
-  // `useSettingsStore()` subscription would re-render this picker on every
-  // keystroke in the global SettingsDialog textareas.
-  const openaiKeySet = useSettingsStore((s) => s.openai_key_set);
-  const { ollamaModels, openaiModels, ollamaUp, loading, refresh } = useProviderModels();
+  const { groups, loading, refresh } = useProviderModels();
+  // As the chat header's model button names it: the connection's name.
+  const providerName = useProvidersStore((s) => labelOf(provider, s.connections));
   const pinned = !!(provider && model);
   const isCurrent = (p: ProviderId, id: string) => provider === p && model === id;
 
@@ -62,7 +56,7 @@ export function DefaultModelPicker({
           {pinned ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-foreground/90">{model}</span>
-              <span className="shrink-0 text-xs text-foreground/45">{providerName(provider!)}</span>
+              <span className="shrink-0 text-xs text-foreground/45">{providerName}</span>
             </span>
           ) : (
             <span className="text-foreground/55">{unpinnedLabel}</span>
@@ -92,40 +86,43 @@ export function DefaultModelPicker({
           {unpinnedLabel}
           <span className="ml-auto pl-3 text-xs text-foreground/45">{unpinnedHint}</span>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel className="flex items-center gap-1.5">
-          {/* Neutral until the first probe answers: `null` read as down,
-              and the picker said "Not running" for a running Ollama. */}
-          {ollamaUp === null ? (
-            <Loader2 className="h-3 w-3 animate-spin text-foreground/45" />
-          ) : ollamaUp ? (
-            <CircleCheck className="h-3 w-3 text-emerald-500" />
-          ) : (
-            <CircleAlert className="h-3 w-3 text-amber-500" />
-          )}
-          Ollama
-        </DropdownMenuLabel>
-        {ollamaModels.length === 0 && (
-          <DropdownMenuItem disabled>
-            {ollamaUp === null ? "Checking…" : ollamaUp ? "No models installed" : "Not running"}
-          </DropdownMenuItem>
-        )}
-        {ollamaModels.map((m) => (
-          <DropdownMenuItem key={`ollama:${m.id}`} onSelect={() => onChange("ollama", m.id)}>
-            <Check className={cn("h-4 w-4 shrink-0", !isCurrent("ollama", m.id) && "opacity-0")} />
-            {m.label}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>API</DropdownMenuLabel>
-        {openaiModels.length === 0 && (
-          <DropdownMenuItem disabled>{openaiKeySet ? "No models" : "Not connected"}</DropdownMenuItem>
-        )}
-        {openaiModels.map((m) => (
-          <DropdownMenuItem key={`openai:${m.id}`} onSelect={() => onChange("openai", m.id)}>
-            <Check className={cn("h-4 w-4 shrink-0", !isCurrent("openai", m.id) && "opacity-0")} />
-            {m.label}
-          </DropdownMenuItem>
+        {groups.map((g) => (
+          <Fragment key={g.connection.id}>
+            <DropdownMenuSeparator />
+            {g.connection.kind === "ollama" ? (
+              <>
+                <DropdownMenuLabel className="flex items-center gap-1.5">
+                  {/* Neutral until the first listing answers: `null` read as
+                      down, and the picker said "Not running" for a running
+                      Ollama. */}
+                  {g.up === null ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-foreground/45" />
+                  ) : g.up ? (
+                    <CircleCheck className="h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <CircleAlert className="h-3 w-3 text-amber-500" />
+                  )}
+                  {g.connection.name}
+                </DropdownMenuLabel>
+                {g.models.length === 0 && (
+                  <DropdownMenuItem disabled>
+                    {g.up === null ? "Checking…" : g.up ? "No models installed" : "Not running"}
+                  </DropdownMenuItem>
+                )}
+              </>
+            ) : (
+              <>
+                <DropdownMenuLabel>{g.connection.name}</DropdownMenuLabel>
+                {g.models.length === 0 && <DropdownMenuItem disabled>{emptyConnectionLabel(g)}</DropdownMenuItem>}
+              </>
+            )}
+            {g.models.map((m) => (
+              <DropdownMenuItem key={`${g.connection.id}:${m.id}`} onSelect={() => onChange(g.connection.id, m.id)}>
+                <Check className={cn("h-4 w-4 shrink-0", !isCurrent(g.connection.id, m.id) && "opacity-0")} />
+                {m.label}
+              </DropdownMenuItem>
+            ))}
+          </Fragment>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

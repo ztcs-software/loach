@@ -1,6 +1,6 @@
 // What an import changed on its way in, said to the user after the reload
-// that follows it: MCP servers brought back switched off or renamed, and an
-// OpenAI-compatible URL kept over the backup's. Without this it reached only
+// that follows it: MCP servers brought back switched off or renamed, and
+// connection URLs kept over the backup's. Without this it reached only
 // the backend's log, and a success line said "Imported 3 MCP servers" while
 // all three came back off.
 
@@ -22,8 +22,11 @@ export function importNoticeText(stats: ImportStats): string | null {
   if (stats.mcp_renamed.length > 0) {
     lines.push(`Renamed to fit the naming rule: ${stats.mcp_renamed.join(", ")}.`);
   }
-  if (stats.openai_base_url_kept) {
-    lines.push("Your OpenAI-compatible server address was kept: an API key is stored for it.");
+  const kept = stats.provider_urls_kept;
+  if (kept.length > 0) {
+    lines.push(
+      `The server address of ${kept.join(", ")} was kept: an API key is stored for ${kept.length === 1 ? "it" : "them"}.`,
+    );
   }
   return lines.length > 0 ? lines.join(" ") : null;
 }

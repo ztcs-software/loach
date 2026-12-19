@@ -77,6 +77,13 @@ describe("/model", () => {
     expect(chat()).toMatchObject({ provider: "openai", model: "openai/gpt-4o" });
   });
 
+  // Any connection's id prefixes, not just the two 1.8 knew.
+  it("takes another connection's id as a prefix", async () => {
+    useModelsStore.setState({ models: [...useModelsStore.getState().models, model("lm-studio", "llama3")] });
+    await dispatch("/model lm-studio/llama3", deps);
+    expect(chat()).toMatchObject({ provider: "lm-studio", model: "llama3" });
+  });
+
   it("reports no switch when the save failed", async () => {
     updateSessionModel.mockRejectedValueOnce(new Error("disk full"));
     const outcome = await dispatch("/model openai/llama3", deps);
