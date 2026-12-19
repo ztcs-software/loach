@@ -5,7 +5,7 @@ description = "Native local LLM chat client (Ollama + OpenAI-compatible)."
 authors = ["Loach"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.94.1"
 
 [lib]
 name = "loach_lib"
@@ -145,7 +145,7 @@ chardetng = "1"
 # the Ollama catalog against the machine instead of quoting raw GB. Only the
 # `system` and `disk` collectors are compiled in — the default feature set also
 # pulls process enumeration, networks, components and users, none of which we
-# read. Held at 0.38: 0.39 raises its MSRV to 1.95, above our 1.90.
+# read. Held at 0.38: 0.39 raises its MSRV to 1.95, above our 1.94.1.
 sysinfo = { version = "0.38", default-features = false, features = ["system", "disk"] }
 
 # Windows VRAM + adapter name for the onboarding model recommendation, read via
