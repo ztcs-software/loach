@@ -10,6 +10,7 @@ import type {
   ChatLabel,
   ChatRequest,
   ChatToolsSize,
+  EngineStatus,
   FetchedPage,
   Folder,
   GlobalMemory,
@@ -1856,4 +1857,75 @@ export function factoryReset(auth?: DestructiveAuth): Promise<void> {
 export function updaterSupported(): Promise<boolean> {
   if (!isTauri) return notInTauri(false);
   return invoke<boolean>("updater_supported");
+}
+
+// ------------ built-in engine ------------
+
+/** What the engine reports outside the Tauri shell, where it can't run. */
+const ENGINE_OUTSIDE_TAURI: EngineStatus = {
+  state: "unsupported",
+  reason: "The built-in engine needs the desktop app.",
+  version: null,
+  pinned_version: "",
+  update_available: false,
+  backend: null,
+};
+
+/** The built-in engine's status. Changes after this arrive through
+ *  {@link onEngineStatus}. */
+export function engineStatus(): Promise<EngineStatus> {
+  if (!isTauri) return notInTauri(ENGINE_OUTSIDE_TAURI);
+  return invoke<EngineStatus>("engine_status");
+}
+
+/** Every change of the engine's status (`engine://status`). */
+export async function onEngineStatus(cb: (status: EngineStatus) => void): Promise<UnlistenFn> {
+  if (!isTauri) return (() => undefined) as UnlistenFn;
+  return listen<EngineStatus>("engine://status", (e) => cb(e.payload));
+}
+
+/** Download, verify and unpack the pinned engine, start it, and install the
+ *  llama.cpp backend for this machine. Progress arrives as `AdminEvent`s on
+ *  `admin://{streamId}`, ending in `done`, `cancelled` or `error`; the caller
+ *  picks `streamId` so it can listen before the install starts. */
+export async function engineInstall(
+  streamId: string,
+  onEvent: (ev: AdminEvent) => void,
+): Promise<{ streamId: string; stop: () => Promise<void>; unlisten: UnlistenFn }> {
+  if (!isTauri) {
+    return { streamId, stop: async () => {}, unlisten: (() => undefined) as UnlistenFn };
+  }
+  const unlisten = await listen<AdminEvent>(`admin://${streamId}`, (payload) => onEvent(payload.payload));
+  const handle = await invokeOrUnlisten<{ stream_id: string }>(unlisten, "engine_install", { streamId });
+  return {
+    streamId: handle.stream_id,
+    stop: async () => {
+      await invoke("engine_install_cancel", { streamId: handle.stream_id });
+    },
+    unlisten,
+  };
+}
+
+/** Start the installed engine; resolves once it answers. */
+export function engineStart(): Promise<EngineStatus> {
+  if (!isTauri) return notInTauri(ENGINE_OUTSIDE_TAURI);
+  return invoke<EngineStatus>("engine_start");
+}
+
+/** Stop the engine: it unloads and exits, or is killed after a short grace. */
+export function engineStop(): Promise<EngineStatus> {
+  if (!isTauri) return notInTauri(ENGINE_OUTSIDE_TAURI);
+  return invoke<EngineStatus>("engine_stop");
+}
+
+/** Stop the engine and delete its files; its models too with `removeModels`. */
+export function engineUninstall(removeModels: boolean): Promise<EngineStatus> {
+  if (!isTauri) return notInTauri(ENGINE_OUTSIDE_TAURI);
+  return invoke<EngineStatus>("engine_uninstall", { removeModels });
+}
+
+/** Open the engine's log folder in the OS file manager. */
+export function engineOpenLogs(): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke<void>("engine_open_logs");
 }

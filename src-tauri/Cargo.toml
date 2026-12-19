@@ -76,6 +76,14 @@ rfd = { version = "0.17", default-features = false }
 # afterwards (`skills/script.rs`). Already in the tree through
 # tauri-plugin-updater; the test suites use it for scratch folders too.
 tempfile = "3"
+# Unpacking the built-in engine's archive (`engine/install.rs`): a `.zip` on
+# Windows, a `.tar.gz` on Linux and macOS. All three are already in the tree
+# through tauri-plugin-updater; the zip there has no inflate support, so the
+# `deflate-flate2` feature is the one addition. Both formats compile on every
+# target so the extraction tests (zip-slip among them) run in CI's Linux job.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+tar = "0.4"
+flate2 = "1"
 
 
 # Backing crates for the rest of the built-in tools. Each is small,

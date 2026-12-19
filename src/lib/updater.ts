@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { isTauri, updaterSupported } from "@/lib/tauri";
+import { engineStop, isTauri, updaterSupported } from "@/lib/tauri";
 
 export interface UpdateInfo {
   version: string;
@@ -17,7 +17,10 @@ export interface DownloadProgress {
 // download URL and signature. We stash the most recent one so the "Install"
 // click doesn't have to re-fetch latest.json — and so we install exactly the
 // version we showed the user release notes for.
-let pendingUpdate: { downloadAndInstall: (cb: (e: unknown) => void) => Promise<void> } | null = null;
+let pendingUpdate: {
+  download: (cb: (e: unknown) => void) => Promise<void>;
+  install: () => Promise<void>;
+} | null = null;
 
 export async function isUpdaterSupported(): Promise<boolean> {
   if (!isTauri) return false;
@@ -94,7 +97,7 @@ export async function installPendingUpdate(info: UpdateInfo): Promise<void> {
     useUpdateInstall.setState({ install: { info, progress } });
   onProgress({ downloaded: 0 });
   try {
-    await pendingUpdate.downloadAndInstall((event: unknown) => {
+    await pendingUpdate.download((event: unknown) => {
       const e = event as { event: string; data?: { contentLength?: number; chunkLength?: number } };
       if (e.event === "Started") {
         total = e.data?.contentLength;
@@ -106,6 +109,12 @@ export async function installPendingUpdate(info: UpdateInfo): Promise<void> {
         onProgress({ downloaded: total ?? downloaded, total });
       }
     });
+    // Stop the built-in engine cleanly before installing: on Windows the
+    // installer starts and Loach exits inside `install()`, before a
+    // relaunch or the exit hook could. Not running, it's a no-op; a refusal
+    // (mid-install, say) doesn't hold the update up.
+    await engineStop().catch(() => undefined);
+    await pendingUpdate.install();
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
   } catch (e) {

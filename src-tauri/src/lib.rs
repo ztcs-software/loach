@@ -1,6 +1,7 @@
 mod agent;
 mod commands;
 mod db;
+mod engine;
 mod gpu;
 mod mcp;
 mod ollama_launch;
@@ -141,6 +142,9 @@ pub struct AppState {
     pub skill_roots: skills::Roots,
     /// A folder picked for an agent not saved yet, until it's created.
     pub pending_agent_folder: commands::PendingAgentFolder,
+    /// The built-in engine's supervisor (`engine`). Starts nothing by
+    /// itself: a command does.
+    pub engine: Arc<engine::Engine>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -305,6 +309,22 @@ pub fn run() {
             let preload_http = http.clone();
             let indexer = rag::indexer::Indexer::spawn(handle.clone(), db.clone(), http.clone());
 
+            // The built-in engine and its models live in the local (not
+            // roaming) app data folder: multi-GB files don't belong in a
+            // roaming profile (A5). Nothing is created there until an install.
+            let engine_root = match app.path().app_local_data_dir() {
+                Ok(d) => d,
+                Err(e) => fatal_setup_error(handle, "the local app data directory couldn't be resolved", e),
+            };
+            let emitter = handle.clone();
+            let engine = match engine::Engine::new(engine_root, move |status| {
+                use tauri::Emitter;
+                let _ = emitter.emit(engine::STATUS_EVENT, status);
+            }) {
+                Ok(e) => e,
+                Err(e) => fatal_setup_error(handle, "the built-in engine's download client couldn't be set up", e),
+            };
+
             let state = AppState {
                 db,
                 http,
@@ -315,6 +335,7 @@ pub fn run() {
                 indexer,
                 skill_roots,
                 pending_agent_folder: Default::default(),
+                engine,
             };
             app.manage(state);
 
@@ -604,11 +625,25 @@ pub fn run() {
             commands::factory_reset,
             commands::updater_supported,
             commands::open_in_vscode,
+            commands::engine_status,
+            commands::engine_install,
+            commands::engine_install_cancel,
+            commands::engine_start,
+            commands::engine_stop,
+            commands::engine_uninstall,
+            commands::engine_open_logs,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Loach")
         .run(|_app, event| match event {
             tauri::RunEvent::Exit => {
+                // The built-in engine first, while it can still be asked to
+                // unload and exit (`/internal/shutdown`); what is left after
+                // a few seconds goes with Loach's job / process group. Also
+                // the path an update's `relaunch()` takes on macOS and Linux.
+                if let Some(state) = _app.try_state::<AppState>() {
+                    state.engine.shutdown_blocking();
+                }
                 // Pooled stdio MCP servers are our child processes. Dropping
                 // the sessions closes their stdin; `kill_all_now` then gives
                 // them a shared second to exit on their own and kills

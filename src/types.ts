@@ -1088,6 +1088,32 @@ export type AdminEvent =
   | { kind: "cancelled" }
   | { kind: "error"; message: string };
 
+/** The built-in engine's state (`src-tauri/src/engine/mod.rs::EngineState`).
+ *  `unsupported` carries why this system can't run it (no build for the
+ *  platform, or Linux below glibc 2.38); `starting` also covers the backoff
+ *  before a restart after a crash. */
+export type EngineState =
+  | { state: "unsupported"; reason: string }
+  | { state: "not_installed" }
+  | { state: "installing"; step: "download" | "verify" | "extract" | "start" | "backend" }
+  | { state: "stopped" }
+  | { state: "starting" }
+  | { state: "ready"; port: number }
+  | { state: "failed"; error: string };
+
+/** What `engine_status` returns and the `engine://status` event carries
+ *  (`src-tauri/src/engine/mod.rs::EngineStatus`). */
+export type EngineStatus = EngineState & {
+  /** The installed engine version, if any. */
+  version: string | null;
+  /** The version this Loach build pins. */
+  pinned_version: string;
+  /** An older engine is installed than this build pins. */
+  update_available: boolean;
+  /** The llama.cpp backend installed for it: `cuda`, `vulkan`, `cpu`, `metal`. */
+  backend: string | null;
+};
+
 // ---------------------------------------------------------------------------
 // MCP (Model Context Protocol)
 // ---------------------------------------------------------------------------

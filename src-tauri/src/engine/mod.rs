@@ -1,0 +1,1165 @@
+//! The built-in engine: Lemonade's embeddable `lemond`, which installs and
+//! runs llama.cpp, downloaded on demand (A1), kept under
+//! `app_local_data_dir` (A5), pinned per Loach release (A7), and supervised
+//! here. The status goes out as `engine://status` on every change.
+//!
+//! On disk, under `app_local_data_dir`:
+//!
+//! ```text
+//! engine/
+//!   lemonade-<version>/   the unpacked archive, its backend_versions.json pinned
+//!   cache/                lemond's cache_dir: bin/<recipe>/<backend>/ (llama.cpp)
+//!   config/               lemond's config_dir: config.json, written before each start
+//!   logs/lemond.log       lemond's own log, size-capped
+//!   downloads/            the archive while it downloads
+//!   current.json          { version, backend, installed_at }
+//! models/                 lemond's models_dir
+//! ```
+
+pub mod client;
+pub mod install;
+pub mod manifest;
+pub mod process;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Result};
+use futures_util::FutureExt;
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::json;
+use tokio::sync::{oneshot, watch, Notify};
+
+use client::Client;
+use install::{Cancelled, Current, Throttle};
+use manifest::{manifest, Target};
+use process::{Keys, OutputTail, RestartPolicy, Spawned};
+
+/// The event every status change goes out on.
+pub const STATUS_EVENT: &str = "engine://status";
+
+/// How long a fresh `lemond` gets to answer its first health check.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long `lemond` gets to exit after `/internal/shutdown` before it is
+/// killed. It takes about a second (Phase 0).
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+/// How long quitting Loach waits for the engine at most.
+const EXIT_DEADLINE: Duration = Duration::from_secs(4);
+/// One progress report per this, at most, on the admin channel.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// Where the engine's files live, under `app_local_data_dir`.
+#[derive(Debug, Clone)]
+pub struct Dirs {
+    root: PathBuf,
+}
+
+impl Dirs {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+    pub fn engine(&self) -> PathBuf {
+        self.root.join("engine")
+    }
+    pub fn version_dir(&self, version: &str) -> PathBuf {
+        self.engine().join(format!("lemonade-{version}"))
+    }
+    pub fn cache(&self) -> PathBuf {
+        self.engine().join("cache")
+    }
+    pub fn config(&self) -> PathBuf {
+        self.engine().join("config")
+    }
+    pub fn logs(&self) -> PathBuf {
+        self.engine().join("logs")
+    }
+    pub fn downloads(&self) -> PathBuf {
+        self.engine().join("downloads")
+    }
+    pub fn current_file(&self) -> PathBuf {
+        self.engine().join("current.json")
+    }
+    pub fn models(&self) -> PathBuf {
+        self.root.join("models")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum EngineState {
+    /// This system can't run the engine: no build for the platform, or the
+    /// Linux gate (D9). `reason` says why, for the "Connect a provider" offer.
+    Unsupported { reason: String },
+    NotInstalled,
+    Installing { step: InstallStep },
+    Stopped,
+    /// Launching, or waiting out the backoff before a restart.
+    Starting,
+    Ready { port: u16 },
+    Failed { error: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallStep {
+    Download,
+    Verify,
+    Extract,
+    Start,
+    Backend,
+}
+
+/// What `engine_status` returns and `engine://status` carries.
+#[derive(Debug, Clone, Serialize)]
+pub struct EngineStatus {
+    #[serde(flatten)]
+    pub state: EngineState,
+    /// The installed engine version, if any.
+    pub version: Option<String>,
+    /// The version this Loach build pins.
+    pub pinned_version: String,
+    /// An older engine is installed than this build pins; `engine_install`
+    /// updates it. (The plan's `UpdateAvailable`, kept beside the state:
+    /// an engine with an update waiting can still be stopped or running.)
+    pub update_available: bool,
+    /// The llama.cpp backend installed for it (`cuda`, `vulkan`, `cpu`, `metal`).
+    pub backend: Option<String>,
+}
+
+/// What moves the state machine. Every change goes through [`next`], so its
+/// tests cover the rules the engine runs by.
+#[derive(Debug, Clone)]
+pub(crate) enum Event {
+    BeginInstall,
+    InstallStep(InstallStep),
+    /// The install ended, done or not: where it leaves the engine.
+    InstallEnded { installed: bool, running: Option<u16> },
+    Start,
+    Ready(u16),
+    /// The process exited without being asked to.
+    Crashed { retrying: bool, error: String },
+    Stopped,
+    Uninstalled,
+    Unsupported(String),
+}
+
+/// The state after `event`, or why it isn't allowed now.
+pub(crate) fn next(state: &EngineState, event: Event) -> Result<EngineState, String> {
+    use EngineState as S;
+    let installing = || "The engine is being installed. Cancel the install first.".to_string();
+    match (state, event) {
+        (_, Event::Unsupported(reason)) => Ok(S::Unsupported { reason }),
+        (S::Unsupported { reason }, Event::Uninstalled) => Ok(S::Unsupported { reason: reason.clone() }),
+        (S::Unsupported { reason }, _) => Err(reason.clone()),
+
+        (S::Installing { .. }, Event::BeginInstall) => Err("The engine is already being installed.".into()),
+        (S::Starting, Event::BeginInstall) => Err("The engine is starting. Try again in a moment.".into()),
+        (_, Event::BeginInstall) => Ok(S::Installing { step: InstallStep::Download }),
+        (S::Installing { .. }, Event::InstallStep(step)) => Ok(S::Installing { step }),
+        (S::Installing { .. }, Event::InstallEnded { installed, running }) => Ok(match (running, installed) {
+            (Some(port), _) => S::Ready { port },
+            (None, true) => S::Stopped,
+            (None, false) => S::NotInstalled,
+        }),
+        (S::Installing { .. }, _) => Err(installing()),
+        (_, Event::InstallStep(_) | Event::InstallEnded { .. }) => Err("No install is running.".into()),
+
+        (S::NotInstalled, Event::Start) => Err("The engine isn't installed.".into()),
+        (S::Starting | S::Ready { .. }, Event::Start) => Ok(state.clone()),
+        (_, Event::Start) => Ok(S::Starting),
+        (S::Starting, Event::Ready(port)) => Ok(S::Ready { port }),
+        (_, Event::Ready(_)) => Err("The engine isn't starting.".into()),
+        (S::Starting | S::Ready { .. }, Event::Crashed { retrying: true, .. }) => Ok(S::Starting),
+        (S::Starting | S::Ready { .. }, Event::Crashed { retrying: false, error }) => Ok(S::Failed { error }),
+        (_, Event::Crashed { .. }) => Err("The engine isn't running.".into()),
+
+        (S::NotInstalled, Event::Stopped) => Ok(S::NotInstalled),
+        (_, Event::Stopped) => Ok(S::Stopped),
+        (_, Event::Uninstalled) => Ok(S::NotInstalled),
+    }
+}
+
+/// How a launch was asked for, which decides what its failure does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Launch {
+    /// `engine_start`: a failure is reported, not retried.
+    User,
+    /// After a crash: a failure counts as another crash.
+    Restart,
+    /// Inside an install, which handles its own failures.
+    Install,
+}
+
+/// A step of the install, for the admin channel's progress frames.
+#[derive(Debug, Clone)]
+pub struct InstallProgress {
+    pub status: String,
+    pub file: Option<String>,
+    pub completed: Option<u64>,
+    pub total: Option<u64>,
+}
+
+impl InstallProgress {
+    fn step(status: &str) -> Self {
+        Self { status: status.into(), file: None, completed: None, total: None }
+    }
+    fn bytes(status: &str, file: &str, completed: u64, total: u64) -> Self {
+        Self { status: status.into(), file: Some(file.into()), completed: Some(completed), total: Some(total) }
+    }
+}
+
+/// The engine can't run on this system after all: a Linux loader error, or
+/// an antivirus block, at the test start after unpacking (D9).
+#[derive(Debug)]
+struct Unrunnable(String);
+
+impl std::fmt::Display for Unrunnable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unrunnable {}
+
+struct Inner {
+    state: EngineState,
+    current: Option<Current>,
+    /// Whether a crash should bring the engine back: set by a start, cleared
+    /// by a stop (and by giving up).
+    want_running: bool,
+    restarts: RestartPolicy,
+}
+
+/// The `lemond` this Loach started, while it runs.
+struct Running {
+    id: u64,
+    port: u16,
+    pid: Option<u32>,
+    client: Client,
+    exited: watch::Receiver<bool>,
+    /// Sending kills it; so does dropping it.
+    kill: Option<oneshot::Sender<()>>,
+}
+
+pub struct Engine {
+    dirs: Dirs,
+    target: Option<&'static Target>,
+    download: reqwest::Client,
+    emit: Box<dyn Fn(&EngineStatus) + Send + Sync>,
+    inner: Mutex<Inner>,
+    run: tokio::sync::Mutex<Option<Running>>,
+    next_id: AtomicU64,
+}
+
+impl Engine {
+    /// The engine under `root` (`app_local_data_dir`). Nothing is created on
+    /// disk and nothing starts until a command asks.
+    pub fn new(root: PathBuf, emit: impl Fn(&EngineStatus) + Send + Sync + 'static) -> Result<Arc<Self>> {
+        let dirs = Dirs::new(root);
+        let target = manifest::current_target().and_then(|key| manifest().target(key));
+        let current = Current::read(&dirs);
+        let state = match unsupported_reason(target) {
+            Some(reason) => EngineState::Unsupported { reason },
+            None if current.is_some() => EngineState::Stopped,
+            None => EngineState::NotInstalled,
+        };
+        Ok(Arc::new(Self {
+            dirs,
+            target,
+            download: install::download_client()?,
+            emit: Box::new(emit),
+            inner: Mutex::new(Inner { state, current, want_running: false, restarts: RestartPolicy::default() }),
+            run: tokio::sync::Mutex::new(None),
+            next_id: AtomicU64::new(1),
+        }))
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.dirs.logs()
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        self.status_of(&self.inner.lock())
+    }
+
+    fn status_of(&self, inner: &Inner) -> EngineStatus {
+        let pinned = manifest().lemonade.version.clone();
+        let current = inner.current.as_ref();
+        EngineStatus {
+            state: inner.state.clone(),
+            version: current.map(|c| c.version.clone()),
+            update_available: current.is_some_and(|c| c.version != pinned),
+            backend: current.and_then(|c| c.backend.clone()),
+            pinned_version: pinned,
+        }
+    }
+
+    /// Apply `event`, and tell the frontend when the state changed.
+    fn apply(&self, event: Event) -> Result<EngineState, String> {
+        let status = {
+            let mut inner = self.inner.lock();
+            let state = next(&inner.state, event)?;
+            if state == inner.state {
+                return Ok(state);
+            }
+            inner.state = state;
+            self.status_of(&inner)
+        };
+        (self.emit)(&status);
+        Ok(status.state)
+    }
+
+    fn emit_now(&self) {
+        let status = self.status();
+        (self.emit)(&status);
+    }
+
+    async fn is_current(&self, id: u64) -> bool {
+        self.run.lock().await.as_ref().is_some_and(|r| r.id == id)
+    }
+
+    // ---------- start / stop ----------
+
+    /// Start the installed engine and wait until it answers. Already running
+    /// or starting: returns the status as it is.
+    pub async fn start(self: &Arc<Self>) -> Result<EngineStatus, String> {
+        // Checked and set under one lock, so of two starts at once only one
+        // launches.
+        let starting = {
+            let mut inner = self.inner.lock();
+            let state = next(&inner.state, Event::Start)?;
+            if state == inner.state {
+                None
+            } else {
+                inner.state = state;
+                inner.want_running = true;
+                inner.restarts.reset();
+                Some(self.status_of(&inner))
+            }
+        };
+        if let Some(status) = starting {
+            (self.emit)(&status);
+            if let Err(e) = self.launch(Launch::User).await {
+                let error = format!("{e:#}");
+                let _ = self.apply(Event::Crashed { retrying: false, error: error.clone() });
+                return Err(error);
+            }
+        }
+        Ok(self.status())
+    }
+
+    async fn launch(self: &Arc<Self>, mode: Launch) -> Result<u16> {
+        let current = self.inner.lock().current.clone().ok_or_else(|| anyhow!("The engine isn't installed."))?;
+        let version_dir = self.dirs.version_dir(&current.version);
+        self.spawn_and_wait(&version_dir, current.backend.as_deref(), mode).await
+    }
+
+    /// Write the config, start `lemond` on a fresh port with fresh keys, and
+    /// wait for its health check. A failed launch is killed before this
+    /// returns.
+    async fn spawn_and_wait(self: &Arc<Self>, version_dir: &Path, backend: Option<&str>, mode: Launch) -> Result<u16> {
+        install::write_config(&self.dirs, backend)?;
+        let port = process::free_port()?;
+        let keys = Keys::generate();
+        let client = Client::new(port, &keys)?;
+        let spawned = process::spawn(&self.dirs, &install::lemond_path(version_dir), port, &keys)?;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let pid = spawned.child.id();
+        let output = spawned.output.clone();
+        let (exited_tx, mut exited) = watch::channel(false);
+        let (kill_tx, kill_rx) = oneshot::channel();
+        *self.run.lock().await =
+            Some(Running { id, port, pid, client: client.clone(), exited: exited.clone(), kill: Some(kill_tx) });
+        tokio::spawn(watch_process(self.clone(), id, spawned, exited_tx, kill_rx));
+
+        // A stop that came in while this launched found nothing to stop yet,
+        // or took this one: either way, it isn't wanted.
+        let wanted = || mode == Launch::Install || self.inner.lock().want_running;
+        if !wanted() {
+            self.kill_launch(id).await;
+            bail!("The engine was stopped while it was starting.");
+        }
+        match process::wait_healthy(&client, &mut exited, &output, HEALTH_TIMEOUT).await {
+            Ok(health) if self.is_current(id).await && wanted() => {
+                if let Some(v) = health.version.filter(|v| !version_dir.ends_with(format!("lemonade-{v}"))) {
+                    tracing::warn!("the engine in {} reports version {v}", version_dir.display());
+                }
+                self.inner.lock().restarts.healthy(Instant::now());
+                if mode != Launch::Install {
+                    let _ = self.apply(Event::Ready(port));
+                }
+                Ok(port)
+            }
+            Ok(_) => {
+                self.kill_launch(id).await;
+                bail!("The engine was stopped while it was starting.")
+            }
+            Err(e) => {
+                if !self.is_current(id).await {
+                    bail!("The engine was stopped while it was starting.");
+                }
+                if mode != Launch::Restart {
+                    // Reported to the caller, not retried.
+                    self.inner.lock().want_running = false;
+                }
+                self.kill_launch(id).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Kill launch `id` if it's still the running one, leaving it in place
+    /// for [`on_exit`](Self::on_exit), and wait until it has exited.
+    async fn kill_launch(&self, id: u64) {
+        let exited = {
+            let mut run = self.run.lock().await;
+            match run.as_mut() {
+                Some(r) if r.id == id => {
+                    if let Some(kill) = r.kill.take() {
+                        let _ = kill.send(());
+                    }
+                    Some(r.exited.clone())
+                }
+                _ => None,
+            }
+        };
+        if let Some(mut exited) = exited {
+            let _ = exited.wait_for(|e| *e).await;
+        }
+    }
+
+    /// A launch's process ended, by itself or killed.
+    async fn on_exit(self: &Arc<Self>, id: u64, error: String) {
+        let pid = {
+            let mut run = self.run.lock().await;
+            if run.as_ref().map(|r| r.id) != Some(id) {
+                // A stop took it, or a newer launch replaced it.
+                return;
+            }
+            run.take().and_then(|r| r.pid)
+        };
+        if self.inner.lock().want_running {
+            tracing::warn!("the engine (pid {pid:?}) stopped unexpectedly: {error}");
+            self.after_crash(error);
+        }
+    }
+
+    /// Restart after a crash, with backoff, or give up after three tries.
+    fn after_crash(self: &Arc<Self>, error: String) {
+        let delay = {
+            let mut inner = self.inner.lock();
+            if !inner.want_running {
+                return;
+            }
+            let delay = inner.restarts.on_crash(Instant::now());
+            if delay.is_none() {
+                inner.want_running = false;
+            }
+            delay
+        };
+        let Some(delay) = delay else {
+            let error = format!("The engine stopped unexpectedly and couldn't be restarted: {error}");
+            let _ = self.apply(Event::Crashed { retrying: false, error });
+            return;
+        };
+        let _ = self.apply(Event::Crashed { retrying: true, error });
+        let engine = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            if !engine.inner.lock().want_running || engine.run.lock().await.is_some() {
+                return;
+            }
+            match engine.launch(Launch::Restart).await {
+                Ok(_) => tracing::info!("the engine is back after a restart"),
+                // A process that started and failed comes back through
+                // `on_exit`; one that never started has to be counted here.
+                Err(e) if engine.run.lock().await.is_none() && !e.to_string().contains("stopped while it was starting") => {
+                    engine.after_crash(format!("{e:#}"));
+                }
+                Err(e) => tracing::warn!("the engine's restart failed: {e:#}"),
+            }
+        });
+    }
+
+    /// Stop the engine: `/internal/shutdown`, a short grace, then the kill.
+    pub async fn stop(&self) -> Result<EngineStatus, String> {
+        {
+            let mut inner = self.inner.lock();
+            next(&inner.state, Event::Stopped)?;
+            inner.want_running = false;
+        }
+        self.shutdown_process().await;
+        let _ = self.apply(Event::Stopped);
+        Ok(self.status())
+    }
+
+    /// Stop the running `lemond`, if any, gracefully first. What it started
+    /// goes with it: the watcher drops its job / process group.
+    async fn shutdown_process(&self) {
+        let Some(mut running) = self.run.lock().await.take() else {
+            return;
+        };
+        if running.client.shutdown().await.is_ok() {
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE, running.exited.wait_for(|e| *e)).await;
+        }
+        if !*running.exited.borrow() {
+            if let Some(kill) = running.kill.take() {
+                let _ = kill.send(());
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(5), running.exited.wait_for(|e| *e)).await;
+        }
+    }
+
+    /// For `RunEvent::Exit`: stop the engine cleanly, waiting a few seconds
+    /// at most. Whatever is left then goes with Loach's process: the job's
+    /// last handle closes on Windows, and `kill_all_now` kills the process
+    /// group on Unix.
+    pub fn shutdown_blocking(self: &Arc<Self>) {
+        if self.run.try_lock().is_ok_and(|run| run.is_none()) {
+            return;
+        }
+        self.inner.lock().want_running = false;
+        let engine = self.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tauri::async_runtime::block_on(engine.shutdown_process());
+            let _ = done_tx.send(());
+        });
+        let _ = done_rx.recv_timeout(EXIT_DEADLINE);
+    }
+
+    // ---------- install / uninstall ----------
+
+    /// Download, verify and unpack the pinned engine if it isn't installed
+    /// (or is older), start it, and install the llama.cpp backend that suits
+    /// this machine. Each step that's already done is skipped. Progress goes
+    /// to `progress`; a Stop on `cancel` ends it with [`Cancelled`].
+    pub async fn install(self: &Arc<Self>, cancel: &Notify, progress: &(dyn Fn(InstallProgress) + Send + Sync)) -> Result<()> {
+        self.install_with(None, cancel, progress).await
+    }
+
+    /// [`install`](Self::install), with the backend chosen by the caller
+    /// rather than from the hardware (the integration tests use the CPU one).
+    pub(crate) async fn install_with(
+        self: &Arc<Self>,
+        backend: Option<&str>,
+        cancel: &Notify,
+        progress: &(dyn Fn(InstallProgress) + Send + Sync),
+    ) -> Result<()> {
+        let target = self.target.ok_or_else(|| anyhow!(unsupported_reason(None).unwrap_or_default()))?;
+        self.apply(Event::BeginInstall).map_err(|e| anyhow!(e))?;
+        let result = self.install_steps(target, backend, cancel, progress).await;
+        let running = self.run.lock().await.as_ref().map(|r| r.port);
+        let installed = {
+            let mut inner = self.inner.lock();
+            // Running at the end (after an update, or with the backend in
+            // place): a crash from here on restarts it.
+            inner.want_running = running.is_some();
+            inner.restarts.reset();
+            inner.current.is_some()
+        };
+        let _ = self.apply(Event::InstallEnded { installed, running });
+        if let Some(Unrunnable(reason)) = result.as_ref().err().and_then(|e| e.downcast_ref::<Unrunnable>()) {
+            if cfg!(target_os = "linux") && !installed {
+                let _ = self.apply(Event::Unsupported(reason.clone()));
+            }
+        }
+        result
+    }
+
+    fn step(&self, step: InstallStep, progress: &(dyn Fn(InstallProgress) + Send + Sync), status: &str) {
+        let _ = self.apply(Event::InstallStep(step));
+        progress(InstallProgress::step(status));
+    }
+
+    async fn install_steps(
+        self: &Arc<Self>,
+        target: &'static Target,
+        backend: Option<&str>,
+        cancel: &Notify,
+        progress: &(dyn Fn(InstallProgress) + Send + Sync),
+    ) -> Result<()> {
+        let pinned = &manifest().lemonade.version;
+        let installed = self.inner.lock().current.as_ref().map(|c| c.version.clone());
+        if installed.as_ref() != Some(pinned) {
+            self.install_engine(target, cancel, progress).await?;
+        }
+        if cancel.notified().now_or_never().is_some() {
+            bail!(Cancelled);
+        }
+        self.install_backend(target, backend, cancel, progress).await
+    }
+
+    async fn install_engine(
+        self: &Arc<Self>,
+        target: &'static Target,
+        cancel: &Notify,
+        progress: &(dyn Fn(InstallProgress) + Send + Sync),
+    ) -> Result<()> {
+        let m = manifest();
+        let asset = &target.engine;
+        self.step(InstallStep::Download, progress, "Downloading the engine");
+        let mut throttle = Throttle::new(PROGRESS_EVERY);
+        let archive = install::download(&self.download, &m.engine_url(asset), asset, &self.dirs.downloads(), cancel, |got, total| {
+            if got == total || throttle.ready(Instant::now()) {
+                progress(InstallProgress::bytes("Downloading the engine", &asset.name, got, total));
+            }
+        })
+        .await?;
+
+        self.step(InstallStep::Verify, progress, "Checking the download");
+        let path = archive.clone();
+        tokio::task::spawn_blocking(move || install::verify_file(&path, asset)).await??;
+        if cancel.notified().now_or_never().is_some() {
+            bail!(Cancelled);
+        }
+
+        self.step(InstallStep::Extract, progress, "Unpacking the engine");
+        let (path, dirs) = (archive.clone(), self.dirs.clone());
+        let version_dir = tokio::task::spawn_blocking(move || install::unpack_engine(&path, m, target, &dirs)).await??;
+        let _ = tokio::fs::remove_file(&archive).await;
+        // Gone if that left it empty.
+        let _ = tokio::fs::remove_dir(self.dirs.downloads()).await;
+        // Does it start at all? On Linux, this is where a missing library
+        // shows (D9).
+        if let Err(reason) = process::test_start(&install::lemond_path(&version_dir)).await {
+            let _ = install::remove_dir_if_present(&version_dir);
+            return Err(anyhow!(Unrunnable(reason)));
+        }
+
+        // Start the new version, replacing an older one that runs, and
+        // switch `current.json` only once it answers.
+        self.step(InstallStep::Start, progress, "Starting the engine");
+        let old = self.inner.lock().current.clone();
+        self.inner.lock().want_running = false;
+        self.shutdown_process().await;
+        let backend = old.as_ref().and_then(|c| c.backend.clone());
+        let started = tokio::select! {
+            biased;
+            _ = cancel.notified() => Err(anyhow!(Cancelled)),
+            r = self.spawn_and_wait(&version_dir, backend.as_deref(), Launch::Install) => r,
+        };
+        if let Err(e) = started {
+            self.shutdown_process().await;
+            let _ = install::remove_dir_if_present(&version_dir);
+            return Err(e);
+        }
+        let current = Current { version: m.lemonade.version.clone(), backend, installed_at: chrono::Utc::now().timestamp() };
+        current.write(&self.dirs)?;
+        self.inner.lock().current = Some(current);
+        if let Some(old) = old.filter(|o| o.version != m.lemonade.version) {
+            let _ = install::remove_dir_if_present(&self.dirs.version_dir(&old.version));
+        }
+        self.emit_now();
+        Ok(())
+    }
+
+    /// Install the llama.cpp backend through `lemond` (`/v1/install`), with
+    /// the digest Loach pinned for it in place (D7). `offline` is off only
+    /// for the length of the download.
+    async fn install_backend(
+        self: &Arc<Self>,
+        target: &'static Target,
+        forced: Option<&str>,
+        cancel: &Notify,
+        progress: &(dyn Fn(InstallProgress) + Send + Sync),
+    ) -> Result<()> {
+        self.step(InstallStep::Backend, progress, "Setting up llama.cpp");
+        let running = self.run.lock().await.as_ref().map(|r| r.client.clone());
+        let client = match running {
+            Some(client) => client,
+            None => {
+                let started = tokio::select! {
+                    biased;
+                    _ = cancel.notified() => Err(anyhow!(Cancelled)),
+                    r = self.launch(Launch::Install) => r,
+                };
+                if let Err(e) = started {
+                    self.shutdown_process().await;
+                    return Err(e);
+                }
+                self.run.lock().await.as_ref().map(|r| r.client.clone()).ok_or_else(|| anyhow!("The engine stopped."))?
+            }
+        };
+
+        let info = client.system_info().await?;
+        let backend = match forced {
+            Some(b) => b.to_string(),
+            None => client::choose_backend(&info)
+                .ok_or_else(|| anyhow!("The engine found no llama.cpp backend this machine can run."))?
+                .to_string(),
+        };
+        if !client::backend_installed(&info, &backend) {
+            let dry = client.install_dry_run("llamacpp", &backend).await?;
+            let asset = target
+                .backend_asset(&dry.filename)
+                .filter(|a| a.repo == dry.repo && a.tag == dry.version)
+                .ok_or_else(|| anyhow!("Loach has no checksum for {}, so it won't let the engine download it unverified.", dry.filename))?;
+            let status = format!("Downloading llama.cpp ({backend})");
+            progress(InstallProgress::bytes(&status, &asset.name, 0, asset.size));
+            client.set(json!({ "offline": false })).await?;
+            let downloaded = async {
+                let resp = client.install_stream("llamacpp", &backend).await?;
+                let mut throttle = Throttle::new(PROGRESS_EVERY);
+                client::drive_download(resp, cancel, |p| {
+                    if throttle.ready(Instant::now()) {
+                        progress(InstallProgress::bytes(&status, &asset.name, p.bytes_downloaded, asset.size));
+                    }
+                })
+                .await
+            }
+            .await;
+            // Back offline whatever happened, so nothing else reaches GitHub.
+            let offline = client.set(json!({ "offline": true })).await;
+            downloaded?;
+            offline?;
+            progress(InstallProgress::bytes(&status, &asset.name, asset.size, asset.size));
+        }
+        client.set(json!({ "llamacpp": { "backend": backend } })).await?;
+        let current = {
+            let mut inner = self.inner.lock();
+            let current = inner.current.as_mut().ok_or_else(|| anyhow!("The engine isn't installed."))?;
+            current.backend = Some(backend);
+            current.clone()
+        };
+        current.write(&self.dirs)?;
+        self.emit_now();
+        Ok(())
+    }
+
+    /// Stop the engine and delete its files: the unpacked versions, the
+    /// llama.cpp backends, its config and logs; the models too with
+    /// `remove_models`.
+    pub async fn uninstall(&self, remove_models: bool) -> Result<EngineStatus, String> {
+        {
+            let mut inner = self.inner.lock();
+            if matches!(inner.state, EngineState::Installing { .. }) {
+                return Err(next(&inner.state, Event::Uninstalled).unwrap_err());
+            }
+            inner.want_running = false;
+        }
+        self.shutdown_process().await;
+        let dirs = self.dirs.clone();
+        let removed = tokio::task::spawn_blocking(move || -> Result<()> {
+            remove_with_retry(&dirs.engine())?;
+            if remove_models {
+                remove_with_retry(&dirs.models())?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| format!("{e:#}")));
+        self.inner.lock().current = Current::read(&self.dirs);
+        if self.inner.lock().current.is_none() {
+            let _ = self.apply(Event::Uninstalled);
+            if let Some(reason) = unsupported_reason(self.target) {
+                let _ = self.apply(Event::Unsupported(reason));
+            }
+        }
+        removed.map(|()| self.status())
+    }
+
+    #[cfg(test)]
+    async fn client(&self) -> Option<(Client, Option<u32>)> {
+        self.run.lock().await.as_ref().map(|r| (r.client.clone(), r.pid))
+    }
+}
+
+/// Why the engine can't run here, before anything is downloaded.
+fn unsupported_reason(target: Option<&Target>) -> Option<String> {
+    if target.is_none() {
+        return Some("The built-in engine isn't available for this platform. Connect a provider instead.".into());
+    }
+    process::platform_gate()
+}
+
+/// Delete a folder, retrying briefly: on Windows a process that just exited
+/// can hold its files a moment longer.
+fn remove_with_retry(dir: &Path) -> Result<()> {
+    let mut tries = 0;
+    loop {
+        match install::remove_dir_if_present(dir) {
+            Ok(()) => return Ok(()),
+            Err(_) if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Own one launch's process until it ends: by itself, or killed through
+/// `kill` (sent or dropped). Then drop its job / process group, which stops
+/// anything it left running (a `llama-server` orphaned when `lemond` alone
+/// died), and report the exit.
+async fn watch_process(engine: Arc<Engine>, id: u64, spawned: Spawned, exited: watch::Sender<bool>, kill: oneshot::Receiver<()>) {
+    let Spawned { mut child, tree, output } = spawned;
+    let status = tokio::select! {
+        status = child.wait() => status.ok(),
+        _ = kill => {
+            let _ = child.start_kill();
+            child.wait().await.ok()
+        }
+    };
+    drop(tree);
+    let _ = exited.send(true);
+    engine.on_exit(id, describe_exit(status, &output)).await;
+}
+
+fn describe_exit(status: Option<std::process::ExitStatus>, output: &OutputTail) -> String {
+    let code = match status.and_then(|s| s.code()) {
+        Some(code) => format!("exit code {code}"),
+        None => "killed".to_string(),
+    };
+    match process::last_error_line(&output.text()) {
+        Some(line) => format!("{code}: {line}"),
+        None => code,
+    }
+}
+
+impl From<InstallProgress> for crate::stream::AdminEvent {
+    fn from(p: InstallProgress) -> Self {
+        Self::Progress { status: p.status, digest: p.file, total: p.total, completed: p.completed }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use EngineState as S;
+
+    fn crash(retrying: bool) -> Event {
+        Event::Crashed { retrying, error: "boom".into() }
+    }
+
+    #[test]
+    fn a_fresh_install_runs_through_its_steps_and_ends_ready() {
+        let mut s = S::NotInstalled;
+        assert!(next(&s, Event::Start).is_err(), "nothing to start yet");
+        s = next(&s, Event::BeginInstall).unwrap();
+        assert_eq!(s, S::Installing { step: InstallStep::Download });
+        for step in [InstallStep::Verify, InstallStep::Extract, InstallStep::Start, InstallStep::Backend] {
+            s = next(&s, Event::InstallStep(step)).unwrap();
+            assert_eq!(s, S::Installing { step });
+        }
+        assert!(next(&s, Event::BeginInstall).is_err(), "one install at a time");
+        assert!(next(&s, Event::Start).is_err());
+        assert!(next(&s, Event::Stopped).is_err());
+        assert!(next(&s, Event::Uninstalled).is_err());
+        assert_eq!(next(&s, Event::InstallEnded { installed: true, running: Some(5000) }).unwrap(), S::Ready { port: 5000 });
+    }
+
+    #[test]
+    fn an_install_that_ends_early_leaves_what_is_on_disk() {
+        let installing = S::Installing { step: InstallStep::Download };
+        assert_eq!(next(&installing, Event::InstallEnded { installed: false, running: None }).unwrap(), S::NotInstalled);
+        assert_eq!(next(&installing, Event::InstallEnded { installed: true, running: None }).unwrap(), S::Stopped);
+        assert!(next(&S::Stopped, Event::InstallStep(InstallStep::Verify)).is_err());
+        // An update can begin while the engine runs.
+        assert!(next(&S::Ready { port: 1 }, Event::BeginInstall).is_ok());
+        assert!(next(&S::Starting, Event::BeginInstall).is_err());
+    }
+
+    #[test]
+    fn start_ready_crash_and_stop() {
+        let s = next(&S::Stopped, Event::Start).unwrap();
+        assert_eq!(s, S::Starting);
+        assert_eq!(next(&s, Event::Start).unwrap(), S::Starting, "a second start waits on the first");
+        let s = next(&s, Event::Ready(4242)).unwrap();
+        assert_eq!(s, S::Ready { port: 4242 });
+        assert_eq!(next(&s, Event::Start).unwrap(), s, "already running");
+        // A crash with retries left goes back to starting; out of retries, failed.
+        assert_eq!(next(&s, crash(true)).unwrap(), S::Starting);
+        assert_eq!(next(&S::Starting, crash(false)).unwrap(), S::Failed { error: "boom".into() });
+        // Failed can be started again, and anything running can be stopped.
+        assert_eq!(next(&S::Failed { error: "x".into() }, Event::Start).unwrap(), S::Starting);
+        for s in [S::Starting, S::Ready { port: 1 }, S::Failed { error: "x".into() }] {
+            assert_eq!(next(&s, Event::Stopped).unwrap(), S::Stopped);
+        }
+        // Late news about a process nobody waits for any more changes nothing.
+        assert!(next(&S::Stopped, Event::Ready(1)).is_err());
+        assert!(next(&S::Stopped, crash(true)).is_err());
+    }
+
+    #[test]
+    fn unsupported_refuses_everything_but_says_why() {
+        let s = next(&S::NotInstalled, Event::Unsupported("needs glibc 2.38".into())).unwrap();
+        for e in [Event::BeginInstall, Event::Start, Event::Stopped, Event::Ready(1)] {
+            assert_eq!(next(&s, e).unwrap_err(), "needs glibc 2.38");
+        }
+        assert_eq!(next(&s, Event::Uninstalled).unwrap(), s, "uninstalling leaves the reason");
+    }
+
+    #[test]
+    fn uninstall_returns_to_not_installed() {
+        for s in [S::Stopped, S::Ready { port: 1 }, S::Failed { error: "x".into() }, S::Starting] {
+            assert_eq!(next(&s, Event::Uninstalled).unwrap(), S::NotInstalled);
+        }
+    }
+
+    #[test]
+    fn the_status_serializes_flat_for_the_frontend() {
+        let status = EngineStatus {
+            state: S::Ready { port: 4242 },
+            version: Some("2026.51.5".into()),
+            pinned_version: "2026.51.5".into(),
+            update_available: false,
+            backend: Some("cuda".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({ "state": "ready", "port": 4242, "version": "2026.51.5", "pinned_version": "2026.51.5", "update_available": false, "backend": "cuda" })
+        );
+        let installing = EngineStatus { state: S::Installing { step: InstallStep::Backend }, ..status };
+        assert_eq!(serde_json::to_value(&installing).unwrap()["step"], "backend");
+    }
+}
+
+/// The real engine, for real: `cargo test --lib engine::live -- --ignored
+/// --nocapture`. They download the pinned engine from GitHub (cached in
+/// `LOACH_ENGINE_CACHE`, default a folder in the system temp dir) and the
+/// llama.cpp backend `lemond` picks; set `LOACH_ENGINE_TEST_BACKEND=cpu` to
+/// pin it. The crash test also pulls a 78 MB embedding model.
+#[cfg(test)]
+mod live {
+    use super::*;
+    use EngineState as S;
+
+    fn cache_dir() -> PathBuf {
+        std::env::var_os("LOACH_ENGINE_CACHE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("loach-engine-cache"))
+    }
+
+    fn forced_backend() -> Option<String> {
+        std::env::var("LOACH_ENGINE_TEST_BACKEND").ok().filter(|b| !b.is_empty())
+    }
+
+    /// The archive, from the cache when it's there and verifies, else
+    /// downloaded into it; then copied where the install looks first.
+    async fn seed_archive(engine: &Engine) {
+        let target = engine.target.expect("no engine for this platform");
+        let cache = cache_dir();
+        let cached = cache.join(&target.engine.name);
+        if install::verify_file(&cached, &target.engine).is_err() {
+            println!("downloading {} into {}", target.engine.name, cache.display());
+            install::download(&engine.download, &manifest().engine_url(&target.engine), &target.engine, &cache, &Notify::new(), |_, _| {})
+                .await
+                .unwrap();
+        }
+        std::fs::create_dir_all(engine.dirs.downloads()).unwrap();
+        std::fs::copy(&cached, engine.dirs.downloads().join(&target.engine.name)).unwrap();
+    }
+
+    fn new_engine(root: &Path) -> (Arc<Engine>, Arc<Mutex<Vec<EngineState>>>) {
+        let seen: Arc<Mutex<Vec<EngineState>>> = Arc::default();
+        let log = seen.clone();
+        let engine = Engine::new(root.to_path_buf(), move |s| log.lock().push(s.state.clone())).unwrap();
+        (engine, seen)
+    }
+
+    /// On a failure, print the end of `lemond`'s log before the temp folder
+    /// goes: CI's macOS leg has no other way to say what went wrong.
+    struct LogOnPanic(PathBuf);
+
+    impl Drop for LogOnPanic {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let log = std::fs::read_to_string(&self.0).unwrap_or_else(|e| format!("(no log: {e})"));
+                let lines: Vec<&str> = log.lines().collect();
+                eprintln!("--- last lines of {} ---", self.0.display());
+                for line in &lines[lines.len().saturating_sub(80)..] {
+                    eprintln!("{line}");
+                }
+            }
+        }
+    }
+
+    fn print_progress(p: InstallProgress) {
+        if p.completed.is_none() || p.completed == p.total {
+            println!("  {} {:?}", p.status, p.file);
+        }
+    }
+
+    async fn wait_until(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while !f() {
+            assert!(Instant::now() < deadline, "timed out waiting until {what}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    #[cfg(windows)]
+    fn alive(pid: u32) -> bool {
+        use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        // SAFETY: plain Win32 calls on a handle closed here.
+        unsafe {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code).is_ok();
+            let _ = CloseHandle(h);
+            ok && code == STILL_ACTIVE.0 as u32
+        }
+    }
+
+    #[cfg(unix)]
+    fn alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    }
+
+    /// Kill one process and nothing else, as Task Manager's "End task" does.
+    #[cfg(windows)]
+    fn kill_alone(pid: u32) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+        // SAFETY: plain Win32 calls on a handle closed here.
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, false, pid).unwrap();
+            TerminateProcess(h, 1).unwrap();
+            let _ = CloseHandle(h);
+        }
+    }
+
+    #[cfg(unix)]
+    fn kill_alone(pid: u32) {
+        // SAFETY: only sends a signal to a process this test started.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+
+    /// What the CI smoke job runs: install the pinned engine and a backend,
+    /// check what Loach wrote, stop, start again, uninstall.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "downloads the pinned engine and a llama.cpp backend"]
+    async fn smoke_install_start_stop_uninstall() {
+        let root = tempfile::tempdir().unwrap();
+        let (engine, seen) = new_engine(root.path());
+        let _log = LogOnPanic(engine.dirs.logs().join("lemond.log"));
+        assert_eq!(engine.status().state, S::NotInstalled);
+        seed_archive(&engine).await;
+
+        let backend = forced_backend();
+        engine.install_with(backend.as_deref(), &Notify::new(), &print_progress).await.unwrap();
+        let status = engine.status();
+        println!("installed: {status:?}");
+        assert!(matches!(status.state, S::Ready { .. }), "{status:?}");
+        assert_eq!(status.version.as_deref(), Some(manifest().lemonade.version.as_str()));
+        assert!(status.backend.is_some());
+        assert!(!engine.dirs.downloads().join(&engine.target.unwrap().engine.name).exists(), "the archive was left behind");
+        assert!(seen.lock().contains(&S::Installing { step: InstallStep::Backend }));
+
+        let (client, pid) = engine.client().await.unwrap();
+        let pid = pid.unwrap();
+        // lemond honours the config Loach wrote, and is offline again.
+        let config: serde_json::Value = client.request(reqwest::Method::GET, "/internal/config").send().await.unwrap().json().await.unwrap();
+        println!("config: offline={} broadcast={} llamacpp={}", config["offline"], config["broadcast"], config["llamacpp"]);
+        assert_eq!(config["offline"], true);
+        assert_eq!(config["broadcast"], false);
+        assert_eq!(config["llamacpp"]["args"], "--cors-origins localhost");
+        assert_eq!(config["llamacpp"]["prefer_system"], false);
+        // The API key doesn't open /internal/*: only the admin key does.
+        let api_only = reqwest::Client::new()
+            .get(format!("{}/internal/config", client_base(&client)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(api_only.status(), 401);
+        // Backend digests are in place for lemond to check against.
+        let versions = std::fs::read_to_string(
+            engine.dirs.version_dir(&manifest().lemonade.version).join("resources").join("backend_versions.json"),
+        )
+        .unwrap();
+        for b in &engine.target.unwrap().backends {
+            assert!(versions.contains(&b.sha256), "no digest for {}", b.name);
+        }
+        let log = std::fs::read_to_string(engine.dirs.logs().join("lemond.log")).unwrap_or_default();
+        let verified: Vec<&str> = log.lines().filter(|l| l.to_lowercase().contains("verified")).collect();
+        println!("lemond log, verification lines: {verified:?}");
+
+        let stopped = engine.stop().await.unwrap();
+        assert_eq!(stopped.state, S::Stopped);
+        assert!(!alive(pid), "lemond survived a stop");
+        assert!(engine.client().await.is_none());
+
+        let again = engine.start().await.unwrap();
+        assert!(matches!(again.state, S::Ready { .. }), "{again:?}");
+        let (_, pid2) = engine.client().await.unwrap();
+        engine.stop().await.unwrap();
+        assert!(!alive(pid2.unwrap()));
+
+        let gone = engine.uninstall(true).await.unwrap();
+        assert_eq!(gone.state, S::NotInstalled);
+        assert!(!engine.dirs.engine().exists() && !engine.dirs.models().exists());
+    }
+
+    fn client_base(client: &Client) -> String {
+        // The request URL carries the base; the test only needs the origin.
+        let req = client.request(reqwest::Method::GET, "/").build().unwrap();
+        format!("{}://{}", req.url().scheme(), req.url().authority())
+    }
+
+    /// Kill `lemond` alone, as Task Manager would: the `llama-server` it
+    /// started must not survive it, and the engine must come back by itself.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "downloads the engine, a backend and a 78 MB model"]
+    async fn a_crash_of_lemond_alone_is_reaped_and_restarted() {
+        let root = tempfile::tempdir().unwrap();
+        let (engine, seen) = new_engine(root.path());
+        let _log = LogOnPanic(engine.dirs.logs().join("lemond.log"));
+        seed_archive(&engine).await;
+        engine.install_with(forced_backend().as_deref(), &Notify::new(), &print_progress).await.unwrap();
+        let (client, pid) = engine.client().await.unwrap();
+        let lemond = pid.unwrap();
+
+        // A model loaded, so a llama-server runs under lemond.
+        let model = "nomic-embed-text-v1-GGUF";
+        client.set(json!({ "offline": false })).await.unwrap();
+        let pull = client
+            .request(reqwest::Method::POST, "/v1/pull")
+            .json(&json!({ "model_name": model, "stream": true }))
+            .send()
+            .await
+            .unwrap();
+        assert!(pull.status().is_success(), "pull: {}", pull.status());
+        client::drive_download(pull, &Notify::new(), |_| {}).await.unwrap();
+        client.set(json!({ "offline": true })).await.unwrap();
+        let load = client
+            .request(reqwest::Method::POST, "/v1/load")
+            .json(&json!({ "model_name": model }))
+            .send()
+            .await
+            .unwrap();
+        assert!(load.status().is_success(), "load: {} {}", load.status(), load.text().await.unwrap_or_default());
+        let health: serde_json::Value =
+            client.request(reqwest::Method::GET, "/v1/health").send().await.unwrap().json().await.unwrap();
+        let server = health["all_models_loaded"][0]["pid"].as_u64().expect("no llama-server pid") as u32;
+        println!("lemond {lemond}, llama-server {server}");
+        assert!(alive(server));
+
+        seen.lock().clear();
+        kill_alone(lemond);
+        wait_until("the orphaned llama-server is gone", 10, || !alive(server)).await;
+        println!("llama-server {server} is gone");
+        wait_until("the engine is back", 60, || matches!(engine.status().state, S::Ready { .. })).await;
+        let (_, pid) = engine.client().await.unwrap();
+        let restarted = pid.unwrap();
+        assert_ne!(restarted, lemond);
+        let states = seen.lock().clone();
+        println!("states after the kill: {states:?}");
+        assert_eq!(states.first(), Some(&S::Starting));
+
+        engine.stop().await.unwrap();
+        assert!(!alive(restarted));
+        engine.uninstall(true).await.unwrap();
+    }
+}

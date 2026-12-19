@@ -2615,6 +2615,7 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "exmex",
+ "flate2",
  "futures-util",
  "glob",
  "gtk",
@@ -2638,6 +2639,7 @@ dependencies = [
  "sha2 0.11.1",
  "similar",
  "sysinfo",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2654,6 +2656,7 @@ dependencies = [
  "walkdir",
  "windows",
  "zbus-secret-service-keyring-store",
+ "zip",
 ]
 
 [[package]]
@@ -6936,6 +6939,7 @@ checksum = "a9534624d547e3f516ecde0ed9a70d37788f01d340efcfdd03bf3ea8e163c1d0"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",

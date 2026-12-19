@@ -1983,6 +1983,91 @@ pub async fn admin_cancel(state: State<'_, AppState>, stream_id: String) -> Resu
     Ok(())
 }
 
+// ---------- built-in engine ----------
+//
+// Lemonade's `lemond`, downloaded on demand and supervised by `engine`.
+// Every state change also goes out as `engine://status`.
+
+#[tauri::command]
+pub async fn engine_status(state: State<'_, AppState>) -> Result<crate::engine::EngineStatus, String> {
+    Ok(state.engine.status())
+}
+
+/// Download, verify and unpack the pinned engine, start it, and install
+/// the llama.cpp backend for this machine; steps already done are skipped.
+/// Progress goes to `admin://{stream_id}`, ending in `done`, `cancelled` or
+/// `error`; `engine_install_cancel` stops it.
+#[tauri::command]
+pub async fn engine_install(app: AppHandle, state: State<'_, AppState>, stream_id: String) -> Result<StreamHandle, String> {
+    use crate::stream::{admin_channel, AdminEvent};
+    use futures_util::FutureExt as _;
+    let stream_id = require_stream_id(stream_id)?;
+    let registry = state.streams.clone();
+    // Registered before the spawn, as for a model pull, so a cancel sent at
+    // once isn't lost.
+    let cancel = registry.register(stream_id.clone());
+    let engine = state.engine.clone();
+    let sid = stream_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let channel = admin_channel(&sid);
+        let progress = |p: crate::engine::InstallProgress| {
+            let _ = app.emit(&channel, AdminEvent::from(p));
+        };
+        let result = std::panic::AssertUnwindSafe(engine.install(&cancel, &progress)).catch_unwind().await;
+        let last = match result {
+            Ok(Ok(())) => AdminEvent::Done,
+            Ok(Err(e)) if crate::engine::install::is_cancelled(&e) => AdminEvent::Cancelled,
+            Ok(Err(e)) => {
+                tracing::warn!("engine install failed: {e:#}");
+                AdminEvent::Error { message: format!("{e:#}") }
+            }
+            Err(_) => {
+                tracing::error!("engine install {sid} panicked");
+                AdminEvent::Error { message: "Loach hit an internal error and stopped the install.".into() }
+            }
+        };
+        let _ = app.emit(&channel, last);
+        registry.finish_own(&sid, &cancel);
+    });
+    Ok(StreamHandle { stream_id })
+}
+
+#[tauri::command]
+pub async fn engine_install_cancel(state: State<'_, AppState>, stream_id: String) -> Result<(), String> {
+    state.streams.cancel(&stream_id);
+    Ok(())
+}
+
+/// Start the installed engine and wait until it answers.
+#[tauri::command]
+pub async fn engine_start(state: State<'_, AppState>) -> Result<crate::engine::EngineStatus, String> {
+    state.engine.start().await
+}
+
+/// Stop the engine: it unloads and exits, or is killed after a short grace.
+#[tauri::command]
+pub async fn engine_stop(state: State<'_, AppState>) -> Result<crate::engine::EngineStatus, String> {
+    state.engine.stop().await
+}
+
+/// Stop the engine and delete its files; its models too with `remove_models`.
+#[tauri::command]
+pub async fn engine_uninstall(state: State<'_, AppState>, remove_models: bool) -> Result<crate::engine::EngineStatus, String> {
+    state.engine.uninstall(remove_models).await
+}
+
+/// Open the engine's log folder in the OS file manager.
+#[tauri::command]
+pub async fn engine_open_logs(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.engine.logs_dir();
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create the log folder: {e}"))?;
+        open::that_detached(&dir).map_err(|e| format!("couldn't open the folder: {e}"))
+    })
+    .await
+    .map_err(|e| format!("open folder task panicked: {e}"))?
+}
+
 // ---------- spaces ----------
 
 #[tauri::command]
