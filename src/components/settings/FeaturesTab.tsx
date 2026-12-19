@@ -165,16 +165,17 @@ export function FeaturesTab() {
                 <div>
                   <Label className="flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-foreground/60" />
-                    Keep model loaded
+                    Keep models loaded
                   </Label>
                   <p className="mt-1 text-xs text-foreground/50">
-                    How long Ollama keeps the model in VRAM after a reply.
-                    Longer means the next message skips the multi-second cold
-                    reload, at the cost of pinning VRAM while idle.{" "}
+                    How long the built-in engine and Ollama keep a model in
+                    VRAM after a reply. Longer means the next message skips the
+                    multi-second cold reload, at the cost of pinning VRAM while
+                    idle.{" "}
                     <span className="font-medium text-foreground/70">
                       Always
                     </span>{" "}
-                    keeps it resident until you unload it or quit Ollama.
+                    keeps it resident until you unload it or quit.
                     Ignored by OpenAI API providers.
                   </p>
                   <KeepAliveSwitch
@@ -195,7 +196,8 @@ export function FeaturesTab() {
                   <p className="mt-1 text-xs text-foreground/50">
                     How much of the conversation the model can see at once.
                     Bigger remembers more but uses more VRAM, and replies slow
-                    down once it no longer fits. Ollama only; a chat, Space or
+                    down once it no longer fits. The built-in engine and Ollama
+                    only (capped at the model's own maximum); a chat, Space or
                     model with its own setting keeps it.
                   </p>
                   <ContextLengthSwitch

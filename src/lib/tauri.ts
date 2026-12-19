@@ -33,6 +33,7 @@ import type {
   ModelInfo,
   OllamaShowResponse,
   ProviderConnection,
+  ProviderId,
   ProviderInput,
   ProviderTestArgs,
   RagDocRef,
@@ -843,37 +844,39 @@ export function ollamaStart(baseUrl: string): Promise<void> {
   return invoke("ollama_start", { baseUrl });
 }
 
-export function ollamaUnloadModel(baseUrl: string, model: string): Promise<void> {
+// ------------ models, on any local connection ------------
+//
+// The connection is named, never its URL: the backend reads Ollama's from its
+// row and asks the built-in engine for its own port.
+
+/** Unload `model` from VRAM now. */
+export function modelUnload(provider: ProviderId, model: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
-  return invoke("ollama_unload_model", { baseUrl, model });
+  return invoke("model_unload", { provider, model });
 }
 
-export function ollamaPreloadModel(
-  baseUrl: string,
+/** Load `model` ahead of a send, sized like the send will be so it isn't
+ *  loaded again (`numCtx`, and Ollama's `numGpu`). */
+export function modelPreload(
+  provider: ProviderId,
   model: string,
   numCtx?: number,
   numGpu?: number,
 ): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
-  // Pass the runner-affecting params the first real request will send so the
-  // warmed model isn't immediately reloaded. Undefined → null → Rust None.
-  return invoke("ollama_preload_model", {
-    baseUrl,
+  // Undefined → null → Rust None.
+  return invoke("model_preload", {
+    provider,
     model,
     numCtx: numCtx ?? null,
     numGpu: numGpu ?? null,
   });
 }
 
-// ------------ ollama model admin ------------
-
-/** `POST /api/show` — returns the Modelfile, template, system prompt,
- *  parameters, license and model_info for a locally installed Ollama model.
- *  Used by the Models editor to prefill the form when deriving a new model. */
-export function ollamaShowModel(
-  baseUrl: string,
-  name: string,
-): Promise<OllamaShowResponse> {
+/** What a model can do and the context it takes, in the shape of Ollama's
+ *  `/api/show` answer (all of it for an Ollama model, capabilities and
+ *  `context_max` for a built-in one). */
+export function modelDetails(provider: ProviderId, model: string): Promise<OllamaShowResponse> {
   if (!isTauri)
     return notInTauri<OllamaShowResponse>({
       modelfile: null,
@@ -884,13 +887,49 @@ export function ollamaShowModel(
       details: null,
       model_info: null,
     });
-  return invoke("ollama_show_model", { baseUrl, name });
+  return invoke("model_details", { provider, model });
 }
 
-/** `DELETE /api/delete` — remove a locally installed model. Irreversible. */
-export function ollamaDeleteModel(baseUrl: string, name: string): Promise<void> {
+/** Delete a downloaded model. Irreversible. */
+export function modelDelete(provider: ProviderId, model: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
-  return invoke("ollama_delete_model", { baseUrl, name });
+  return invoke("model_delete", { provider, model });
+}
+
+/** Download a model into a local connection. Emits `AdminEvent` progress
+ *  frames on `admin://{stream_id}`; the caller provides the id so it can
+ *  subscribe before starting. `pause` keeps what it fetched — pulling the same
+ *  model again resumes. */
+export async function modelPull(
+  args: { provider: ProviderId; name: string; stream_id: string },
+  onEvent: (ev: AdminEvent) => void,
+): Promise<{
+  streamId: string;
+  stop: () => Promise<void>;
+  pause: () => Promise<void>;
+  unlisten: UnlistenFn;
+}> {
+  if (!isTauri) {
+    return {
+      streamId: args.stream_id,
+      stop: async () => {},
+      pause: async () => {},
+      unlisten: (() => undefined) as UnlistenFn,
+    };
+  }
+  const channel = `admin://${args.stream_id}`;
+  const unlisten = await listen<AdminEvent>(channel, (payload) => onEvent(payload.payload));
+  const handle = await invokeOrUnlisten<{ stream_id: string }>(unlisten, "model_pull", { args });
+  return {
+    streamId: handle.stream_id,
+    stop: async () => {
+      await invoke("admin_cancel", { streamId: handle.stream_id });
+    },
+    pause: async () => {
+      await invoke("model_pull_control", { streamId: handle.stream_id, action: "pause" });
+    },
+    unlisten,
+  };
 }
 
 /** `POST /api/copy` — duplicate a model under a new tag. */
@@ -903,38 +942,8 @@ export function ollamaCopyModel(args: {
   return invoke("ollama_copy_model", { args });
 }
 
-/** `POST /api/pull` — download a model by tag from the registry. Emits
- *  `AdminEvent` progress frames on `admin://{stream_id}` while running.
- *  Caller provides the `stream_id` so it can subscribe before starting. */
-export async function ollamaPullModel(
-  args: { base_url: string; name: string; stream_id: string },
-  onEvent: (ev: AdminEvent) => void,
-): Promise<{ streamId: string; stop: () => Promise<void>; unlisten: UnlistenFn }> {
-  if (!isTauri) {
-    return {
-      streamId: args.stream_id,
-      stop: async () => {},
-      unlisten: (() => undefined) as UnlistenFn,
-    };
-  }
-  const channel = `admin://${args.stream_id}`;
-  const unlisten = await listen<AdminEvent>(channel, (payload) =>
-    onEvent(payload.payload),
-  );
-  const handle = await invokeOrUnlisten<{ stream_id: string }>(unlisten, "ollama_pull_model", {
-    args,
-  });
-  return {
-    streamId: handle.stream_id,
-    stop: async () => {
-      await invoke("admin_cancel", { streamId: handle.stream_id });
-    },
-    unlisten,
-  };
-}
-
 /** `POST /api/create` — build a new model from a Modelfile. Streams progress
- *  the same way `ollamaPullModel` does. */
+ *  the same way `modelPull` does. */
 export async function ollamaCreateModel(
   args: { base_url: string; name: string; modelfile: string; stream_id: string },
   onEvent: (ev: AdminEvent) => void,

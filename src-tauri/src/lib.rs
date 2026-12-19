@@ -317,14 +317,76 @@ pub fn run() {
                 Err(e) => fatal_setup_error(handle, "the local app data directory couldn't be resolved", e),
             };
             let emitter = handle.clone();
+            let wake_indexer = indexer.clone();
+            let engine_db = db.clone();
             let engine = match engine::Engine::new(engine_root, move |status| {
                 use tauri::Emitter;
+                // Its connection is there exactly while an engine is
+                // installed: added by an install (through the db, as
+                // `provider_save` refuses a singleton kind), removed by an
+                // uninstall — chats on it keep the id and ask for a model on
+                // their next send (D13), and a reinstall brings it back.
+                // Before the event goes out, so the frontend finds it.
+                let row = if status.version.is_some() {
+                    engine_db.ensure_builtin_connection().map(drop)
+                } else if !matches!(status.state, engine::EngineState::Installing { .. }) {
+                    engine_db.delete_provider_connection(providers::registry::BUILTIN_ID)
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = row {
+                    tracing::warn!("couldn't update the built-in engine's connection: {e:#}");
+                }
                 let _ = emitter.emit(engine::STATUS_EVENT, status);
+                // The Library's embeddings may run on it: anything they left
+                // waiting for the engine goes now.
+                if matches!(status.state, engine::EngineState::Ready { .. }) {
+                    wake_indexer.wake();
+                }
             }) {
                 Ok(e) => e,
                 Err(e) => fatal_setup_error(handle, "the built-in engine's download client couldn't be set up", e),
             };
+            engine::set_global(engine.clone());
+            // Its connection, there whenever an engine is: one installed
+            // before this build had none, and a factory reset or restore
+            // may have taken it.
+            if engine.is_installed() {
+                if let Err(e) = db.ensure_builtin_connection() {
+                    tracing::warn!("couldn't add the built-in engine's connection: {e:#}");
+                }
+            }
+            // Models may load into VRAM once the app lock (if any) is
+            // answered: with none set, from now on. A keyring read, so off
+            // the setup thread; the Library's embeddings wait for it.
+            {
+                let indexer = indexer.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(Ok(status)) = tokio::task::spawn_blocking(security::status).await {
+                        if !status.configured {
+                            security::allow_model_loads();
+                            indexer.wake();
+                        }
+                    }
+                });
+            }
+            // The built-in engine's keep-alive ("Keep models loaded", the
+            // `ollama_keep_alive` setting): a model nobody has used for that
+            // long is unloaded. Ollama keeps its own timer.
+            {
+                let (engine, db) = (engine.clone(), db.clone());
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                        let setting = db.get_setting("ollama_keep_alive").ok().flatten();
+                        if let Some(keep) = engine::keep_alive(setting.as_deref()) {
+                            engine.unload_idle(keep).await;
+                        }
+                    }
+                });
+            }
 
+            let preload_engine = engine.clone();
             let state = AppState {
                 db,
                 http,
@@ -346,7 +408,7 @@ pub fn run() {
             // Ollama runs on a background task, so a slow / unreachable
             // Ollama can never extend startup time. See `preload.rs` for
             // the full rationale and the JS/Rust handoff story.
-            preload::try_warm_default_model(preload_db, preload_http);
+            preload::try_warm_default_model(preload_db, preload_http, preload_engine);
 
             // System tray. Not essential: where it can't be built (a Linux
             // desktop with no working tray or appindicator), Loach starts
@@ -531,12 +593,13 @@ pub fn run() {
             commands::chat_stream,
             commands::chat_cancel,
             commands::chat_cancel_all,
-            commands::ollama_unload_model,
-            commands::ollama_preload_model,
-            commands::ollama_show_model,
-            commands::ollama_delete_model,
+            commands::model_details,
+            commands::model_delete,
+            commands::model_preload,
+            commands::model_unload,
+            commands::model_pull,
+            commands::model_pull_control,
             commands::ollama_copy_model,
-            commands::ollama_pull_model,
             commands::ollama_create_model,
             commands::admin_cancel,
             commands::list_spaces,

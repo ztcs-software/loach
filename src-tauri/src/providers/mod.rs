@@ -1,3 +1,4 @@
+pub mod builtin;
 pub mod ollama;
 pub mod openai;
 pub mod registry;
@@ -709,6 +710,15 @@ pub struct ModelInfo {
     pub family: Option<String>,
     #[serde(default)]
     pub size: Option<u64>,
+    /// What the model can do (`thinking`, `tools`, `vision`, `embedding`),
+    /// when the listing says: the built-in engine's does, from its labels.
+    /// Ollama's comes from `model_details`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
+    /// The longest context the model takes, in tokens, when the listing
+    /// says (the built-in engine's `max_context_window`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_max: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]

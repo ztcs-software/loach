@@ -50,7 +50,7 @@ export function ProvidersTab() {
       </p>
 
       {connections.map((c) => (
-        <ConnectionCard key={c.id} connection={c} />
+        c.kind === "builtin" ? <BuiltinCard key={c.id} connection={c} /> : <ConnectionCard key={c.id} connection={c} />
       ))}
 
       {draft ? (
@@ -113,7 +113,7 @@ function Card({ children }: { children: React.ReactNode }) {
 function KindTag({ kind }: { kind: ProviderKind }) {
   return (
     <span className="shrink-0 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] font-medium text-foreground/55">
-      {kind === "ollama" ? "Ollama" : "OpenAI-compatible"}
+      {kind === "ollama" ? "Ollama" : kind === "builtin" ? "On this computer" : "OpenAI-compatible"}
     </span>
   );
 }
@@ -124,6 +124,55 @@ function TestButton({ test, disabled, onClick }: { test: ConnTestState; disabled
       {test.kind === "testing" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
       Test connection
     </Button>
+  );
+}
+
+/** The built-in engine's connection: there while an engine is installed. No
+ *  URL (its port changes with every launch) and no key; it can be renamed
+ *  and switched off. Its status, models folder and uninstall live on the
+ *  engine's own card. */
+function BuiltinCard({ connection: c }: { connection: ProviderConnection }) {
+  const save = useProvidersStore((s) => s.save);
+  const [name, setName] = useState(c.name);
+  const [busy, setBusy] = useState(false);
+  const persist = async (fields: { name: string; enabled: boolean }) => {
+    setBusy(true);
+    try {
+      const saved = await save({ id: c.id, base_url: "", ...fields });
+      setName(saved.name);
+      void useModelsStore.getState().refresh();
+    } catch (e) {
+      toastError("Couldn't save the connection", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card>
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Connection name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => {
+            if (name.trim() && name.trim() !== c.name) void persist({ name: name.trim(), enabled: c.enabled });
+          }}
+          className="h-8 max-w-[240px] font-medium"
+        />
+        <KindTag kind={c.kind} />
+        <div className="ml-auto flex items-center gap-2">
+          <Switch
+            checked={c.enabled}
+            disabled={busy}
+            onCheckedChange={(next) => void persist({ name: c.name, enabled: next })}
+            aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+          />
+        </div>
+      </div>
+      <p className="text-xs text-foreground/50">
+        Loach's own engine (Lemonade running llama.cpp), on this computer. It starts when a chat needs it.
+      </p>
+    </Card>
   );
 }
 

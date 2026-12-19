@@ -14,7 +14,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
   return {
     ...actual,
-    ollamaShowModel: vi.fn(async (): Promise<OllamaShowResponse> => {
+    modelDetails: vi.fn(async (): Promise<OllamaShowResponse> => {
       if (show.fail) throw new Error("error sending request: connection refused");
       return {
         modelfile: null,

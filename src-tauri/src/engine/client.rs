@@ -1,6 +1,8 @@
 //! Typed calls to a running `lemond`, over its private loopback port with
-//! the keys of this launch. Only what the supervisor uses so far; Phase 3
-//! adds the model calls on top of [`Client::request`].
+//! the keys of this launch: what the supervisor uses, and the model calls
+//! the built-in provider (`providers::builtin`) makes. A client is good for
+//! one launch only: the port and keys change with every start, restarts
+//! included, so callers ask the engine for it per request.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,6 +55,162 @@ pub enum DownloadEvent {
     Progress(Progress),
     Complete,
     Error(String),
+}
+
+/// A refusal from `lemond`: its HTTP status, and the `code` and message of
+/// its error body, which comes as `{"error": "…", "code": "…"}` or OpenAI's
+/// `{"error": {"message": "…", "code": "…"}}`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiError {
+    pub status: u16,
+    pub code: Option<String>,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.code {
+            Some(code) => write!(f, "HTTP {} {code}: {}", self.status, self.message),
+            None => write!(f, "HTTP {}: {}", self.status, self.message),
+        }
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// Read an error body from `lemond` (see [`ApiError`]). A body that isn't
+/// JSON is the message as it is, cut short.
+pub fn parse_api_error(status: u16, body: &str) -> ApiError {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let err = v.get("error");
+    let str_at = |v: Option<&Value>, key: &str| v.and_then(|v| v.get(key)).and_then(Value::as_str).map(str::to_string);
+    let message = err
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| str_at(err, "message"))
+        .or_else(|| str_at(Some(&v), "message"))
+        .unwrap_or_else(|| body.trim().chars().take(300).collect());
+    let code = str_at(Some(&v), "code")
+        .or_else(|| str_at(err, "code"))
+        .or_else(|| err.and_then(|e| e.get("code")).and_then(Value::as_i64).map(|n| n.to_string()))
+        .filter(|c| !c.is_empty());
+    ApiError { status, code, message }
+}
+
+/// A model `lemond` lists (`GET /v1/models`).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ModelEntry {
+    pub id: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub labels: Vec<String>,
+    /// The longest context the model was trained for, in tokens.
+    #[serde(default)]
+    pub max_context_window: Option<u64>,
+    #[serde(default)]
+    pub downloaded: bool,
+    /// Download size in GB, when known.
+    #[serde(default)]
+    pub size: Option<f64>,
+    #[serde(default)]
+    pub recipe: Option<String>,
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub suggested: bool,
+}
+
+impl ModelEntry {
+    /// Loach's capability names for the model's labels, as Ollama's
+    /// `/api/show` names them: `thinking`, `tools`, `vision`, `embedding`.
+    pub fn capabilities(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for label in &self.labels {
+            let cap = match label.as_str() {
+                "reasoning" => "thinking",
+                "tool-calling" => "tools",
+                "vision" => "vision",
+                "embeddings" | "embedding" => "embedding",
+                "reranking" => "reranking",
+                _ => continue,
+            };
+            if !out.iter().any(|c| c == cap) {
+                out.push(cap.to_string());
+            }
+        }
+        out
+    }
+
+    /// Whether it's a llama.cpp model a chat can run (not an embedding or
+    /// reranking model, nor a recipe Loach doesn't drive).
+    pub fn is_chat(&self) -> bool {
+        self.recipe.as_deref().is_none_or(|r| r == "llamacpp")
+            && !self.labels.iter().any(|l| matches!(l.as_str(), "embeddings" | "embedding" | "reranking"))
+    }
+}
+
+/// A model `lemond` has loaded (`/v1/health` → `all_models_loaded`).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Loaded {
+    pub model_name: String,
+    /// `llm`, `embedding`, …
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub recipe_options: Option<Value>,
+}
+
+impl Loaded {
+    /// The context size it was loaded with (Phase 0: read back from
+    /// `recipe_options.ctx_size`).
+    pub fn ctx_size(&self) -> Option<u32> {
+        self.recipe_options
+            .as_ref()?
+            .get("ctx_size")?
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+    }
+
+    pub fn is_llm(&self) -> bool {
+        self.kind.as_deref().is_none_or(|k| k == "llm")
+    }
+}
+
+/// One download job (`GET /v1/downloads`).
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+pub struct Job {
+    pub id: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub file_index: u64,
+    #[serde(default)]
+    pub total_files: u64,
+    #[serde(default)]
+    pub total_download_size: u64,
+    #[serde(default)]
+    pub overall_bytes_downloaded: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+/// `null` for a list, as an empty one.
+fn nullable<'de, D, T>(d: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
+/// The download job id `lemond` gives a model's pull.
+pub fn model_job_id(model: &str) -> String {
+    format!("model:{model}")
 }
 
 impl Client {
@@ -145,6 +303,124 @@ impl Client {
             bail!("the engine refused the backend install: HTTP {status} {}", text.chars().take(300).collect::<String>());
         }
         Ok(resp)
+    }
+
+    /// The `/v1` base the OpenAI-compatible routes live under, for the chat
+    /// wire, and the API key that opens them. For this launch only.
+    pub fn openai_base(&self) -> (String, String) {
+        (format!("{}/v1", self.base), self.api_key.to_string())
+    }
+
+    /// A model call: JSON in, JSON out, a refusal as an [`ApiError`].
+    async fn call(&self, req: reqwest::RequestBuilder) -> Result<Value> {
+        let resp = req.send().await.context("the built-in engine didn't answer")?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(parse_api_error(status.as_u16(), &text).into());
+        }
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&text).context("the built-in engine's answer isn't JSON")
+    }
+
+    /// The downloaded models, or with `show_all` the whole catalog too.
+    pub async fn models(&self, show_all: bool) -> Result<Vec<ModelEntry>> {
+        let path = if show_all { "/v1/models?show_all=true" } else { "/v1/models" };
+        let v = self.call(self.request(Method::GET, path).timeout(Duration::from_secs(30))).await?;
+        let list = match v {
+            Value::Object(mut o) => o.remove("data").unwrap_or(Value::Array(Vec::new())),
+            other => other,
+        };
+        serde_json::from_value(list).context("the built-in engine's model list didn't parse")
+    }
+
+    /// What's loaded now.
+    pub async fn loaded(&self) -> Result<Vec<Loaded>> {
+        let v = self.call(self.request(Method::GET, "/v1/health").timeout(Duration::from_secs(5))).await?;
+        let list = v.get("all_models_loaded").cloned().unwrap_or(Value::Array(Vec::new()));
+        serde_json::from_value(list).context("the built-in engine's health check didn't parse")
+    }
+
+    /// Load `model`, with `ctx_size` tokens of context when given. Loading
+    /// a model that's loaded with the same options does nothing.
+    pub async fn load(&self, model: &str, ctx_size: Option<u32>) -> Result<()> {
+        let mut body = json!({ "model_name": model });
+        if let Some(n) = ctx_size {
+            body["ctx_size"] = json!(n);
+        }
+        // A big model off a slow disk takes a while; bounded, so a wedged
+        // engine can't hold a send forever.
+        self.call(self.request(Method::POST, "/v1/load").json(&body).timeout(Duration::from_secs(600)))
+            .await
+            .map(drop)
+    }
+
+    /// Unload `model`, or every model.
+    pub async fn unload(&self, model: Option<&str>) -> Result<()> {
+        let body = match model {
+            Some(m) => json!({ "model_name": m }),
+            None => json!({}),
+        };
+        self.call(self.request(Method::POST, "/v1/unload").json(&body).timeout(Duration::from_secs(30)))
+            .await
+            .map(drop)
+    }
+
+    /// Delete a downloaded model's files (unloading it first).
+    pub async fn delete(&self, model: &str) -> Result<()> {
+        // It retries a locked file three times, five seconds apart.
+        self.call(
+            self.request(Method::POST, "/v1/delete")
+                .json(&json!({ "model_name": model }))
+                .timeout(Duration::from_secs(60)),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Start downloading `model` as a job (`subscribe: false`), which
+    /// `/v1/downloads/control` can pause; a job's own stream, which would
+    /// cancel the download when closed (Phase 0), is never opened. Calling
+    /// it again for a paused or cancelled job resumes it from the bytes it
+    /// has. Returns at once with the job.
+    pub async fn start_pull(&self, model: &str) -> Result<Job> {
+        let v = self
+            .call(
+                self.request(Method::POST, "/v1/pull")
+                    .json(&json!({ "model_name": model, "stream": true, "subscribe": false }))
+                    .timeout(Duration::from_secs(60)),
+            )
+            .await?;
+        // Some answers carry the job; one with nothing to download says
+        // only `{"status": "ok"}`.
+        Ok(serde_json::from_value::<Job>(v.clone()).unwrap_or_else(|_| Job {
+            id: model_job_id(model),
+            status: v.get("status").and_then(Value::as_str).unwrap_or_default().to_string(),
+            ..Job::default()
+        }))
+    }
+
+    /// Every download job `lemond` knows of.
+    pub async fn downloads(&self) -> Result<Vec<Job>> {
+        let v = self.call(self.request(Method::GET, "/v1/downloads").timeout(Duration::from_secs(10))).await?;
+        let list = match v {
+            Value::Object(mut o) => o.remove("downloads").or_else(|| o.remove("data")).unwrap_or(Value::Array(Vec::new())),
+            other => other,
+        };
+        serde_json::from_value(list).context("the built-in engine's download list didn't parse")
+    }
+
+    /// `pause`, `cancel` or `remove` a download job.
+    pub async fn download_control(&self, id: &str, action: &str) -> Result<()> {
+        self.call(
+            self.request(Method::POST, "/v1/downloads/control")
+                .json(&json!({ "id": id, "action": action }))
+                .timeout(Duration::from_secs(10)),
+        )
+        .await
+        .map(drop)
     }
 }
 
@@ -255,6 +531,58 @@ mod tests {
             Some(DownloadEvent::Error("hash mismatch".into()))
         );
         assert_eq!(parse_download_frame(": keep-alive"), None);
+    }
+
+    /// `lemond` answers with `{"error": "…", "code": "…"}` or OpenAI's
+    /// nested shape; both are read, and a body that isn't JSON is the message.
+    #[test]
+    fn error_bodies_parse_in_either_shape() {
+        assert_eq!(
+            parse_api_error(404, r#"{"error":"Model Qwen3-8B-GGUF not found","code":"model_not_found"}"#),
+            ApiError { status: 404, code: Some("model_not_found".into()), message: "Model Qwen3-8B-GGUF not found".into() }
+        );
+        assert_eq!(
+            parse_api_error(500, r#"{"error":{"message":"llama-server failed to start","type":"server_error","code":"model_load_error"}}"#),
+            ApiError { status: 500, code: Some("model_load_error".into()), message: "llama-server failed to start".into() }
+        );
+        assert_eq!(
+            parse_api_error(400, r#"{"error":"Lemonade is offline","code":"lemond_offline"}"#).code.as_deref(),
+            Some("lemond_offline")
+        );
+        let plain = parse_api_error(502, "  <html>bad gateway</html> ");
+        assert_eq!((plain.code, plain.message.as_str()), (None, "<html>bad gateway</html>"));
+        assert_eq!(
+            parse_api_error(404, r#"{"error":"Download not found"}"#).to_string(),
+            "HTTP 404: Download not found"
+        );
+    }
+
+    #[test]
+    fn labels_become_capabilities_and_loads_read_their_context() {
+        let m: ModelEntry = serde_json::from_value(json!({
+            "id": "Qwen3-1.7B-GGUF", "labels": ["chat", "reasoning", "tool-calling", "hot"],
+            "max_context_window": 40960, "downloaded": true, "size": 1.06, "recipe": "llamacpp"
+        }))
+        .unwrap();
+        assert_eq!(m.capabilities(), ["thinking", "tools"]);
+        assert!(m.is_chat());
+        let embed: ModelEntry =
+            serde_json::from_value(json!({ "id": "nomic-embed-text-v1-GGUF", "labels": ["embeddings"], "recipe": "llamacpp" })).unwrap();
+        assert_eq!(embed.capabilities(), ["embedding"]);
+        assert!(!embed.is_chat());
+        // A null label list and missing fields are fine.
+        let bare: ModelEntry = serde_json::from_value(json!({ "id": "user.x", "labels": null })).unwrap();
+        assert!(bare.capabilities().is_empty() && !bare.downloaded && bare.max_context_window.is_none());
+
+        let loaded: Loaded = serde_json::from_value(json!({
+            "model_name": "Qwen3-1.7B-GGUF", "type": "llm", "recipe_options": { "ctx_size": 8192, "llamacpp_backend": "cuda" }
+        }))
+        .unwrap();
+        assert_eq!(loaded.ctx_size(), Some(8192));
+        assert!(loaded.is_llm());
+        let embedding: Loaded = serde_json::from_value(json!({ "model_name": "e", "type": "embedding" })).unwrap();
+        assert!(!embedding.is_llm() && embedding.ctx_size().is_none());
+        assert_eq!(model_job_id("Qwen3-1.7B-GGUF"), "model:Qwen3-1.7B-GGUF");
     }
 
     fn info(backends: Value) -> Value {

@@ -390,6 +390,9 @@ pub enum AdminEvent {
     /// surfaces this as "Cancelled" instead of a green check so the user
     /// doesn't think a partial pull finished successfully.
     Cancelled,
+    /// The user paused a download (`model_pull_control`). What it fetched
+    /// so far is kept, and pulling the same model again resumes from it.
+    Paused,
     Error {
         message: String,
     },

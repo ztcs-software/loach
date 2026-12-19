@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { Fragment, useMemo } from "react";
 import { useModelsStore } from "@/stores/modelsStore";
-import { labelOf, useProvidersStore } from "@/stores/providersStore";
+import { isLocalProvider, labelOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { decodeModelChoice } from "@/lib/modelChoice";
 
@@ -166,7 +166,8 @@ export function DefaultModelPreloadToggle({ className }: { className?: string })
     [choice, recentProvider, recentModel, sessions, models],
   );
 
-  const isOllama = resolved.provider === "ollama" && !!resolved.model;
+  // Ollama's models and the built-in engine's load into VRAM.
+  const isOllama = !!resolved.provider && isLocalProvider(resolved.provider) && !!resolved.model;
 
   return (
     <div className={className}>
@@ -178,7 +179,7 @@ export function DefaultModelPreloadToggle({ className }: { className?: string })
           <p className="mt-1 text-xs text-foreground/50">
             {isOllama
               ? "Preload default model into VRAM on application launch."
-              : "Only applies to local Ollama models. Pin the default to an Ollama model to enable."}
+              : "Only applies to models on this machine (the built-in engine's or Ollama's). Pin the default to one to enable."}
           </p>
         </div>
         <Switch id="setting-default-model-preload"

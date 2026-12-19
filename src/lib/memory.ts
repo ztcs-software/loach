@@ -14,6 +14,7 @@ import {
 } from "@/lib/memoryRules";
 import { useGlobalMemoryStore } from "@/stores/globalMemoryStore";
 import { useModelsStore } from "@/stores/modelsStore";
+import { isLocalProvider } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -328,7 +329,7 @@ function opsFor(scope: MemoryScope): MemoryOps {
  * when its run starts; without it an Ollama run sends none.
  */
 export async function extractMemories(
-  runnerOptions?: (sessionId: string, model: string) => Promise<RunnerOptions>,
+  runnerOptions?: (sessionId: string, model: string, provider: ProviderId) => Promise<RunnerOptions>,
 ): Promise<void> {
   if (draining) return;
   draining = true;
@@ -376,7 +377,7 @@ export async function extractMemories(
 async function extractRun(
   run: PendingRun,
   epoch: number,
-  runnerOptions?: (sessionId: string, model: string) => Promise<RunnerOptions>,
+  runnerOptions?: (sessionId: string, model: string, provider: ProviderId) => Promise<RunnerOptions>,
 ): Promise<void> {
   const { scope, sessionId, provider, model } = run;
   if (!model || !rememberingIn(scope)) return;
@@ -418,10 +419,10 @@ async function extractRun(
     [...usersOwn, ...alreadyKnown],
   );
 
-  // Sized like the chat's own requests to this model, so Ollama keeps the
-  // loaded runner.
+  // Sized like the chat's own requests to this model, so the local server
+  // (Ollama, the built-in engine) keeps the model it loaded.
   const runner: RunnerOptions =
-    provider === "ollama" && runnerOptions ? await runnerOptions(sessionId, model) : {};
+    isLocalProvider(provider) && runnerOptions ? await runnerOptions(sessionId, model, provider) : {};
 
   // Read after the awaits above: a turn dropped meanwhile never reaches the
   // prompt.
@@ -685,10 +686,11 @@ async function runOneShotStream(
           // Low temperature — we want deterministic-ish dedupe behaviour.
           temperature: 0.2,
           // Suppress chain-of-thought; we only care about the final JSON.
-          // On Ollama only for a model that lists the capability: any other
-          // answers `think` with a 400, and the retry without it made every
-          // run two requests (`readSessionParams` avoids it the same way).
-          ...(provider !== "ollama" || useModelsStore.getState().modelCapabilities[model]?.includes("thinking")
+          // On a local model (Ollama's, the built-in engine's) only when it
+          // lists the capability: Ollama answers any other with a 400, and
+          // the retry without it made every run two requests
+          // (`readSessionParams` avoids it the same way).
+          ...(!isLocalProvider(provider) || useModelsStore.getState().modelCapabilities[model]?.includes("thinking")
             ? { think: false }
             : {}),
         },

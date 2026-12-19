@@ -1,4 +1,4 @@
-import { AlertCircle, Download } from "lucide-react";
+import { AlertCircle, Download, Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
@@ -33,7 +33,28 @@ export function ModelDownloadBanner() {
   const pull = useLivePullFor(provider, model);
   const failed = useFailedPullFor(provider, model);
   const pullModel = useModelsStore((s) => s.pullModel);
+  const pauseRun = useModelsStore((s) => s.pauseRun);
+  const resumeRun = useModelsStore((s) => s.resumeRun);
+  // The run's stream id, for Pause and Resume.
+  const runs = useModelsStore((s) => s.runs);
+  const idOf = (run: unknown) => Object.entries(runs).find(([, r]) => r === run)?.[0];
   const openModelPicker = useUIStore((s) => s.setPendingOpenModelPicker);
+  if (!pull && failed?.finished === "paused") {
+    const id = idOf(failed);
+    return (
+      <div className="mb-3 flex items-center gap-3 rounded-2xl border border-primary/20 bg-primary/[0.06] px-3.5 py-2.5">
+        <Pause className="h-4 w-4 shrink-0 text-primary" />
+        <p className="min-w-0 flex-1 text-[13px] text-foreground/85">
+          Downloading <span className="font-mono">{failed.target}</span> is paused
+          {pullPercent(failed) !== null ? ` at ${pullPercent(failed)}%` : ""}.
+        </p>
+        <Button size="sm" className="shrink-0" disabled={!id} onClick={() => id && void resumeRun(id)}>
+          <Play className="mr-1 h-3.5 w-3.5" />
+          Resume
+        </Button>
+      </div>
+    );
+  }
   if (!pull && failed) {
     return (
       <div className="mb-3 flex items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/[0.06] px-3.5 py-2.5">
@@ -53,7 +74,7 @@ export function ModelDownloadBanner() {
         <Button size="sm" variant="ghost" className="shrink-0" onClick={() => openModelPicker(true)}>
           Pick another model
         </Button>
-        <Button size="sm" className="shrink-0" onClick={() => void pullModel(failed.target)}>
+        <Button size="sm" className="shrink-0" onClick={() => void pullModel(failed.target, failed.provider)}>
           Retry
         </Button>
       </div>
@@ -77,6 +98,20 @@ export function ModelDownloadBanner() {
         </div>
         <PullProgress run={pull} className="mt-1.5" />
       </div>
+      {/* Both local kinds keep what they fetched: a pull of the same model
+          resumes from it. */}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="shrink-0"
+        onClick={() => {
+          const id = idOf(pull);
+          if (id) void pauseRun(id);
+        }}
+        aria-label={`Pause downloading ${pull.target}`}
+      >
+        <Pause className="h-3.5 w-3.5" />
+      </Button>
     </div>
   );
 }

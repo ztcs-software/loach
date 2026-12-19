@@ -19,6 +19,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 });
 
 import { __testing, layerParams, parseOverrides } from "./chatStore";
+import { useModelsStore } from "./modelsStore";
 import { useSettingsStore } from "./settingsStore";
 import { useSpaceStore } from "./spaceStore";
 
@@ -98,6 +99,28 @@ describe("the panel's merge", () => {
   it("gives every OpenAI-compatible connection that window, and Ollama the app's", () => {
     expect(layerParams({ ...base, provider: "lm-studio" }).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
     expect(layerParams({ ...base, provider: "ollama" }).num_ctx).toBe(8192);
+  });
+  // The built-in engine reports its model's real window, so it never takes
+  // the assumed 32k; like Ollama, it takes the Thinking default.
+  it("gives a built-in model the app's window and the Thinking default, not the assumed window", () => {
+    const p = layerParams({ ...base, provider: "builtin", modelDefaults: {} });
+    expect(p.num_ctx).toBe(8192);
+    expect(p.think).toBe(true);
+  });
+  it("sends a built-in chat its model's window, Thinking only when it can think, and no GPU layers", async () => {
+    useModelsStore.setState({
+      modelDefaults: { "Qwen3-0.6B-GGUF": {}, "Qwen3.5-2B-GGUF": {} },
+      modelCapabilities: { "Qwen3-0.6B-GGUF": ["thinking"], "Qwen3.5-2B-GGUF": ["vision", "tools"] },
+      modelContextMax: { "Qwen3-0.6B-GGUF": 4096 },
+    });
+    useSettingsStore.setState({ default_num_ctx: 16384, thinking_default: false });
+    const thinker = await paramsFor({ ...chat({ num_gpu: 20 }), provider: "builtin", model: "Qwen3-0.6B-GGUF" });
+    expect(thinker.num_ctx).toBe(4096);
+    expect(thinker.think).toBe(false);
+    expect(thinker).not.toHaveProperty("num_gpu");
+    const other = await paramsFor({ ...chat({}), provider: "builtin", model: "Qwen3.5-2B-GGUF" });
+    expect(other.num_ctx).toBe(16384);
+    expect(other).not.toHaveProperty("think");
   });
   it("drops wrong-typed stored values instead of handing them to a slider", () => {
     expect(parseOverrides(JSON.stringify({ temperature: "0.7", top_k: 20 }))).toEqual({ top_k: 20 });

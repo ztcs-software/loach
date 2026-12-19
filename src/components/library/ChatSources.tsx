@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelNumCtx, useModelsStore } from "@/stores/modelsStore";
+import { isLocalProvider } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -249,7 +250,9 @@ export function useNewChatModelCtx(
     [pinnedProvider, pinnedModel, defaultChoice, recentProvider, recentModel, sessions, models],
   );
   useEffect(() => {
-    if (chatModel.provider === "ollama" && chatModel.model) void loadModelDefaults(chatModel.model);
+    if (chatModel.provider && isLocalProvider(chatModel.provider) && chatModel.model) {
+      void loadModelDefaults(chatModel.model, chatModel.provider);
+    }
   }, [chatModel.provider, chatModel.model, loadModelDefaults]);
   return useModelNumCtx(chatModel.provider, chatModel.model);
 }

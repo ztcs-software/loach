@@ -14,7 +14,7 @@ import { labelOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { logger } from "@/lib/logger";
-import type { ProviderId } from "@/types";
+import { BUILTIN_ID, OLLAMA_ID, type ProviderId } from "@/types";
 import { SectionTitle } from "./shared";
 
 /** Embedding models worth suggesting on Ollama. Tags only — sizes change
@@ -28,13 +28,20 @@ const OLLAMA_SUGGESTIONS: { tag: string; note: string }[] = [
   { tag: "bge-m3", note: "Multilingual, handles long passages" },
   { tag: "nomic-embed-text", note: "Compact, English-focused" },
 ];
+/** The built-in engine's: names from its catalog (Lemonade's
+ *  `server_models.json`), smallest first. */
+const BUILTIN_SUGGESTIONS: { tag: string; note: string }[] = [
+  { tag: "nomic-embed-text-v1-GGUF", note: "Tiny (78 MB), English-focused — a good default" },
+  { tag: "Qwen3-Embedding-0.6B-GGUF", note: "Multilingual, strong on retrieval" },
+  { tag: "nomic-embed-text-v2-moe-GGUF", note: "Multilingual" },
+];
 const OPENAI_SUGGESTIONS: { tag: string; note: string }[] = [
   { tag: "text-embedding-3-small", note: "OpenAI — cheap and fast" },
   { tag: "text-embedding-3-large", note: "OpenAI — most accurate" },
 ];
 
 /** Strip `:latest` so `nomic-embed-text` and `nomic-embed-text:latest`
- *  compare equal, as Ollama treats them. */
+ *  compare equal, as Ollama treats them (no built-in engine name ends so). */
 function sameModel(a: string, b: string): boolean {
   const norm = (s: string) => s.trim().replace(/:latest$/, "");
   return norm(a) === norm(b);
@@ -73,7 +80,9 @@ export function LibraryTab() {
 
   useEffect(() => setDraft(model), [model]);
 
-  const livePull = useLivePullFor(provider === "ollama" ? "ollama" : null, model || null);
+  // Models Loach downloads itself: the built-in engine's and Ollama's.
+  const local = provider === OLLAMA_ID || provider === BUILTIN_ID;
+  const livePull = useLivePullFor(local ? provider : null, model || null);
   // A finished download of the chosen model: nudge the indexer right away
   // instead of waiting out its retry timer. Re-writing the setting wakes it.
   const wasPulling = useRef(false);
@@ -87,7 +96,7 @@ export function LibraryTab() {
   }, [livePull, model]);
 
   const isInstalled = (tag: string) =>
-    installed.some((m) => m.provider === "ollama" && sameModel(m.id, tag));
+    installed.some((m) => m.provider === provider && sameModel(m.id, tag));
 
   const choose = async (tag: string) => {
     setDraft(tag);
@@ -96,7 +105,7 @@ export function LibraryTab() {
 
   const download = async (tag: string) => {
     await choose(tag);
-    await pullModel(tag).catch((e) => toastError(`Couldn't download ${tag}`, e));
+    await pullModel(tag, provider).catch((e) => toastError(`Couldn't download ${tag}`, e));
   };
 
   const setProvider = async (p: ProviderId) => {
@@ -132,15 +141,17 @@ export function LibraryTab() {
     }
   };
 
-  const suggestions = provider === "ollama" ? OLLAMA_SUGGESTIONS : OPENAI_SUGGESTIONS;
+  const suggestions =
+    provider === OLLAMA_ID ? OLLAMA_SUGGESTIONS : provider === BUILTIN_ID ? BUILTIN_SUGGESTIONS : OPENAI_SUGGESTIONS;
   const installedEmbedders = installed.filter(
     (m) =>
-      m.provider === "ollama" &&
-      /embed|bge|e5|gte|minilm/i.test(m.id) &&
+      local &&
+      m.provider === provider &&
+      (m.capabilities ? m.capabilities.includes("embedding") : /embed|bge|e5|gte|minilm/i.test(m.id)) &&
       !suggestions.some((s) => sameModel(s.tag, m.id)),
   );
   const pct = status && status.total > 0 ? Math.round((status.embedded / status.total) * 100) : 0;
-  const ollamaMissing = provider === "ollama" && !!model && !isInstalled(model) && !livePull;
+  const localMissing = local && !!model && !isInstalled(model) && !livePull;
 
   return (
     <>
@@ -236,9 +247,11 @@ export function LibraryTab() {
         <div>
           <div className="text-sm font-medium text-foreground/85">Embedding model</div>
           <p className="mt-0.5 text-xs text-foreground/50">
-            {provider === "ollama"
+            {provider === OLLAMA_ID
               ? "Runs on your Ollama. Changing it re-embeds every source in the background."
-              : `Sends your sources and searches to ${providerName} (Settings → Providers).`}
+              : provider === BUILTIN_ID
+                ? "Runs on the built-in engine, on this machine. Changing it re-embeds every source in the background."
+                : `Sends your sources and searches to ${providerName} (Settings → Providers).`}
           </p>
         </div>
         <div className="inline-flex flex-wrap rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5">
@@ -268,7 +281,13 @@ export function LibraryTab() {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             aria-label="Embedding model"
-            placeholder={provider === "ollama" ? "e.g. embeddinggemma" : "e.g. text-embedding-3-small"}
+            placeholder={
+              provider === OLLAMA_ID
+                ? "e.g. embeddinggemma"
+                : provider === BUILTIN_ID
+                  ? "e.g. nomic-embed-text-v1-GGUF"
+                  : "e.g. text-embedding-3-small"
+            }
             spellCheck={false}
             className="h-9"
           />
@@ -288,13 +307,13 @@ export function LibraryTab() {
             {pullPercent(livePull) !== null && ` — ${pullPercent(livePull)}%`}
           </p>
         )}
-        {ollamaMissing && (
+        {localMissing && (
           <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5" />
-            {model} isn't installed in Ollama.
+            {model} isn't installed in {providerName}.
             <button
               type="button"
-              onClick={() => void pullModel(model).catch((e) => toastError(`Couldn't download ${model}`, e))}
+              onClick={() => void pullModel(model, provider).catch((e) => toastError(`Couldn't download ${model}`, e))}
               className="underline underline-offset-2"
             >
               Download it
@@ -305,7 +324,7 @@ export function LibraryTab() {
         <ul className="divide-y divide-foreground/[0.06] overflow-hidden rounded-xl border border-foreground/10 bg-foreground/[0.02]">
           {[...suggestions, ...installedEmbedders.map((m) => ({ tag: m.id, note: "Installed" }))].map((s) => {
             const active = !!model && sameModel(model, s.tag);
-            const have = provider !== "ollama" || isInstalled(s.tag);
+            const have = !local || isInstalled(s.tag);
             return (
               <li key={s.tag} className="flex items-center gap-3 px-3.5 py-2.5">
                 <div className="min-w-0 flex-1">

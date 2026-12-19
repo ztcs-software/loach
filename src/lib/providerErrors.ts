@@ -14,7 +14,7 @@
 // natural place for the upgrade. The fallthrough keeps the original message
 // so we never lose information.
 
-import type { ProviderId } from "@/types";
+import { BUILTIN_ID, type ProviderId } from "@/types";
 
 interface Mapping {
   /** Substrings searched in the raw error message (lowercased). The order of
@@ -27,6 +27,13 @@ interface Mapping {
 }
 
 const MAPPINGS: Mapping[] = [
+  // The built-in engine's errors are worded by the backend already, with a
+  // hint per Lemonade error code (`providers/builtin.rs::describe_error`):
+  // passed through, or `model_not_found` would read as a URL to check.
+  {
+    match: ["built-in engine"],
+    build: (raw) => raw,
+  },
   // The backend's own hint on a 401/403 when it withheld the bearer over
   // cleartext to a non-loopback host (`providers/openai.rs`). Ahead of the
   // status rules, or it reads just like a wrong key.
@@ -136,8 +143,9 @@ export const ROUNDS_NOTE =
  *  every request and can take most of a small window on their own. An
  *  OpenAI-compatible server ignores Loach's Context Length. */
 export function contextFullNote(opts: { provider: ProviderId; tools: boolean }): string {
+  // Ollama and the built-in engine load the model with Loach's Context Length.
   const fix =
-    opts.provider === "ollama"
+    opts.provider === "ollama" || opts.provider === BUILTIN_ID
       ? "raise Context Length in Parameters"
       : "raise the model's context length on its server";
   const tools = opts.tools ? ", or turn off tools you don't use in Settings → Tools" : "";

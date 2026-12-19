@@ -3,6 +3,7 @@ import { Gauge, Loader2, Maximize2, Sparkles, X } from "lucide-react";
 import { parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
+import { isLocalProvider, useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useGlobalMemoryStore } from "@/stores/globalMemoryStore";
 import { useLibraryStore } from "@/stores/libraryStore";
@@ -71,18 +72,20 @@ export function ContextUsageBar() {
       : EMPTY_MESSAGES,
   );
   const globalSystemPrompt = useSettingsStore((s) => s.global_system_prompt);
-  const isOllama = session?.provider === "ollama";
+  // The built-in engine and Ollama load the model with the chat's context
+  // length; an OpenAI-compatible server keeps its own.
+  const local = useProvidersStore((s) => isLocalProvider(session?.provider, s.connections));
   const modelDefaults = useModelsStore((s) =>
-    isOllama && session?.model
+    local && session?.model
       ? s.modelDefaults[session.model]
-      : session && !isOllama
+      : session && !local
         ? OPENAI_COMPAT_DEFAULTS
         : undefined,
   );
-  // The model's trained window, when Ollama reports it: Expand stops there,
-  // as the default does — Ollama clamps a bigger `num_ctx` on load.
+  // The model's trained window, when the server reports it: Expand stops
+  // there, as the default does — both clamp a bigger size on load.
   const modelContextMax = useModelsStore((s) =>
-    isOllama && session?.model ? s.modelContextMax[session.model] : undefined,
+    local && session?.model ? s.modelContextMax[session.model] : undefined,
   );
   const space = useSpaceStore((s) =>
     session?.space_id ? s.spaces.find((x) => x.id === session.space_id) : null,
@@ -383,7 +386,7 @@ export function ContextUsageBar() {
           // OpenAI-compatible servers ignore `num_ctx`: "expanding" there
           // would only change Loach's own estimate, not the model's window.
           // Nor past the model's own window.
-          canExpand={isOllama && expandedSize > usage.total}
+          canExpand={local && expandedSize > usage.total}
           onExpand={() => {
             // Merge into the EXISTING per-chat override, not the merged
             // stack. `params` is DEFAULT_PARAMS + model defaults + space

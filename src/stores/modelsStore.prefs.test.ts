@@ -14,7 +14,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
   return {
     ...actual,
-    ollamaDeleteModel: vi.fn(async () => undefined),
+    modelDelete: vi.fn(async () => undefined),
     providerModels: vi.fn(async () => []),
   };
 });

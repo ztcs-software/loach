@@ -79,6 +79,11 @@ pub struct OllamaShowResponse {
     /// frontend uses this to gate features like the "Thinking" toggle.
     #[serde(default)]
     pub capabilities: Option<Vec<String>>,
+    /// The longest context the model takes, in tokens: filled in by
+    /// `model_details` (from `model_info` here, from the listing for the
+    /// built-in engine). Ollama doesn't send it.
+    #[serde(default)]
+    pub context_max: Option<u32>,
 }
 
 pub async fn show_model(
@@ -170,6 +175,7 @@ struct ProgressChunk {
 /// Cancellation goes through the shared `StreamRegistry`: the frontend can
 /// call `chat_cancel` (wrong name, same registry) — or a dedicated
 /// `admin_cancel` command — to stop mid-download.
+#[allow(clippy::too_many_arguments)]
 async fn drive_progress_stream(
     app: AppHandle,
     registry: StreamRegistry,
@@ -178,6 +184,7 @@ async fn drive_progress_stream(
     body: serde_json::Value,
     http: Client,
     cancel: Arc<tokio::sync::Notify>,
+    pause: Option<Arc<tokio::sync::Notify>>,
 ) -> Result<()> {
     // `cancel` is registered by the command BEFORE it spawns us — see
     // `ollama_pull_model`. Registering here (as this function used to) left
@@ -231,6 +238,14 @@ async fn drive_progress_stream(
     loop {
         select! {
             biased;
+            // A pause is a stop that says so: Ollama keeps the layers it
+            // fetched, and pulling the same tag again resumes from them.
+            _ = async { pause.as_ref().unwrap().notified().await }, if pause.is_some() => {
+                drop(byte_stream);
+                let _ = app.emit(&channel, AdminEvent::Paused);
+                registry.finish_own(&stream_id, &cancel);
+                return Ok(());
+            }
             _ = cancel.notified() => {
                 // Explicitly drop the response stream BEFORE returning so
                 // reqwest closes the underlying TCP connection right away.
@@ -324,6 +339,7 @@ async fn drive_progress_stream(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn pull_model(
     app: AppHandle,
     http: Client,
@@ -332,13 +348,14 @@ pub async fn pull_model(
     name: &str,
     stream_id: String,
     cancel: Arc<tokio::sync::Notify>,
+    pause: Arc<tokio::sync::Notify>,
 ) -> Result<()> {
     if !admin_host_ok(&app, &registry, base_url, &stream_id, &cancel).await {
         return Ok(());
     }
     let url = format!("{}/api/pull", base_url.trim_end_matches('/'));
     let body = serde_json::json!({ "name": name, "stream": true });
-    drive_progress_stream(app, registry, stream_id, url, body, http, cancel).await
+    drive_progress_stream(app, registry, stream_id, url, body, http, cancel, Some(pause)).await
 }
 
 /// The link-local screen before a pull or create, raced against Stop.
@@ -399,7 +416,7 @@ pub async fn create_model(
     body["name"] = json!(name);
     body["modelfile"] = json!(modelfile);
     body["stream"] = json!(true);
-    drive_progress_stream(app, registry, stream_id, url, body, http, cancel).await
+    drive_progress_stream(app, registry, stream_id, url, body, http, cancel, None).await
 }
 
 /// Split the Models editor's Modelfile into `/api/create`'s structured
@@ -573,6 +590,8 @@ pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>
             provider: "ollama".into(),
             family: m.details.and_then(|d| d.family),
             size: m.size,
+            capabilities: None,
+            context_max: None,
         })
         .collect())
 }
@@ -606,6 +625,30 @@ pub async fn unload_model(http: &Client, base_url: &str, model: &str) -> Result<
         return Err(anyhow!("Ollama refused to unload `{model}` (HTTP {status}): {text}"));
     }
     Ok(())
+}
+
+/// The models Ollama has loaded now (`/api/ps`), by name.
+pub async fn running_models(http: &Client, base_url: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Ps {
+        #[serde(default, deserialize_with = "super::null_as_empty")]
+        models: Vec<PsModel>,
+    }
+    #[derive(Deserialize)]
+    struct PsModel {
+        #[serde(default)]
+        name: String,
+    }
+    super::refuse_link_local_host(base_url).await.map_err(|e| anyhow!(e))?;
+    let ps: Ps = http
+        .get(format!("{}/api/ps", base_url.trim_end_matches('/')))
+        .timeout(PROBE_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(ps.models.into_iter().map(|m| m.name).filter(|n| !n.is_empty()).collect())
 }
 
 /// Preload a model into VRAM by sending an empty chat. `keep_alive` controls

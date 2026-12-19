@@ -14,7 +14,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   return {
     ...actual,
     libraryListSources: vi.fn(async () => []),
-    ollamaShowModel: vi.fn(
+    modelDetails: vi.fn(
       async (): Promise<OllamaShowResponse> => ({
         modelfile: null,
         parameters: "num_ctx 32768\ntemperature 0.2",

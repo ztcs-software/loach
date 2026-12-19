@@ -4,7 +4,7 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { connectionLabel, useMcpStore } from "@/stores/mcpStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
-import { ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { isLocalProvider, labelOf, useProvidersStore } from "@/stores/providersStore";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
@@ -38,7 +38,7 @@ import {
   clearSessionMessages,
   fetchUrl,
   mcpTools,
-  ollamaUnloadModel,
+  modelUnload,
 } from "@/lib/tauri";
 import type {
   GenerationParams,
@@ -579,7 +579,7 @@ async function runList(rest: string): Promise<CommandResult> {
     case "models": {
       const models = useModelsStore.getState().models;
       if (models.length === 0) {
-        return ok("No models found", "Make sure Ollama is running or add an OpenAI-compatible endpoint.");
+        return ok("No models found", "Download a model, make sure Ollama is running, or add an OpenAI-compatible endpoint.");
       }
       return listItems(
         "Models",
@@ -1382,12 +1382,15 @@ async function runSet(rest: string): Promise<CommandResult> {
 async function runUnload(): Promise<CommandResult> {
   const session = requireSession();
   if (!session.model) throw new Error("This chat has no model yet.");
-  if (session.provider !== "ollama") {
-    throw new Error("Only Ollama models can be unloaded — the server manages OpenAI-compatible ones.");
+  if (!isLocalProvider(session.provider)) {
+    throw new Error(
+      `Only models on this machine (the built-in engine's, Ollama's) can be unloaded — ${labelOf(session.provider)} manages its own.`,
+    );
   }
   // Ollama expires the runner without loading anything first; if a reply is
-  // still using the model, it goes once that reply ends.
-  await ollamaUnloadModel(ollamaBaseUrl(), session.model);
+  // still using the model, it goes once that reply ends. The built-in engine
+  // unloads it now.
+  await modelUnload(session.provider, session.model);
   return ok("Unloaded model", `${session.model} — it loads again on your next message`);
 }
 

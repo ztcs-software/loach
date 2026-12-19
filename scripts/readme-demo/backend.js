@@ -238,7 +238,7 @@
       id === "ollama"
         ? [{ id: "gemma4:12b", label: "gemma4:12b", provider: "ollama", family: "gemma4", size: 8.1e9 }]
         : [],
-    ollamaShowModel: async () => ({
+    modelDetails: async () => ({
       modelfile: null,
       parameters: null,
       template: null,

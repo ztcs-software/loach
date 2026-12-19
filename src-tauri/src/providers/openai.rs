@@ -51,6 +51,19 @@ const MAX_TOOL_CALL_BYTES: usize = 4 * 1024 * 1024;
 /// connection open waits this out; the rest end on `[DONE]` or the close.
 const USAGE_GRACE: Duration = Duration::from_secs(2);
 
+/// Which server is on the other end of the wire, for what it adds to the
+/// OpenAI protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// Any OpenAI-compatible server: the fields OpenAI documents, nothing else.
+    Generic,
+    /// The built-in engine (Lemonade over llama.cpp): it takes llama.cpp's
+    /// sampling fields (`top_k`, `min_p`, `repeat_penalty`; Phase 0 saw
+    /// them reach the slot), `enable_thinking`, reports `timings` on the
+    /// last chunk, and answers with error codes of its own.
+    Lemonade,
+}
+
 #[derive(Debug, Deserialize)]
 struct ModelsResponse {
     data: Vec<OpenAIModel>,
@@ -110,6 +123,8 @@ pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provi
             provider: provider.to_string(),
             family: None,
             size: None,
+            capabilities: None,
+            context_max: None,
         })
         .collect())
 }
@@ -183,6 +198,19 @@ struct SseChunk {
     /// reply ended as a normal completion.
     #[serde(default)]
     error: Option<Value>,
+    /// llama.cpp's own count of the reply (Lemonade passes it through on
+    /// the last chunk): tokens generated and the time it took, which makes
+    /// a truer rate than the wall clock, model load and prompt included.
+    #[serde(default)]
+    timings: Option<Timings>,
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, Default, PartialEq)]
+struct Timings {
+    #[serde(default)]
+    predicted_n: Option<u64>,
+    #[serde(default)]
+    predicted_ms: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy)]
@@ -295,6 +323,7 @@ enum TurnOutcome {
     Tools(Vec<AccumTool>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn chat_stream(
     app: AppHandle,
     http: Client,
@@ -303,6 +332,7 @@ pub async fn chat_stream(
     cancel: Arc<tokio::sync::Notify>,
     approvals: crate::stream::ApprovalRegistry,
     req: ChatRequest,
+    dialect: Dialect,
 ) -> Result<()> {
     // Cancel Notify is registered upstream in `commands::chat_stream`.
     // See the matching note in providers/ollama.rs::chat_stream.
@@ -372,7 +402,9 @@ pub async fn chat_stream(
         refused: Vec::new(),
         total_tokens: 0,
         reported_tokens: None,
+        timed: (0, 0.0),
         turn: 0,
+        dialect,
     };
     let rounds = crate::agent::Rounds::new(req.max_tool_rounds);
     crate::agent::run(
@@ -429,52 +461,81 @@ struct OpenAiWire<'a> {
     /// fallback when usage never arrives — e.g. older Ollama compat shims
     /// that ignore `stream_options.include_usage`).
     reported_tokens: Option<u32>,
+    /// Tokens and milliseconds of generation the server's `timings` reported
+    /// over the reply's rounds (Lemonade's llama.cpp); `0` when none did.
+    timed: (u64, f64),
     /// Rounds run so far, for the ids of calls that came without one.
     turn: u32,
+    dialect: Dialect,
+}
+
+/// The `/chat/completions` body for one round: the conversation, the tools
+/// (none to call on the `last` round), and the sampling settings the
+/// dialect takes.
+fn request_body(model: &str, messages: &[Value], p: &GenerationParams, tools: Option<&Value>, last: bool, dialect: Dialect) -> Value {
+    let mut body = json!({
+        "model": model,
+        "messages": messages,
+        "stream": true,
+        // Opt into the `usage` frame in streaming responses. Servers
+        // that don't recognise this option (most pre-2024 compat
+        // shims) silently ignore it; the ones that do return a
+        // trailing choices-empty chunk with completion_tokens.
+        "stream_options": { "include_usage": true },
+    });
+    if let Some(v) = p.temperature {
+        body["temperature"] = json!(v);
+    }
+    if let Some(v) = p.top_p {
+        body["top_p"] = json!(v);
+    }
+    if let Some(v) = p.max_tokens {
+        body["max_tokens"] = json!(v);
+    }
+    if let Some(v) = p.frequency_penalty {
+        body["frequency_penalty"] = json!(v);
+    }
+    if let Some(v) = p.presence_penalty {
+        body["presence_penalty"] = json!(v);
+    }
+    if let Some(v) = p.seed {
+        body["seed"] = json!(v);
+    }
+    if dialect == Dialect::Lemonade {
+        if let Some(v) = p.top_k {
+            body["top_k"] = json!(v);
+        }
+        if let Some(v) = p.min_p {
+            body["min_p"] = json!(v);
+        }
+        if let Some(v) = p.repeat_penalty {
+            body["repeat_penalty"] = json!(v);
+        }
+        // Set only for a model that can think (the frontend leaves `think`
+        // out for the rest); `false` turns its reasoning off.
+        if let Some(v) = p.think {
+            body["enable_thinking"] = json!(v);
+        }
+        // The context size isn't a request field here: it's how the model
+        // was loaded (`Engine::ensure_loaded`). GPU layers aren't offered.
+    }
+    if let Some(tools) = tools {
+        body["tools"] = tools.clone();
+        // The last round may not call them, so a model still reaching
+        // for tools answers with what it has — rather than asking for
+        // calls that would run (and be approved) with nothing left to
+        // read them. The tools stay declared: strict servers reject
+        // tool-call history without them.
+        if last {
+            body["tool_choice"] = json!("none");
+        }
+    }
+    body
 }
 
 impl crate::agent::Wire for OpenAiWire<'_> {
     async fn round(&mut self, messages: &[Value], last: bool) -> Result<Option<crate::agent::Round>> {
-        let p = &self.params;
-        let mut body = json!({
-            "model": self.req.model,
-            "messages": messages,
-            "stream": true,
-            // Opt into the `usage` frame in streaming responses. Servers
-            // that don't recognise this option (most pre-2024 compat
-            // shims) silently ignore it; the ones that do return a
-            // trailing choices-empty chunk with completion_tokens.
-            "stream_options": { "include_usage": true },
-        });
-        if let Some(v) = p.temperature {
-            body["temperature"] = json!(v);
-        }
-        if let Some(v) = p.top_p {
-            body["top_p"] = json!(v);
-        }
-        if let Some(v) = p.max_tokens {
-            body["max_tokens"] = json!(v);
-        }
-        if let Some(v) = p.frequency_penalty {
-            body["frequency_penalty"] = json!(v);
-        }
-        if let Some(v) = p.presence_penalty {
-            body["presence_penalty"] = json!(v);
-        }
-        if let Some(v) = p.seed {
-            body["seed"] = json!(v);
-        }
-        if let Some(tools) = self.tools_json.as_ref() {
-            body["tools"] = tools.clone();
-            // The last round may not call them, so a model still reaching
-            // for tools answers with what it has — rather than asking for
-            // calls that would run (and be approved) with nothing left to
-            // read them. The tools stay declared: strict servers reject
-            // tool-call history without them.
-            if last {
-                body["tool_choice"] = json!("none");
-            }
-        }
+        let mut body = request_body(&self.req.model, messages, &self.params, self.tools_json.as_ref(), last, self.dialect);
         for field in &self.refused {
             apply_refusal(&mut body, field);
         }
@@ -493,10 +554,12 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             &mut self.refused,
             &mut self.total_tokens,
             &mut self.reported_tokens,
+            &mut self.timed,
             &mut text,
             &mut cut_off,
             &self.stream_id,
             self.registry,
+            self.dialect,
         )
         .await?;
         let turn = self.turn;
@@ -522,6 +585,21 @@ impl crate::agent::Wire for OpenAiWire<'_> {
     }
 
     fn emit_metrics(&self, app: &AppHandle, channel: &str, start: Instant, waited: Duration) {
+        // llama.cpp's own timings when the server passed them on: tokens and
+        // pure generation time, so the rate leaves out the model load, the
+        // prompt and the tool calls between rounds.
+        if self.timed.0 > 0 && self.timed.1 > 0.0 {
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            let _ = app.emit(
+                channel,
+                StreamEvent::Metrics {
+                    tokens: u32::try_from(self.timed.0).unwrap_or(u32::MAX),
+                    elapsed_ms,
+                    tokens_per_second: self.timed.0 as f64 * 1000.0 / self.timed.1,
+                },
+            );
+            return;
+        }
         // Prefer the provider's authoritative count when it sent one; fall
         // back to the chunk count for compat shims that don't honour
         // `include_usage`.
@@ -546,13 +624,16 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             refused: self.refused.clone(),
             total_tokens: 0,
             reported_tokens: None,
+            timed: (0, 0.0),
             turn: 0,
+            dialect: self.dialect,
         }
     }
 
     fn absorb(&mut self, sub: Self) {
         // Summed as a round of this wire's own would be.
         self.total_tokens = self.total_tokens.saturating_add(sub.total_tokens);
+        self.timed = (self.timed.0 + sub.timed.0, self.timed.1 + sub.timed.1);
         if let Some(n) = sub.reported_tokens {
             self.reported_tokens = Some(self.reported_tokens.unwrap_or(0).saturating_add(n));
         }
@@ -678,10 +759,12 @@ async fn run_one_turn(
     refused: &mut Vec<String>,
     total_tokens: &mut u32,
     reported_tokens: &mut Option<u32>,
+    timed: &mut (u64, f64),
     turn_text: &mut String,
     cut_off: &mut Option<CutOff>,
     stream_id: &str,
     registry: &StreamRegistry,
+    dialect: Dialect,
 ) -> Result<Option<TurnOutcome>> {
     // The Max Tokens cap this request goes out with (under either name), to
     // tell a `length` stop at it from one where the context window filled
@@ -694,6 +777,9 @@ async fn run_one_turn(
     // running `reported_tokens` once, at every exit path below, so a server
     // that re-reports cumulative usage per chunk can't inflate the total.
     let mut turn_tokens: Option<u32> = None;
+    // `timings` reported for THIS turn, folded into `timed` once, as
+    // `turn_tokens` is.
+    let mut turn_timings: Option<Timings> = None;
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     // Built through a closure so the refused-field retry below can issue
     // another, identically-authenticated request without duplicating the
@@ -747,7 +833,7 @@ async fn run_one_turn(
             let _ = app.emit(
                 channel,
                 StreamEvent::Error {
-                    message: format!("OpenAI request failed: {e}"),
+                    message: request_failed(dialect, &e),
                 },
             );
             registry.finish_own(stream_id, cancel);
@@ -771,7 +857,10 @@ async fn run_one_turn(
             // The error says what the event does: a sub-agent's event goes
             // to a channel nothing listens on, and its `delegate` card shows
             // the error instead. (`text` has the key taken out.)
-            let message = format!("OpenAI HTTP 400 Bad Request: {text}");
+            let message = match dialect {
+                Dialect::Lemonade => super::builtin::describe_error(&crate::engine::client::parse_api_error(400, &text)),
+                Dialect::Generic => format!("OpenAI HTTP 400 Bad Request: {text}"),
+            };
             let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
             registry.finish_own(stream_id, cancel);
             return Err(anyhow!(message));
@@ -794,7 +883,7 @@ async fn run_one_turn(
                 let _ = app.emit(
                     channel,
                     StreamEvent::Error {
-                        message: format!("OpenAI request failed: {e}"),
+                        message: request_failed(dialect, &e),
                     },
                 );
                 registry.finish_own(stream_id, cancel);
@@ -812,7 +901,12 @@ async fn run_one_turn(
         // an OpenAI-compatible endpoint is otherwise indistinguishable from
         // a wrong key.
         let suffix = withheld_key_note(Some(status), bearer_withheld);
-        let message = format!("OpenAI HTTP {status}: {text}{suffix}");
+        let message = match dialect {
+            Dialect::Lemonade => {
+                super::builtin::describe_error(&crate::engine::client::parse_api_error(status.as_u16(), &text))
+            }
+            Dialect::Generic => format!("OpenAI HTTP {status}: {text}{suffix}"),
+        };
         let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
         registry.finish_own(stream_id, cancel);
         return Err(anyhow!(message));
@@ -853,6 +947,7 @@ async fn run_one_turn(
                     *reported_tokens =
                         Some(reported_tokens.unwrap_or(0).saturating_add(n));
                 }
+                fold_timings(timed, turn_timings);
                 *cut_off = length_stop.then(|| CutOff::of_length_stop(turn_tokens, cap));
                 return Ok(Some(decide_outcome(accum)));
             }
@@ -921,6 +1016,9 @@ async fn run_one_turn(
                                     // alongside metrics on Done so the
                                     // footer TPS isn't biased by our
                                     // per-chunk approximation.
+                                    if let Some(t) = parsed.timings.filter(|t| t.predicted_n.is_some()) {
+                                        turn_timings = Some(t);
+                                    }
                                     if let Some(u) = parsed.usage {
                                         if let Some(n) = u.completion_tokens {
                                             // Snapshot THIS turn, overwriting
@@ -1092,6 +1190,7 @@ async fn run_one_turn(
                                 *reported_tokens =
                                     Some(reported_tokens.unwrap_or(0).saturating_add(n));
                             }
+                            fold_timings(timed, turn_timings);
                             *cut_off = length_stop.then(|| CutOff::of_length_stop(turn_tokens, cap));
                             return Ok(Some(decide_outcome(accum)));
                         }
@@ -1114,11 +1213,31 @@ async fn run_one_turn(
                             *reported_tokens =
                                 Some(reported_tokens.unwrap_or(0).saturating_add(n));
                         }
+                        fold_timings(timed, turn_timings);
                         *cut_off = length_stop.then(|| CutOff::of_length_stop(turn_tokens, cap));
                         return Ok(Some(decide_outcome(accum)));
                     }
                 }
             }
+        }
+    }
+}
+
+/// What a request that got no answer says: the built-in engine's own words
+/// for it (`providers::builtin`), or the generic ones.
+fn request_failed(dialect: Dialect, e: &reqwest::Error) -> String {
+    match dialect {
+        Dialect::Lemonade => format!("The built-in engine stopped answering ({e}). It restarts on its own; try again in a moment."),
+        Dialect::Generic => format!("OpenAI request failed: {e}"),
+    }
+}
+
+/// Add one turn's `timings` to the reply's running total.
+fn fold_timings(timed: &mut (u64, f64), turn: Option<Timings>) {
+    if let Some(Timings { predicted_n: Some(n), predicted_ms: Some(ms) }) = turn {
+        if ms > 0.0 {
+            timed.0 += n;
+            timed.1 += ms;
         }
     }
 }
@@ -1464,6 +1583,87 @@ mod tests {
         let unsent = r#"{"error":{"message":"Unsupported value","param":"top_p"}}"#;
         assert_eq!(refused_field(&body, unsent), None);
         assert_eq!(refused_field(&body, "temperature must be at most 2"), None);
+    }
+
+    // --- request_body: the dialects -----------------------------------------
+
+    fn params() -> GenerationParams {
+        GenerationParams {
+            temperature: Some(0.6),
+            top_p: Some(0.95),
+            top_k: Some(20),
+            min_p: Some(0.05),
+            max_tokens: Some(1024),
+            num_ctx: Some(8192),
+            repeat_penalty: Some(1.1),
+            frequency_penalty: None,
+            presence_penalty: Some(1.25),
+            seed: Some(7),
+            think: Some(false),
+            num_gpu: Some(20),
+        }
+    }
+
+    /// The built-in engine (Lemonade) takes llama.cpp's sampling fields and
+    /// `enable_thinking` (Phase 0: they reach the slot); a generic server
+    /// gets only what OpenAI documents. Neither carries the context size
+    /// (a load option) or GPU layers.
+    #[test]
+    fn the_lemonade_dialect_adds_llama_cpps_fields() {
+        let msgs = [json!({ "role": "user", "content": "hi" })];
+        let lemonade = request_body("Qwen3-0.6B-GGUF", &msgs, &params(), None, false, Dialect::Lemonade);
+        assert_eq!(lemonade["model"], "Qwen3-0.6B-GGUF");
+        assert_eq!(lemonade["top_k"], 20);
+        assert!((lemonade["min_p"].as_f64().unwrap() - 0.05).abs() < 1e-6);
+        assert!((lemonade["repeat_penalty"].as_f64().unwrap() - 1.1).abs() < 1e-6);
+        assert!((lemonade["presence_penalty"].as_f64().unwrap() - 1.25).abs() < 1e-6);
+        assert_eq!(lemonade["enable_thinking"], false);
+        assert_eq!(lemonade["max_tokens"], 1024);
+        assert_eq!(lemonade["seed"], 7);
+        assert_eq!(lemonade["stream_options"]["include_usage"], true);
+        for absent in ["num_ctx", "ctx_size", "num_gpu", "think", "tools", "tool_choice"] {
+            assert!(lemonade.get(absent).is_none(), "{absent} went out");
+        }
+
+        let generic = request_body("gpt-x", &msgs, &params(), None, false, Dialect::Generic);
+        for absent in ["top_k", "min_p", "repeat_penalty", "enable_thinking", "num_ctx", "num_gpu"] {
+            assert!(generic.get(absent).is_none(), "{absent} went to a generic server");
+        }
+        assert!((generic["temperature"].as_f64().unwrap() - 0.6).abs() < 1e-6);
+
+        // Thinking on is said too; left unset, nothing is.
+        let on = GenerationParams { think: Some(true), ..params() };
+        assert_eq!(request_body("m", &msgs, &on, None, false, Dialect::Lemonade)["enable_thinking"], true);
+        let unset = GenerationParams { think: None, ..params() };
+        assert!(request_body("m", &msgs, &unset, None, false, Dialect::Lemonade).get("enable_thinking").is_none());
+
+        // Tools: declared on every round, not callable on the last.
+        let tools = json!([{ "type": "function", "function": { "name": "calculate" } }]);
+        let round = request_body("m", &msgs, &params(), Some(&tools), false, Dialect::Lemonade);
+        assert_eq!(round["tools"], tools);
+        assert!(round.get("tool_choice").is_none());
+        let last = request_body("m", &msgs, &params(), Some(&tools), true, Dialect::Lemonade);
+        assert_eq!(last["tool_choice"], "none");
+    }
+
+    /// llama.cpp's `timings` (passed on by Lemonade on the last chunk) give
+    /// the reply's rate; the chunk's `model` (a local GGUF path) is ignored.
+    #[test]
+    fn timings_are_read_and_summed_over_rounds() {
+        let chunk: SseChunk = serde_json::from_str(
+            r#"{"model":"C:\\models\\qwen.gguf","choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"cache_n":0,"prompt_n":12,"prompt_ms":30.5,"predicted_n":64,"predicted_ms":355.6,"predicted_per_second":180.0}}"#,
+        )
+        .expect("parses");
+        let t = chunk.timings.expect("timings");
+        assert_eq!(t, Timings { predicted_n: Some(64), predicted_ms: Some(355.6) });
+        let mut timed = (0, 0.0);
+        fold_timings(&mut timed, Some(t));
+        fold_timings(&mut timed, Some(Timings { predicted_n: Some(36), predicted_ms: Some(200.0) }));
+        // A round that reported none, or nothing measurable, adds nothing.
+        fold_timings(&mut timed, None);
+        fold_timings(&mut timed, Some(Timings { predicted_n: Some(5), predicted_ms: Some(0.0) }));
+        assert_eq!(timed.0, 100);
+        assert!((timed.1 - 555.6).abs() < 1e-9);
     }
 
     // --- withheld_key_note ---------------------------------------------------

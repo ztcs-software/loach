@@ -36,7 +36,7 @@ import { Markdown, StreamingMarkdown } from "./Markdown";
 import { fileToAttachment, FileTooLargeError } from "@/lib/files";
 import { logger } from "@/lib/logger";
 import { providerModels } from "@/lib/tauri";
-import { useOllamaBaseUrl } from "@/stores/providersStore";
+import { labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import {
   DEFAULT_PERSONA_ID,
   getPersona,
@@ -54,11 +54,13 @@ import {
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpeechStore } from "@/stores/speechStore";
 import {
+  BUILTIN_ID,
   DEFAULT_PARAMS,
   OLLAMA_ID,
   type Attachment,
   type GenerationParams,
   type ModelInfo,
+  type ProviderId,
 } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -67,7 +69,7 @@ import { cn } from "@/lib/utils";
 //
 // A 90% viewport, dark-only surface for ephemeral conversations. Bypasses
 // SQLite entirely (no createSession / appendMessage / updateMessage calls).
-// Only Ollama is allowed. On close, all messages, attachments, and any
+// Only local models (the built-in engine's and Ollama's) are allowed. On close, all messages, attachments, and any
 // persona / tone / instructions the user picked are wiped.
 //
 // Layout (when params sidebar is open):
@@ -183,7 +185,7 @@ function PrivateChatHeader() {
 }
 
 // ---------------------------------------------------------------------------
-// Model picker — Ollama only
+// Model picker — local models only: the built-in engine's and Ollama's
 // ---------------------------------------------------------------------------
 
 /** An Ollama cloud model (`gpt-oss:120b-cloud`, `glm-4.6:cloud`): listed
@@ -193,11 +195,22 @@ function isCloudModel(id: string): boolean {
 }
 
 /** An embedding-only model (EmbeddingGemma, nomic-embed-text, …), which
- *  can't chat: its `/api/show` capabilities lack "completion" — or, before
- *  they're known (or when they came back empty), its name says "embed". */
-function isEmbeddingModel(id: string, capabilities: string[] | undefined): boolean {
-  if (capabilities && capabilities.length > 0) return !capabilities.includes("completion");
+ *  can't chat: its capabilities say "embedding" — or, from Ollama's
+ *  `/api/show`, lack "completion" — or, before they're known (or when they
+ *  came back empty), its name says "embed". The built-in engine's never list
+ *  "completion": they say what else a model can do. */
+function isEmbeddingModel(id: string, capabilities: string[] | undefined, provider: ProviderId = OLLAMA_ID): boolean {
+  if (capabilities?.includes("embedding")) return true;
+  if (capabilities && capabilities.length > 0) return provider === OLLAMA_ID && !capabilities.includes("completion");
   return /embed/i.test(id);
+}
+
+/** One section of the picker: a local connection and what it lists. */
+interface PickerGroup {
+  id: ProviderId;
+  /** It answered; `false` is down (or switched off), `null` not asked yet. */
+  up: boolean;
+  models: ModelInfo[];
 }
 
 /** Does this base URL name this machine? Mirrors the backend's
@@ -223,11 +236,14 @@ function isLoopbackUrl(baseUrl: string): boolean {
 
 function ModelPicker() {
   const model = usePrivateChatStore((s) => s.model);
+  const provider = usePrivateChatStore((s) => s.provider);
   const setModel = usePrivateChatStore((s) => s.setModel);
   const ollamaBaseUrl = useOllamaBaseUrl();
+  // The built-in engine's section, while it's installed (its row exists)
+  // and switched on.
+  const builtinOn = useProvidersStore((s) => s.connections.some((c) => c.id === BUILTIN_ID && c.enabled));
 
-  const [models, setModels] = useState<ModelInfo[]>([]);
-  const [up, setUp] = useState<boolean | null>(null);
+  const [groups, setGroups] = useState<PickerGroup[]>([]);
   const [loading, setLoading] = useState(false);
 
   const reqId = useRef(0);
@@ -236,41 +252,45 @@ function ModelPicker() {
       const id = ++reqId.current;
       setLoading(true);
       try {
+        const ids: ProviderId[] = builtinOn ? [BUILTIN_ID, OLLAMA_ID] : [OLLAMA_ID];
         // A listing that fails is a server that's down (or switched off).
-        const listed = await providerModels(OLLAMA_ID).catch(() => null);
+        const listed = await Promise.all(ids.map((p) => providerModels(p).catch(() => null)));
         if (id !== reqId.current) return;
-        setUp(listed !== null);
-        if (listed) {
-          // Cloud tags are left out: Ollama forwards them to ollama.com, and
-          // nothing typed here should leave the Ollama server.
-          const m = listed.filter((x) => !isCloudModel(x.id));
-          setModels(m);
-          // Auto-pick a default model if none chosen yet — the user shouldn't
-          // have to open the dropdown just to send their first message. Prefer
-          // their most-recent Ollama model from regular sessions, falling
-          // back to the first installed one that can chat: the list is newest
-          // first, so after pulling an embedding model for the Library that
-          // was the pick, and the first send failed.
-          const current = usePrivateChatStore.getState().model;
-          if (!current && m.length > 0) {
-            const sessions = useChatStore.getState().sessions;
-            const recent = sessions
-              .filter((s) => s.provider === "ollama" && s.model)
-              .sort((a, b) => b.updated_at - a.updated_at)[0]?.model;
-            const caps = useModelsStore.getState().modelCapabilities;
-            const chat = m.filter((x) => !isEmbeddingModel(x.id, caps[x.id]));
-            const preferred =
-              recent && chat.find((x) => x.id === recent) ? recent : chat[0]?.id;
-            if (preferred) setModel(preferred);
-          }
-        } else {
-          setModels([]);
+        const next: PickerGroup[] = ids.map((p, i) => ({
+          id: p,
+          up: listed[i] !== null,
+          models: (listed[i] ?? []).filter((x) =>
+            // Cloud tags are left out: Ollama forwards them to ollama.com,
+            // and nothing typed here should leave this machine's servers.
+            // The built-in engine's embedding models can't chat at all.
+            p === OLLAMA_ID ? !isCloudModel(x.id) : !isEmbeddingModel(x.id, x.capabilities, p),
+          ),
+        }));
+        setGroups(next);
+        // Auto-pick a default model if none chosen yet — the user shouldn't
+        // have to open the dropdown just to send their first message. Prefer
+        // their most-recent local model from regular sessions, falling back
+        // to the first installed one that can chat: Ollama's list is newest
+        // first, so after pulling an embedding model for the Library that
+        // was the pick, and the first send failed.
+        if (!usePrivateChatStore.getState().model) {
+          const sessions = useChatStore.getState().sessions;
+          const caps = useModelsStore.getState().modelCapabilities;
+          const chatModels = next.flatMap((g) =>
+            g.models.filter((x) => !isEmbeddingModel(x.id, caps[x.id] ?? x.capabilities, g.id)).map((x) => ({ p: g.id, m: x.id })),
+          );
+          const recent = sessions
+            .filter((s) => ids.includes(s.provider) && s.model)
+            .sort((a, b) => b.updated_at - a.updated_at)
+            .find((s) => chatModels.some((c) => c.p === s.provider && c.m === s.model));
+          const preferred = recent ? { p: recent.provider, m: recent.model } : chatModels[0];
+          if (preferred) setModel(preferred.m, preferred.p);
         }
       } finally {
         setLoading(false);
       }
     },
-    [setModel],
+    [setModel, builtinOn],
   );
 
   // Again whenever the Ollama connection's server changes.
@@ -284,14 +304,11 @@ function ModelPicker() {
   // panel. Mirrors the regular chat's newSession / setSessionModel paths.
   const loadModelDefaults = useModelsStore((s) => s.loadModelDefaults);
   useEffect(() => {
-    if (model) void loadModelDefaults(model);
-  }, [model, loadModelDefaults]);
+    if (model) void loadModelDefaults(model, provider);
+  }, [model, provider, loadModelDefaults]);
 
   // Same shape as the regular ChatHeader's picker label: "<model> · <provider>".
-  // Private Chat is Ollama-only, so the provider is hard-coded — the suffix
-  // exists for visual parity with the normal chat header more than for
-  // information density.
-  const label = model ? `${model} · ollama` : "Pick a model";
+  const label = model ? `${model} · ${labelOf(provider)}` : "Pick a model";
 
   return (
     // Refresh on every open as a safety net — if the user just `ollama pull`ed
@@ -321,7 +338,8 @@ function ModelPicker() {
 
           Layout mirrors the regular ChatHeader's picker: a header row with
           a "Models" label + Refresh icon button on the right, then a
-          provider section. No API section — Private Chat is Ollama-only. */}
+          section per local connection. No API section — Private Chat takes
+          only models on this machine. */}
       <DropdownMenuContent
         align="end"
         // `dark` is essential here — DropdownMenuContent is portaled to
@@ -373,24 +391,28 @@ function ModelPicker() {
             />
           </button>
         </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel className="flex items-center gap-1.5">
-          {up ? (
-            <CircleCheck className="h-3 w-3 text-emerald-500" />
-          ) : (
-            <CircleAlert className="h-3 w-3 text-amber-500" />
-          )}
-          Ollama
-        </DropdownMenuLabel>
-        {models.length === 0 && (
-          <DropdownMenuItem disabled>
-            {up ? "No models installed" : "Ollama not running"}
-          </DropdownMenuItem>
-        )}
-        {models.map((m) => (
-          <DropdownMenuItem key={m.id} onSelect={() => setModel(m.id)}>
-            {m.label}
-          </DropdownMenuItem>
+        {groups.map((g) => (
+          <div key={g.id}>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="flex items-center gap-1.5">
+              {g.up ? (
+                <CircleCheck className="h-3 w-3 text-emerald-500" />
+              ) : (
+                <CircleAlert className="h-3 w-3 text-amber-500" />
+              )}
+              {labelOf(g.id)}
+            </DropdownMenuLabel>
+            {g.models.length === 0 && (
+              <DropdownMenuItem disabled>
+                {g.up ? "No models installed" : g.id === OLLAMA_ID ? "Ollama not running" : "Not available"}
+              </DropdownMenuItem>
+            )}
+            {g.models.map((m) => (
+              <DropdownMenuItem key={m.id} onSelect={() => setModel(m.id, g.id)}>
+                {m.label}
+              </DropdownMenuItem>
+            ))}
+          </div>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -406,6 +428,7 @@ function PrivateChatBody() {
   const isStreaming = usePrivateChatStore((s) => s.isStreaming);
   const streamingId = usePrivateChatStore((s) => s.streamingMessageId);
   const ollamaBaseUrl = useOllamaBaseUrl();
+  const builtinOn = useProvidersStore((s) => s.connections.some((c) => c.id === BUILTIN_ID && c.enabled));
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -449,9 +472,13 @@ function PrivateChatBody() {
             <br />
             {/* Sends go to whatever Ollama server is configured, so "local"
                 is only true when that's this machine. */}
-            {isLoopbackUrl(ollamaBaseUrl)
-              ? "Only local Ollama models can be used here."
-              : `Only Ollama models can be used here, and messages go to the Ollama server at ${ollamaBaseUrl}.`}
+            {builtinOn
+              ? isLoopbackUrl(ollamaBaseUrl)
+                ? "Only models on this machine can be used here: the built-in engine's and Ollama's."
+                : `Only the built-in engine's models and Ollama's can be used here; messages to Ollama go to its server at ${ollamaBaseUrl}.`
+              : isLoopbackUrl(ollamaBaseUrl)
+                ? "Only local Ollama models can be used here."
+                : `Only Ollama models can be used here, and messages go to the Ollama server at ${ollamaBaseUrl}.`}
           </p>
         </div>
       </div>
@@ -610,6 +637,7 @@ function formatK(n: number) {
 function PrivateParamsPanel() {
   const setParamsOpen = usePrivateChatStore((s) => s.setParamsOpen);
   const model = usePrivateChatStore((s) => s.model);
+  const provider = usePrivateChatStore((s) => s.provider);
   const params = usePrivateChatStore((s) => s.params);
   const setParams = usePrivateChatStore((s) => s.setParams);
   const personaId = usePrivateChatStore((s) => s.personaId);
@@ -631,10 +659,10 @@ function PrivateParamsPanel() {
   const supportsThinking = modelCapabilities?.includes("thinking") ?? false;
 
   // Settings-level defaults that feed the merge — same as
-  // chatStore.readSessionParams. Private Chat is Ollama-only so we don't
-  // bother with the OpenAI branches.
+  // chatStore.readSessionParams. Private Chat takes only local models, so
+  // there's no OpenAI branch.
   const thinkingDefault = useSettingsStore((s) => s.thinking_default);
-  const appNumCtx = useDefaultNumCtx("ollama", model);
+  const appNumCtx = useDefaultNumCtx(provider, model);
   const defaultToneId = useSettingsStore((s) => s.default_tone_id);
   const effectiveToneId = toneId ?? defaultToneId ?? DEFAULT_TONE_ID;
 

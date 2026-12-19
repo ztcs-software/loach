@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Check, Download, X, XCircle } from "lucide-react";
+import { Check, Download, Pause, X, XCircle } from "lucide-react";
 import { pullPercent } from "@/lib/usePullRuns";
 import { useModelsStore } from "@/stores/modelsStore";
 import { PullProgress } from "@/components/PullProgress";
@@ -22,6 +22,7 @@ import { PullProgress } from "@/components/PullProgress";
 export function PullStrip() {
   const runs = useModelsStore((s) => s.runs);
   const cancelRun = useModelsStore((s) => s.cancelRun);
+  const resumeRun = useModelsStore((s) => s.resumeRun);
   const pulls = useMemo(
     () =>
       Object.entries(runs)
@@ -65,6 +66,23 @@ export function PullStrip() {
               <span className="min-w-0 max-w-[55%] truncate text-xs text-destructive">
                 Failed{run.error ? `: ${run.error}` : ""}
               </span>
+            </div>
+          );
+        }
+        if (run.finished === "paused") {
+          return (
+            <div key={streamId} className="flex items-center gap-2.5">
+              <Pause className="h-3.5 w-3.5 shrink-0 text-foreground/55" />
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/75">
+                {run.target}
+              </span>
+              <button
+                type="button"
+                onClick={() => void resumeRun(streamId)}
+                className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-2xs text-primary hover:bg-primary/25"
+              >
+                Resume
+              </button>
             </div>
           );
         }

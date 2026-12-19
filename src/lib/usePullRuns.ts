@@ -12,7 +12,7 @@
 import { useMemo } from "react";
 import { fullOllamaTag } from "@/lib/modelChoice";
 import { useModelsStore, type AdminProgress } from "@/stores/modelsStore";
-import type { ModelInfo } from "@/types";
+import { OLLAMA_ID, type ModelInfo } from "@/types";
 
 export interface LivePull {
   streamId: string;
@@ -38,11 +38,12 @@ export function useLivePulls(): LivePull[] {
  *  Two qualifiers, because a run's `target` is only a string and "a pull is
  *  running for this name" isn't the same as "this model can't answer yet":
  *
- *    * the session has to be on Ollama — nothing else creates pull runs, and an
- *      OpenAI-compatible endpoint can serve a model id spelled like a tag;
- *    * the tag must not already be installed — re-pulling a resident tag is how
- *      Ollama updates it, and it keeps serving the existing copy until the new
- *      manifest lands, so there is nothing to wait for.
+ *    * the run has to be on the session's own connection — only the built-in
+ *      engine and Ollama create pull runs, and an OpenAI-compatible endpoint
+ *      can serve a model id spelled like a tag;
+ *    * the model must not already be installed there — re-pulling a resident
+ *      tag is how Ollama updates it, and it keeps serving the existing copy
+ *      until the new manifest lands, so there is nothing to wait for.
  */
 function pullsOf(
   runs: Record<string, AdminProgress>,
@@ -50,11 +51,15 @@ function pullsOf(
   provider: string | null | undefined,
   model: string | null | undefined,
 ): AdminProgress[] | null {
-  if (!model || provider !== "ollama") return null;
-  // `llama3` and `llama3:latest` are one model, however each was typed.
-  const tag = fullOllamaTag(model);
-  if (installed.some((m) => fullOllamaTag(m.id) === tag)) return null;
-  return Object.values(runs).filter((r) => r.kind === "pull" && fullOllamaTag(r.target) === tag);
+  if (!model || !provider) return null;
+  // `llama3` and `llama3:latest` are one Ollama model, however each was
+  // typed; the built-in engine's names compare as they are.
+  const norm = (id: string) => (provider === OLLAMA_ID ? fullOllamaTag(id) : id);
+  const name = norm(model);
+  if (installed.some((m) => m.provider === provider && norm(m.id) === name)) return null;
+  return Object.values(runs).filter(
+    (r) => r.kind === "pull" && r.provider === provider && norm(r.target) === name,
+  );
 }
 
 /** The in-flight pull that makes a session's pinned model unusable, or null. */
@@ -67,8 +72,8 @@ function findBlockingPull(
   return pullsOf(runs, installed, provider, model)?.find((r) => r.finished === null) ?? null;
 }
 
-/** The pull of a session's model that last ended without it — failed or
- *  cancelled, with no retry since — or null. When that happened the download
+/** The pull of a session's model that last ended without it — failed,
+ *  cancelled or paused, with no retry since — or null. When that happened the download
  *  banner just vanished, and the next send got Ollama's 404 rendered as
  *  "endpoint or model not found", the message the banner exists to head off. */
 export function findFailedPull(
@@ -79,7 +84,9 @@ export function findFailedPull(
 ): AdminProgress | null {
   // Runs are kept in start order, so the last one is the latest attempt.
   const last = pullsOf(runs, installed, provider, model)?.at(-1);
-  return last && (last.finished === "error" || last.finished === "cancelled") ? last : null;
+  return last && (last.finished === "error" || last.finished === "cancelled" || last.finished === "paused")
+    ? last
+    : null;
 }
 
 /** Reactive {@link findBlockingPull} for components. */

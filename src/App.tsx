@@ -79,10 +79,10 @@ import { Button } from "@/components/ui/button";
 import { RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
-import { connectionOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { connectionOf, isLocalProvider, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { chatCancelAll, ollamaPreloadModel, ollamaStart } from "@/lib/tauri";
+import { chatCancelAll, modelPreload, ollamaStart, onEngineStatus } from "@/lib/tauri";
 import { logger } from "@/lib/logger";
 import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
@@ -90,7 +90,7 @@ import { useAgentStore } from "@/stores/agentStore";
 import { agentStarters } from "@/lib/agents";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
-import { OLLAMA_ID, type Snippet } from "@/types";
+import { BUILTIN_ID, OLLAMA_ID, type Snippet } from "@/types";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -321,13 +321,14 @@ export default function App() {
     });
 
     // Optional default-model preload. Resolves the same encoded choice
-    // that "New chat" would use, then warms the model into VRAM with an
-    // empty Ollama chat so the first real request skips the cold load.
-    // Cloud providers have no local load step, so we only fire for Ollama.
-    // Fully fire-and-forget — Ollama may be unreachable or the model
-    // missing; we never want this to surface as an error. Waits on
-    // `ollamaReady` so an auto-launched server is up before we try to warm
-    // a model in it; that promise is a no-op when auto-launch is off.
+    // that "New chat" would use, then loads the model into VRAM (the
+    // built-in engine's or Ollama's) so the first real request skips the
+    // cold load. Cloud providers have no local load step, so we only fire
+    // for the two local kinds. Fully fire-and-forget — the server may be
+    // unreachable or the model missing; we never want this to surface as an
+    // error. Waits on `ollamaReady` so an auto-launched server is up before
+    // we try to warm a model in it; that promise is a no-op when auto-launch
+    // is off.
     void Promise.all([settingsP, chatsP, ollamaReady]).then(() => {
       const s = useSettingsStore.getState();
       if (!s.default_model_preload) return;
@@ -338,17 +339,18 @@ export default function App() {
         useChatStore.getState().sessions,
         installedIn(useModelsStore.getState().models),
       );
-      if (resolved.provider === OLLAMA_ID && resolved.model && connectionOf(OLLAMA_ID)?.enabled !== false) {
+      const provider = resolved.provider;
+      if (provider && isLocalProvider(provider) && resolved.model && connectionOf(provider)?.enabled === true) {
         // Resolve the runner-affecting params a fresh chat with this model
         // would send (num_ctx from the Modelfile defaults, else the app
         // default capped at the model's maximum) so the warmed model isn't
         // reloaded the instant the user sends their first message.
         void useModelsStore
           .getState()
-          .loadModelDefaults(resolved.model)
+          .loadModelDefaults(resolved.model, provider)
           .then((md) => {
-            void ollamaPreloadModel(
-              ollamaBaseUrl(),
+            void modelPreload(
+              provider,
               resolved.model,
               md.num_ctx ??
                 defaultNumCtx(
@@ -376,6 +378,34 @@ export default function App() {
     hydrateModels,
     hydrateMcp,
   ]);
+
+  // The built-in engine's connection comes with an install and goes with an
+  // uninstall (the backend adds and removes the row), so the connections and
+  // model lists are read again when an engine appears or disappears — and the
+  // models again once it's back up after a stop or a crash.
+  useEffect(() => {
+    if (!securityHydrated || !unlocked) return;
+    let wasReady: boolean | null = null;
+    const unlisten = onEngineStatus((status) => {
+      // The backend adds or removes the row before it sends the status.
+      if (status.state === "installing") return;
+      const installed = status.version !== null;
+      const hasRow = !!connectionOf(BUILTIN_ID);
+      const ready = status.state === "ready";
+      if (installed !== hasRow) {
+        void useProvidersStore
+          .getState()
+          .hydrate()
+          .then(() => useModelsStore.getState().refresh());
+      } else if (ready && wasReady === false) {
+        void useModelsStore.getState().refresh();
+      }
+      wasReady = ready;
+    });
+    return () => {
+      void unlisten.then((u) => u());
+    };
+  }, [securityHydrated, unlocked]);
 
   // Narrow-window squeeze relief. At the 900 px minimum, the expanded
   // sidebar (256 px) plus a right panel (~260 px) leave the transcript a

@@ -1655,6 +1655,32 @@ impl Database {
         Ok(())
     }
 
+    /// Add the built-in engine's connection if it isn't there: the engine
+    /// install calls this (`provider_save` refuses a singleton kind), and so
+    /// does startup with the engine installed. Whether it was added.
+    pub fn ensure_builtin_connection(&self) -> Result<bool> {
+        let c = crate::providers::registry::builtin_connection(Utc::now().timestamp_millis());
+        let conn = self.conn.lock();
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO provider_connections
+                 (id, kind, preset, name, base_url, enabled, sort_order, options_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                c.id,
+                c.kind,
+                c.preset,
+                c.name,
+                c.base_url,
+                c.enabled,
+                c.sort_order,
+                c.options_json,
+                c.created_at,
+                c.updated_at
+            ],
+        )?;
+        Ok(n == 1)
+    }
+
     /// Remove a connection. What still names it keeps the id: a chat on it
     /// asks for a model on its next send.
     pub fn delete_provider_connection(&self, id: &str) -> Result<()> {

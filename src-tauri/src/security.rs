@@ -352,6 +352,25 @@ fn verify(secret: &str, phc: &str) -> bool {
 // Public API — wired through `commands.rs` to the frontend.
 // ---------------------------------------------------------------------------
 
+/// Whether this process may load a model into VRAM: the app lock, if one is
+/// set, was answered (or set, or removed) since Loach started. Nothing is
+/// loaded before that (the built-in engine checks it before every load, as
+/// `preload.rs` holds back the startup preload): the model isn't user data,
+/// but spinning up VRAM before authentication crosses a sensible boundary.
+/// Startup sets it at once when no lock is configured
+/// ([`allow_model_loads`]).
+static MODEL_LOADS_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn model_loads_allowed() -> bool {
+    MODEL_LOADS_ALLOWED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The user is in: no lock is configured, or they just unlocked, set one up
+/// or removed it.
+pub fn allow_model_loads() {
+    MODEL_LOADS_ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Whether a lock is configured, for the startup probe. Answers from a
 /// marker saying one is; see the "Lock marker" note above.
 pub fn status() -> Result<LockStatus> {
@@ -563,6 +582,7 @@ pub fn setup(
     // are valid by construction and there's no reason to keep the user
     // locked out from their own keyring entry.
     reset_unlock_state();
+    allow_model_loads();
     Ok(())
 }
 
@@ -584,6 +604,7 @@ pub fn unlock(pin: Option<&str>, password: Option<&str>) -> Result<bool> {
             // marker still put up the lock screen. Correct the marker, or
             // every launch would show a lock that any input opens.
             write_marker(&status_of(None));
+            allow_model_loads();
             return Ok(true);
         }
     };
@@ -593,7 +614,11 @@ pub fn unlock(pin: Option<&str>, password: Option<&str>) -> Result<bool> {
         bail!(STALE_LOCK_SCREEN);
     }
 
-    rate_limited(|| verify_against_config(&cfg, pin, password))
+    let ok = rate_limited(|| verify_against_config(&cfg, pin, password))?;
+    if ok {
+        allow_model_loads();
+    }
+    Ok(ok)
 }
 
 fn reset_unlock_state() {
@@ -618,6 +643,7 @@ pub fn clear() -> Result<()> {
     };
     if result.is_ok() {
         write_marker(&status_of(None));
+        allow_model_loads();
     }
     // Clearing the lock invalidates any in-flight lockout — the keyring
     // entry that the cool-down was guarding is now gone.

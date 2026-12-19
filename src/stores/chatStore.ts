@@ -24,8 +24,8 @@ import {
   sessionMessageCounts,
   makeRequestId,
   markMessagesCompacted,
-  ollamaPreloadModel,
-  ollamaUnloadModel,
+  modelPreload,
+  modelUnload,
   pinMessage as persistMessagePin,
   pinSession,
   renameSession,
@@ -115,7 +115,7 @@ import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
 import { useLibraryStore } from "./libraryStore";
 import { useModelsStore } from "./modelsStore";
-import { connectionOf, kindOf, labelOf, ollamaBaseUrl } from "./providersStore";
+import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl } from "./providersStore";
 import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
@@ -673,26 +673,29 @@ export function parseOverrides(json: string | null): Partial<GenerationParams> {
   return out;
 }
 
-/** Load the Modelfile defaults `readSessionParams` reads for an Ollama
- *  chat. Only `newSession`, a model switch and the parameter panel warmed
- *  that cache, so a chat reopened after a restart sent DEFAULT_PARAMS over
- *  its model's Modelfile (num_ctx 8192 instead of the model's own) until the
- *  panel was opened. Cached after the first successful call, so later sends
- *  don't wait; a failed `/api/show` resolves to `{}` rather than throwing,
- *  and is asked again next time. */
+/** Load the model details `readSessionParams` reads for a local chat: an
+ *  Ollama model's Modelfile defaults and capabilities, a built-in model's
+ *  capabilities and context maximum. Only `newSession`, a model switch and
+ *  the parameter panel warmed that cache, so a chat reopened after a restart
+ *  sent DEFAULT_PARAMS over its model's Modelfile (num_ctx 8192 instead of
+ *  the model's own) until the panel was opened. Cached after the first
+ *  successful call, so later sends don't wait; a failed read resolves to
+ *  `{}` rather than throwing, and is asked again next time. */
 async function warmModelDefaults(session: Session): Promise<void> {
-  if (session.provider === "ollama" && session.model) {
-    await useModelsStore.getState().loadModelDefaults(session.model);
+  if (isLocalProvider(session.provider) && session.model) {
+    await useModelsStore.getState().loadModelDefaults(session.model, session.provider);
   }
 }
 
 /** A chat's parameters from their layers, bottom to top: app defaults (with
- *  Settings' default context length), the global Thinking default, the
- *  model's (Modelfile) defaults, the per-model Thinking pref, the Space's,
- *  the chat's own. One merge for the send (`readSessionParams`) and the
- *  Parameters panel, which kept its own copy and drifted — an OpenAI chat's
- *  panel read and, on any touch, saved a context length of 8K where the
- *  send assumed 32K. */
+ *  Settings' default context length, capped at a local model's maximum), the
+ *  global Thinking default, the model's (Modelfile) defaults, the per-model
+ *  Thinking pref, the Space's, the chat's own. One merge for the send
+ *  (`readSessionParams`) and the Parameters panel, which kept its own copy
+ *  and drifted — an OpenAI chat's panel read and, on any touch, saved a
+ *  context length of 8K where the send assumed 32K. A built-in model has no
+ *  Modelfile (its defaults are the app's) and reports its real window, so it
+ *  never takes the assumed one. */
 export function layerParams(l: {
   provider: ProviderId | undefined;
   /** The app-default window: `defaultNumCtx` of the setting and the model. */
@@ -704,21 +707,22 @@ export function layerParams(l: {
   spaceLayer: Partial<GenerationParams>;
   overrides: Partial<GenerationParams>;
 }): GenerationParams {
-  const isOllama = l.provider === "ollama";
+  const kind = l.provider ? kindOf(l.provider) : undefined;
+  const local = kind === "ollama" || kind === "builtin";
   return {
     ...DEFAULT_PARAMS,
     num_ctx: l.defaultNumCtx,
     // Global Thinking default (Settings → Features). Sits below model +
     // per-model prefs and the per-chat override so an explicit per-model or
     // per-chat setting still wins.
-    ...(isOllama ? { think: l.thinkingDefault } : {}),
+    ...(local ? { think: l.thinkingDefault } : {}),
     // An OpenAI-compatible model has no Modelfile; its stand-in default is
     // the assumed window, on every such connection. The provider ignores it,
     // but sources are sized by it and a reply's earlier tool results trimmed
     // to it (`agent/context.rs`).
-    ...(isOllama
+    ...(local
       ? (l.modelDefaults ?? {})
-      : kindOf(l.provider) === "openai"
+      : kind === "openai"
         ? { num_ctx: OPENAI_COMPAT_NUM_CTX }
         : {}),
     ...(l.thinkPref === undefined ? {} : { think: l.thinkPref }),
@@ -741,8 +745,9 @@ export function layerParams(l: {
 function readSessionParams(session: Session | undefined): GenerationParams {
   if (!session) return { ...DEFAULT_PARAMS };
   const overrides = parseOverrides(session.params_json);
-  const isOllama = session.provider === "ollama";
-  const modelsState = isOllama ? useModelsStore.getState() : null;
+  const kind = kindOf(session.provider);
+  const local = kind === "ollama" || kind === "builtin";
+  const modelsState = local ? useModelsStore.getState() : null;
   const settingsState = useSettingsStore.getState();
   // Space-level defaults sit between model defaults and per-session
   // overrides — that way a per-chat slider edit still wins, but a fresh
@@ -777,10 +782,13 @@ function readSessionParams(session: Session | undefined): GenerationParams {
   // answers any other model (llama3, gemma, …) with a 400, and the retry
   // without the field cost a second request on every message. Capabilities
   // not loaded (the `/api/show` above failed) count as no — leaving the field
-  // out lets the model use its own default.
-  if (isOllama && !modelsState?.modelCapabilities[session.model]?.includes("thinking")) {
+  // out lets the model use its own default. The built-in engine takes it as
+  // `enable_thinking`, from its `reasoning` label.
+  if (local && !modelsState?.modelCapabilities[session.model]?.includes("thinking")) {
     delete merged.think;
   }
+  // GPU layers are Ollama's: the built-in engine offloads on its own.
+  if (kind === "builtin") delete merged.num_gpu;
   return merged;
 }
 
@@ -789,21 +797,23 @@ function readSessionParams(session: Session | undefined): GenerationParams {
 let lastTypingWarm: { key: string; at: number } | null = null;
 const TYPING_WARM_INTERVAL_MS = 60_000;
 
-/** Start loading an Ollama chat's model as the user types into its composer,
- *  so the load overlaps the typing instead of holding up the reply. Sized
- *  with the runner options the send will carry, so it isn't loaded twice; a
- *  model that's already resident makes this a no-op for Ollama. Skipped
- *  while a reply streams: the warmed model would wait for it and then evict
- *  the one the reply's memory extraction runs on. */
+/** Start loading a local chat's model (the built-in engine's or Ollama's) as
+ *  the user types into its composer, so the load overlaps the typing instead
+ *  of holding up the reply. Sized with the context (and Ollama's runner
+ *  options) the send will carry, so it isn't loaded twice; a model that's
+ *  already resident makes this a no-op. Skipped while a reply streams: the
+ *  warmed model would wait for it and then evict the one the reply's memory
+ *  extraction runs on. */
 export async function warmModelForTyping(sessionId: string): Promise<void> {
   const state = useChatStore.getState();
   if (state.isStreaming) return;
   const session = state.sessions.find((s) => s.id === sessionId);
-  if (!session || session.provider !== "ollama" || !session.model) return;
-  const baseUrl = ollamaBaseUrl();
+  if (!session || !isLocalProvider(session.provider) || !session.model) return;
+  // Ollama's server is part of the key: another one has its own models.
+  const where = session.provider === "ollama" ? ollamaBaseUrl() : session.provider;
   const sized = () => {
     const { num_ctx, num_gpu } = readSessionParams(session);
-    return { num_ctx, num_gpu, key: JSON.stringify([baseUrl, session.model, num_ctx, num_gpu]) };
+    return { num_ctx, num_gpu, key: JSON.stringify([where, session.model, num_ctx, num_gpu]) };
   };
   const recent = (key: string) =>
     lastTypingWarm?.key === key && Date.now() - lastTypingWarm.at < TYPING_WARM_INTERVAL_MS;
@@ -815,7 +825,7 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   const { num_ctx, num_gpu, key } = sized();
   if (recent(key)) return;
   lastTypingWarm = { key, at: Date.now() };
-  await ollamaPreloadModel(baseUrl, session.model, num_ctx, num_gpu).catch(() => {});
+  await modelPreload(session.provider, session.model, num_ctx, num_gpu).catch(() => {});
 }
 
 /** What Continue sends after a reply paused at the round limit. */
@@ -1558,10 +1568,10 @@ function finishRunning(
   }
   // Each run is sized the way a send in its chat to the run's model would be
   // — the model its turns ran on, which the chat may have switched from.
-  void extractMemories(async (sessionId, model) => {
+  void extractMemories(async (sessionId, model, provider) => {
     const chat = get().sessions.find((s) => s.id === sessionId);
     if (!chat) return {};
-    const session: Session = { ...chat, provider: "ollama", model };
+    const session: Session = { ...chat, provider, model };
     await warmModelDefaults(session);
     const { num_ctx, num_gpu } = readSessionParams(session);
     return { num_ctx, num_gpu };
@@ -2445,8 +2455,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // panel and the first send already see Modelfile values without having
     // to wait on the show_model round-trip. Fire-and-forget — failure here
     // just means we fall back to DEFAULT_PARAMS, same as before this feature.
-    if (p === "ollama" && m) {
-      void useModelsStore.getState().loadModelDefaults(m);
+    if (isLocalProvider(p) && m) {
+      void useModelsStore.getState().loadModelDefaults(m, p);
     }
     return session;
   },
@@ -2694,8 +2704,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
     // Warm the new chat's model defaults so the parameter panel reflects
     // the right values without a delayed round-trip — same as `newSession`.
-    if (session.provider === "ollama" && session.model) {
-      void useModelsStore.getState().loadModelDefaults(session.model);
+    if (isLocalProvider(session.provider) && session.model) {
+      void useModelsStore.getState().loadModelDefaults(session.model, session.provider);
     }
     return session;
   },
@@ -2766,26 +2776,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
         .catch(() => {});
     }
 
-    // Unload the previous Ollama model from VRAM to free resources.
-    // Not while a reply — running or waiting, in any chat — is on it: Ollama
-    // would drop the runner as soon as the request ended, and the next one
-    // paid a cold load from disk.
+    // Unload the previous local model (the built-in engine's or Ollama's)
+    // from VRAM to free resources. Not while a reply — running or waiting, in
+    // any chat — is on it: it would be dropped as soon as the request ended,
+    // and the next one paid a cold load from disk. (Switching between the
+    // two local kinds also unloads the other side's chat models before the
+    // next load: the backend's `hand_over`.)
     const usesPrev = (t: QueueTask | null) =>
-      t?.request.provider === "ollama" &&
-      canonicalModel("ollama", t.request.model) === canonicalModel("ollama", prev.model);
+      t?.request.provider === prev.provider &&
+      canonicalModel(prev.provider, t.request.model) === canonicalModel(prev.provider, prev.model);
     if (
-      prev.provider === "ollama" &&
+      isLocalProvider(prev.provider) &&
       prev.model &&
-      canonicalModel("ollama", prev.model) !== canonicalModel(provider, model) &&
+      (prev.provider !== provider || canonicalModel(prev.provider, prev.model) !== canonicalModel(provider, model)) &&
       !usesPrev(get().runningTask) &&
       !get().queue.some(usesPrev)
     ) {
-      ollamaUnloadModel(ollamaBaseUrl(), prev.model).catch(() => {});
+      modelUnload(prev.provider, prev.model).catch(() => {});
     }
     // Warm the new model's defaults so the parameter panel snaps to its
     // values once the user opens it.
-    if (provider === "ollama" && model) {
-      void useModelsStore.getState().loadModelDefaults(model);
+    if (isLocalProvider(provider) && model) {
+      void useModelsStore.getState().loadModelDefaults(model, provider);
     }
   },
 
@@ -3006,8 +3018,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
         `${session.model} is still downloading${pct === null ? "" : ` (${pct}%)`}. It'll be ready shortly.`,
       );
     }
-    // Nor once that download failed or was cancelled — same 404 otherwise.
+    // Nor once that download failed, was cancelled or paused — same 404
+    // otherwise.
     const failed = getFailedPullFor(session.provider, session.model);
+    if (failed?.finished === "paused") {
+      throw new Error(`${session.model} is paused partway through downloading. Resume the download to chat with it.`);
+    }
     if (failed) {
       throw new Error(
         `${session.model} didn't finish downloading${failed.error ? ` (${failed.error})` : ""}. Retry the download, or pick another model.`,

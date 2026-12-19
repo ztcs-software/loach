@@ -4,12 +4,18 @@
 export type ProviderId = string;
 
 /** How Loach talks to a connection. Mirrors
- *  `src-tauri/src/providers/registry.rs::ProviderKind`. */
-export type ProviderKind = "ollama" | "openai";
+ *  `src-tauri/src/providers/registry.rs::ProviderKind`. `builtin` is the
+ *  built-in engine (Lemonade's llama.cpp), which runs on this machine like
+ *  Ollama. */
+export type ProviderKind = "builtin" | "ollama" | "openai";
 
 /** The Ollama connection's id. Fixed: Ollama is a singleton, and every
  *  Ollama-only feature looks it up by this id. */
 export const OLLAMA_ID = "ollama";
+
+/** The built-in engine's connection id. Fixed too: the engine install adds
+ *  the row, an uninstall removes it, and a reinstall puts it back. */
+export const BUILTIN_ID = "builtin";
 
 /** A named provider connection (Settings → Providers). Mirrors
  *  `src-tauri/src/db.rs::ProviderConnection`. Its API key is never here —
@@ -529,6 +535,11 @@ export interface ModelInfo {
   provider: ProviderId | string;
   family?: string | null;
   size?: number | null;
+  /** What the model can do (`thinking`, `tools`, `vision`, `embedding`),
+   *  when the listing says — the built-in engine's does. */
+  capabilities?: string[];
+  /** The longest context it takes, in tokens, when the listing says. */
+  context_max?: number;
 }
 
 export interface GenerationParams {
@@ -1027,6 +1038,9 @@ export interface OllamaShowResponse {
    *  builds omit the field entirely — null is the "we don't know" state,
    *  in which case features that gate on a capability fall back to off. */
   capabilities?: string[] | null;
+  /** The longest context the model takes, in tokens (`model_details`): from
+   *  `model_info` for Ollama, the listing for the built-in engine. */
+  context_max?: number | null;
 }
 
 /** Parameters that can be set in a `PARAMETER …` line of a Modelfile. Only
@@ -1086,6 +1100,9 @@ export type AdminEvent =
    *  as "Cancelled" rather than "Done" so the user doesn't think the
    *  partial work succeeded. */
   | { kind: "cancelled" }
+  /** The user paused a download (`modelPullControl`). What it fetched so
+   *  far is kept: pulling the same model again resumes from it. */
+  | { kind: "paused" }
   | { kind: "error"; message: string };
 
 /** The built-in engine's state (`src-tauri/src/engine/mod.rs::EngineState`).

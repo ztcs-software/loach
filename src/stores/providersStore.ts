@@ -10,6 +10,7 @@ import {
   providersList,
 } from "@/lib/tauri";
 import {
+  BUILTIN_ID,
   DEFAULT_OLLAMA_BASE_URL,
   OLLAMA_ID,
   type ProviderConnection,
@@ -95,10 +96,23 @@ export function connectionOf(id: ProviderId | null | undefined): ProviderConnect
 }
 
 /** How `id` is talked to. One that isn't loaded (yet, or any more) reads as
- *  Ollama only under Ollama's own id — the singleton's id never changes. */
+ *  Ollama or the built-in engine only under their own ids — a singleton's id
+ *  never changes. */
 export function kindOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): ProviderKind {
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
-  return c?.kind ?? (id === OLLAMA_ID ? "ollama" : "openai");
+  return c?.kind ?? (id === OLLAMA_ID ? "ollama" : id === BUILTIN_ID ? "builtin" : "openai");
+}
+
+/** Whether models of this kind run on this machine, in its VRAM: the built-in
+ *  engine and Ollama. Their models have details Loach reads (capabilities,
+ *  context maximum), load and unload, and are all Private Chat accepts. */
+export function isLocalKind(kind: ProviderKind): boolean {
+  return kind === "builtin" || kind === "ollama";
+}
+
+/** {@link isLocalKind} of the connection `id` names. */
+export function isLocalProvider(id: ProviderId | null | undefined, connections?: ProviderConnection[]): boolean {
+  return !!id && isLocalKind(kindOf(id, connections));
 }
 
 /** The name to show for `id`: the connection's own, else the id itself (a
@@ -106,7 +120,7 @@ export function kindOf(id: ProviderId | null | undefined, connections?: Provider
 export function labelOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): string {
   if (!id) return "";
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
-  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id);
+  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === BUILTIN_ID ? "Built-in" : id);
 }
 
 /** The Ollama connection's server — what every Ollama-only call (pull,
@@ -128,5 +142,7 @@ export function useOllamaBaseUrl(): string {
  *  one can only answer 401. */
 export function isListable(c: ProviderConnection, keySet: Record<string, boolean>): boolean {
   if (!c.enabled) return false;
-  return c.kind === "ollama" || !!keySet[c.id] || c.base_url.trim() !== OPENAI_BASE_URL;
+  // The built-in engine's row exists only while an engine is installed;
+  // listing starts it if it's stopped.
+  return isLocalKind(c.kind) || !!keySet[c.id] || c.base_url.trim() !== OPENAI_BASE_URL;
 }

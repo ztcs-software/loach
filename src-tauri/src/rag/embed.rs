@@ -1,6 +1,6 @@
-//! Embedding calls for the retrieval index: Ollama's `/api/embed` or an
-//! OpenAI-compatible `/embeddings`, on the connection chosen in Settings →
-//! Library.
+//! Embedding calls for the retrieval index: Ollama's `/api/embed`, an
+//! OpenAI-compatible `/embeddings`, or the built-in engine's, on the
+//! connection chosen in Settings → Library.
 //!
 //! Both go through the shared provider client with the same guards the chat
 //! path uses: link-local hosts are refused, and an API key only travels
@@ -89,7 +89,9 @@ impl EmbedConfig {
     /// What `rag_chunks.embed_model` records, so switching provider, model
     /// or server marks every existing vector stale: the same tag on another
     /// server can be another build of the model, with vectors of the same
-    /// length that don't compare.
+    /// length that don't compare. The built-in engine's row holds no URL
+    /// (its port changes with every launch), so its key holds no port and a
+    /// launch doesn't re-embed the Library.
     pub fn model_key(&self) -> String {
         format!("{}@{}", self.model_label(), self.base_url.trim_end_matches('/'))
     }
@@ -173,6 +175,9 @@ async fn embed(
     inputs: &[String],
     timeout: Duration,
 ) -> Result<Vec<Vec<f32>>, EmbedError> {
+    if cfg.kind == ProviderKind::Builtin {
+        return embed_builtin(http, cfg, inputs, timeout).await;
+    }
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
     let base = cfg.base_url.trim_end_matches('/');
     let vectors = if cfg.kind == ProviderKind::OpenAi {
@@ -225,6 +230,49 @@ async fn embed(
             inputs.len()
         )
         .into());
+    }
+    Ok(vectors.into_iter().map(super::normalize).collect())
+}
+
+/// Embed on the built-in engine: its `/v1/embeddings`, at the URL and with
+/// the key of the launch running now (asked of the engine per request, never
+/// kept). The engine is started if it's stopped; llama.cpp isn't downloaded
+/// for this (a send does that), and nothing is loaded before the app lock
+/// is answered: either is reported as a failure, which the indexer retries.
+async fn embed_builtin(
+    http: &reqwest::Client,
+    cfg: &EmbedConfig,
+    inputs: &[String],
+    timeout: Duration,
+) -> Result<Vec<Vec<f32>>, EmbedError> {
+    let engine = crate::engine::global().ok_or_else(|| "the built-in engine isn't set up".to_string())?;
+    let client = engine
+        .ensure_ready(crate::engine::Need::BackendIfThere, &tokio::sync::Notify::new(), &|_| {})
+        .await?;
+    let _in_use = engine.in_use(&cfg.model);
+    // Its context size is the engine's choice; a chat's load leaves it be.
+    engine
+        .ensure_loaded(&client, &cfg.model, None, true)
+        .await
+        .map_err(|e| crate::providers::builtin::describe(&e))?;
+    let (base, key) = client.openai_base();
+    let resp = http
+        .post(format!("{base}/embeddings"))
+        .timeout(timeout)
+        .bearer_auth(key)
+        .json(&serde_json::json!({ "model": cfg.model, "input": inputs }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(error_body(status, resp).await);
+    }
+    let mut body: OpenAIEmbedResponse = resp.json().await.map_err(|e| e.to_string())?;
+    body.data.sort_by_key(|d| d.index);
+    let vectors: Vec<Vec<f32>> = body.data.into_iter().map(|d| d.embedding).collect();
+    if vectors.len() != inputs.len() {
+        return Err(format!("the embedding model returned {} vectors for {} inputs", vectors.len(), inputs.len()).into());
     }
     Ok(vectors.into_iter().map(super::normalize).collect())
 }
@@ -336,6 +384,26 @@ mod tests {
         // And the kind follows the connection, not the name.
         let (db, _dir) = upgraded_db(&[("embedding_provider", "openai"), ("embedding_model", "m")]);
         assert_eq!(EmbedConfig::from_db(&db).unwrap().kind, ProviderKind::OpenAi);
+    }
+
+    /// The built-in engine's port changes with every launch; its key mustn't,
+    /// or every launch re-embeds the whole Library.
+    #[test]
+    fn the_builtin_index_key_holds_no_port() {
+        let (db, _dir) = upgraded_db(&[("embedding_provider", "builtin"), ("embedding_model", "nomic-embed-text-v1-GGUF")]);
+        // No engine, no row: keyword-only, as for any missing connection.
+        assert_eq!(EmbedConfig::from_db(&db), None);
+        db.ensure_builtin_connection().unwrap();
+        let cfg = EmbedConfig::from_db(&db).expect("the engine's row is there");
+        assert_eq!(cfg.kind, ProviderKind::Builtin);
+        assert_eq!(cfg.model_key(), "builtin:nomic-embed-text-v1-GGUF@");
+        // Added again (a reinstall, a later launch): the same key.
+        db.delete_provider_connection("builtin").unwrap();
+        db.ensure_builtin_connection().unwrap();
+        assert_eq!(EmbedConfig::from_db(&db).unwrap().model_key(), cfg.model_key());
+        // Renaming or switching it back on doesn't move it either.
+        db.update_provider_connection("builtin", "My engine", "", true).unwrap();
+        assert_eq!(EmbedConfig::from_db(&db).unwrap().model_key(), cfg.model_key());
     }
 
     #[test]

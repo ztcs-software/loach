@@ -37,7 +37,7 @@ use crate::providers::registry;
 /// Best-effort speculative preload. Called from `lib.rs::setup` after the
 /// DB is open and the HTTP client is built. Spawns a background task and
 /// returns immediately — startup is never blocked on this.
-pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client) {
+pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: Arc<crate::engine::Engine>) {
     // `tauri::async_runtime::spawn` so we don't have to assume the caller
     // already has a tokio runtime in scope. Tauri sets one up before
     // `setup()` runs, so this is safe from inside the builder closure.
@@ -86,6 +86,9 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client) {
             }
             _ => {}
         }
+        // No lock: models may load from now on (the startup probe in
+        // `lib.rs` says the same, maybe a moment later).
+        crate::security::allow_model_loads();
 
         let choice = settings
             .get("default_model_choice")
@@ -120,6 +123,22 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client) {
         ) else {
             return;
         };
+
+        // The built-in engine: started, and the model loaded at Settings'
+        // default context length (capped at the model's maximum), as a new
+        // chat with it asks for. Never downloads llama.cpp (a send does).
+        if provider == registry::BUILTIN_ID && !model.is_empty() {
+            match db.get_provider_connection(registry::BUILTIN_ID) {
+                Ok(Some(c)) if c.enabled => {}
+                _ => return,
+            }
+            tracing::info!("preload: warming {model} on the built-in engine");
+            let num_ctx = default_num_ctx(settings.get("default_num_ctx").map(String::as_str), None);
+            if let Err(e) = crate::providers::builtin::preload(&http, &db, &engine, &model, Some(num_ctx)).await {
+                tracing::debug!("preload: the built-in engine didn't warm {model}: {e}");
+            }
+            return;
+        }
 
         // Cloud providers have no local load step — there's nothing to
         // warm. We don't probe the cloud endpoint here either: pre-

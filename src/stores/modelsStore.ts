@@ -1,21 +1,22 @@
 import { create } from "zustand";
 import { logger } from "@/lib/logger";
 import {
+  modelDelete,
+  modelDetails,
+  modelPull,
   ollamaCopyModel,
   ollamaCreateModel,
-  ollamaDeleteModel,
-  ollamaShowModel,
-  ollamaPullModel,
   providerModels,
   makeRequestId,
 } from "@/lib/tauri";
 import { useSettingsStore } from "./settingsStore";
-import { isListable, kindOf, ollamaBaseUrl, useProvidersStore } from "./providersStore";
+import { isListable, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "./providersStore";
 import { useSpaceStore } from "./spaceStore";
 import { useToastStore } from "./toastStore";
 import { defaultNumCtx, modelContextLength, parseModelParameters } from "@/lib/modelParams";
 import { fullOllamaTag } from "@/lib/modelChoice";
 import {
+  OLLAMA_ID,
   OPENAI_COMPAT_NUM_CTX,
   type AdminEvent,
   type GenerationParams,
@@ -35,6 +36,8 @@ let refreshSeq = 0;
  *  shows an indeterminate bar until `total` becomes positive. */
 export interface AdminProgress {
   kind: "pull" | "create";
+  /** The connection it runs on: the built-in engine or Ollama. */
+  provider: ProviderId;
   /** Tag being pulled / created, shown in the progress chip. */
   target: string;
   status: string;
@@ -44,13 +47,16 @@ export interface AdminProgress {
    *  "done" / "cancelled" / "error" instead of silently vanishing.
    *  `"cancelled"` is distinct from `"ok"` so the UI can render a neutral
    *  "Cancelled" badge rather than a misleading green checkmark when a
-   *  partial pull was interrupted. */
-  finished: "ok" | "cancelled" | "error" | null;
+   *  partial pull was interrupted. `"paused"`: the user paused it, and
+   *  `resumeRun` carries on from what it fetched. */
+  finished: "ok" | "cancelled" | "paused" | "error" | null;
   error: string | null;
 }
 
 interface AdminRun {
   stop: () => Promise<void>;
+  /** Pulls only; a create can't be paused. */
+  pause?: () => Promise<void>;
   unlisten: () => void;
 }
 
@@ -115,13 +121,19 @@ interface ModelsState {
    *  in `modelCapabilities` as a side effect (they're not on the
    *  GenerationParams shape). OpenAI models cache to `{}` and `[]` since
    *  the catalog endpoint doesn't expose this info. */
-  loadModelDefaults: (modelId: string) => Promise<Partial<GenerationParams>>;
+  loadModelDefaults: (modelId: string, provider?: ProviderId) => Promise<Partial<GenerationParams>>;
 
   showModel: (name: string) => Promise<OllamaShowResponse>;
-  deleteModel: (name: string) => Promise<void>;
+  /** Delete a downloaded model; `provider` defaults to Ollama. */
+  deleteModel: (name: string, provider?: ProviderId) => Promise<void>;
   copyModel: (source: string, destination: string) => Promise<void>;
-  /** Start a pull; resolves once the stream *ends* (done or error). */
-  pullModel: (name: string) => Promise<void>;
+  /** Start a pull into `provider` (Ollama by default); resolves once the
+   *  stream *ends* (done, paused, cancelled or error). */
+  pullModel: (name: string, provider?: ProviderId) => Promise<void>;
+  /** Pause a running pull: what it fetched is kept for `resumeRun`. */
+  pauseRun: (streamId: string) => Promise<void>;
+  /** Pull a paused (or stopped) run's model again, from what it has. */
+  resumeRun: (streamId: string) => Promise<void>;
   /** Start a create; resolves once the stream ends. */
   /** Resolves with the run's terminal state (`finished`/`error`) so callers
    *  can tell success from a daemon-side failure. `runAdminStream` resolves on
@@ -278,18 +290,28 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     // slow earlier listing could overwrite the fresher one (and clear
     // `loading` while the newer run is still in flight).
     if (seq === refreshSeq) {
-      set({ models: out, reachable, loading: false, error: err });
+      // A listing that says what its models can do (the built-in engine's)
+      // fills the details caches at once: no per-model round-trip.
+      set((s) => {
+        const modelDefaults = { ...s.modelDefaults };
+        const modelCapabilities = { ...s.modelCapabilities };
+        const modelContextMax = { ...s.modelContextMax };
+        for (const m of out) {
+          if (!m.capabilities) continue;
+          modelDefaults[m.id] = modelDefaults[m.id] ?? {};
+          modelCapabilities[m.id] = m.capabilities;
+          if (m.context_max) modelContextMax[m.id] = m.context_max;
+        }
+        return { models: out, reachable, loading: false, error: err, modelDefaults, modelCapabilities, modelContextMax };
+      });
     }
   },
 
   setViewingModel: (name) => set({ viewingModel: name }),
 
-  showModel: async (name) => {
-    const base = ollamaBaseUrl();
-    return ollamaShowModel(base, name);
-  },
+  showModel: async (name) => modelDetails(OLLAMA_ID, name),
 
-  loadModelDefaults: async (modelId) => {
+  loadModelDefaults: async (modelId, provider) => {
     if (!modelId) return {};
     const cached = get().modelDefaults[modelId];
     if (cached) return cached;
@@ -306,8 +328,9 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     // refreshed at least once; if they haven't, we conservatively try
     // Ollama's `/api/show` and let it 404 — which, like any failed show,
     // caches nothing (see below).
-    const known = get().models.find((m) => m.id === modelId);
-    if (known && known.provider !== "ollama") {
+    const known = get().models.find((m) => m.id === modelId && (!provider || m.provider === provider));
+    const owner = provider ?? known?.provider ?? OLLAMA_ID;
+    if (!isLocalProvider(owner)) {
       set((s) => ({
         modelDefaults: { ...s.modelDefaults, [modelId]: {} },
         modelCapabilities: { ...s.modelCapabilities, [modelId]: [] },
@@ -315,17 +338,18 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
       return {};
     }
 
-    const base = ollamaBaseUrl();
     const generation = defaultsGeneration.get(modelId) ?? 0;
     const load = (async () => {
       let patch: Partial<GenerationParams>;
       let caps: string[];
       let max: number | undefined;
       try {
-        const resp = await ollamaShowModel(base, modelId);
+        // Ollama's `/api/show`, or the built-in engine's listing entry (no
+        // Modelfile there: its defaults are the app's).
+        const resp = await modelDetails(owner, modelId);
         patch = parseModelParameters(resp.parameters);
         caps = resp.capabilities ?? [];
-        max = modelContextLength(resp.model_info);
+        max = resp.context_max ?? modelContextLength(resp.model_info);
       } catch {
         // Network / 404 — app defaults for now, but nothing cached: Ollama
         // simply not running yet failed here, and a cached `{}` / `[]` then
@@ -358,10 +382,9 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     }
   },
 
-  deleteModel: async (name) => {
-    const base = ollamaBaseUrl();
+  deleteModel: async (name, provider = OLLAMA_ID) => {
     try {
-      await ollamaDeleteModel(base, name);
+      await modelDelete(provider, name);
     } catch (e) {
       useToastStore.getState().push({
         kind: "error",
@@ -375,7 +398,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     if (get().viewingModel === name) set({ viewingModel: null });
     forgetModel(set, name);
     await get().refresh();
-    await unpinDeletedModel(name);
+    await unpinDeletedModel(name, provider);
   },
 
   copyModel: async (source, destination) => {
@@ -397,8 +420,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     await get().refresh();
   },
 
-  pullModel: async (name) => {
-    const base = ollamaBaseUrl();
+  pullModel: async (name, provider = OLLAMA_ID) => {
     const streamId = makeRequestId();
 
     set((s) => ({
@@ -406,6 +428,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
         ...s.runs,
         [streamId]: {
           kind: "pull",
+          provider,
           target: name,
           status: "starting",
           total: 0,
@@ -419,8 +442,8 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     await runAdminStream(
       streamId,
       () =>
-        ollamaPullModel(
-          { base_url: base, name, stream_id: streamId },
+        modelPull(
+          { provider, name, stream_id: streamId },
           (ev) => handleAdminEvent(set, streamId, ev),
         ),
       async () => {
@@ -442,6 +465,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
         ...s.runs,
         [streamId]: {
           kind: "create",
+          provider: OLLAMA_ID,
           target: name,
           status: "starting",
           total: 0,
@@ -499,6 +523,25 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     }));
   },
 
+  pauseRun: async (streamId) => {
+    const run = activeRuns.get(streamId);
+    if (!run?.pause) return;
+    try {
+      // The stream ends with `paused`, which settles the run.
+      await run.pause();
+    } catch (e) {
+      logger.warn("pausing the download failed", e);
+    }
+  },
+
+  resumeRun: async (streamId) => {
+    const run = get().runs[streamId];
+    if (!run || run.kind !== "pull" || run.finished === null) return;
+    // A new run takes its place: the backend resumes from the bytes it kept.
+    get().dismissRun(streamId);
+    await get().pullModel(run.target, run.provider);
+  },
+
   dismissRun: (streamId) =>
     set((s) => {
       const runs = { ...s.runs };
@@ -527,6 +570,8 @@ function handleAdminEvent(
       };
     } else if (ev.kind === "done") {
       next = { ...prev, finished: "ok", status: "done" };
+    } else if (ev.kind === "paused") {
+      next = { ...prev, finished: "paused", status: "paused" };
     } else if (ev.kind === "cancelled") {
       // Distinct from `done` so the UI can label this run "Cancelled"
       // instead of showing a green checkmark. Pull/create may have left
@@ -633,14 +678,14 @@ async function runAdminStream(
 async function unpinAbandonedPull(streamId: string) {
   const models = useModelsStore.getState();
   const run = models.runs[streamId];
-  if (!run || run.kind !== "pull" || run.finished === "ok") return;
-  // Ollama lists a bare tag the user typed as `<name>:latest`.
-  const installed = (tag: string) => models.models.some((m) => fullOllamaTag(m.id) === fullOllamaTag(tag));
+  // Paused: the user means to carry on with it.
+  if (!run || run.kind !== "pull" || run.finished === "ok" || run.finished === "paused") return;
+  const installed = (tag: string) => models.models.some((m) => sameModel(run.provider, m, tag));
   if (installed(run.target)) return;
 
   const settings = useSettingsStore.getState();
   if (
-    settings.default_provider !== "ollama" ||
+    settings.default_provider !== run.provider ||
     settings.default_model !== run.target
   ) {
     return;
@@ -650,7 +695,7 @@ async function unpinAbandonedPull(streamId: string) {
   // before one still running (latest first). Clearing it outright left no
   // default although the first download had finished fine.
   const others = Object.entries(models.runs)
-    .filter(([id, r]) => id !== streamId && r.kind === "pull")
+    .filter(([id, r]) => id !== streamId && r.kind === "pull" && r.provider === run.provider)
     .map(([, r]) => r);
   const fallback =
     others.filter((r) => r.finished === "ok" && installed(r.target)).at(-1) ??
@@ -668,23 +713,24 @@ async function unpinAbandonedPull(streamId: string) {
  *  `unpinAbandonedPull` does for a pull that never landed: the global one
  *  (the Settings pick and the last-used pair) and any Space's. Left in
  *  place, each new chat started on a tag Ollama no longer has. */
-async function unpinDeletedModel(name: string) {
+async function unpinDeletedModel(name: string, provider: ProviderId) {
   const settings = useSettingsStore.getState();
   // Compared with the tag filled in, as `unpinAbandonedPull` does: a default
   // typed bare in onboarding (`llama3.2`) is the listed `llama3.2:latest`,
   // and an exact match left it pinned to a model that's gone.
-  const deleted = fullOllamaTag(name);
-  const isDeleted = (model: string | null | undefined) => !!model && fullOllamaTag(model) === deleted;
+  const isDeleted = (model: string | null | undefined) =>
+    !!model && sameModel(provider, { id: model, provider }, name);
   // `update` reports a failed write itself (a toast) and reverts.
   const choice = settings.default_model_choice;
-  if (choice.startsWith("model:ollama:") && isDeleted(choice.slice("model:ollama:".length))) {
+  const prefix = `model:${provider}:`;
+  if (choice.startsWith(prefix) && isDeleted(choice.slice(prefix.length))) {
     await settings.update("default_model_choice", "recent");
   }
-  if (settings.default_provider === "ollama" && isDeleted(settings.default_model)) {
+  if (settings.default_provider === provider && isDeleted(settings.default_model)) {
     await settings.update("default_model", "");
   }
   for (const space of useSpaceStore.getState().spaces) {
-    if (space.default_provider !== "ollama" || !isDeleted(space.default_model)) continue;
+    if (space.default_provider !== provider || !isDeleted(space.default_model)) continue;
     try {
       await useSpaceStore.getState().updateSpace(space.id, {
         name: space.name,
@@ -699,24 +745,33 @@ async function unpinDeletedModel(name: string) {
   }
 }
 
+/** Whether listed model `m` is `name` on `provider`: Ollama's tags compare
+ *  with `:latest` filled in (`llama3` is `llama3:latest`), the built-in
+ *  engine's names as they are. */
+function sameModel(provider: ProviderId, m: Pick<ModelInfo, "id" | "provider">, name: string): boolean {
+  if (m.provider !== provider) return false;
+  return provider === OLLAMA_ID ? fullOllamaTag(m.id) === fullOllamaTag(name) : m.id === name;
+}
+
 /** The app-default context window for a chat on `model`: Settings' default
- *  context length, capped at an Ollama model's maximum once its `/api/show`
- *  has loaded. The bottom `num_ctx` layer of `chatStore.layerParams`. */
+ *  context length, capped at a local model's maximum once its details have
+ *  loaded (Ollama's `/api/show`, the built-in engine's listing). The bottom
+ *  `num_ctx` layer of `chatStore.layerParams`. */
 export function useDefaultNumCtx(provider: ProviderId | undefined, model: string | undefined): number {
   const setting = useSettingsStore((s) => s.default_num_ctx);
-  const max = useModelsStore((s) =>
-    provider === "ollama" && model ? s.modelContextMax[model] : undefined,
-  );
+  const local = useProvidersStore((s) => isLocalProvider(provider, s.connections));
+  const max = useModelsStore((s) => (local && model ? s.modelContextMax[model] : undefined));
   return defaultNumCtx(setting, max);
 }
 
 /** The window under a chat's Space and own layers, as the send layers it:
  *  an Ollama model's Modelfile `num_ctx`, else the app default
- *  (`useDefaultNumCtx`); for an OpenAI-compatible model, the one assumed. */
+ *  (`useDefaultNumCtx`), which for a built-in model is capped at its real
+ *  maximum; for an OpenAI-compatible model, the one assumed. */
 export function useModelNumCtx(provider: ProviderId | undefined, model: string | undefined): number {
   const fallback = useDefaultNumCtx(provider, model);
   const own = useModelsStore((s) =>
-    provider === "ollama" && model ? s.modelDefaults[model]?.num_ctx : undefined,
+    provider === OLLAMA_ID && model ? s.modelDefaults[model]?.num_ctx : undefined,
   );
   const openaiKind = useProvidersStore((s) => !!provider && kindOf(provider, s.connections) === "openai");
   return openaiKind ? OPENAI_COMPAT_NUM_CTX : (own ?? fallback);

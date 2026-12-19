@@ -33,7 +33,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::sync::{oneshot, watch, Notify};
 
-use client::Client;
+use client::{Client, Loaded};
 use install::{Cancelled, Current, Throttle};
 use manifest::{manifest, Target};
 use process::{Keys, OutputTail, RestartPolicy, Spawned};
@@ -233,6 +233,40 @@ struct Inner {
     restarts: RestartPolicy,
 }
 
+/// What a caller of [`Engine::ensure_ready`] needs the engine for, which
+/// decides what a missing llama.cpp backend does (a cancelled or failed
+/// backend step leaves the engine running without one, Phase 2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Need {
+    /// Only `lemond` itself: listing, downloading, deleting models.
+    Process,
+    /// A model load the user asked for (a send, Load on the Models page):
+    /// a missing backend is installed first, which downloads it.
+    Backend,
+    /// A model load nobody is watching (the Library's embeddings, the
+    /// startup preload, the typing warm-up): a missing backend is reported,
+    /// not downloaded behind the user's back.
+    BackendIfThere,
+}
+
+/// How a model is being used, for the keep-alive timer.
+#[derive(Debug, Clone, Copy)]
+struct Usage {
+    /// Replies (or embedding batches) running on it now.
+    busy: u32,
+    last: Instant,
+}
+
+/// The models' side of the engine: what's in use, the effective context
+/// sizes loads came back with, and how many downloads need it online.
+#[derive(Default)]
+struct Models {
+    usage: std::collections::HashMap<String, Usage>,
+    /// `(model, ctx_size asked for)` → the size `lemond` reported after
+    /// loading it, so a load it adjusts isn't repeated on every send.
+    effective_ctx: std::collections::HashMap<(String, u32), u32>,
+}
+
 /// The `lemond` this Loach started, while it runs.
 struct Running {
     id: u64,
@@ -252,6 +286,56 @@ pub struct Engine {
     inner: Mutex<Inner>,
     run: tokio::sync::Mutex<Option<Running>>,
     next_id: AtomicU64,
+    models: Mutex<Models>,
+    /// One load at a time: two at once would evict each other.
+    load_lock: tokio::sync::Mutex<()>,
+    /// One backend install at a time, whether the install or a send runs it.
+    backend_lock: tokio::sync::Mutex<()>,
+    /// Downloads that need `offline` off now (see [`Online`]).
+    online: tokio::sync::Mutex<usize>,
+}
+
+/// While held, `lemond` may reach GitHub and Hugging Face: `offline` is off
+/// for as long as any download the user started holds one (Phase 0: with it
+/// off, every model load contacts github.com). Dropping the last one turns
+/// it back on, on every exit path.
+pub struct Online {
+    engine: Arc<Engine>,
+    released: bool,
+}
+
+impl Online {
+    /// Give it back now, and wait until `offline` is on again if this was
+    /// the last one. Dropping it does the same in the background.
+    pub async fn release(mut self) {
+        self.released = true;
+        self.engine.release_online().await;
+    }
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        if !self.released {
+            let engine = self.engine.clone();
+            tauri::async_runtime::spawn(async move { engine.release_online().await });
+        }
+    }
+}
+
+/// While held, `model` counts as in use: the keep-alive timer leaves it
+/// loaded, and starts counting when the last one goes.
+pub struct InUse {
+    engine: Arc<Engine>,
+    model: String,
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let mut models = self.engine.models.lock();
+        let usage = models.usage.entry(self.model.clone()).or_insert(Usage { busy: 0, last: Instant::now() });
+        usage.busy = usage.busy.saturating_sub(1);
+        usage.last = Instant::now();
+    }
 }
 
 impl Engine {
@@ -274,7 +358,16 @@ impl Engine {
             inner: Mutex::new(Inner { state, current, want_running: false, restarts: RestartPolicy::default() }),
             run: tokio::sync::Mutex::new(None),
             next_id: AtomicU64::new(1),
+            models: Mutex::default(),
+            load_lock: tokio::sync::Mutex::new(()),
+            backend_lock: tokio::sync::Mutex::new(()),
+            online: tokio::sync::Mutex::new(0),
         }))
+    }
+
+    /// Whether an engine is on disk (whatever it's doing).
+    pub fn is_installed(&self) -> bool {
+        self.inner.lock().current.is_some()
     }
 
     pub fn logs_dir(&self) -> PathBuf {
@@ -668,6 +761,9 @@ impl Engine {
         progress: &(dyn Fn(InstallProgress) + Send + Sync),
     ) -> Result<()> {
         self.step(InstallStep::Backend, progress, "Setting up llama.cpp");
+        // A send that found no backend runs this too (`ensure_ready`): the
+        // second in line finds the first one's backend installed.
+        let _one_at_a_time = self.backend_lock.lock().await;
         let running = self.run.lock().await.as_ref().map(|r| r.client.clone());
         let client = match running {
             Some(client) => client,
@@ -700,22 +796,18 @@ impl Engine {
                 .ok_or_else(|| anyhow!("Loach has no checksum for {}, so it won't let the engine download it unverified.", dry.filename))?;
             let status = format!("Downloading llama.cpp ({backend})");
             progress(InstallProgress::bytes(&status, &asset.name, 0, asset.size));
-            client.set(json!({ "offline": false })).await?;
-            let downloaded = async {
-                let resp = client.install_stream("llamacpp", &backend).await?;
-                let mut throttle = Throttle::new(PROGRESS_EVERY);
-                client::drive_download(resp, cancel, |p| {
-                    if throttle.ready(Instant::now()) {
-                        progress(InstallProgress::bytes(&status, &asset.name, p.bytes_downloaded, asset.size));
-                    }
-                })
-                .await
-            }
-            .await;
-            // Back offline whatever happened, so nothing else reaches GitHub.
-            let offline = client.set(json!({ "offline": true })).await;
-            downloaded?;
-            offline?;
+            // Back offline whatever happens (the guard's drop), so nothing
+            // else reaches GitHub.
+            let online = self.go_online(&client).await?;
+            let resp = client.install_stream("llamacpp", &backend).await?;
+            let mut throttle = Throttle::new(PROGRESS_EVERY);
+            client::drive_download(resp, cancel, |p| {
+                if throttle.ready(Instant::now()) {
+                    progress(InstallProgress::bytes(&status, &asset.name, p.bytes_downloaded, asset.size));
+                }
+            })
+            .await?;
+            online.release().await;
             progress(InstallProgress::bytes(&status, &asset.name, asset.size, asset.size));
         }
         client.set(json!({ "llamacpp": { "backend": backend } })).await?;
@@ -764,9 +856,292 @@ impl Engine {
     }
 
     #[cfg(test)]
-    async fn client(&self) -> Option<(Client, Option<u32>)> {
+    async fn client_and_pid(&self) -> Option<(Client, Option<u32>)> {
         self.run.lock().await.as_ref().map(|r| (r.client.clone(), r.pid))
     }
+
+    // ---------- models ----------
+
+    /// The running `lemond`'s client, for this launch only: the port and
+    /// keys change with every start, restarts included, so ask again for
+    /// each request rather than keeping it.
+    pub async fn client(&self) -> Option<Client> {
+        if !matches!(self.inner.lock().state, EngineState::Ready { .. }) {
+            return None;
+        }
+        self.run.lock().await.as_ref().map(|r| r.client.clone())
+    }
+
+    /// The engine running and answering, started if it's installed and
+    /// stopped (or failed), and with a llama.cpp backend as `need` says.
+    /// A start runs to the end on its own even if the caller gives up
+    /// (racing Stop): a launch dropped halfway would leave `Starting` with
+    /// nobody to finish it. `cancel` stops a backend download.
+    pub async fn ensure_ready(
+        self: &Arc<Self>,
+        need: Need,
+        cancel: &Notify,
+        progress: &(dyn Fn(InstallProgress) + Send + Sync),
+    ) -> Result<Client, String> {
+        let deadline = Instant::now() + HEALTH_TIMEOUT + Duration::from_secs(20);
+        let client = loop {
+            let state = self.inner.lock().state.clone();
+            match state {
+                EngineState::Unsupported { reason } => return Err(reason),
+                EngineState::NotInstalled => {
+                    return Err("The built-in engine isn't installed. Install it in Settings → Providers, or pick another model.".into())
+                }
+                EngineState::Installing { .. } => {
+                    return Err("The built-in engine is being installed. Try again once it's done.".into())
+                }
+                EngineState::Stopped | EngineState::Failed { .. } => {
+                    let engine = self.clone();
+                    let started = tauri::async_runtime::spawn(async move { engine.start().await });
+                    match started.await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(e)) => return Err(format!("The built-in engine couldn't start: {e}")),
+                        Err(_) => return Err("The built-in engine couldn't start.".into()),
+                    }
+                }
+                EngineState::Starting => {}
+                EngineState::Ready { .. } => {
+                    if let Some(client) = self.client().await {
+                        break client;
+                    }
+                }
+            }
+            if Instant::now() > deadline {
+                return Err("The built-in engine didn't come up in time. Restart it in Settings → Providers.".into());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let has_backend = self.inner.lock().current.as_ref().is_some_and(|c| c.backend.is_some());
+        match need {
+            Need::Process => Ok(client),
+            _ if has_backend => Ok(client),
+            Need::BackendIfThere => Err(
+                "The built-in engine's llama.cpp backend isn't set up yet. Send a message to a built-in model, or finish the install in Settings → Providers."
+                    .into(),
+            ),
+            Need::Backend => {
+                let target = self.target.ok_or_else(|| unsupported_reason(None).unwrap_or_default())?;
+                if let Err(e) = self.install_backend(target, None, cancel, progress).await {
+                    if install::is_cancelled(&e) {
+                        return Err(CANCELLED.into());
+                    }
+                    return Err(format!("The built-in engine couldn't set up llama.cpp: {e:#}"));
+                }
+                // The backend step runs on the client it was given; a crash
+                // meanwhile means a new one.
+                self.client().await.ok_or_else(|| "The built-in engine stopped.".to_string())
+            }
+        }
+    }
+
+    /// Hold `offline` off for a download (see [`Online`]). Turned off every
+    /// time, so an engine that restarted meanwhile (back offline, from its
+    /// config) is turned off again too.
+    pub async fn go_online(self: &Arc<Self>, client: &Client) -> Result<Online> {
+        let mut count = self.online.lock().await;
+        client.set(json!({ "offline": false })).await?;
+        *count += 1;
+        Ok(Online { engine: self.clone(), released: false })
+    }
+
+    async fn release_online(&self) {
+        let mut count = self.online.lock().await;
+        *count = count.saturating_sub(1);
+        if *count > 0 {
+            return;
+        }
+        // The running process's, whatever the state says: an install holds
+        // one while it's `Installing`. Stopped meanwhile: it comes back
+        // offline from its config anyway.
+        let running = self.run.lock().await.as_ref().map(|r| r.client.clone());
+        if let Some(client) = running {
+            if let Err(e) = client.set(json!({ "offline": true })).await {
+                tracing::warn!("couldn't put the built-in engine back offline: {e:#}");
+            }
+        }
+    }
+
+    /// Load `model` with `ctx_size` unless it's loaded with it already (or
+    /// with the size `lemond` gave the same request before). `any_size`:
+    /// a background task (memory extraction, compaction) takes the model as
+    /// it's loaded, whatever its size, rather than reload it. Nothing loads
+    /// while an app lock is unanswered (`security::model_loads_allowed`).
+    pub async fn ensure_loaded(&self, client: &Client, model: &str, ctx_size: Option<u32>, any_size: bool) -> Result<()> {
+        if !crate::security::model_loads_allowed() {
+            bail!("Unlock Loach first: nothing is loaded while the app lock is up.");
+        }
+        let _one_at_a_time = self.load_lock.lock().await;
+        let loaded = client.loaded().await?;
+        if let Some(now) = loaded.iter().find(|l| l.model_name == model) {
+            let fits = match (ctx_size, now.ctx_size()) {
+                _ if any_size => true,
+                (None, _) => true,
+                (Some(want), Some(have)) => {
+                    want == have || self.models.lock().effective_ctx.get(&(model.to_string(), want)) == Some(&have)
+                }
+                (Some(_), None) => false,
+            };
+            if fits {
+                self.touch(model);
+                return Ok(());
+            }
+        }
+        client.load(model, ctx_size).await?;
+        self.touch(model);
+        if let Some(want) = ctx_size {
+            let have = client.loaded().await.ok().and_then(|l| l.into_iter().find(|l| l.model_name == model)?.ctx_size());
+            if let Some(have) = have.filter(|&h| h != want) {
+                tracing::info!("the built-in engine loaded {model} with {have} tokens of context, not {want}");
+                self.models.lock().effective_ctx.insert((model.to_string(), want), have);
+            }
+        }
+        Ok(())
+    }
+
+    /// Mark `model` in use until the guard drops (see [`InUse`]).
+    pub fn in_use(self: &Arc<Self>, model: &str) -> InUse {
+        let mut models = self.models.lock();
+        let usage = models.usage.entry(model.to_string()).or_insert(Usage { busy: 0, last: Instant::now() });
+        usage.busy += 1;
+        usage.last = Instant::now();
+        InUse { engine: self.clone(), model: model.to_string() }
+    }
+
+    /// `model` was just used (or loaded): the keep-alive starts from now.
+    fn touch(&self, model: &str) {
+        let mut models = self.models.lock();
+        let usage = models.usage.entry(model.to_string()).or_insert(Usage { busy: 0, last: Instant::now() });
+        usage.last = Instant::now();
+    }
+
+    /// `model` is no longer loaded (or `None`: none is): forget its usage.
+    pub fn forget_loaded(&self, model: Option<&str>) {
+        let mut models = self.models.lock();
+        match model {
+            Some(m) => {
+                models.usage.remove(m);
+            }
+            None => models.usage.clear(),
+        }
+    }
+
+    /// The keep-alive: unload every model nobody has used for `keep` (the
+    /// "Keep models loaded" setting, `ollama_keep_alive`). Called on a timer.
+    pub async fn unload_idle(&self, keep: Duration) {
+        let Some(client) = self.client().await else {
+            self.forget_loaded(None);
+            return;
+        };
+        let idle: Vec<String> = {
+            let now = Instant::now();
+            let models = self.models.lock();
+            models
+                .usage
+                .iter()
+                .filter(|(_, u)| u.busy == 0 && now.duration_since(u.last) >= keep)
+                .map(|(m, _)| m.clone())
+                .collect()
+        };
+        for model in idle {
+            let _one_at_a_time = self.load_lock.lock().await;
+            // Used again while this waited for the lock.
+            let still_idle = self.models.lock().usage.get(&model).is_some_and(|u| u.busy == 0 && u.last.elapsed() >= keep);
+            if !still_idle {
+                continue;
+            }
+            match client.unload(Some(&model)).await {
+                Ok(()) => tracing::info!("keep-alive: unloaded {model} from the built-in engine"),
+                // Not loaded any more (evicted by another): nothing to do.
+                Err(e) if e.downcast_ref::<client::ApiError>().is_some_and(|a| a.status == 404) => {}
+                Err(e) => {
+                    tracing::warn!("keep-alive: couldn't unload {model}: {e:#}");
+                    continue;
+                }
+            }
+            self.forget_loaded(Some(&model));
+        }
+    }
+
+    /// Unload every chat model (not the embedding model the Library runs
+    /// on), when an Ollama model takes over the VRAM.
+    pub async fn unload_chat_models(&self) {
+        let Some(client) = self.client().await else {
+            return;
+        };
+        let _one_at_a_time = self.load_lock.lock().await;
+        let Ok(loaded) = client.loaded().await else {
+            return;
+        };
+        for l in loaded.into_iter().filter(Loaded::is_llm) {
+            match client.unload(Some(&l.model_name)).await {
+                Ok(()) => {
+                    tracing::info!("unloaded {} from the built-in engine for Ollama", l.model_name);
+                    self.forget_loaded(Some(&l.model_name));
+                }
+                Err(e) => tracing::warn!("couldn't unload {} from the built-in engine: {e:#}", l.model_name),
+            }
+        }
+    }
+}
+
+/// What [`Engine::ensure_ready`] returns when the caller's Stop ended a
+/// backend download, so it can end as cancelled rather than failed.
+pub const CANCELLED: &str = "cancelled";
+
+/// The `ollama_keep_alive` setting as the built-in engine reads it: how long
+/// a model stays loaded after its last use, or `None` to keep it loaded
+/// until unloaded. Ollama's spellings: a Go duration (`5m`, `1h30m`, `90s`),
+/// whole seconds, a negative number for "until unloaded". Empty, or
+/// anything else, is Ollama's default of five minutes.
+pub fn keep_alive(setting: Option<&str>) -> Option<Duration> {
+    const DEFAULT: Duration = Duration::from_secs(5 * 60);
+    let s = setting.unwrap_or("").trim();
+    if s.is_empty() {
+        return Some(DEFAULT);
+    }
+    if let Ok(n) = s.parse::<i64>() {
+        return if n < 0 { None } else { Some(Duration::from_secs(n as u64)) };
+    }
+    if s.starts_with('-') {
+        return None;
+    }
+    // A Go duration: number-unit pairs, `h`, `m`, `s`, `ms`.
+    let mut total = Duration::ZERO;
+    let mut rest = s;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+        let Ok(n) = rest[..digits].parse::<f64>() else {
+            return Some(DEFAULT);
+        };
+        rest = &rest[digits..];
+        let unit = rest.find(|c: char| c.is_ascii_digit() || c == '.').unwrap_or(rest.len());
+        let secs = match &rest[..unit] {
+            "h" => n * 3600.0,
+            "m" => n * 60.0,
+            "s" => n,
+            "ms" => n / 1000.0,
+            _ => return Some(DEFAULT),
+        };
+        total += Duration::from_secs_f64(secs.max(0.0));
+        rest = &rest[unit..];
+    }
+    Some(total)
+}
+
+/// The process's engine, for the code that has no `AppState` at hand (the
+/// Library's embedding calls). Set once, in setup.
+static GLOBAL: std::sync::OnceLock<Arc<Engine>> = std::sync::OnceLock::new();
+
+pub fn set_global(engine: Arc<Engine>) {
+    let _ = GLOBAL.set(engine);
+}
+
+pub fn global() -> Option<Arc<Engine>> {
+    GLOBAL.get().cloned()
 }
 
 /// Why the engine can't run here, before anything is downloaded.
@@ -900,6 +1275,24 @@ mod tests {
         for s in [S::Stopped, S::Ready { port: 1 }, S::Failed { error: "x".into() }, S::Starting] {
             assert_eq!(next(&s, Event::Uninstalled).unwrap(), S::NotInstalled);
         }
+    }
+
+    /// "Keep models loaded" (`ollama_keep_alive`), read the way Ollama reads
+    /// it: a Go duration, whole seconds, negative for "until unloaded".
+    #[test]
+    fn keep_alive_reads_ollamas_spellings() {
+        let mins = |m: u64| Some(Duration::from_secs(m * 60));
+        assert_eq!(keep_alive(None), mins(5));
+        assert_eq!(keep_alive(Some("")), mins(5));
+        assert_eq!(keep_alive(Some("30m")), mins(30));
+        assert_eq!(keep_alive(Some("1h")), mins(60));
+        assert_eq!(keep_alive(Some("1h30m")), mins(90));
+        assert_eq!(keep_alive(Some("90s")), Some(Duration::from_secs(90)));
+        assert_eq!(keep_alive(Some("300")), Some(Duration::from_secs(300)));
+        assert_eq!(keep_alive(Some("0")), Some(Duration::ZERO));
+        assert_eq!(keep_alive(Some("-1")), None);
+        assert_eq!(keep_alive(Some("-1m")), None);
+        assert_eq!(keep_alive(Some("forever")), mins(5), "unreadable: Ollama's default");
     }
 
     #[test]
@@ -1058,7 +1451,7 @@ mod live {
         assert!(!engine.dirs.downloads().join(&engine.target.unwrap().engine.name).exists(), "the archive was left behind");
         assert!(seen.lock().contains(&S::Installing { step: InstallStep::Backend }));
 
-        let (client, pid) = engine.client().await.unwrap();
+        let (client, pid) = engine.client_and_pid().await.unwrap();
         let pid = pid.unwrap();
         // lemond honours the config Loach wrote, and is offline again.
         let config: serde_json::Value = client.request(reqwest::Method::GET, "/internal/config").send().await.unwrap().json().await.unwrap();
@@ -1089,11 +1482,11 @@ mod live {
         let stopped = engine.stop().await.unwrap();
         assert_eq!(stopped.state, S::Stopped);
         assert!(!alive(pid), "lemond survived a stop");
-        assert!(engine.client().await.is_none());
+        assert!(engine.client_and_pid().await.is_none());
 
         let again = engine.start().await.unwrap();
         assert!(matches!(again.state, S::Ready { .. }), "{again:?}");
-        let (_, pid2) = engine.client().await.unwrap();
+        let (_, pid2) = engine.client_and_pid().await.unwrap();
         engine.stop().await.unwrap();
         assert!(!alive(pid2.unwrap()));
 
@@ -1118,7 +1511,7 @@ mod live {
         let _log = LogOnPanic(engine.dirs.logs().join("lemond.log"));
         seed_archive(&engine).await;
         engine.install_with(forced_backend().as_deref(), &Notify::new(), &print_progress).await.unwrap();
-        let (client, pid) = engine.client().await.unwrap();
+        let (client, pid) = engine.client_and_pid().await.unwrap();
         let lemond = pid.unwrap();
 
         // A model loaded, so a llama-server runs under lemond.
@@ -1151,7 +1544,7 @@ mod live {
         wait_until("the orphaned llama-server is gone", 10, || !alive(server)).await;
         println!("llama-server {server} is gone");
         wait_until("the engine is back", 60, || matches!(engine.status().state, S::Ready { .. })).await;
-        let (_, pid) = engine.client().await.unwrap();
+        let (_, pid) = engine.client_and_pid().await.unwrap();
         let restarted = pid.unwrap();
         assert_ne!(restarted, lemond);
         let states = seen.lock().clone();

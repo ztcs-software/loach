@@ -12,7 +12,7 @@ import { layerParams, parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useAgentStore } from "@/stores/agentStore";
 import { agentToneOf } from "@/lib/agents";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
-import { kindOf, useProvidersStore } from "@/stores/providersStore";
+import { isLocalProvider, kindOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -64,23 +64,26 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // the lazy fetch lands. The selector returns the raw object reference, so
   // identity stability falls out of the cache structure (we always return
   // the same `{}` for "not Ollama", same patch for cached models).
+  // The built-in engine's models and Ollama's have details Loach reads; a
+  // built-in one has no Modelfile (its defaults are the app's).
+  const local = useProvidersStore((s) => isLocalProvider(session?.provider, s.connections));
+  const isBuiltin = useProvidersStore((s) => !!session && kindOf(session.provider, s.connections) === "builtin");
   const modelDefaults = useModelsStore((s) =>
-    session?.provider === "ollama" && session.model
+    local && session?.model
       ? s.modelDefaults[session.model]
       : undefined,
   );
   const modelCapabilities = useModelsStore((s) =>
-    session?.provider === "ollama" && session.model
+    local && session?.model
       ? s.modelCapabilities[session.model]
       : undefined,
   );
   const modelThinkPref = useModelsStore((s) =>
-    session?.provider === "ollama" && session.model
+    local && session?.model
       ? s.modelThinkPrefs[session.model]
       : undefined,
   );
-  const supportsThinking =
-    session?.provider === "ollama" && (modelCapabilities?.includes("thinking") ?? false);
+  const supportsThinking = local && (modelCapabilities?.includes("thinking") ?? false);
   // Global Thinking default (Settings → Features). Mirrors the chatStore
   // merge order so the panel shows the same value the request will send.
   const thinkingDefault = useSettingsStore((s) => s.thinking_default);
@@ -218,18 +221,17 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // undefined: noted here, or the label said "Loading…" for good.
   const [defaultsFailedFor, setDefaultsFailedFor] = useState<string | null>(null);
   useEffect(() => {
-    if (session?.provider === "ollama" && session.model && !modelDefaults) {
+    if (local && session?.model && !modelDefaults) {
       const model = session.model;
-      void loadModelDefaults(model).then(() => {
+      void loadModelDefaults(model, session.provider).then(() => {
         if (useModelsStore.getState().modelDefaults[model] === undefined) setDefaultsFailedFor(model);
       });
     }
-  }, [session?.provider, session?.model, modelDefaults, loadModelDefaults]);
+  }, [local, session?.provider, session?.model, modelDefaults, loadModelDefaults]);
 
-  // An Ollama model whose Modelfile defaults haven't loaded: what the sliders
-  // show for the untouched keys is app defaults standing in for them.
-  const defaultsUnknown =
-    session?.provider === "ollama" && !!session.model && modelDefaults === undefined;
+  // A local model whose defaults haven't loaded: what the sliders show for
+  // the untouched keys is app defaults standing in for them.
+  const defaultsUnknown = local && !!session?.model && modelDefaults === undefined;
 
   const update = (patch: Partial<GenerationParams>) => {
     if (!session) return;
@@ -295,7 +297,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
           ? "Using app defaults — no model selected yet."
           : modelDefaults === undefined
             ? defaultsFailedFor === session?.model
-              ? "Couldn't read the model's defaults — is Ollama running? Until it answers, a change here saves only what you change."
+              ? isBuiltin
+                ? "Couldn't read the model's details from the built-in engine. Until it answers, a change here saves only what you change."
+                : "Couldn't read the model's defaults — is Ollama running? Until it answers, a change here saves only what you change."
               : "Loading model defaults…"
             : "Using app defaults — this model lists no overrides.";
 
@@ -501,7 +505,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
               </Section>
             )}
 
-            {isAdvanced && (
+            {/* The built-in engine offloads to the GPU on its own (6.3). */}
+            {isAdvanced && !isBuiltin && (
               <Section title="Performance">
                 <GpuLayersRow
                   value={params.num_gpu ?? null}

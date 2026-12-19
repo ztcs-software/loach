@@ -21,7 +21,7 @@ const WRAP = [
   "startChatStream",
   "getSettings",
   "providerModels",
-  "ollamaShowModel",
+  "modelDetails",
   "listAgents",
   "systemInfo",
 ];

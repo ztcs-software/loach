@@ -28,6 +28,7 @@ import {
   type ChatMessageIn,
   type GenerationParams,
   type MessageMetrics,
+  type ProviderId,
 } from "@/types";
 import { labelOf, ollamaBaseUrl } from "./providersStore";
 
@@ -53,11 +54,14 @@ interface PrivateChatState {
   open: boolean;
   messages: PrivateMessage[];
   isStreaming: boolean;
-  /** Ollama model id picked for this private session. Lives in memory only
-   *  for the lifetime of the overlay — closing the overlay wipes it along
-   *  with everything else. Reopens start blank and re-pick a default in
-   *  `ModelPicker.refresh`. */
+  /** Model id picked for this private session, on `provider`. Lives in
+   *  memory only for the lifetime of the overlay — closing the overlay wipes
+   *  it along with everything else. Reopens start blank and re-pick a
+   *  default in `ModelPicker.refresh`. */
   model: string;
+  /** The local connection `model` is on: the built-in engine or Ollama, the
+   *  only two Private Chat talks to (models on this machine). */
+  provider: ProviderId;
   params: Partial<GenerationParams>;
   /** Whether the right-side parameters sidebar is visible. Wiped on close
    *  along with the rest of the state — reopening starts with the sidebar
@@ -82,7 +86,7 @@ interface PrivateChatState {
    *  is intentionally agnostic of the regular chatStore so the two
    *  surfaces stay decoupled. */
   setOpen: (open: boolean) => void;
-  setModel: (model: string) => void;
+  setModel: (model: string, provider: ProviderId) => void;
   setParams: (params: Partial<GenerationParams>) => void;
   setParamsOpen: (open: boolean) => void;
   setPersona: (id: string | null) => void;
@@ -221,6 +225,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
   messages: [],
   isStreaming: false,
   model: "",
+  provider: OLLAMA_ID,
   params: {},
   paramsOpen: false,
   personaId: null,
@@ -230,7 +235,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
   streamingMessageId: null,
 
   setOpen: (open) => set({ open }),
-  setModel: (model) => set({ model }),
+  setModel: (model, provider) => set({ model, provider }),
   setParams: (params) => set({ params }),
   setParamsOpen: (paramsOpen) => set({ paramsOpen }),
   setPersona: (personaId) => set({ personaId }),
@@ -242,17 +247,18 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     const state = get();
     if (state.isStreaming) return;
     if (!state.model) {
-      throw new Error("Pick an Ollama model to start the conversation.");
+      throw new Error("Pick a local model to start the conversation.");
     }
     // The regular queue is held while this overlay is open, but a memory
     // extraction already running for a regular chat isn't part of it and
     // would compete for the model. Stop it; its turns stay queued.
     cancelMemoryExtraction();
 
-    // The Ollama connection's URL, for error messages: the backend resolves
-    // where the request goes itself.
+    // Ollama's URL, for error messages: the backend resolves where the
+    // request goes itself. The built-in engine has none worth showing.
     const settings = useSettingsStore.getState();
-    const baseUrl = ollamaBaseUrl();
+    const provider = state.provider;
+    const baseUrl = provider === OLLAMA_ID ? ollamaBaseUrl() : undefined;
 
     const systemPrompt = composeSystemPrompt({
       personaId: state.personaId,
@@ -298,7 +304,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // or failed load sent the app's 8K context and no `think` — and a failed
     // one was never asked again for this overlay. De-duplicated, `{}` on a
     // failure (which caches nothing, so the next send retries).
-    await useModelsStore.getState().loadModelDefaults(state.model);
+    await useModelsStore.getState().loadModelDefaults(state.model, provider);
     if (pcSendToken !== myToken) return;
 
     // Build the chat history snapshot from in-memory messages only. The user
@@ -330,8 +336,8 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
       thinkingDirty: false,
     };
 
-    // Ollama is the only provider Private Chat talks to, so the Ollama-only
-    // layers (Thinking default, Modelfile defaults) always apply.
+    // Private Chat talks only to local models, so the local layers (Thinking
+    // default, an Ollama model's Modelfile defaults) always apply.
     const models = useModelsStore.getState();
     const params = effectivePrivateParams(
       state.params,
@@ -342,6 +348,8 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // As in a regular chat (`chatStore.readSessionParams`): `think` only for
     // a model that lists the capability — any other answers it with a 400.
     if (!models.modelCapabilities[state.model]?.includes("thinking")) delete params.think;
+    // GPU layers are Ollama's: the built-in engine offloads on its own.
+    if (provider !== OLLAMA_ID) delete params.num_gpu;
 
     // Update helper that mutates only the assistant placeholder. Identity
     // stability matters less here than in the main chat (no global runner,
@@ -360,7 +368,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // isn't installed as if it were still running.
     let ended = false;
     const friendly = (raw: string) =>
-      formatProviderError({ provider: OLLAMA_ID, label: labelOf(OLLAMA_ID), baseUrl, raw });
+      formatProviderError({ provider, label: labelOf(provider), baseUrl, raw });
     const teardown = () => {
       ended = true;
       // Drop any pending flush + buffer so a stale rAF can't write into the
@@ -385,7 +393,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
       const handle = await startChatStream(
         {
           stream_id: streamId,
-          provider: OLLAMA_ID,
+          provider,
           model: state.model,
           system_prompt: systemPrompt,
           messages: history,
@@ -443,7 +451,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
             if (ev.kind === "done" && ev.cut_off && pcBuffer) {
               const note =
                 ev.cut_off === "context"
-                  ? contextFullNote({ provider: "ollama", tools: false })
+                  ? contextFullNote({ provider, tools: false })
                   : CUT_OFF_NOTE;
               pcBuffer.content += `\n\n${note}`;
               pcBuffer.contentDirty = true;
@@ -557,6 +565,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
       activeStream: null,
       streamingMessageId: null,
       model: "",
+  provider: OLLAMA_ID,
       params: {},
       paramsOpen: false,
       personaId: null,
