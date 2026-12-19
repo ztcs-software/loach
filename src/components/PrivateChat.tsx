@@ -36,7 +36,8 @@ import { Markdown, StreamingMarkdown } from "./Markdown";
 import { fileToAttachment, FileTooLargeError } from "@/lib/files";
 import { logger } from "@/lib/logger";
 import { providerModels } from "@/lib/tauri";
-import { labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { kindOf, labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { settingsKey } from "@/lib/modelSettings";
 import {
   DEFAULT_PERSONA_ID,
   getPersona,
@@ -44,7 +45,7 @@ import {
   type Persona,
 } from "@/lib/personas";
 import { DEFAULT_TONE_ID, getTone, TONES, type Tone } from "@/lib/tones";
-import { useChatStore } from "@/stores/chatStore";
+import { modelCanThink, modelSettingsLayer, useChatStore } from "@/stores/chatStore";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
 import {
   effectivePrivateParams,
@@ -656,7 +657,12 @@ function PrivateParamsPanel() {
   const modelCapabilities = useModelsStore((s) =>
     model ? s.modelCapabilities[model] : undefined,
   );
-  const supportsThinking = modelCapabilities?.includes("thinking") ?? false;
+  // The model's Model settings, layered as `send` layers them.
+  const settingsRow = useModelsStore((s) =>
+    model ? s.modelSettings[settingsKey(provider, model)] : undefined,
+  );
+  const own = modelSettingsLayer(settingsRow, kindOf(provider));
+  const supportsThinking = modelCanThink(modelCapabilities, own.params);
 
   // Settings-level defaults that feed the merge — same as
   // chatStore.readSessionParams. Private Chat takes only local models, so
@@ -671,19 +677,22 @@ function PrivateParamsPanel() {
     !!modelDefaults && Object.keys(modelDefaults).length > 0;
   const sourceLabel = hasOverrides
     ? "Custom — adjusted for this session."
-    : hasModelDefaults
-      ? `Using ${model}'s Modelfile defaults.`
-      : modelDefaults === undefined && model
-        ? "Loading model defaults…"
-        : !model
-          ? "Using app defaults — no model selected yet."
-          : "Using app defaults — this model lists no overrides.";
+    : Object.keys(own.params).length > 0
+      ? `Using ${model}'s Model settings.`
+      : hasModelDefaults
+        ? `Using ${model}'s Modelfile defaults.`
+        : modelDefaults === undefined && model
+          ? "Loading model defaults…"
+          : !model
+            ? "Using app defaults — no model selected yet."
+            : "Using app defaults — this model lists no overrides.";
 
   // Effective values shown on each row come from the same merge `send` uses,
   // so the panel shows exactly what the request carries.
   const effective = effectivePrivateParams(
     params,
     modelDefaults,
+    own.params,
     { thinking_default: thinkingDefault },
     appNumCtx,
   );

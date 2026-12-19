@@ -19,6 +19,8 @@ import {
   replayableReply,
 } from "@/lib/providerErrors";
 import { getTone } from "@/lib/tones";
+import { settingsKey } from "@/lib/modelSettings";
+import { modelCanThink, modelSettingsLayer } from "./chatStore";
 import { useModelsStore } from "./modelsStore";
 import { useSettingsStore } from "./settingsStore";
 import {
@@ -30,7 +32,7 @@ import {
   type MessageMetrics,
   type ProviderId,
 } from "@/types";
-import { labelOf, ollamaBaseUrl } from "./providersStore";
+import { kindOf, labelOf, ollamaBaseUrl } from "./providersStore";
 
 /** Ephemeral message used inside Private Chat. NOT a DB-backed `Message` —
  *  this never gets persisted, and the schema is deliberately a subset so a
@@ -106,15 +108,16 @@ function randomId(): string {
 
 /** The params a Private Chat request sends — and, from the same call, the
  *  values its parameters panel shows. `chatStore.readSessionParams`' merge
- *  minus the layers Private Chat doesn't use (per-model Thinking pref, Space
- *  defaults): DEFAULT_PARAMS (with `appNumCtx`, Settings' default context
- *  length capped at the model's maximum) < global Thinking default <
- *  Modelfile defaults < panel overrides. Sending only the overrides left the rest to Ollama's
+ *  minus the layer Private Chat doesn't use (Space defaults): DEFAULT_PARAMS
+ *  (with `appNumCtx`, Settings' default context length capped at the model's
+ *  maximum) < global Thinking default < Modelfile defaults < the model's
+ *  Model settings < panel overrides. Sending only the overrides left the rest to Ollama's
  *  own defaults, which didn't match the panel (it showed an 8K context
  *  while Ollama used its own). */
 export function effectivePrivateParams(
   overrides: Partial<GenerationParams>,
   modelDefaults: Partial<GenerationParams> | undefined,
+  modelSettings: Partial<GenerationParams>,
   settings: { thinking_default: boolean },
   appNumCtx: number,
 ): GenerationParams {
@@ -123,6 +126,7 @@ export function effectivePrivateParams(
     num_ctx: appNumCtx,
     think: settings.thinking_default,
     ...modelDefaults,
+    ...modelSettings,
     ...overrides,
   };
 }
@@ -303,7 +307,9 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // awaits them (`warmModelDefaults`): read straight from the cache, a cold
     // or failed load sent the app's 8K context and no `think` — and a failed
     // one was never asked again for this overlay. De-duplicated, `{}` on a
-    // failure (which caches nothing, so the next send retries).
+    // failure (which caches nothing, so the next send retries). The model's
+    // Model settings too, as `warmModelDefaults` loads them.
+    await useModelsStore.getState().ensureModelSettings();
     await useModelsStore.getState().loadModelDefaults(state.model, provider);
     if (pcSendToken !== myToken) return;
 
@@ -337,17 +343,24 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     };
 
     // Private Chat talks only to local models, so the local layers (Thinking
-    // default, an Ollama model's Modelfile defaults) always apply.
+    // default, an Ollama model's Modelfile defaults) always apply, and so do
+    // the model's own settings (Model settings), as in a regular chat.
     const models = useModelsStore.getState();
+    const own = modelSettingsLayer(
+      models.modelSettings[settingsKey(provider, state.model)],
+      kindOf(provider),
+    );
     const params = effectivePrivateParams(
       state.params,
       models.modelDefaults[state.model],
+      own.params,
       settings,
       defaultNumCtx(settings.default_num_ctx, models.modelContextMax[state.model]),
     );
     // As in a regular chat (`chatStore.readSessionParams`): `think` only for
-    // a model that lists the capability — any other answers it with a 400.
-    if (!models.modelCapabilities[state.model]?.includes("thinking")) delete params.think;
+    // a model that can think (`modelCanThink`) — any other answers it with a
+    // 400.
+    if (!modelCanThink(models.modelCapabilities[state.model], own.params)) delete params.think;
     // GPU layers are Ollama's: the built-in engine offloads on its own.
     if (provider !== OLLAMA_ID) delete params.num_gpu;
 
@@ -395,7 +408,9 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
           stream_id: streamId,
           provider,
           model: state.model,
-          system_prompt: systemPrompt,
+          // The model's own system prompt goes ahead of the overlay's, as
+          // it goes ahead of a regular chat's (`baseSystemPrompt`).
+          system_prompt: [own.systemPrompt, systemPrompt].filter(Boolean).join("\n\n") || null,
           messages: history,
           params,
           // Tell the backend to skip MCP tool aggregation. Without this

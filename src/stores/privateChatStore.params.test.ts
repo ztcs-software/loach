@@ -59,9 +59,52 @@ describe("Private Chat request params", () => {
     usePrivateChatStore.getState().wipe();
     usePrivateChatStore.setState({ model: "m" });
     // A warm cache, as the send finds it once the model was looked at: a
-    // cold one is read first (see the Modelfile-wait test).
-    useModelsStore.setState({ modelDefaults: { m: {} }, modelCapabilities: { m: ["thinking"] } });
+    // cold one is read first (see the Modelfile-wait test). Model settings
+    // as the app loaded them at launch: none for this model.
+    useModelsStore.setState({
+      modelDefaults: { m: {} },
+      modelCapabilities: { m: ["thinking"] },
+      modelSettings: {},
+      ensureModelSettings: () => Promise.resolve(),
+    });
     useSettingsStore.setState({ thinking_default: false });
+  });
+
+  // A model's settings describe the model, so they follow it into Private
+  // Chat as they did when 1.8's "Save as" baked them into a model of its own.
+  it("applies the model's Model settings: over the Modelfile, under the panel, its prompt first", async () => {
+    useModelsStore.setState({
+      modelDefaults: { m: { num_ctx: 4096, temperature: 0.2, top_k: 20 } },
+      modelSettings: {
+        "ollama/m": {
+          provider_id: "ollama",
+          model_id: "m",
+          system_prompt: "Answer in French.",
+          params_json: JSON.stringify({ temperature: 0.5, num_ctx: 8192 }),
+          updated_at: 0,
+        },
+      },
+    });
+    usePrivateChatStore.getState().setParams({ num_ctx: 16384 });
+    usePrivateChatStore.getState().setAdditionalSystemPrompt("Be brief.");
+    const request = await sentRequest();
+    expect(request.params.temperature).toBe(0.5);
+    expect(request.params.top_k).toBe(20);
+    expect(request.params.num_ctx).toBe(16384);
+    expect(request.system_prompt).toMatch(/^Answer in French\.\n\n/);
+    expect(request.system_prompt).toContain("Be brief.");
+  });
+
+  // Qwen3.5 reasons without the `reasoning` label: a Thinking default in its
+  // settings is what makes it switchable, here as in a regular chat.
+  it("sends `think` to a model without the capability when its Model settings set a Thinking default", async () => {
+    useModelsStore.setState({
+      modelCapabilities: { m: ["completion"] },
+      modelSettings: {
+        "ollama/m": { provider_id: "ollama", model_id: "m", system_prompt: null, params_json: '{"think":true}', updated_at: 0 },
+      },
+    });
+    expect((await sentParams()).think).toBe(true);
   });
 
   it("sends the app defaults and the global Thinking default when nothing was changed", async () => {
