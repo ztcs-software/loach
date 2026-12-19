@@ -358,15 +358,21 @@ pub fn run() {
             }
             // Models may load into VRAM once the app lock (if any) is
             // answered: with none set, from now on. A keyring read, so off
-            // the setup thread; the Library's embeddings wait for it.
+            // the setup thread; the Library's embeddings wait for it. A read
+            // that fails (no Secret Service on Linux, say) opens the app
+            // unlocked (`securityStore.hydrate` fails open), so it allows
+            // loads too: otherwise every built-in send would ask for an
+            // unlock there is no screen for.
             {
                 let indexer = indexer.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Ok(Ok(status)) = tokio::task::spawn_blocking(security::status).await {
-                        if !status.configured {
-                            security::allow_model_loads();
-                            indexer.wake();
-                        }
+                    let locked = matches!(
+                        tokio::task::spawn_blocking(security::status).await,
+                        Ok(Ok(status)) if status.configured
+                    );
+                    if !locked {
+                        security::allow_model_loads();
+                        indexer.wake();
                     }
                 });
             }
