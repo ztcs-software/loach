@@ -721,6 +721,23 @@ pub struct ModelInfo {
     pub context_max: Option<u32>,
 }
 
+/// What `model_details` says of a model: what the send layers under the
+/// Model settings, and what the Model settings editor shows.
+#[derive(Debug, Serialize, Clone, Default, PartialEq)]
+pub struct ModelDetails {
+    /// The provider's own defaults for the model, one `name value` per line
+    /// (an Ollama model's PARAMETER lines); none for the built-in engine.
+    pub parameters: Option<String>,
+    /// What the model can do (`thinking`, `tools`, `vision`, …); `None` when
+    /// the provider doesn't say.
+    pub capabilities: Option<Vec<String>>,
+    /// The longest context it takes, in tokens, when known.
+    pub context_max: Option<u32>,
+    /// Short facts for display: family, parameter size, quantization and
+    /// format for Ollama; the checkpoint for the built-in engine.
+    pub facts: Vec<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct GenerationParams {
     #[serde(default)]
@@ -759,6 +776,10 @@ pub struct GenerationParams {
     /// users whose model OOMs the GPU and need to dial offload down.
     #[serde(default)]
     pub num_gpu: Option<u32>,
+    /// CPU threads Ollama runs the model on (`num_thread`); `None` lets it
+    /// choose. Ollama only, like `num_gpu`: set in Model settings.
+    #[serde(default)]
+    pub num_thread: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

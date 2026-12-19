@@ -3,23 +3,49 @@
 //! Sits above the export / import / erase rows so "how big is this?" is
 //! answered before the user reaches for a destructive control.
 
-import type { StorageStats } from "@/types";
-import { Database, HardDrive, Loader2 } from "lucide-react";
+import type { BuiltinStorage, StorageStats } from "@/types";
+import { BUILTIN_ID, OLLAMA_ID } from "@/types";
+import { Cpu, Database, HardDrive, Loader2, Trash2 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
-import { storageStats } from "@/lib/tauri";
+import { builtinModelsStorage, storageStats } from "@/lib/tauri";
 import { useEffect, useState } from "react";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useModelsStore } from "@/stores/modelsStore";
+import { useProvidersStore } from "@/stores/providersStore";
 
 export function StorageTile() {
+  const { confirm } = useConfirm();
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [builtinDisk, setBuiltinDisk] = useState<BuiltinStorage | null>(null);
 
   // Model sizes are already in the store — `App` hydrates them at boot, so
   // by the time Settings opens this is a plain read with no extra IPC.
   const models = useModelsStore((s) => s.models);
-  const local = models.filter((m) => m.provider === "ollama");
+  const deleteModel = useModelsStore((s) => s.deleteModel);
+  const local = models.filter((m) => m.provider === OLLAMA_ID);
   const localBytes = local.reduce((sum, m) => sum + (m.size ?? 0), 0);
+  // The built-in engine's models are Loach's own: sized from their folder
+  // (partial downloads included) and removable here.
+  const hasBuiltin = useProvidersStore((s) => s.connections.some((c) => c.id === BUILTIN_ID));
+  const builtin = models.filter((m) => m.provider === BUILTIN_ID);
+
+  // Measured again whenever the list of built-in models changes (a delete
+  // here, a download finishing).
+  const builtinKey = builtin.map((m) => m.id).join("\n");
+  useEffect(() => {
+    if (!hasBuiltin) return;
+    let cancelled = false;
+    builtinModelsStorage()
+      .then((s) => !cancelled && setBuiltinDisk(s))
+      .catch(() => {
+        /* Not measured: the tile shows the listed sizes alone. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasBuiltin, builtinKey]);
 
   // The Data tab unmounts this on any tab switch and on Escape, both of
   // which are reachable while the scan is still running on a large
@@ -121,6 +147,69 @@ export function StorageTile() {
         </div>
       </section>
 
+      {hasBuiltin && (
+        <section className="p-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
+              <Cpu className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-4">
+                <h4 className="text-sm font-medium text-foreground">Built-in engine models</h4>
+                {builtinDisk && (
+                  <span className="shrink-0 text-xs tabular-nums text-foreground/75">
+                    {formatBytes(builtinDisk.bytes)} on disk
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-foreground/55">
+                {builtin.length === 0
+                  ? "No models downloaded."
+                  : `${count(builtin.length)} model${builtin.length === 1 ? "" : "s"}, kept by Loach. The size on disk includes any unfinished download.`}
+              </p>
+              {builtinDisk && (
+                <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={builtinDisk.path}>
+                  {builtinDisk.path}
+                </p>
+              )}
+              {builtin.length > 0 && (
+                <ul className="mt-3 space-y-1">
+                  {builtin.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between gap-3">
+                      <span className="min-w-0 truncate text-xs text-foreground/75" title={m.id}>
+                        {m.id}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        {m.size ? (
+                          <span className="text-xs tabular-nums text-foreground/60">{formatBytes(m.size)}</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label={`Delete ${m.id}`}
+                          title="Delete this model"
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: `Delete “${m.id}”?`,
+                              body: "This removes the model files from disk and cannot be undone.",
+                              confirmLabel: "Delete model",
+                              destructive: true,
+                            });
+                            if (ok) void deleteModel(m.id, BUILTIN_ID);
+                          }}
+                          className="rounded-md p-1 text-foreground/40 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       <section className="flex items-start justify-between gap-4 p-4">
         <div className="flex min-w-0 items-start gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
@@ -128,11 +217,11 @@ export function StorageTile() {
           </div>
           <div className="min-w-0">
             <h4 className="text-sm font-medium text-foreground">
-              Local models
+              Ollama models
             </h4>
             <p className="mt-1 text-xs leading-relaxed text-foreground/55">
               {local.length === 0
-                ? "No local models found. Ollama may not be running."
+                ? "No Ollama models found. Ollama may not be running."
                 : `${count(local.length)} model${local.length === 1 ? "" : "s"}, as reported by Ollama. They're stored by Ollama, not by Loach, and live outside the folder above.`}
             </p>
           </div>

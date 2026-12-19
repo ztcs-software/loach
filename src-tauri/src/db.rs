@@ -390,6 +390,86 @@ fn insert_provider_connection(conn: &Connection, c: &ProviderConnection) -> rusq
     )
 }
 
+/// A model's settings in Loach (the Model settings editor): its system
+/// prompt and the parameters a send layers over the provider's own defaults
+/// for it, under the Space's and the chat's. One row per connection and
+/// model; a model without a row has no settings of its own.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct ModelSettings {
+    pub provider_id: String,
+    pub model_id: String,
+    /// Joins the system prompt of every chat with the model.
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    /// A `GenerationParams` JSON object (Thinking included as `think`);
+    /// only the keys the user set.
+    #[serde(default)]
+    pub params_json: Option<String>,
+    pub updated_at: i64,
+}
+
+const MODEL_SETTINGS_SELECT: &str =
+    "SELECT provider_id, model_id, system_prompt, params_json, updated_at FROM model_settings";
+
+fn model_settings_from_row(r: &rusqlite::Row) -> rusqlite::Result<ModelSettings> {
+    Ok(ModelSettings {
+        provider_id: r.get(0)?,
+        model_id: r.get(1)?,
+        system_prompt: r.get(2)?,
+        params_json: r.get(3)?,
+        updated_at: r.get(4)?,
+    })
+}
+
+fn insert_model_settings(conn: &Connection, m: &ModelSettings) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT OR REPLACE INTO model_settings (provider_id, model_id, system_prompt, params_json, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![m.provider_id, m.model_id, m.system_prompt, m.params_json, m.updated_at],
+    )
+}
+
+/// The longest model id a settings row takes — far past any real one (a
+/// Hugging Face repo and quantization, an Ollama tag with its registry).
+const MAX_MODEL_ID_CHARS: usize = 512;
+
+/// A settings row's system prompt and parameters, as they may be stored.
+pub type ScreenedModelSettings = (Option<String>, Option<String>);
+
+/// A settings row as it may be stored, or why it may not: a well-formed
+/// connection id, a model named, a system prompt that isn't blank, and
+/// parameters that are a JSON object `GenerationParams` reads (wrong types
+/// refused, as an agent's are), `{}` counting as none. `None` when nothing
+/// is left to store. Both the save and a restore go through it.
+pub fn screen_model_settings(
+    provider_id: &str,
+    model_id: &str,
+    system_prompt: Option<&str>,
+    params_json: Option<&str>,
+) -> std::result::Result<Option<ScreenedModelSettings>, String> {
+    if !crate::providers::registry::is_valid_id(provider_id) {
+        return Err(format!("`{provider_id}` isn't a connection id."));
+    }
+    if model_id.trim().is_empty() || model_id.chars().count() > MAX_MODEL_ID_CHARS {
+        return Err("A model needs a name.".into());
+    }
+    let prompt = system_prompt.filter(|p| !p.trim().is_empty()).map(str::to_string);
+    let params = match params_json.map(str::trim).filter(|p| !p.is_empty()) {
+        None => None,
+        Some(json) => {
+            let value: serde_json::Value =
+                serde_json::from_str(json).map_err(|e| format!("The model's settings aren't valid JSON: {e}"))?;
+            let Some(obj) = value.as_object() else {
+                return Err("The model's settings must be a JSON object.".into());
+            };
+            serde_json::from_value::<crate::providers::GenerationParams>(value.clone())
+                .map_err(|e| format!("The model's settings don't read: {e}"))?;
+            (!obj.is_empty()).then(|| value.to_string())
+        }
+    };
+    Ok((prompt.is_some() || params.is_some()).then_some((prompt, params)))
+}
+
 /// Make sure the Ollama connection exists — a singleton every Ollama-only
 /// feature looks up by id, which the app never deletes. `INSERT OR IGNORE`,
 /// so it's a no-op once there.
@@ -1600,7 +1680,75 @@ impl Database {
         }
         ensure_ollama_connection(&conn, |_| None)?;
 
+        // Model settings (2.0): what 1.8 kept in a Modelfile ("Save as") and
+        // the per-model Thinking default in localStorage, now one row per
+        // connection and model, for every kind.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS model_settings (
+                provider_id TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                system_prompt TEXT,
+                params_json TEXT,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, model_id)
+            );
+            "#,
+        )?;
+
         Ok(())
+    }
+
+    // ------------ model settings ------------
+
+    /// Every model's settings.
+    pub fn list_model_settings(&self) -> Result<Vec<ModelSettings>> {
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(&format!("{MODEL_SETTINGS_SELECT} ORDER BY provider_id, model_id"))?;
+            let rows = stmt.query_map([], model_settings_from_row)?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn get_model_settings(&self, provider_id: &str, model_id: &str) -> Result<Option<ModelSettings>> {
+        self.with_read(|conn| {
+            Ok(conn
+                .query_row(
+                    &format!("{MODEL_SETTINGS_SELECT} WHERE provider_id = ?1 AND model_id = ?2"),
+                    [provider_id, model_id],
+                    model_settings_from_row,
+                )
+                .optional()?)
+        })
+    }
+
+    /// Save a model's settings, screened by [`screen_model_settings`]; with
+    /// nothing left to store, its row goes. The row as saved, if any.
+    pub fn save_model_settings(
+        &self,
+        provider_id: &str,
+        model_id: &str,
+        system_prompt: Option<&str>,
+        params_json: Option<&str>,
+    ) -> Result<Option<ModelSettings>> {
+        let screened = screen_model_settings(provider_id, model_id, system_prompt, params_json).map_err(anyhow::Error::msg)?;
+        let conn = self.conn.lock();
+        let Some((system_prompt, params_json)) = screened else {
+            conn.execute(
+                "DELETE FROM model_settings WHERE provider_id = ?1 AND model_id = ?2",
+                [provider_id, model_id],
+            )?;
+            return Ok(None);
+        };
+        let row = ModelSettings {
+            provider_id: provider_id.to_string(),
+            model_id: model_id.to_string(),
+            system_prompt,
+            params_json,
+            updated_at: Utc::now().timestamp_millis(),
+        };
+        insert_model_settings(&conn, &row)?;
+        Ok(Some(row))
     }
 
     // ------------ provider connections ------------
@@ -3954,6 +4102,7 @@ impl Database {
                 // API keys aren't in the rows; they stay in this machine's
                 // keyring.
                 provider_connections: self.list_provider_connections()?,
+                model_settings: self.list_model_settings()?,
             },
         };
         serde_json::to_writer_pretty(out, &doc)?;
@@ -4023,6 +4172,7 @@ impl Database {
             DELETE FROM mcp_servers;
             DELETE FROM settings;
             DELETE FROM provider_connections;
+            DELETE FROM model_settings;
             "#,
         )?;
 
@@ -4046,6 +4196,20 @@ impl Database {
         let has_provider = |id: &str| -> rusqlite::Result<bool> {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM provider_connections WHERE id = ?1)", [id], |r| r.get(0))
         };
+
+        // Model settings through the save's own screen: a row it would
+        // refuse (a malformed id, parameters of the wrong type) is left out,
+        // and one with nothing in it isn't stored. A connection the backup
+        // doesn't carry keeps its rows, as it keeps the chats naming it.
+        for m in &d.model_settings {
+            match screen_model_settings(&m.provider_id, &m.model_id, m.system_prompt.as_deref(), m.params_json.as_deref()) {
+                Ok(Some((system_prompt, params_json))) => {
+                    insert_model_settings(&tx, &ModelSettings { system_prompt, params_json, ..m.clone() })?;
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!("restore: left out the settings of {}/{}: {e}", m.provider_id, m.model_id),
+            }
+        }
 
         // Folders first so the sessions that follow point at rows that
         // exist. FK enforcement is off for this transaction, so this is
@@ -4527,6 +4691,7 @@ impl Database {
             DELETE FROM mcp_servers;
             DELETE FROM settings;
             DELETE FROM provider_connections;
+            DELETE FROM model_settings;
             "#,
         )?;
         // Back to the connections a fresh install starts with.
@@ -4683,6 +4848,7 @@ struct SnapshotDataOut {
     agents: Vec<Agent>,
     agent_library_sources: Vec<library::LibrarySource>,
     provider_connections: Vec<ProviderConnection>,
+    model_settings: Vec<ModelSettings>,
 }
 
 const ALL_MESSAGES_SQL: &str = "SELECT id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at
@@ -4793,6 +4959,10 @@ pub struct SnapshotData {
     /// (`registry::legacy_connections`).
     #[serde(default)]
     pub provider_connections: Vec<ProviderConnection>,
+    /// Model settings, by connection and model. Empty on exports that
+    /// predate them (a 1.8 Modelfile customization stays in Ollama).
+    #[serde(default)]
+    pub model_settings: Vec<ModelSettings>,
 }
 
 /// Row-count breakdown returned after a successful import.
@@ -5804,6 +5974,78 @@ mod tests {
         snap.data.provider_connections.retain(|c| c.id != "ollama");
         db2.restore_snapshot(&snap).unwrap();
         assert!(db2.get_provider_connection("ollama").unwrap().is_some());
+    }
+
+    /// Model settings: saved per connection and model, replaced on the next
+    /// save, gone when nothing is left in them; wrong-typed parameters are
+    /// refused as an agent's are.
+    #[test]
+    fn model_settings_save_replace_and_clear() {
+        let (db, _dir) = fresh_db();
+        assert!(db.list_model_settings().unwrap().is_empty());
+        let saved = db
+            .save_model_settings("ollama", "qwen3:4b", Some("Be brief."), Some(r#"{"temperature":0.2,"think":false}"#))
+            .unwrap()
+            .expect("stored");
+        assert_eq!(saved.system_prompt.as_deref(), Some("Be brief."));
+        db.save_model_settings("builtin", "Qwen3.5-2B-GGUF", None, Some(r#"{"think":true}"#)).unwrap();
+        // Same model id on another connection is another row.
+        db.save_model_settings("openai", "qwen3:4b", None, Some(r#"{"num_ctx":65536}"#)).unwrap();
+        assert_eq!(db.list_model_settings().unwrap().len(), 3);
+
+        // A save replaces the row; a blank prompt and `{}` are nothing.
+        db.save_model_settings("ollama", "qwen3:4b", Some("  "), Some(r#"{"num_gpu":20,"num_thread":8}"#)).unwrap();
+        let row = db.get_model_settings("ollama", "qwen3:4b").unwrap().unwrap();
+        assert_eq!(row.system_prompt, None);
+        assert_eq!(row.params_json.as_deref(), Some(r#"{"num_gpu":20,"num_thread":8}"#));
+        assert_eq!(db.save_model_settings("ollama", "qwen3:4b", None, Some("{}")).unwrap(), None);
+        assert_eq!(db.get_model_settings("ollama", "qwen3:4b").unwrap(), None);
+
+        // Refused: parameters of the wrong type or shape, a bad id, no model.
+        assert!(db.save_model_settings("ollama", "m", None, Some(r#"{"temperature":"hot"}"#)).is_err());
+        assert!(db.save_model_settings("ollama", "m", None, Some("[1]")).is_err());
+        assert!(db.save_model_settings("ollama", "m", None, Some("{not json")).is_err());
+        assert!(db.save_model_settings("Bad/Id", "m", Some("x"), None).is_err());
+        assert!(db.save_model_settings("ollama", " ", Some("x"), None).is_err());
+        assert_eq!(db.list_model_settings().unwrap().len(), 2);
+    }
+
+    /// An export carries the model settings and a restore brings them back,
+    /// leaving out a row the save would refuse; a reset clears them.
+    #[test]
+    fn model_settings_round_trip_through_an_export() {
+        let (db, _dir) = fresh_db();
+        db.save_model_settings("ollama", "gemma4:e2b", Some("Answer in French."), Some(r#"{"top_k":20}"#)).unwrap();
+        db.save_model_settings("builtin", "Qwen3.5-2B-GGUF", None, Some(r#"{"think":false}"#)).unwrap();
+        let mut snap = db.snapshot().unwrap();
+        assert!(serde_json::to_string(&snap).unwrap().contains("\"model_settings\""));
+        snap.data.model_settings.push(ModelSettings {
+            provider_id: "ollama".into(),
+            model_id: "bad".into(),
+            system_prompt: None,
+            params_json: Some(r#"{"seed":"x"}"#.into()),
+            updated_at: 1,
+        });
+        snap.data.model_settings.push(ModelSettings {
+            provider_id: "ollama".into(),
+            model_id: "empty".into(),
+            system_prompt: Some(" ".into()),
+            params_json: None,
+            updated_at: 1,
+        });
+
+        let (db2, _dir2) = fresh_db();
+        db2.save_model_settings("ollama", "replaced-by-the-restore", Some("x"), None).unwrap();
+        db2.restore_snapshot(&snap).unwrap();
+        assert_eq!(db2.list_model_settings().unwrap(), db.list_model_settings().unwrap());
+
+        // A backup from before model settings restores with none.
+        snap.data.model_settings.clear();
+        db2.restore_snapshot(&snap).unwrap();
+        assert!(db2.list_model_settings().unwrap().is_empty());
+
+        db.wipe_all().unwrap();
+        assert!(db.list_model_settings().unwrap().is_empty());
     }
 
     /// A factory reset puts the connections back to a fresh install's.

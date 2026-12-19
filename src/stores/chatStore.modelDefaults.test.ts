@@ -7,7 +7,7 @@
 // panel happened to be opened.
 
 import { describe, it, expect, vi } from "vitest";
-import { DEFAULT_SETTINGS, OPENAI_COMPAT_NUM_CTX, type OllamaShowResponse, type Session } from "@/types";
+import { DEFAULT_SETTINGS, OPENAI_COMPAT_NUM_CTX, type ModelDetails, type Session } from "@/types";
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
@@ -15,15 +15,11 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
     ...actual,
     libraryListSources: vi.fn(async () => []),
     modelDetails: vi.fn(
-      async (): Promise<OllamaShowResponse> => ({
-        modelfile: null,
+      async (): Promise<ModelDetails> => ({
         parameters: "num_ctx 32768\ntemperature 0.2",
-        template: null,
-        system: null,
-        license: null,
-        details: null,
-        model_info: null,
         capabilities: [],
+        context_max: null,
+        facts: [],
       }),
     ),
   };

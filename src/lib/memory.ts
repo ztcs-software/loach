@@ -44,10 +44,11 @@ export interface MemoryExtractionArgs {
 }
 
 /** Ollama's runner options as a send in the chat would set them. The
- *  extractor runs on the chat's model, and a request whose `num_ctx` or
- *  `num_gpu` differs from the loaded runner's makes Ollama reload the model —
- *  once for the extractor, then again for the chat's next message. */
-export type RunnerOptions = Pick<GenerationParams, "num_ctx" | "num_gpu">;
+ *  extractor runs on the chat's model, and a request whose `num_ctx`,
+ *  `num_gpu` or `num_thread` differs from the loaded runner's makes Ollama
+ *  reload the model — once for the extractor, then again for the chat's next
+ *  message. */
+export type RunnerOptions = Pick<GenerationParams, "num_ctx" | "num_gpu" | "num_thread">;
 
 /** One chat's turns waiting for a run, with where that run saves. */
 interface PendingRun extends Omit<MemoryExtractionArgs, "turn"> {

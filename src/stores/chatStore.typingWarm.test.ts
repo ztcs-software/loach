@@ -60,7 +60,27 @@ describe("warmModelForTyping", () => {
     await warmModelForTyping("c1");
     await warmModelForTyping("c1");
     expect(mocks.preload).toHaveBeenCalledTimes(1);
-    expect(mocks.preload).toHaveBeenCalledWith("ollama", "test-model", 32768, 20);
+    expect(mocks.preload).toHaveBeenCalledWith("ollama", "test-model", 32768, 20, undefined);
+  });
+
+  // Model settings set runner options too (Ollama's threads among them):
+  // warmed without them, the first send would load the model again.
+  it("sizes it with the model's own settings", async () => {
+    await useModelsStore.getState().ensureModelSettings();
+    useModelsStore.setState({
+      modelSettings: {
+        "ollama/test-model": {
+          provider_id: "ollama",
+          model_id: "test-model",
+          system_prompt: null,
+          params_json: JSON.stringify({ num_ctx: 8192, num_thread: 6 }),
+          updated_at: 0,
+        },
+      },
+    });
+    await warmModelForTyping("c1");
+    expect(mocks.preload).toHaveBeenCalledWith("ollama", "test-model", 8192, 20, 6);
+    useModelsStore.setState({ modelSettings: {} });
   });
 
   it("loads it again once the chat's runner options change", async () => {
@@ -68,7 +88,7 @@ describe("warmModelForTyping", () => {
     useChatStore.setState({ sessions: [chat({ params_json: JSON.stringify({ num_ctx: 4096 }) })] });
     await warmModelForTyping("c1");
     expect(mocks.preload).toHaveBeenCalledTimes(2);
-    expect(mocks.preload).toHaveBeenLastCalledWith("ollama", "test-model", 4096, undefined);
+    expect(mocks.preload).toHaveBeenLastCalledWith("ollama", "test-model", 4096, undefined, undefined);
   });
 
   // That read caches nothing when it fails (Ollama down, the model removed):
@@ -94,7 +114,7 @@ describe("warmModelForTyping", () => {
     await warmModelForTyping("c1");
     await warmModelForTyping("c1");
     expect(mocks.preload).toHaveBeenCalledTimes(1);
-    expect(mocks.preload).toHaveBeenCalledWith("builtin", "Qwen3-0.6B-GGUF", 40960, undefined);
+    expect(mocks.preload).toHaveBeenCalledWith("builtin", "Qwen3-0.6B-GGUF", 40960, undefined, undefined);
     // Its details came from the listing: nothing asked for them.
     expect(mocks.details).not.toHaveBeenCalled();
   });

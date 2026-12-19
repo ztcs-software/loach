@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 use super::registry::ProviderKind;
 use super::{ChatRequest, ModelInfo};
 use crate::db::Database;
-use crate::engine::client::{model_job_id, ApiError, Client, Job};
+use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, Variants, USER_PREFIX};
 use crate::engine::{Engine, InstallProgress, Need, CANCELLED};
 use crate::stream::{admin_channel, event_channel, AdminEvent, StreamEvent, StreamRegistry};
 
@@ -203,17 +203,18 @@ pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String>
         .collect())
 }
 
-/// What `model_details` says of a built-in model: its capabilities and
-/// context maximum, in the shape Ollama's `/api/show` answer has.
-pub async fn model_details(engine: &Arc<Engine>, model: &str) -> Result<super::ollama::OllamaShowResponse, String> {
+/// What `model_details` says of a built-in model: its capabilities, context
+/// maximum and checkpoint.
+pub async fn model_details(engine: &Arc<Engine>, model: &str) -> Result<super::ModelDetails, String> {
     let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
     let entry = model_entry(&client, model)
         .await
         .ok_or_else(|| format!("The built-in engine doesn't have {model}."))?;
-    Ok(super::ollama::OllamaShowResponse {
+    Ok(super::ModelDetails {
+        parameters: None,
         capabilities: Some(entry.capabilities()),
         context_max: entry.max_context_window.and_then(|n| u32::try_from(n).ok()),
-        ..Default::default()
+        facts: entry.checkpoint.into_iter().collect(),
     })
 }
 
@@ -297,17 +298,20 @@ pub fn job_end(job: &Job) -> JobEnd {
 
 /// Download `model` into the engine, as a job `lemond` runs (pausable,
 /// unlike its streamed pull, which a closed connection cancels), read back
-/// every [`POLL_EVERY`] for progress on `admin://{stream_id}`. `offline` is
-/// off for the length of it (an [`crate::engine::Online`] held). `cancel`
-/// stops it; `pause` pauses it, keeping what it fetched for a later pull of
-/// the same model to resume from. Ends with `done`, `paused`, `cancelled`
-/// or `error`, and both registry slots finished.
+/// every [`POLL_EVERY`] for progress on `admin://{stream_id}`. With
+/// `source`, a Hugging Face model is registered first, under `user.<model>`
+/// (listed as `model`). `offline` is off for the length of it (an
+/// [`crate::engine::Online`] held). `cancel` stops it; `pause` pauses it,
+/// keeping what it fetched for a later pull of the same model to resume
+/// from. Ends with `done`, `paused`, `cancelled` or `error`, and both
+/// registry slots finished.
 #[allow(clippy::too_many_arguments)]
 pub async fn pull(
     app: AppHandle,
     registry: StreamRegistry,
     engine: Arc<Engine>,
     model: String,
+    source: Option<HfSource>,
     stream_id: String,
     cancel: Arc<Notify>,
     pause_id: String,
@@ -330,12 +334,20 @@ pub async fn pull(
         Ok(c) => c,
         Err(message) => return end(AdminEvent::Error { message }),
     };
+    if let Some(src) = &source {
+        if let Err(message) = check_hf_pull(&client, &model, src).await {
+            return end(AdminEvent::Error { message });
+        }
+    }
     let online = match engine.go_online(&client).await {
         Ok(o) => o,
         Err(e) => return end(AdminEvent::Error { message: describe(&e) }),
     };
-    let id = model_job_id(&model);
-    match client.start_pull(&model).await {
+    let id = match &source {
+        Some(_) => model_job_id(&format!("{USER_PREFIX}{model}")),
+        None => model_job_id(&model),
+    };
+    match client.start_pull(&model, source.as_ref()).await {
         Ok(job) if job_end(&job) == JobEnd::Done => {
             online.release().await;
             return end(AdminEvent::Done);
@@ -409,6 +421,177 @@ pub async fn pull(
     end(last);
 }
 
+// ---------- Hugging Face ----------
+
+/// The longest name Loach gives a Hugging Face model.
+const MAX_HF_NAME: usize = 128;
+
+/// Whether `name` will do for a Hugging Face model's registration: letters,
+/// digits, `.`, `_` and `-`, starting with a letter or digit, and none of
+/// `lemond`'s namespaces (`user.`, `builtin.`, `extra.`) in front.
+pub fn hf_name_ok(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !name.is_empty()
+        && name.len() <= MAX_HF_NAME
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && !["user.", "builtin.", "extra."].iter().any(|p| lower.starts_with(p))
+}
+
+/// Whether `checkpoint` reads as `owner/repo`, or with `with_variant` as
+/// `owner/repo:VARIANT`: no spaces, no URL, one `/`.
+pub fn hf_checkpoint_ok(checkpoint: &str, with_variant: bool) -> bool {
+    let (repo, variant) = match checkpoint.split_once(':') {
+        Some((r, v)) => (r, Some(v)),
+        None => (checkpoint, None),
+    };
+    let part = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    let repo_ok = repo.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name));
+    let variant_ok = match variant {
+        Some(v) => with_variant && !v.is_empty() && !v.chars().any(char::is_whitespace),
+        None => !with_variant,
+    };
+    repo_ok && variant_ok
+}
+
+/// A Hugging Face pull Loach will start: a well-formed name and checkpoint,
+/// and a name no catalog model has — registering it would push that model
+/// aside as `builtin.<name>` (what Lemonade does with a clash).
+async fn check_hf_pull(client: &Client, model: &str, src: &HfSource) -> Result<(), String> {
+    if !hf_name_ok(model) {
+        return Err(format!("“{model}” can't be a model name in the built-in engine."));
+    }
+    if !hf_checkpoint_ok(&src.checkpoint, true) {
+        return Err(format!("“{}” isn't a Hugging Face repo and variant.", src.checkpoint));
+    }
+    let catalog = client.models(true).await.map_err(|e| describe(&e))?;
+    if catalog.iter().any(|m| m.id == model && !m.user_registered) {
+        return Err(format!("The built-in engine's catalog already has a model named {model}. Download that one from the list."));
+    }
+    Ok(())
+}
+
+/// The variants a Hugging Face repo (`owner/repo`) offers, GGUF repos only.
+/// `lemond` asks Hugging Face, so `offline` is off for the length of it.
+pub async fn variants(engine: &Arc<Engine>, repo: &str) -> Result<Variants, String> {
+    let repo = repo.trim();
+    if !hf_checkpoint_ok(repo, false) {
+        return Err("Enter a Hugging Face repo as owner/name, e.g. unsloth/Qwen3-8B-GGUF.".into());
+    }
+    let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
+    let online = engine.go_online(&client).await.map_err(|e| describe(&e))?;
+    let found = client.pull_variants(repo).await;
+    online.release().await;
+    let found = found.map_err(|e| match e.downcast_ref::<ApiError>() {
+        Some(api) if api.status == 404 => format!("Hugging Face has no repo named {repo}."),
+        Some(api) if api.status == 400 => format!("The built-in engine can't run {repo}: {}", api.message.chars().take(200).collect::<String>()),
+        _ => describe(&e),
+    })?;
+    if found.repo_kind != "gguf" || found.recipe != "llamacpp" {
+        return Err(format!("{repo} isn't a GGUF repo; the built-in engine runs GGUF models."));
+    }
+    Ok(found)
+}
+
+/// A download `lemond` holds that the Models page lists: a paused one, or
+/// one a reload of the window lost track of.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct Download {
+    /// The model as the pickers list it (`user.` dropped).
+    pub model: String,
+    pub status: String,
+    pub running: bool,
+    pub total: u64,
+    pub completed: u64,
+}
+
+/// The engine's model downloads, the finished ones left out. Nothing when
+/// it isn't running: it keeps them in memory only, so a restart forgets
+/// them, while their partial files stay for a later pull to resume from.
+pub async fn downloads(engine: &Arc<Engine>) -> Result<Vec<Download>, String> {
+    let Some(client) = engine.client().await else {
+        return Ok(Vec::new());
+    };
+    let jobs = client.downloads().await.map_err(|e| describe(&e))?;
+    Ok(jobs
+        .into_iter()
+        .filter(|j| j.kind == "model" || j.id.starts_with("model:"))
+        .filter(|j| job_end(j) != JobEnd::Done)
+        .map(|j| Download {
+            model: listed_name(if j.model_name.is_empty() { j.id.trim_start_matches("model:") } else { &j.model_name }).to_string(),
+            status: j.status.clone(),
+            running: j.running,
+            total: j.total_download_size,
+            completed: j.overall_bytes_downloaded.min(j.total_download_size),
+        })
+        .collect())
+}
+
+/// The name the pickers list a model by: a Hugging Face model's without
+/// `user.`.
+pub fn listed_name(model: &str) -> &str {
+    model.strip_prefix(USER_PREFIX).unwrap_or(model)
+}
+
+/// Remove a download that has stopped (paused, cancelled or failed): the
+/// engine forgets the job, and its partial files go (`/v1/delete` cleans an
+/// interrupted download up, and drops a Hugging Face model's registration).
+/// Refused while it's still running: Lemonade's advice is to delete only
+/// after its worker has stopped.
+pub async fn remove_download(engine: &Arc<Engine>, model: &str) -> Result<(), String> {
+    let client = engine.client().await.ok_or_else(|| "The built-in engine isn't running.".to_string())?;
+    let jobs = client.downloads().await.map_err(|e| describe(&e))?;
+    let job = jobs
+        .into_iter()
+        .find(|j| listed_name(if j.model_name.is_empty() { j.id.trim_start_matches("model:") } else { &j.model_name }) == model);
+    let named = match &job {
+        Some(j) if j.running => return Err("The download is still stopping. Try again in a moment.".into()),
+        Some(j) if job_end(j) == JobEnd::Done => return Err(format!("{model} has finished downloading; delete it from the list instead.")),
+        Some(j) => {
+            client.download_control(&j.id, "remove").await.map_err(|e| describe(&e))?;
+            if j.model_name.is_empty() { j.id.trim_start_matches("model:").to_string() } else { j.model_name.clone() }
+        }
+        None => model.to_string(),
+    };
+    match client.delete(&named).await {
+        Ok(()) => {}
+        // Not in the registry (nothing was ever registered or fetched).
+        Err(e) if is_status(&e, 422) || is_status(&e, 404) => {}
+        Err(e) => return Err(describe(&e)),
+    }
+    engine.forget_loaded(Some(model));
+    Ok(())
+}
+
+/// The built-in engine's models folder and what it holds on disk, partial
+/// downloads included.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct Storage {
+    pub path: String,
+    pub bytes: u64,
+}
+
+pub fn storage(engine: &Engine) -> Storage {
+    let dir = engine.models_dir();
+    Storage { bytes: dir_size(&dir), path: dir.to_string_lossy().into_owned() }
+}
+
+/// The bytes of every file under `dir`, links not followed (a Hugging Face
+/// cache links snapshots to blobs: counted once). 0 when it isn't there.
+pub fn dir_size(dir: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.path().symlink_metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// Wait (a few seconds at most) for a paused or cancelled job's worker to
 /// stop, so `offline` doesn't go back on under it.
 async fn wait_stopped(client: &Client, id: &str) {
@@ -468,9 +651,8 @@ pub async fn hand_over(http: &reqwest::Client, db: &Database, engine: &Arc<Engin
     }
 }
 
-/// The JSON `model_details` returns for an Ollama model, with its context
-/// maximum read out of `model_info` as the frontend's `modelContextLength`
-/// reads it.
+/// An Ollama model's context maximum, read out of `/api/show`'s
+/// `model_info` (`<general.architecture>.context_length`).
 pub fn ollama_context_max(info: Option<&Value>) -> Option<u32> {
     let info = info?;
     let arch = info.get("general.architecture")?.as_str()?;
@@ -561,6 +743,34 @@ mod tests {
             JobEnd::Failed(m) => assert!(m.contains("built-in engine") && m.contains("hash mismatch"), "{m}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn hugging_face_names_and_checkpoints() {
+        assert!(hf_name_ok("Qwen3-8B-GGUF-Q4_K_M"));
+        assert!(hf_name_ok("Qwen2.5-7B-Instruct-GGUF-UD-Q4_K_XL"));
+        for bad in ["", "-x", "user.X", "Builtin.X", "extra.x", "a b", "a/b", "a:b", &"x".repeat(129)] {
+            assert!(!hf_name_ok(bad), "{bad}");
+        }
+        assert!(hf_checkpoint_ok("unsloth/Qwen3-8B-GGUF", false));
+        assert!(hf_checkpoint_ok("unsloth/Qwen3-8B-GGUF:Q4_K_M", true));
+        assert!(!hf_checkpoint_ok("unsloth/Qwen3-8B-GGUF", true), "a pull names its variant");
+        assert!(!hf_checkpoint_ok("unsloth/Qwen3-8B-GGUF:Q4_K_M", false), "a repo is looked up without one");
+        for bad in ["Qwen3-8B-GGUF", "https://huggingface.co/a/b", "a/b/c", "a /b", "/b", "a/", "a/b: Q4"] {
+            assert!(!hf_checkpoint_ok(bad, false) && !hf_checkpoint_ok(bad, true), "{bad}");
+        }
+        assert_eq!(listed_name("user.Qwen3-8B-GGUF-Q4_K_M"), "Qwen3-8B-GGUF-Q4_K_M");
+        assert_eq!(listed_name("Qwen3-0.6B-GGUF"), "Qwen3-0.6B-GGUF");
+    }
+
+    #[test]
+    fn the_models_folder_is_sized_without_following_links() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(dir_size(&dir.path().join("missing")), 0);
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::write(dir.path().join("a/one.gguf"), [0u8; 100]).unwrap();
+        std::fs::write(dir.path().join("a/b/two.gguf.partial"), [0u8; 23]).unwrap();
+        assert_eq!(dir_size(dir.path()), 123);
     }
 
     #[test]

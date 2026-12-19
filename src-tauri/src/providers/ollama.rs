@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::select;
@@ -42,31 +42,22 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TOOL_CALLS: usize = 256;
 
 // ---------------------------------------------------------------------------
-// Model admin: show / delete / copy / pull / create
+// Model admin: show / delete / pull
 // ---------------------------------------------------------------------------
 //
-// These wrap the `/api/show`, `/api/delete`, `/api/copy`, `/api/pull` and
-// `/api/create` endpoints. The long-running ones (pull / create) stream
-// NDJSON progress frames which we re-emit as `AdminEvent::Progress` events
-// on the `admin://{stream_id}` channel. Everything that mutates local state
-// is gated by the user — the Models panel invokes these explicitly.
+// These wrap the `/api/show`, `/api/delete` and `/api/pull` endpoints. A pull
+// streams NDJSON progress frames which we re-emit as `AdminEvent::Progress`
+// events on the `admin://{stream_id}` channel. Everything that mutates local
+// state is gated by the user — the Models page invokes these explicitly.
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+/// The parts of `POST /api/show`'s answer Loach reads.
+#[derive(Debug, Deserialize, Clone, Default)]
 pub struct OllamaShowResponse {
-    /// Current `Modelfile` (the plain-text recipe the model was built from).
-    /// Useful for both display and as a starting point when deriving a new
-    /// model — we prefill the editor with these values.
-    #[serde(default)]
-    pub modelfile: Option<String>,
+    /// The model's own defaults, one `name value` per line (its Modelfile's
+    /// PARAMETER lines).
     #[serde(default)]
     pub parameters: Option<String>,
-    #[serde(default)]
-    pub template: Option<String>,
-    #[serde(default)]
-    pub system: Option<String>,
-    #[serde(default)]
-    pub license: Option<String>,
-    /// Detail sub-object — families, parameter_size, quantization_level, etc.
+    /// Detail sub-object — family, parameter_size, quantization_level, etc.
     #[serde(default)]
     pub details: Option<serde_json::Value>,
     /// `model_info` is a k/v map with things like
@@ -79,11 +70,22 @@ pub struct OllamaShowResponse {
     /// frontend uses this to gate features like the "Thinking" toggle.
     #[serde(default)]
     pub capabilities: Option<Vec<String>>,
-    /// The longest context the model takes, in tokens: filled in by
-    /// `model_details` (from `model_info` here, from the listing for the
-    /// built-in engine). Ollama doesn't send it.
-    #[serde(default)]
-    pub context_max: Option<u32>,
+}
+
+impl OllamaShowResponse {
+    /// What the Model settings editor shows of it: family, parameter size,
+    /// quantization and format, in that order, the ones it has.
+    pub fn facts(&self) -> Vec<String> {
+        let Some(d) = self.details.as_ref() else {
+            return Vec::new();
+        };
+        ["family", "parameter_size", "quantization_level", "format"]
+            .iter()
+            .filter_map(|k| d.get(*k).and_then(serde_json::Value::as_str))
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
 }
 
 pub async fn show_model(
@@ -123,34 +125,6 @@ pub async fn delete_model(http: &Client, base_url: &str, name: &str) -> Result<(
         let status = resp.status();
         let text = super::error_body(resp).await;
         return Err(anyhow!("ollama delete failed ({status}): {text}"));
-    }
-    Ok(())
-}
-
-pub async fn copy_model(
-    http: &Client,
-    base_url: &str,
-    source: &str,
-    destination: &str,
-) -> Result<()> {
-    super::refuse_link_local_host(base_url)
-        .await
-        .map_err(|e| anyhow!(e))?;
-    let url = format!("{}/api/copy", base_url.trim_end_matches('/'));
-    let body = serde_json::json!({
-        "source": source,
-        "destination": destination,
-    });
-    let resp = http
-        .post(url)
-        .json(&body)
-        .timeout(ADMIN_TIMEOUT)
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = super::error_body(resp).await;
-        return Err(anyhow!("ollama copy failed ({status}): {text}"));
     }
     Ok(())
 }
@@ -377,160 +351,6 @@ async fn admin_host_ok(
     let _ = app.emit(&admin_channel(stream_id), event);
     registry.finish_own(stream_id, cancel);
     false
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn create_model(
-    app: AppHandle,
-    http: Client,
-    registry: StreamRegistry,
-    base_url: &str,
-    name: &str,
-    modelfile: &str,
-    stream_id: String,
-    cancel: Arc<tokio::sync::Notify>,
-) -> Result<()> {
-    if !admin_host_ok(&app, &registry, base_url, &stream_id, &cancel).await {
-        return Ok(());
-    }
-    let url = format!("{}/api/create", base_url.trim_end_matches('/'));
-    // Ollama 0.5.5 replaced `/api/create`'s raw `modelfile` field with
-    // structured ones (`from`, `system`, `template`, `parameters`) and
-    // rejects a request without `from`. Send both: current servers read the
-    // structured fields, older ones ignore them and read `modelfile`.
-    // `stream: true` keeps the NDJSON progress frames flowing.
-    let mut body = match create_fields(modelfile) {
-        Ok(fields) => Value::Object(fields),
-        Err(e) => {
-            let _ = app.emit(
-                &admin_channel(&stream_id),
-                AdminEvent::Error {
-                    message: format!("Couldn't read the Modelfile: {e}"),
-                },
-            );
-            registry.finish_own(&stream_id, &cancel);
-            return Ok(());
-        }
-    };
-    body["model"] = json!(name);
-    body["name"] = json!(name);
-    body["modelfile"] = json!(modelfile);
-    body["stream"] = json!(true);
-    drive_progress_stream(app, registry, stream_id, url, body, http, cancel, None).await
-}
-
-/// Split the Models editor's Modelfile into `/api/create`'s structured
-/// fields. Covers the directives `buildModelfile` (src/lib/modelfile.ts)
-/// emits: FROM; SYSTEM and TEMPLATE, `"""`-quoted and possibly multi-line;
-/// and PARAMETER, numeric except `stop`, whose quoted values collect into a
-/// list.
-fn create_fields(modelfile: &str) -> std::result::Result<serde_json::Map<String, Value>, String> {
-    let mut out = serde_json::Map::new();
-    let mut params = serde_json::Map::new();
-    let mut stops: Vec<Value> = Vec::new();
-    let mut rest = modelfile;
-    loop {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            break;
-        }
-        let split = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let (directive, after) = rest.split_at(split);
-        match directive.to_ascii_uppercase().as_str() {
-            "FROM" => {
-                let (line, next) = take_line(after);
-                out.insert("from".into(), json!(line.trim()));
-                rest = next;
-            }
-            d @ ("SYSTEM" | "TEMPLATE") => {
-                let after = after.trim_start_matches([' ', '\t']);
-                let (value, next) = match after.strip_prefix("\"\"\"") {
-                    Some(block) => {
-                        let first = block
-                            .find("\"\"\"")
-                            .ok_or_else(|| format!("{d} block has no closing \"\"\""))?;
-                        // The close is the last `"""` of a run of quotes: a
-                        // body ending in `"` (`Answer with "OK"`) makes
-                        // `""""`, and closing at the first one cut the body's
-                        // quote off and read it as a directive.
-                        let run = block[first..].bytes().take_while(|&b| b == b'"').count();
-                        let end = first + run - 3;
-                        (&block[..end], &block[end + 3..])
-                    }
-                    None => {
-                        let (line, next) = take_line(after);
-                        (line.trim(), next)
-                    }
-                };
-                out.insert(d.to_ascii_lowercase(), json!(value));
-                rest = next;
-            }
-            "PARAMETER" => {
-                let (line, next) = take_line(after);
-                rest = next;
-                let line = line.trim();
-                let (key, value) = line
-                    .split_once(char::is_whitespace)
-                    .ok_or_else(|| format!("PARAMETER `{line}` has no value"))?;
-                let value = value.trim();
-                if key == "stop" {
-                    stops.push(json!(unquote(value)));
-                } else if let Ok(n) = value.parse::<i64>() {
-                    params.insert(key.into(), json!(n));
-                } else if let Ok(f) = value.parse::<f64>() {
-                    params.insert(key.into(), json!(f));
-                } else {
-                    return Err(format!("PARAMETER {key} isn't a number: {value}"));
-                }
-            }
-            other => return Err(format!("unsupported directive `{other}`")),
-        }
-    }
-    if !out.contains_key("from") {
-        return Err("no FROM line".into());
-    }
-    if !stops.is_empty() {
-        params.insert("stop".into(), Value::Array(stops));
-    }
-    if !params.is_empty() {
-        out.insert("parameters".into(), Value::Object(params));
-    }
-    Ok(out)
-}
-
-fn take_line(s: &str) -> (&str, &str) {
-    match s.find('\n') {
-        Some(i) => (&s[..i], &s[i + 1..]),
-        None => (s, ""),
-    }
-}
-
-/// `"a\"b"` → `a"b`: reverses the quoting `buildModelfile` applies to `stop`
-/// — a JSON string, so `"\n\nUser:"` is two newlines and `User:`, as the
-/// model's own Modelfile meant it. Taking `\n` for a plain `n` turned a
-/// re-saved model's turn-boundary stop into text it never meets.
-fn unquote(v: &str) -> String {
-    if v.starts_with('"') {
-        if let Ok(s) = serde_json::from_str::<String>(v) {
-            return s;
-        }
-    }
-    let inner = v
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(v);
-    let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            if let Some(escaped) = chars.next() {
-                out.push(escaped);
-                continue;
-            }
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -1457,15 +1277,19 @@ pub const DEFAULT_NUM_CTX: u32 = 16384;
 /// Build the Ollama `options` object for a preload so the warmed runner is
 /// sized like the one the first real chat request will ask for. `num_ctx` is
 /// the load-bearing one (a mismatch forces a KV-cache realloc, i.e. a reload);
-/// `num_gpu` matters on memory-constrained setups. Returns `None`
-/// when nothing is set so the request body omits `options` entirely.
-pub fn preload_options(num_ctx: Option<u32>, num_gpu: Option<u32>) -> Option<Value> {
+/// `num_gpu` and `num_thread` matter on memory-constrained setups (both are
+/// runner options too). Returns `None` when nothing is set so the request
+/// body omits `options` entirely.
+pub fn preload_options(num_ctx: Option<u32>, num_gpu: Option<u32>, num_thread: Option<u32>) -> Option<Value> {
     let mut o = serde_json::Map::new();
     if let Some(v) = num_ctx {
         o.insert("num_ctx".into(), json!(v));
     }
     if let Some(v) = num_gpu {
         o.insert("num_gpu".into(), json!(v));
+    }
+    if let Some(v) = num_thread {
+        o.insert("num_thread".into(), json!(v));
     }
     if o.is_empty() {
         None
@@ -1528,6 +1352,9 @@ fn build_options(p: &GenerationParams) -> Value {
     }
     if let Some(v) = p.num_gpu {
         o.insert("num_gpu".into(), json!(v));
+    }
+    if let Some(v) = p.num_thread {
+        o.insert("num_thread".into(), json!(v));
     }
     Value::Object(o)
 }
@@ -1595,57 +1422,15 @@ mod tests {
         assert_eq!(named.message.unwrap().tool_calls[0].function.as_ref().unwrap().name, "");
     }
 
-    // --- create_fields --------------------------------------------------------
-    // Ollama 0.5.5+ rejects `/api/create` without the structured fields, so
-    // the editor's Modelfile has to come apart cleanly.
-
     #[test]
-    fn create_fields_splits_the_editors_modelfile() {
-        let modelfile = "FROM llama3.1:8b\n\n\
-            SYSTEM \"\"\"You are terse.\nAnswer in one line.\"\"\"\n\n\
-            TEMPLATE \"\"\"{{ .Prompt }}\"\"\"\n\n\
-            PARAMETER temperature 0.7\n\
-            PARAMETER num_ctx 32768\n\
-            PARAMETER stop \"<|end|>\"\n\
-            PARAMETER stop \"say \\\"hi\\\" \\\\ bye\"\n";
-        let fields = create_fields(modelfile).expect("parses");
-        assert_eq!(fields["from"], "llama3.1:8b");
-        assert_eq!(fields["system"], "You are terse.\nAnswer in one line.");
-        assert_eq!(fields["template"], "{{ .Prompt }}");
-        assert_eq!(
-            fields["parameters"],
-            json!({
-                "temperature": 0.7,
-                "num_ctx": 32768,
-                "stop": ["<|end|>", "say \"hi\" \\ bye"],
-            })
-        );
-    }
-
-    /// F3-02: a body ending in `"` closed one quote early, and the stray `"`
-    /// failed every save. F3-03: escapes in a stop came through as letters.
-    #[test]
-    fn create_fields_keeps_a_closing_quote_and_decodes_stop_escapes() {
-        let modelfile = "FROM m\n\nSYSTEM \"\"\"Always answer with \"OK\"\"\"\"\n\n\
-            PARAMETER stop \"\\n\\nUser:\"\n\
-            PARAMETER stop \" Assistant:\\t\"\n";
-        let fields = create_fields(modelfile).expect("parses");
-        assert_eq!(fields["system"], "Always answer with \"OK\"");
-        assert_eq!(fields["parameters"]["stop"], json!(["\n\nUser:", " Assistant:\t"]));
-    }
-
-    #[test]
-    fn create_fields_omits_what_the_form_left_empty() {
-        let fields = create_fields("FROM qwen3:8b\n").expect("parses");
-        assert_eq!(Value::Object(fields), json!({ "from": "qwen3:8b" }));
-    }
-
-    #[test]
-    fn create_fields_refuses_what_it_cant_send() {
-        assert!(create_fields("PARAMETER temperature 0.7\n").is_err());
-        assert!(create_fields("FROM m\nSYSTEM \"\"\"never closed\n").is_err());
-        assert!(create_fields("FROM m\nADAPTER ./lora.gguf\n").is_err());
-        assert!(create_fields("FROM m\nPARAMETER temperature warm\n").is_err());
+    fn show_facts_are_the_details_in_order() {
+        let show: OllamaShowResponse = serde_json::from_value(json!({
+            "parameters": "num_ctx 4096",
+            "details": { "format": "gguf", "family": "qwen3", "parameter_size": "4.0B", "quantization_level": "Q4_K_M", "parent_model": "" },
+        }))
+        .unwrap();
+        assert_eq!(show.facts(), ["qwen3", "4.0B", "Q4_K_M", "gguf"]);
+        assert!(OllamaShowResponse::default().facts().is_empty());
     }
 
     // --- build_options --------------------------------------------------------
@@ -1666,6 +1451,9 @@ mod tests {
         }))
         .expect("parameters saved by an older version still parse");
         assert_eq!(build_options(&req.params), json!({ "num_ctx": 4096, "num_gpu": 20 }));
+        let threads = GenerationParams { num_thread: Some(6), ..Default::default() };
+        assert_eq!(build_options(&threads), json!({ "num_thread": 6 }));
+        assert_eq!(preload_options(None, None, Some(6)), Some(json!({ "num_thread": 6 })));
     }
 
     // --- normalise_args -------------------------------------------------------

@@ -862,6 +862,11 @@ impl Engine {
 
     // ---------- models ----------
 
+    /// The folder `lemond` keeps models in (its `models_dir`).
+    pub fn models_dir(&self) -> PathBuf {
+        self.dirs.models()
+    }
+
     /// The running `lemond`'s client, for this launch only: the port and
     /// keys change with every start, restarts included, so ask again for
     /// each request rather than keeping it.

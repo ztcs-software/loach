@@ -71,6 +71,7 @@ import {
 } from "@/lib/providerErrors";
 import { defaultNumCtx, isU32 } from "@/lib/modelParams";
 import { decodeModelChoice, fullOllamaTag } from "@/lib/modelChoice";
+import { hasField, paramsForKind, settingsKey } from "@/lib/modelSettings";
 import { findAgent, type AgentView } from "@/lib/agents";
 import { userDelegationOf, withLive } from "@/lib/delegation";
 import { getTone } from "@/lib/tones";
@@ -100,8 +101,10 @@ import {
   type Message,
   type MessageMetrics,
   type ModelInfo,
+  type ModelSettings,
   type PromptTemplate,
   type ProviderId,
+  type ProviderKind,
   type Session,
   type SpaceContext,
   type ToolApprovalDecision,
@@ -640,6 +643,7 @@ const PARAM_GUARDS: {
   },
   think: (v) => (typeof v === "boolean" ? v : undefined),
   num_gpu: (v) => (isU32(v) ? v : undefined),
+  num_thread: (v) => (isU32(v) && v > 0 ? v : undefined),
 };
 
 /** A stored parameter override (`params_json`, a Space's
@@ -682,20 +686,42 @@ export function parseOverrides(json: string | null): Partial<GenerationParams> {
  *  successful call, so later sends don't wait; a failed read resolves to
  *  `{}` rather than throwing, and is asked again next time. */
 async function warmModelDefaults(session: Session): Promise<void> {
+  // The model's own settings (Model settings), loaded once for every kind.
+  await useModelsStore.getState().ensureModelSettings();
   if (isLocalProvider(session.provider) && session.model) {
     await useModelsStore.getState().loadModelDefaults(session.model, session.provider);
   }
 }
 
+/** A model's own settings (Model settings) as a send layers them: the
+ *  parameters its connection's kind takes (`paramsForKind`), each through the
+ *  same guard as a chat's, and its system prompt. */
+export function modelSettingsLayer(
+  row: ModelSettings | undefined,
+  kind: ProviderKind | undefined,
+): { params: Partial<GenerationParams>; systemPrompt: string } {
+  return {
+    params: paramsForKind(parseOverrides(row?.params_json ?? null), kind),
+    systemPrompt: hasField(kind, "system_prompt") ? (row?.system_prompt?.trim() ?? "") : "",
+  };
+}
+
+/** {@link modelSettingsLayer} of the chat's model, from the store. */
+function sessionModelSettings(session: Pick<Session, "provider" | "model">) {
+  const row = useModelsStore.getState().modelSettings[settingsKey(session.provider, session.model)];
+  return modelSettingsLayer(row, kindOf(session.provider));
+}
+
 /** A chat's parameters from their layers, bottom to top: app defaults (with
  *  Settings' default context length, capped at a local model's maximum), the
- *  global Thinking default, the model's (Modelfile) defaults, the per-model
- *  Thinking pref, the Space's, the chat's own. One merge for the send
- *  (`readSessionParams`) and the Parameters panel, which kept its own copy
- *  and drifted — an OpenAI chat's panel read and, on any touch, saved a
- *  context length of 8K where the send assumed 32K. A built-in model has no
- *  Modelfile (its defaults are the app's) and reports its real window, so it
- *  never takes the assumed one. */
+ *  global Thinking default, the provider's own defaults for the model (an
+ *  Ollama Modelfile's), the model's settings in Loach (Model settings,
+ *  Thinking default included), the Space's, the chat's own. One merge for
+ *  the send (`readSessionParams`) and the Parameters panel, which kept its
+ *  own copy and drifted — an OpenAI chat's panel read and, on any touch,
+ *  saved a context length of 8K where the send assumed 32K. A built-in model
+ *  has no Modelfile (its defaults are the app's) and reports its real
+ *  window, so it never takes the assumed one. */
 export function layerParams(l: {
   provider: ProviderId | undefined;
   /** The app-default window: `defaultNumCtx` of the setting and the model. */
@@ -703,7 +729,8 @@ export function layerParams(l: {
   /** Ollama's Modelfile values; `undefined` while not loaded. */
   modelDefaults: Partial<GenerationParams> | undefined;
   thinkingDefault: boolean;
-  thinkPref: boolean | undefined;
+  /** The model's Model settings (`modelSettingsLayer(...).params`). */
+  modelSettings: Partial<GenerationParams>;
   spaceLayer: Partial<GenerationParams>;
   overrides: Partial<GenerationParams>;
 }): GenerationParams {
@@ -725,7 +752,7 @@ export function layerParams(l: {
       : kind === "openai"
         ? { num_ctx: OPENAI_COMPAT_NUM_CTX }
         : {}),
-    ...(l.thinkPref === undefined ? {} : { think: l.thinkPref }),
+    ...l.modelSettings,
     ...l.spaceLayer,
     ...l.overrides,
   };
@@ -733,9 +760,9 @@ export function layerParams(l: {
 
 /**
  * Resolve the effective parameters for a session: the layers
- * [`layerParams`] stacks (app defaults, Modelfile defaults, the per-model
- * Thinking choice, the Space's, then the chat's own), with `think` dropped
- * for a model that doesn't list the capability.
+ * [`layerParams`] stacks (app defaults, Modelfile defaults, the model's
+ * Model settings, the Space's, then the chat's own), with `think` dropped
+ * for a model that can't think (`modelCanThink`).
  *
  * Read synchronously so the chat send path doesn't pay an async hop on
  * every message. Cache warming happens up-front in `newSession` /
@@ -766,6 +793,7 @@ function readSessionParams(session: Session | undefined): GenerationParams {
     // instead of the guard quietly dropping the bad key.
     spaceLayer = parseOverrides(space?.default_params_json ?? null);
   }
+  const own = sessionModelSettings(session).params;
   const merged = layerParams({
     provider: session.provider,
     defaultNumCtx: defaultNumCtx(
@@ -774,22 +802,36 @@ function readSessionParams(session: Session | undefined): GenerationParams {
     ),
     modelDefaults: modelsState?.modelDefaults[session.model],
     thinkingDefault: settingsState.thinking_default,
-    thinkPref: modelsState?.modelThinkPrefs[session.model],
+    modelSettings: own,
     spaceLayer,
     overrides,
   });
-  // `think` goes only to a model whose capabilities list "thinking": Ollama
+  // `think` goes only to a model that can think (`modelCanThink`): Ollama
   // answers any other model (llama3, gemma, …) with a 400, and the retry
   // without the field cost a second request on every message. Capabilities
   // not loaded (the `/api/show` above failed) count as no — leaving the field
   // out lets the model use its own default. The built-in engine takes it as
-  // `enable_thinking`, from its `reasoning` label.
-  if (local && !modelsState?.modelCapabilities[session.model]?.includes("thinking")) {
+  // `enable_thinking`, from its `reasoning` label — or from a Thinking
+  // default in the model's settings, for one that reasons without the label
+  // (Qwen3.5).
+  if (local && !modelCanThink(modelsState?.modelCapabilities[session.model], own)) {
     delete merged.think;
   }
   // GPU layers are Ollama's: the built-in engine offloads on its own.
   if (kind === "builtin") delete merged.num_gpu;
+  if (kind !== "ollama") delete merged.num_thread;
   return merged;
+}
+
+/** Whether a local model takes the Thinking switch: its capabilities list
+ *  "thinking", or its Model settings set a Thinking default — what lets one
+ *  that reasons without saying so (Qwen3.5 on the built-in engine has no
+ *  `reasoning` label) be switched at all. */
+export function modelCanThink(
+  capabilities: string[] | undefined,
+  modelSettings: Partial<GenerationParams>,
+): boolean {
+  return (capabilities?.includes("thinking") ?? false) || modelSettings.think !== undefined;
 }
 
 /** The last typing warm-up sent (see `warmModelForTyping`), so keystrokes
@@ -812,8 +854,8 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   // Ollama's server is part of the key: another one has its own models.
   const where = session.provider === "ollama" ? ollamaBaseUrl() : session.provider;
   const sized = () => {
-    const { num_ctx, num_gpu } = readSessionParams(session);
-    return { num_ctx, num_gpu, key: JSON.stringify([where, session.model, num_ctx, num_gpu]) };
+    const { num_ctx, num_gpu, num_thread } = readSessionParams(session);
+    return { num_ctx, num_gpu, num_thread, key: JSON.stringify([where, session.model, num_ctx, num_gpu, num_thread]) };
   };
   const recent = (key: string) =>
     lastTypingWarm?.key === key && Date.now() - lastTypingWarm.at < TYPING_WARM_INTERVAL_MS;
@@ -822,10 +864,10 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   // every keystroke sent another `/api/show`.
   if (recent(sized().key)) return;
   await warmModelDefaults(session);
-  const { num_ctx, num_gpu, key } = sized();
+  const { num_ctx, num_gpu, num_thread, key } = sized();
   if (recent(key)) return;
   lastTypingWarm = { key, at: Date.now() };
-  await modelPreload(session.provider, session.model, num_ctx, num_gpu).catch(() => {});
+  await modelPreload(session.provider, session.model, num_ctx, num_gpu, num_thread).catch(() => {});
 }
 
 /** What Continue sends after a reply paused at the round limit. */
@@ -1086,10 +1128,15 @@ async function buildTaskRequest(
   const settings = useSettingsStore.getState();
   await warmModelDefaults(session);
   const params = readSessionParams(session);
+  // The model's own system prompt (Model settings) joins whichever base
+  // prompt wins, ahead of it (`baseSystemPrompt`).
+  const modelPrompt = sessionModelSettings(session).systemPrompt;
 
   const fallbackPrompt = baseSystemPrompt(
     session.system_prompt,
     settings.global_system_prompt,
+    "",
+    modelPrompt,
   );
 
   // The system prompt is built from these in three layers — see below.
@@ -1177,6 +1224,7 @@ async function buildTaskRequest(
       session.system_prompt,
       settings.global_system_prompt,
       spaceInstructions,
+      modelPrompt,
     );
     instructions = base || null;
     memoryBlocks = [globalBlock, memoryBlock].filter(Boolean);
@@ -1573,8 +1621,8 @@ function finishRunning(
     if (!chat) return {};
     const session: Session = { ...chat, provider, model };
     await warmModelDefaults(session);
-    const { num_ctx, num_gpu } = readSessionParams(session);
-    return { num_ctx, num_gpu };
+    const { num_ctx, num_gpu, num_thread } = readSessionParams(session);
+    return { num_ctx, num_gpu, num_thread };
   }).catch((e) => {
     logger.warn("memory extraction failed", e);
   });

@@ -4,8 +4,8 @@ import {
   modelDelete,
   modelDetails,
   modelPull,
-  ollamaCopyModel,
-  ollamaCreateModel,
+  modelSettingsList,
+  modelSettingsSave,
   providerModels,
   makeRequestId,
 } from "@/lib/tauri";
@@ -13,15 +13,17 @@ import { useSettingsStore } from "./settingsStore";
 import { isListable, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "./providersStore";
 import { useSpaceStore } from "./spaceStore";
 import { useToastStore } from "./toastStore";
-import { defaultNumCtx, modelContextLength, parseModelParameters } from "@/lib/modelParams";
+import { defaultNumCtx, parseModelParameters } from "@/lib/modelParams";
 import { fullOllamaTag } from "@/lib/modelChoice";
+import { planThinkPrefsFold, rawSettingsParams, settingsKey, THINK_PREFS_KEY } from "@/lib/modelSettings";
 import {
   OLLAMA_ID,
   OPENAI_COMPAT_NUM_CTX,
   type AdminEvent,
   type GenerationParams,
+  type HfSource,
   type ModelInfo,
-  type OllamaShowResponse,
+  type ModelSettings,
   type ProviderId,
 } from "@/types";
 
@@ -31,15 +33,18 @@ import {
 // earlier response can't clobber a newer catalog (or clear `loading` early).
 let refreshSeq = 0;
 
-/** Progress snapshot for an in-flight pull / create. Either field can be
- *  zero while the daemon is still figuring out what to download, so the UI
- *  shows an indeterminate bar until `total` becomes positive. */
+/** Progress snapshot for an in-flight pull. Either field can be zero while
+ *  the daemon is still figuring out what to download, so the UI shows an
+ *  indeterminate bar until `total` becomes positive. */
 export interface AdminProgress {
-  kind: "pull" | "create";
+  kind: "pull";
   /** The connection it runs on: the built-in engine or Ollama. */
   provider: ProviderId;
-  /** Tag being pulled / created, shown in the progress chip. */
+  /** Model being pulled, as the pickers will list it; shown in the chip. */
   target: string;
+  /** A Hugging Face model the built-in engine registers under `target`;
+   *  kept so a resume registers it the same way. */
+  hf?: HfSource;
   status: string;
   total: number;
   completed: number;
@@ -55,7 +60,6 @@ export interface AdminProgress {
 
 interface AdminRun {
   stop: () => Promise<void>;
-  /** Pulls only; a create can't be paused. */
   pause?: () => Promise<void>;
   unlisten: () => void;
 }
@@ -73,9 +77,9 @@ interface ModelsState {
    *  users who forget to start `ollama serve` get a clear message. */
   error: string | null;
 
-  /** Tag of the Ollama model currently being edited in the main view, or
-   *  null when the user isn't inside the editor. */
-  viewingModel: string | null;
+  /** The model whose Model settings are open in the main view, or null
+   *  when the user isn't inside the editor. */
+  viewingModel: { provider: ProviderId; model: string } | null;
 
   /** Progress map keyed by stream id. Multiple pulls can run concurrently
    *  (the user might queue a few at once) so we keep them separate. */
@@ -101,21 +105,25 @@ interface ModelsState {
    *  say) caps nothing. */
   modelContextMax: Record<string, number>;
 
-  /** User-set "default thinking" preference per model (the Thinking toggle
-   *  in ModelsView). Sits as a layer between Modelfile defaults and
-   *  per-session overrides — sessions still win when the user touches the
-   *  toggle in ParameterPanel. Absence of an entry means "no preference,
-   *  use the model's natural default" (which is ON for thinking-capable
-   *  models, omitted for the rest). */
-  modelThinkPrefs: Record<string, boolean>;
-  /** Set / clear the per-model thinking preference. Pass `null` to clear
-   *  back to the model's natural default; passing `true` / `false`
-   *  records an explicit override. Kept per device in localStorage. */
-  setModelThinkPref: (modelId: string, value: boolean | null) => void;
+  /** Every model's settings in Loach (Model settings), keyed by
+   *  `settingsKey(provider, model)`. Filled by `ensureModelSettings`. */
+  modelSettings: Record<string, ModelSettings>;
+  /** Load the model settings once (later calls share the first load), the
+   *  old per-model Thinking defaults folded in the first time. */
+  ensureModelSettings: () => Promise<void>;
+  /** Save a model's settings: its system prompt and the parameters it sets
+   *  (only those — every other one follows the layers below). Throws what
+   *  the backend refused. */
+  saveModelSettings: (
+    provider: ProviderId,
+    model: string,
+    systemPrompt: string,
+    params: Partial<GenerationParams>,
+  ) => Promise<void>;
 
   hydrate: () => Promise<void>;
   refresh: () => Promise<void>;
-  setViewingModel: (name: string | null) => void;
+  setViewingModel: (target: { provider: ProviderId; model: string } | null) => void;
   /** Lazily fetch + parse a model's PARAMETER block AND capabilities. The
    *  returned promise resolves with the parsed defaults; capabilities land
    *  in `modelCapabilities` as a side effect (they're not on the
@@ -123,22 +131,16 @@ interface ModelsState {
    *  the catalog endpoint doesn't expose this info. */
   loadModelDefaults: (modelId: string, provider?: ProviderId) => Promise<Partial<GenerationParams>>;
 
-  showModel: (name: string) => Promise<OllamaShowResponse>;
   /** Delete a downloaded model; `provider` defaults to Ollama. */
   deleteModel: (name: string, provider?: ProviderId) => Promise<void>;
-  copyModel: (source: string, destination: string) => Promise<void>;
   /** Start a pull into `provider` (Ollama by default); resolves once the
-   *  stream *ends* (done, paused, cancelled or error). */
-  pullModel: (name: string, provider?: ProviderId) => Promise<void>;
+   *  stream *ends* (done, paused, cancelled or error). `hf`: a Hugging Face
+   *  model the built-in engine registers as `name` and downloads. */
+  pullModel: (name: string, provider?: ProviderId, hf?: HfSource) => Promise<void>;
   /** Pause a running pull: what it fetched is kept for `resumeRun`. */
   pauseRun: (streamId: string) => Promise<void>;
   /** Pull a paused (or stopped) run's model again, from what it has. */
   resumeRun: (streamId: string) => Promise<void>;
-  /** Start a create; resolves once the stream ends. */
-  /** Resolves with the run's terminal state (`finished`/`error`) so callers
-   *  can tell success from a daemon-side failure. `runAdminStream` resolves on
-   *  ANY terminal state and never rejects, so a bare `await` can't. */
-  createModel: (name: string, modelfile: string) => Promise<AdminProgress | null>;
   /** Cancel a running admin stream by id. */
   cancelRun: (streamId: string) => Promise<void>;
   /** Remove a terminal (done / error) run from the tracker. */
@@ -150,22 +152,43 @@ interface ModelsState {
  *  make state non-serialisable for devtools). */
 const activeRuns = new Map<string, AdminRun>();
 
-/** localStorage key for `modelThinkPrefs`. The Models page labels the toggle
- *  "Default for new chats with this model", and in memory only it was gone
- *  on the next launch. */
-const THINK_PREFS_KEY = "loach:model-think-prefs";
+/** The first `ensureModelSettings` load, which later calls share. */
+let modelSettingsLoad: Promise<void> | null = null;
 
-function loadThinkPrefs(): Record<string, boolean> {
+/** Fold the old per-model Thinking defaults (localStorage) into Model
+ *  settings, then remove them — only once every save went through, so a
+ *  failed one is tried again on the next launch. */
+async function foldThinkPrefs(rows: ModelSettings[]): Promise<ModelSettings[]> {
+  let raw: unknown;
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(THINK_PREFS_KEY) ?? "{}");
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-    return Object.fromEntries(
-      Object.entries(saved).filter((e): e is [string, boolean] => typeof e[1] === "boolean"),
-    );
+    const saved = localStorage.getItem(THINK_PREFS_KEY);
+    if (saved === null) return rows;
+    raw = JSON.parse(saved);
   } catch {
-    // No storage (or a corrupt entry): start with no preferences.
-    return {};
+    // No storage, or a corrupt entry: nothing to fold.
+    raw = null;
   }
+  const out = [...rows];
+  let ok = true;
+  for (const save of planThinkPrefsFold(raw, rows)) {
+    try {
+      const row = await modelSettingsSave(save);
+      const at = out.findIndex((r) => r.provider_id === save.provider && r.model_id === save.model);
+      if (at >= 0) out.splice(at, 1);
+      if (row) out.push(row);
+    } catch (e) {
+      ok = false;
+      logger.warn("couldn't move a model's Thinking default into its settings", e);
+    }
+  }
+  if (ok) {
+    try {
+      localStorage.removeItem(THINK_PREFS_KEY);
+    } catch {
+      /* no storage */
+    }
+  }
+  return out;
 }
 
 /** In-flight `loadModelDefaults` calls, keyed by model id. Lets concurrent
@@ -180,15 +203,15 @@ let cachedFromBase: string | null = null;
 
 /** Drop what we've *derived* from one model's Modelfile.
  *
- *  These two caches were filled once and never invalidated, so editing a
- *  model (the Models editor saves by re-creating the same tag) or deleting
- *  one left `readSessionParams`, the parameter panel and the context bar
- *  layering the OLD temperature / num_ctx into every request until the app
- *  restarted.
+ *  These caches were filled once and never invalidated, so re-pulling a
+ *  model (a new manifest) or deleting one left `readSessionParams`, the
+ *  parameter panel and the context bar layering the OLD temperature /
+ *  num_ctx into every request until the app restarted.
  *
- *  `modelThinkPrefs` is deliberately NOT cleared: it isn't derived from the
- *  Modelfile, it's the user's own per-model Thinking choice, and dropping it
- *  here would silently discard a setting they made. */
+ *  `modelSettings` is deliberately NOT cleared: it isn't derived from the
+ *  model, it's the user's own settings for it, and dropping it here would
+ *  silently discard what they set (a re-download brings them back into
+ *  play). */
 function forgetModel(
   set: (fn: (s: ModelsState) => Partial<ModelsState>) => void,
   name: string,
@@ -224,21 +247,41 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
   modelDefaults: {},
   modelCapabilities: {},
   modelContextMax: {},
-  modelThinkPrefs: loadThinkPrefs(),
+  modelSettings: {},
 
-  setModelThinkPref: (modelId, value) =>
-    set((s) => {
-      const next = { ...s.modelThinkPrefs };
-      if (value === null) delete next[modelId];
-      else next[modelId] = value;
+  ensureModelSettings: () => {
+    modelSettingsLoad ??= (async () => {
+      let rows: ModelSettings[];
       try {
-        localStorage.setItem(THINK_PREFS_KEY, JSON.stringify(next));
+        rows = await modelSettingsList();
       } catch (e) {
-        // Still applies for this run; only the next launch loses it.
-        logger.warn("couldn't save the model's Thinking default", e);
+        // Asked again by the next caller rather than left empty for good.
+        modelSettingsLoad = null;
+        logger.warn("couldn't load model settings", e);
+        return;
       }
-      return { modelThinkPrefs: next };
-    }),
+      rows = await foldThinkPrefs(rows);
+      set({ modelSettings: Object.fromEntries(rows.map((r) => [settingsKey(r.provider_id, r.model_id), r])) });
+    })();
+    return modelSettingsLoad;
+  },
+
+  saveModelSettings: async (provider, model, systemPrompt, params) => {
+    const json = Object.keys(params).length > 0 ? JSON.stringify(params) : null;
+    const row = await modelSettingsSave({
+      provider,
+      model,
+      system_prompt: systemPrompt.trim() ? systemPrompt : null,
+      params_json: json,
+    });
+    set((s) => {
+      const modelSettings = { ...s.modelSettings };
+      const key = settingsKey(provider, model);
+      if (row) modelSettings[key] = row;
+      else delete modelSettings[key];
+      return { modelSettings };
+    });
+  },
 
   hydrate: async () => {
     await get().refresh();
@@ -307,9 +350,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     }
   },
 
-  setViewingModel: (name) => set({ viewingModel: name }),
-
-  showModel: async (name) => modelDetails(OLLAMA_ID, name),
+  setViewingModel: (target) => set({ viewingModel: target }),
 
   loadModelDefaults: async (modelId, provider) => {
     if (!modelId) return {};
@@ -349,7 +390,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
         const resp = await modelDetails(owner, modelId);
         patch = parseModelParameters(resp.parameters);
         caps = resp.capabilities ?? [];
-        max = resp.context_max ?? modelContextLength(resp.model_info);
+        max = resp.context_max ?? undefined;
       } catch {
         // Network / 404 — app defaults for now, but nothing cached: Ollama
         // simply not running yet failed here, and a cached `{}` / `[]` then
@@ -395,32 +436,14 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     }
     // If the user was viewing the model they just deleted, drop the editor
     // view so we don't leave them staring at a stale form.
-    if (get().viewingModel === name) set({ viewingModel: null });
+    const viewing = get().viewingModel;
+    if (viewing?.provider === provider && viewing.model === name) set({ viewingModel: null });
     forgetModel(set, name);
     await get().refresh();
     await unpinDeletedModel(name, provider);
   },
 
-  copyModel: async (source, destination) => {
-    const base = ollamaBaseUrl();
-    try {
-      await ollamaCopyModel({ base_url: base, source, destination });
-    } catch (e) {
-      useToastStore.getState().push({
-        kind: "error",
-        title: "Couldn't duplicate model",
-        body: e instanceof Error ? e.message : String(e),
-      });
-      return;
-    }
-    // Duplicating over an existing tag (the grid offers "Replace") makes it
-    // another model: its cached Modelfile values and capabilities went on
-    // being layered into every request until a restart.
-    forgetModel(set, destination);
-    await get().refresh();
-  },
-
-  pullModel: async (name, provider = OLLAMA_ID) => {
+  pullModel: async (name, provider = OLLAMA_ID, hf) => {
     const streamId = makeRequestId();
 
     set((s) => ({
@@ -430,6 +453,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
           kind: "pull",
           provider,
           target: name,
+          ...(hf ? { hf } : {}),
           status: "starting",
           total: 0,
           completed: 0,
@@ -443,7 +467,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
       streamId,
       () =>
         modelPull(
-          { provider, name, stream_id: streamId },
+          { provider, name, stream_id: streamId, ...(hf ? { hf } : {}) },
           (ev) => handleAdminEvent(set, streamId, ev),
         ),
       async () => {
@@ -454,49 +478,6 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
         await get().refresh();
       },
     );
-  },
-
-  createModel: async (name, modelfile) => {
-    const base = ollamaBaseUrl();
-    const streamId = makeRequestId();
-
-    set((s) => ({
-      runs: {
-        ...s.runs,
-        [streamId]: {
-          kind: "create",
-          provider: OLLAMA_ID,
-          target: name,
-          status: "starting",
-          total: 0,
-          completed: 0,
-          finished: null,
-          error: null,
-        },
-      },
-    }));
-
-    await runAdminStream(
-      streamId,
-      () =>
-        ollamaCreateModel(
-          { base_url: base, name, modelfile, stream_id: streamId },
-          (ev) => handleAdminEvent(set, streamId, ev),
-        ),
-      async () => {
-        // The Models editor saves edits by re-creating the SAME tag, so the
-        // cached Modelfile params and capabilities for `name` are now stale.
-        // Without this they kept being layered into every request (and shown
-        // in the parameter panel) until the app restarted.
-        forgetModel(set, name);
-        await get().refresh();
-      },
-    );
-
-    // Surface the terminal outcome — runAdminStream resolves on ANY terminal
-    // state (done / error / cancelled) and never rejects, so without this a
-    // failed create looks like success to the caller.
-    return get().runs[streamId] ?? null;
   },
 
   cancelRun: async (streamId) => {
@@ -539,7 +520,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     if (!run || run.kind !== "pull" || run.finished === null) return;
     // A new run takes its place: the backend resumes from the bytes it kept.
     get().dismissRun(streamId);
-    await get().pullModel(run.target, run.provider);
+    await get().pullModel(run.target, run.provider, run.hf);
   },
 
   dismissRun: (streamId) =>
@@ -574,8 +555,8 @@ function handleAdminEvent(
       next = { ...prev, finished: "paused", status: "paused" };
     } else if (ev.kind === "cancelled") {
       // Distinct from `done` so the UI can label this run "Cancelled"
-      // instead of showing a green checkmark. Pull/create may have left
-      // partial state on the Ollama side — treat as a soft failure.
+      // instead of showing a green checkmark. A pull may have left partial
+      // files on the provider's side — treat as a soft failure.
       next = { ...prev, finished: "cancelled", status: "cancelled" };
     } else {
       next = { ...prev, finished: "error", error: ev.message, status: "error" };
@@ -765,14 +746,20 @@ export function useDefaultNumCtx(provider: ProviderId | undefined, model: string
 }
 
 /** The window under a chat's Space and own layers, as the send layers it:
- *  an Ollama model's Modelfile `num_ctx`, else the app default
- *  (`useDefaultNumCtx`), which for a built-in model is capped at its real
- *  maximum; for an OpenAI-compatible model, the one assumed. */
+ *  the model's Model settings, else an Ollama model's Modelfile `num_ctx`,
+ *  else the app default (`useDefaultNumCtx`), which for a built-in model is
+ *  capped at its real maximum; for an OpenAI-compatible model, its Model
+ *  settings or the one assumed. */
 export function useModelNumCtx(provider: ProviderId | undefined, model: string | undefined): number {
   const fallback = useDefaultNumCtx(provider, model);
   const own = useModelsStore((s) =>
     provider === OLLAMA_ID && model ? s.modelDefaults[model]?.num_ctx : undefined,
   );
+  const ownSetting = useModelsStore((s) => {
+    if (!provider || !model) return undefined;
+    const n = rawSettingsParams(s.modelSettings[settingsKey(provider, model)]).num_ctx;
+    return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  });
   const openaiKind = useProvidersStore((s) => !!provider && kindOf(provider, s.connections) === "openai");
-  return openaiKind ? OPENAI_COMPAT_NUM_CTX : (own ?? fallback);
+  return ownSetting ?? (openaiKind ? OPENAI_COMPAT_NUM_CTX : (own ?? fallback));
 }

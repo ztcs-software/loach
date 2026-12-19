@@ -230,15 +230,20 @@ export function extractSummary(prompt: string | null): string | null {
  *  else the global Custom instructions. The per-chat check looks only at the
  *  user's own text — a compaction summary parked in `sessionPrompt` isn't an
  *  instruction, and counting it as one shut the global Custom instructions
- *  out of every compacted chat. The summary then goes back in front of
- *  whichever prompt wins: it stands in for the turns no longer sent. */
+ *  out of every compacted chat. The model's own system prompt (Model
+ *  settings) joins whichever wins, ahead of it: it's about the model, the
+ *  rest about the chat, and it stays put in the cached prefix. The summary
+ *  then goes back in front of all that: it stands in for the turns no longer
+ *  sent. */
 export function baseSystemPrompt(
   sessionPrompt: string | null,
   globalPrompt: string,
   spaceInstructions = "",
+  modelPrompt = "",
 ): string {
-  const prompt =
+  const chosen =
     spaceInstructions || stripSummaryBlock(sessionPrompt).trim() || globalPrompt;
+  const prompt = [modelPrompt.trim(), chosen].filter(Boolean).join("\n\n");
   const summary = extractSummary(sessionPrompt);
   if (!summary) return prompt;
   const block = `${SUMMARY_START_TAG}\n${summary}\n${SUMMARY_END_TAG}`;

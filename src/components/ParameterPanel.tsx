@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ImageScalingControl } from "@/components/ImageScalingControl";
-import { layerParams, parseOverrides, useChatStore } from "@/stores/chatStore";
+import { layerParams, modelCanThink, modelSettingsLayer, parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useAgentStore } from "@/stores/agentStore";
 import { agentToneOf } from "@/lib/agents";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
@@ -19,6 +19,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import { parseImageScaling, resolveImageScaling } from "@/lib/imageScaling";
 import { isU32 } from "@/lib/modelParams";
+import { settingsKey } from "@/lib/modelSettings";
 import { setSessionImageScaling } from "@/lib/tauri";
 import { canonicalToneId, DEFAULT_TONE_ID, type Tone, TONES } from "@/lib/tones";
 import { cn } from "@/lib/utils";
@@ -78,12 +79,13 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
       ? s.modelCapabilities[session.model]
       : undefined,
   );
-  const modelThinkPref = useModelsStore((s) =>
-    local && session?.model
-      ? s.modelThinkPrefs[session.model]
-      : undefined,
+  // The model's own settings (Model settings), layered under the Space's.
+  const modelSettingsRow = useModelsStore((s) =>
+    session ? s.modelSettings[settingsKey(session.provider, session.model)] : undefined,
   );
-  const supportsThinking = local && (modelCapabilities?.includes("thinking") ?? false);
+  const sessionKind = useProvidersStore((s) => (session ? kindOf(session.provider, s.connections) : undefined));
+  const own = useMemo(() => modelSettingsLayer(modelSettingsRow, sessionKind), [modelSettingsRow, sessionKind]);
+  const supportsThinking = local && modelCanThink(modelCapabilities, own.params);
   // Global Thinking default (Settings → Features). Mirrors the chatStore
   // merge order so the panel shows the same value the request will send.
   const thinkingDefault = useSettingsStore((s) => s.thinking_default);
@@ -130,7 +132,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
         defaultNumCtx: appNumCtx,
         modelDefaults,
         thinkingDefault,
-        thinkPref: modelThinkPref,
+        modelSettings: own.params,
         spaceLayer,
         overrides,
       }),
@@ -138,7 +140,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
       overrides,
       spaceLayer,
       modelDefaults,
-      modelThinkPref,
+      own.params,
       thinkingDefault,
       session?.provider,
       appNumCtx,
@@ -146,8 +148,9 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   );
 
   // The GPU layer count this chat falls back to without one of its own: the
-  // Space's, else the Modelfile's, else none (Ollama auto-detects).
-  const inheritedNumGpu = spaceLayer.num_gpu ?? modelDefaults?.num_gpu;
+  // Space's, else the model's settings', else the Modelfile's, else none
+  // (Ollama auto-detects).
+  const inheritedNumGpu = spaceLayer.num_gpu ?? own.params.num_gpu ?? modelDefaults?.num_gpu;
 
   // Only the keys the user has actually touched in this panel session are held
   // locally; every other value is read live off `initial`. Holding a full
@@ -287,21 +290,24 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // Without this branch the panel showed "Loading model defaults…" as a
   // permanent label for a request that was never going to be made.
   const noModel = !session?.model;
+  const hasOwnSettings = Object.keys(own.params).length > 0;
   const sourceLabel = hasOverrides
     ? "Custom — adjusted for this chat."
-    : isOpenAI
-      ? "Using app defaults — OpenAI doesn't expose per-model defaults."
-      : hasModelDefaults
-        ? `Using ${session!.model}'s Modelfile defaults.`
-        : noModel
-          ? "Using app defaults — no model selected yet."
-          : modelDefaults === undefined
-            ? defaultsFailedFor === session?.model
-              ? isBuiltin
-                ? "Couldn't read the model's details from the built-in engine. Until it answers, a change here saves only what you change."
-                : "Couldn't read the model's defaults — is Ollama running? Until it answers, a change here saves only what you change."
-              : "Loading model defaults…"
-            : "Using app defaults — this model lists no overrides.";
+    : hasOwnSettings
+      ? `Using ${session!.model}'s settings (Models → Model settings).`
+      : isOpenAI
+        ? "Using app defaults — OpenAI doesn't expose per-model defaults."
+        : hasModelDefaults
+          ? `Using ${session!.model}'s Modelfile defaults.`
+          : noModel
+            ? "Using app defaults — no model selected yet."
+            : modelDefaults === undefined
+              ? defaultsFailedFor === session?.model
+                ? isBuiltin
+                  ? "Couldn't read the model's details from the built-in engine. Until it answers, a change here saves only what you change."
+                  : "Couldn't read the model's defaults — is Ollama running? Until it answers, a change here saves only what you change."
+                : "Loading model defaults…"
+              : "Using app defaults — this model lists no overrides.";
 
   // Context-length stops — powers of two are the grid models are trained on
   // and the granularity VRAM allocation cares about. Users shouldn't be able
@@ -542,13 +548,15 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 disabled={!hasOverrides}
                 className="h-8 w-full gap-1.5 rounded-lg border-foreground/20 bg-foreground/[0.04] px-3 text-xs font-semibold text-foreground/90 hover:border-foreground/30 hover:bg-foreground/[0.10] hover:text-foreground disabled:opacity-40"
                 title={
-                  hasModelDefaults
-                    ? "Drop your overrides and follow this model's Modelfile defaults again."
-                    : "Drop your overrides and follow the app defaults again."
+                  hasOwnSettings
+                    ? "Drop your overrides and follow this model's settings again."
+                    : hasModelDefaults
+                      ? "Drop your overrides and follow this model's Modelfile defaults again."
+                      : "Drop your overrides and follow the app defaults again."
                 }
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                {hasModelDefaults ? "Reset to model defaults" : "Reset to defaults"}
+                {hasModelDefaults || hasOwnSettings ? "Reset to model defaults" : "Reset to defaults"}
               </Button>
             </div>
 

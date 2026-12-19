@@ -35,8 +35,8 @@ const SnippetsLibrary = lazy(() =>
 const AgentsView = lazy(() =>
   import("@/components/AgentsView").then((m) => ({ default: m.AgentsView })),
 );
-const ModelsView = lazy(() =>
-  import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })),
+const ModelSettingsView = lazy(() =>
+  import("@/components/ModelSettingsView").then((m) => ({ default: m.ModelSettingsView })),
 );
 const ModelsLibrary = lazy(() =>
   import("@/components/ModelsLibrary").then((m) => ({ default: m.ModelsLibrary })),
@@ -63,7 +63,7 @@ function warmLazyChunks() {
   void import("@/components/library/LibraryView");
   void import("@/components/SnippetsLibrary");
   void import("@/components/AgentsView");
-  void import("@/components/ModelsView");
+  void import("@/components/ModelSettingsView");
   void import("@/components/ModelsLibrary");
   void import("@/components/Onboarding");
   void import("@/components/CodeCanvas");
@@ -77,9 +77,9 @@ import { ConfirmDialogHost } from "@/components/ConfirmDialog";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
-import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
+import { installedIn, modelSettingsLayer, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
-import { connectionOf, isLocalProvider, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { connectionOf, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { chatCancelAll, modelPreload, ollamaStart, onEngineStatus } from "@/lib/tauri";
@@ -101,6 +101,7 @@ import { useCanvasStore } from "@/stores/canvasStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { cn } from "@/lib/utils";
 import { defaultNumCtx } from "@/lib/modelParams";
+import { settingsKey } from "@/lib/modelSettings";
 
 /** Set once the leftover-stream sweep has run for this page load. */
 let staleStreamsStopped = false;
@@ -285,6 +286,9 @@ export default function App() {
     // a server of their own, so it starts once both land: started alongside
     // them, it listed nothing, and stayed that way.
     void Promise.all([settingsP, providersP, keyP]).then(() => hydrateModels());
+    // Every model's own settings (Model settings), which a send layers in;
+    // a send also waits for them itself (`ensureModelSettings`).
+    const modelSettingsP = useModelsStore.getState().ensureModelSettings();
     // Memory-extraction turns still queued when the app last quit. Checked
     // against the chats and against each scope's memory switch — a Space's
     // or the global setting — so it waits for all three.
@@ -329,7 +333,7 @@ export default function App() {
     // error. Waits on `ollamaReady` so an auto-launched server is up before
     // we try to warm a model in it; that promise is a no-op when auto-launch
     // is off.
-    void Promise.all([settingsP, chatsP, ollamaReady]).then(() => {
+    void Promise.all([settingsP, chatsP, ollamaReady, modelSettingsP]).then(() => {
       const s = useSettingsStore.getState();
       if (!s.default_model_preload) return;
       const resolved = resolveDefaultModelChoice(
@@ -342,22 +346,27 @@ export default function App() {
       const provider = resolved.provider;
       if (provider && isLocalProvider(provider) && resolved.model && connectionOf(provider)?.enabled === true) {
         // Resolve the runner-affecting params a fresh chat with this model
-        // would send (num_ctx from the Modelfile defaults, else the app
-        // default capped at the model's maximum) so the warmed model isn't
-        // reloaded the instant the user sends their first message.
+        // would send (the model's Model settings, else its Modelfile
+        // defaults, else the app default capped at the model's maximum) so
+        // the warmed model isn't reloaded the instant the user sends their
+        // first message.
         void useModelsStore
           .getState()
           .loadModelDefaults(resolved.model, provider)
           .then((md) => {
+            const models = useModelsStore.getState();
+            const own = modelSettingsLayer(
+              models.modelSettings[settingsKey(provider, resolved.model)],
+              kindOf(provider),
+            ).params;
             void modelPreload(
               provider,
               resolved.model,
-              md.num_ctx ??
-                defaultNumCtx(
-                  s.default_num_ctx,
-                  useModelsStore.getState().modelContextMax[resolved.model],
-                ),
-              md.num_gpu,
+              own.num_ctx ??
+                md.num_ctx ??
+                defaultNumCtx(s.default_num_ctx, models.modelContextMax[resolved.model]),
+              own.num_gpu ?? md.num_gpu,
+              own.num_thread,
             ).catch(() => {});
           })
           .catch(() => {});
@@ -504,9 +513,9 @@ export default function App() {
               </Suspense>
             </ErrorBoundary>
           ) : viewingModel ? (
-            <ErrorBoundary key={`model:${viewingModel}`} name="Model details">
+            <ErrorBoundary key={`model:${viewingModel.provider}/${viewingModel.model}`} name="Model settings">
               <Suspense fallback={<ViewLoading />}>
-                <ModelsView />
+                <ModelSettingsView />
               </Suspense>
             </ErrorBoundary>
           ) : sidebarTab === "spaces" ? (

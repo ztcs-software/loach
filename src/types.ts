@@ -564,6 +564,9 @@ export interface GenerationParams {
    *  `undefined` lets Ollama auto-detect. Lets users dial offload down when
    *  the model OOMs the GPU. Ignored by OpenAI providers. */
   num_gpu?: number;
+  /** Ollama-only: CPU threads it runs the model on; `undefined` lets Ollama
+   *  choose. Set in Model settings. */
+  num_thread?: number;
 }
 
 /** Context window assumed for an OpenAI-compatible chat that doesn't set
@@ -1015,76 +1018,86 @@ export interface FetchedPage {
 }
 
 // ---------------------------------------------------------------------------
-// Model admin — Ollama
+// Models — details, Loach's own settings, the built-in engine's downloads
 // ---------------------------------------------------------------------------
 
-/** Response from `POST /api/show`. Every field is optional because older
- *  Ollama versions omit some of them and custom-created models may not have
- *  a template or system prompt baked in. */
-export interface OllamaShowResponse {
-  modelfile: string | null;
+/** What `model_details` says of a model. Mirrors
+ *  `src-tauri/src/providers/mod.rs::ModelDetails`. */
+export interface ModelDetails {
+  /** The provider's own defaults, one `name value` per line (an Ollama
+   *  model's PARAMETER lines, read by `lib/modelParams.ts`); null for the
+   *  built-in engine and OpenAI-compatible servers. */
   parameters: string | null;
-  template: string | null;
-  system: string | null;
-  license: string | null;
-  /** Raw `details` sub-object — family, parameter_size, quantization_level,
-   *  format, parent_model. Shape varies by model so we keep it loose. */
-  details: Record<string, unknown> | null;
-  /** `model_info` k/v map (e.g. `general.parameter_count`,
-   *  `llama.context_length`). Shape varies — kept loose on purpose. */
-  model_info: Record<string, unknown> | null;
-  /** Capability tags from newer Ollama versions:
-   *  `["completion", "tools", "thinking", "vision", …]`. Older Ollama
-   *  builds omit the field entirely — null is the "we don't know" state,
-   *  in which case features that gate on a capability fall back to off. */
-  capabilities?: string[] | null;
-  /** The longest context the model takes, in tokens (`model_details`): from
-   *  `model_info` for Ollama, the listing for the built-in engine. */
-  context_max?: number | null;
+  /** Capability tags (`thinking`, `tools`, `vision`, …); null when the
+   *  provider doesn't say — features gated on one then count it as off. */
+  capabilities: string[] | null;
+  /** The longest context the model takes, in tokens, when known. */
+  context_max: number | null;
+  /** Short facts for display: family, parameter size, quantization and
+   *  format (Ollama); the checkpoint (built-in engine). */
+  facts: string[];
 }
 
-/** Parameters that can be set in a `PARAMETER …` line of a Modelfile. Only
- *  the ones we expose in the UI — the full list has more obscure knobs but
- *  these are the knobs users actually reach for. */
-export interface ModelfileParams {
-  temperature?: number | null;
-  top_p?: number | null;
-  top_k?: number | null;
-  min_p?: number | null;
-  num_ctx?: number | null;
-  num_predict?: number | null;
-  num_batch?: number | null;
-  num_gpu?: number | null;
-  num_thread?: number | null;
-  repeat_penalty?: number | null;
-  repeat_last_n?: number | null;
-  frequency_penalty?: number | null;
-  presence_penalty?: number | null;
-  tfs_z?: number | null;
-  typical_p?: number | null;
-  mirostat?: number | null;
-  mirostat_eta?: number | null;
-  mirostat_tau?: number | null;
-  seed?: number | null;
-  /** Free-form multi-value `PARAMETER stop …` entries. */
-  stop?: string[];
+/** A model's settings in Loach (the Model settings editor), one per
+ *  connection and model. Mirrors `src-tauri/src/db.rs::ModelSettings`. */
+export interface ModelSettings {
+  provider_id: ProviderId;
+  model_id: string;
+  /** Joins the system prompt of every chat with the model. */
+  system_prompt: string | null;
+  /** `Partial<GenerationParams>` as JSON (`think` included): the layer a
+   *  send puts over the provider's defaults, under the Space's and chat's. */
+  params_json: string | null;
+  updated_at: number;
 }
 
-/** Everything the Models editor controls. Maps 1:1 to the Modelfile we POST
- *  to `/api/create`. `from` is the base model the derived one is built on
- *  top of (`FROM …` directive). */
-export interface ModelfileForm {
-  /** Tag to save the derived model under, e.g. `my-llama:v1`. */
+/** A variant (quantization) of a Hugging Face repo, as
+ *  `builtin_variants` lists it. */
+export interface HfVariant {
   name: string;
-  /** Base model (`FROM …`). */
-  from: string;
-  system: string;
-  template: string;
-  params: ModelfileParams;
+  size_bytes: number;
+  sharded: boolean;
 }
 
-/** Event emitted on the `admin://{stream_id}` channel during long-running
- *  pull / create operations. Mirrors
+/** What a Hugging Face GGUF repo offers the built-in engine. Mirrors
+ *  `src-tauri/src/engine/client.rs::Variants`. */
+export interface HfVariants {
+  checkpoint: string;
+  recipe: string;
+  repo_kind: string;
+  suggested_name: string;
+  suggested_labels: string[];
+  mmproj_files: string[];
+  variants: HfVariant[];
+}
+
+/** A Hugging Face model for `modelPull` to register and download. Mirrors
+ *  `src-tauri/src/engine/client.rs::HfSource`. */
+export interface HfSource {
+  /** `owner/repo:VARIANT`. */
+  checkpoint: string;
+  mmproj?: string | null;
+  embedding?: boolean;
+}
+
+/** An unfinished download the built-in engine holds (paused, or one a
+ *  reload lost track of). Mirrors `providers/builtin.rs::Download`. */
+export interface BuiltinDownload {
+  model: string;
+  status: string;
+  running: boolean;
+  total: number;
+  completed: number;
+}
+
+/** The built-in engine's models folder and its size on disk. */
+export interface BuiltinStorage {
+  path: string;
+  bytes: number;
+}
+
+/** Event emitted on the `admin://{stream_id}` channel during a long-running
+ *  model pull or the engine install. Mirrors
  *  `src-tauri/src/stream.rs::AdminEvent`. */
 export type AdminEvent =
   | {
@@ -1095,8 +1108,8 @@ export type AdminEvent =
       completed?: number;
     }
   | { kind: "done" }
-  /** User cancelled the admin op mid-flight. The pull/create may have
-   *  left partial state on the Ollama server side; the UI surfaces this
+  /** User cancelled the admin op mid-flight. A pull may have left partial
+   *  files on the provider's side; the UI surfaces this
    *  as "Cancelled" rather than "Done" so the user doesn't think the
    *  partial work succeeded. */
   | { kind: "cancelled" }

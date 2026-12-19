@@ -4,11 +4,15 @@
 //   - Deleting a model left the Settings default and any Space's default
 //     pinned to it, so every new chat there started on a tag Ollama no
 //     longer had.
-//   - The per-model Thinking toggle ("Default for new chats with this
-//     model") lived in memory only and was gone on the next launch.
+//   - The per-model Thinking default, kept in localStorage before Model
+//     settings, is folded into them on the first load and then removed.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Space } from "@/types";
+import type { ModelSettings, Space } from "@/types";
+
+/** The backend's `model_settings` rows, as the mocked commands keep them. */
+const rows = new Map<string, ModelSettings>();
+const failSave = { on: false };
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
@@ -16,6 +20,19 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
     ...actual,
     modelDelete: vi.fn(async () => undefined),
     providerModels: vi.fn(async () => []),
+    modelSettingsList: vi.fn(async () => [...rows.values()]),
+    modelSettingsSave: vi.fn(
+      async (a: { provider: string; model: string; system_prompt: string | null; params_json: string | null }) => {
+        if (failSave.on) throw new Error("database is locked");
+        if (!a.system_prompt && !a.params_json) {
+          rows.delete(`${a.provider}/${a.model}`);
+          return null;
+        }
+        const row = { provider_id: a.provider, model_id: a.model, system_prompt: a.system_prompt, params_json: a.params_json, updated_at: 1 };
+        rows.set(`${a.provider}/${a.model}`, row);
+        return row;
+      },
+    ),
   };
 });
 
@@ -23,6 +40,7 @@ const saved = new Map<string, string>();
 vi.stubGlobal("localStorage", {
   getItem: (k: string) => saved.get(k) ?? null,
   setItem: (k: string, v: string) => void saved.set(k, v),
+  removeItem: (k: string) => void saved.delete(k),
 });
 
 const space = (id: string, provider: Space["default_provider"], model: string | null) =>
@@ -44,6 +62,8 @@ const space = (id: string, provider: Space["default_provider"], model: string | 
 
 beforeEach(() => {
   saved.clear();
+  rows.clear();
+  failSave.on = false;
   vi.resetModules();
 });
 
@@ -102,15 +122,63 @@ describe("deleting a model", () => {
   });
 });
 
-describe("the per-model Thinking default", () => {
-  it("is still there on the next launch", async () => {
-    const first = await import("./modelsStore");
-    first.useModelsStore.getState().setModelThinkPref("qwen3:4b", false);
-    first.useModelsStore.getState().setModelThinkPref("deepseek-r1", true);
-    first.useModelsStore.getState().setModelThinkPref("deepseek-r1", null);
+describe("the old per-model Thinking defaults", () => {
+  it("are folded into the Ollama models' settings once, then removed", async () => {
+    saved.set("loach:model-think-prefs", JSON.stringify({ "qwen3:4b": false, "deepseek-r1:latest": true, broken: "yes" }));
+    // A row with a Thinking default of its own keeps it; one with other
+    // settings gains `think` beside them.
+    rows.set("ollama/deepseek-r1:latest", {
+      provider_id: "ollama",
+      model_id: "deepseek-r1:latest",
+      system_prompt: "Be brief.",
+      params_json: JSON.stringify({ think: false }),
+      updated_at: 0,
+    });
+    rows.set("ollama/qwen3:4b", {
+      provider_id: "ollama",
+      model_id: "qwen3:4b",
+      system_prompt: null,
+      params_json: JSON.stringify({ temperature: 0.6 }),
+      updated_at: 0,
+    });
 
+    const { useModelsStore } = await import("./modelsStore");
+    await useModelsStore.getState().ensureModelSettings();
+
+    const settings = useModelsStore.getState().modelSettings;
+    expect(JSON.parse(settings["ollama/qwen3:4b"]!.params_json!)).toEqual({ temperature: 0.6, think: false });
+    expect(JSON.parse(settings["ollama/deepseek-r1:latest"]!.params_json!)).toEqual({ think: false });
+    expect(settings["ollama/deepseek-r1:latest"]!.system_prompt).toBe("Be brief.");
+    expect(Object.keys(settings)).toHaveLength(2);
+    expect(saved.has("loach:model-think-prefs")).toBe(false);
+
+    // Loaded once: a second call reads nothing again.
+    rows.clear();
+    await useModelsStore.getState().ensureModelSettings();
+    expect(Object.keys(useModelsStore.getState().modelSettings)).toHaveLength(2);
+  });
+
+  it("stay in localStorage when a save fails, for the next launch to fold", async () => {
+    saved.set("loach:model-think-prefs", JSON.stringify({ "gemma4:e4b": true }));
+    failSave.on = true;
+    const { useModelsStore } = await import("./modelsStore");
+    await useModelsStore.getState().ensureModelSettings();
+    expect(saved.has("loach:model-think-prefs")).toBe(true);
+    expect(useModelsStore.getState().modelSettings).toEqual({});
+
+    failSave.on = false;
     vi.resetModules();
     const next = await import("./modelsStore");
-    expect(next.useModelsStore.getState().modelThinkPrefs).toEqual({ "qwen3:4b": false });
+    await next.useModelsStore.getState().ensureModelSettings();
+    expect(JSON.parse(next.useModelsStore.getState().modelSettings["ollama/gemma4:e4b"]!.params_json!)).toEqual({ think: true });
+    expect(saved.has("loach:model-think-prefs")).toBe(false);
+  });
+
+  it("save only what's set, and drop the row when nothing is", async () => {
+    const { useModelsStore } = await import("./modelsStore");
+    await useModelsStore.getState().saveModelSettings("builtin", "Qwen3.5-2B-GGUF", "  ", { think: true });
+    expect(rows.get("builtin/Qwen3.5-2B-GGUF")).toMatchObject({ system_prompt: null, params_json: '{"think":true}' });
+    await useModelsStore.getState().saveModelSettings("builtin", "Qwen3.5-2B-GGUF", "", {});
+    expect(useModelsStore.getState().modelSettings["builtin/Qwen3.5-2B-GGUF"]).toBeUndefined();
   });
 });

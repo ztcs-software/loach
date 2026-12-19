@@ -1601,6 +1601,7 @@ mod tests {
             seed: Some(7),
             think: Some(false),
             num_gpu: Some(20),
+            num_thread: Some(4),
         }
     }
 

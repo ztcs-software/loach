@@ -6,7 +6,7 @@
 // Modelfile's num_ctx.
 
 import { describe, it, expect, vi } from "vitest";
-import type { OllamaShowResponse } from "@/types";
+import type { ModelDetails } from "@/types";
 
 const show = vi.hoisted(() => ({ fail: true }));
 
@@ -14,17 +14,13 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
   return {
     ...actual,
-    modelDetails: vi.fn(async (): Promise<OllamaShowResponse> => {
+    modelDetails: vi.fn(async (): Promise<ModelDetails> => {
       if (show.fail) throw new Error("error sending request: connection refused");
       return {
-        modelfile: null,
         parameters: "num_ctx 32768",
-        template: null,
-        system: null,
-        license: null,
-        details: null,
-        model_info: { "general.architecture": "qwen3", "qwen3.context_length": 40960 },
         capabilities: ["completion", "thinking"],
+        context_max: 40960,
+        facts: ["qwen3"],
       };
     }),
   };

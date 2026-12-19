@@ -31,7 +31,12 @@ import type {
   Message,
   MessageHit,
   ModelInfo,
-  OllamaShowResponse,
+  ModelDetails,
+  ModelSettings,
+  HfSource,
+  HfVariants,
+  BuiltinDownload,
+  BuiltinStorage,
   ProviderConnection,
   ProviderId,
   ProviderInput,
@@ -862,6 +867,7 @@ export function modelPreload(
   model: string,
   numCtx?: number,
   numGpu?: number,
+  numThread?: number,
 ): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
   // Undefined → null → Rust None.
@@ -870,24 +876,78 @@ export function modelPreload(
     model,
     numCtx: numCtx ?? null,
     numGpu: numGpu ?? null,
+    numThread: numThread ?? null,
   });
 }
 
-/** What a model can do and the context it takes, in the shape of Ollama's
- *  `/api/show` answer (all of it for an Ollama model, capabilities and
- *  `context_max` for a built-in one). */
-export function modelDetails(provider: ProviderId, model: string): Promise<OllamaShowResponse> {
+/** What a model can do, the context it takes, its provider's own defaults
+ *  and a few facts about it. */
+export function modelDetails(provider: ProviderId, model: string): Promise<ModelDetails> {
   if (!isTauri)
-    return notInTauri<OllamaShowResponse>({
-      modelfile: null,
-      parameters: null,
-      template: null,
-      system: null,
-      license: null,
-      details: null,
-      model_info: null,
-    });
+    return notInTauri<ModelDetails>({ parameters: null, capabilities: null, context_max: null, facts: [] });
   return invoke("model_details", { provider, model });
+}
+
+/** Every model's settings in Loach (Model settings). */
+export function modelSettingsList(): Promise<ModelSettings[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("model_settings_list");
+}
+
+/** Save a model's settings; resolves with the row as stored, or null when
+ *  nothing was left in them (its row is gone). */
+export function modelSettingsSave(args: {
+  provider: ProviderId;
+  model: string;
+  system_prompt: string | null;
+  params_json: string | null;
+}): Promise<ModelSettings | null> {
+  if (!isTauri) {
+    return notInTauri<ModelSettings | null>(
+      args.system_prompt || args.params_json
+        ? {
+            provider_id: args.provider,
+            model_id: args.model,
+            system_prompt: args.system_prompt,
+            params_json: args.params_json,
+            updated_at: Date.now(),
+          }
+        : null,
+    );
+  }
+  return invoke("model_settings_save", {
+    provider: args.provider,
+    model: args.model,
+    systemPrompt: args.system_prompt,
+    paramsJson: args.params_json,
+  });
+}
+
+/** The variants (quantizations) a Hugging Face GGUF repo (`owner/name`)
+ *  offers the built-in engine, with their sizes. */
+export function builtinVariants(repo: string): Promise<HfVariants> {
+  if (!isTauri) return Promise.reject(new Error("Hugging Face downloads need the desktop app."));
+  return invoke("builtin_variants", { repo });
+}
+
+/** The built-in engine's unfinished model downloads (paused, or lost by a
+ *  reload). Empty while the engine isn't running. */
+export function builtinDownloads(): Promise<BuiltinDownload[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("builtin_downloads");
+}
+
+/** Remove a stopped built-in download and its partial files. */
+export function builtinDownloadRemove(model: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("builtin_download_remove", { model });
+}
+
+/** The built-in engine's models folder and its size on disk. Null outside
+ *  the desktop app. */
+export function builtinModelsStorage(): Promise<BuiltinStorage | null> {
+  if (!isTauri) return notInTauri<BuiltinStorage | null>(null);
+  return invoke("builtin_models_storage");
 }
 
 /** Delete a downloaded model. Irreversible. */
@@ -901,7 +961,7 @@ export function modelDelete(provider: ProviderId, model: string): Promise<void> 
  *  subscribe before starting. `pause` keeps what it fetched — pulling the same
  *  model again resumes. */
 export async function modelPull(
-  args: { provider: ProviderId; name: string; stream_id: string },
+  args: { provider: ProviderId; name: string; stream_id: string; hf?: HfSource },
   onEvent: (ev: AdminEvent) => void,
 ): Promise<{
   streamId: string;
@@ -927,45 +987,6 @@ export async function modelPull(
     },
     pause: async () => {
       await invoke("model_pull_control", { streamId: handle.stream_id, action: "pause" });
-    },
-    unlisten,
-  };
-}
-
-/** `POST /api/copy` — duplicate a model under a new tag. */
-export function ollamaCopyModel(args: {
-  base_url: string;
-  source: string;
-  destination: string;
-}): Promise<void> {
-  if (!isTauri) return notInTauri(undefined);
-  return invoke("ollama_copy_model", { args });
-}
-
-/** `POST /api/create` — build a new model from a Modelfile. Streams progress
- *  the same way `modelPull` does. */
-export async function ollamaCreateModel(
-  args: { base_url: string; name: string; modelfile: string; stream_id: string },
-  onEvent: (ev: AdminEvent) => void,
-): Promise<{ streamId: string; stop: () => Promise<void>; unlisten: UnlistenFn }> {
-  if (!isTauri) {
-    return {
-      streamId: args.stream_id,
-      stop: async () => {},
-      unlisten: (() => undefined) as UnlistenFn,
-    };
-  }
-  const channel = `admin://${args.stream_id}`;
-  const unlisten = await listen<AdminEvent>(channel, (payload) =>
-    onEvent(payload.payload),
-  );
-  const handle = await invokeOrUnlisten<{ stream_id: string }>(unlisten, "ollama_create_model", {
-    args,
-  });
-  return {
-    streamId: handle.stream_id,
-    stop: async () => {
-      await invoke("admin_cancel", { streamId: handle.stream_id });
     },
     unlisten,
   };

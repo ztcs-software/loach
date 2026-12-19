@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
@@ -117,6 +117,10 @@ pub struct ModelEntry {
     pub checkpoint: Option<String>,
     #[serde(default)]
     pub suggested: bool,
+    /// Registered by a pull from Hugging Face (`user.<name>`), not one of
+    /// the catalog's.
+    #[serde(default)]
+    pub user_registered: bool,
 }
 
 impl ModelEntry {
@@ -179,6 +183,13 @@ impl Loaded {
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 pub struct Job {
     pub id: String,
+    /// `model` for a model's download, `backend` for llama.cpp's.
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    /// The model it downloads, as the pull named it (`user.<name>` for a
+    /// Hugging Face model it registered).
+    #[serde(default)]
+    pub model_name: String,
     #[serde(default)]
     pub status: String,
     #[serde(default)]
@@ -211,6 +222,76 @@ where
 /// The download job id `lemond` gives a model's pull.
 pub fn model_job_id(model: &str) -> String {
     format!("model:{model}")
+}
+
+/// The namespace `lemond` registers a Hugging Face model under. It lists
+/// the model without it (`user.X` as `X`) unless a catalog model has the
+/// same name, which is why Loach never registers one that does.
+pub const USER_PREFIX: &str = "user.";
+
+/// A Hugging Face model for `/v1/pull` to register (as `user.<name>`)
+/// before downloading it.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct HfSource {
+    /// `owner/repo:VARIANT`, a variant `/v1/pull/variants` listed.
+    pub checkpoint: String,
+    /// The repo's vision projector, for a model that takes images.
+    #[serde(default)]
+    pub mmproj: Option<String>,
+    /// An embedding model (the repo's suggested labels say so).
+    #[serde(default)]
+    pub embedding: bool,
+}
+
+/// The `/v1/pull` body that downloads `model` as a job: a catalog model by
+/// its name, or with `source` a Hugging Face model registered as
+/// `user.<model>` first (llama.cpp's recipe, its projector when it has one).
+pub fn pull_body(model: &str, source: Option<&HfSource>) -> Value {
+    let mut body = json!({ "model_name": model, "stream": true, "subscribe": false });
+    if let Some(src) = source {
+        body["model_name"] = json!(format!("{USER_PREFIX}{model}"));
+        body["checkpoint"] = json!(src.checkpoint);
+        body["recipe"] = json!("llamacpp");
+        if let Some(mmproj) = &src.mmproj {
+            body["mmproj"] = json!(mmproj);
+            body["vision"] = json!(true);
+        }
+        if src.embedding {
+            body["embedding"] = json!(true);
+        }
+    }
+    body
+}
+
+/// What `GET /v1/pull/variants` says a Hugging Face repo offers.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Default)]
+pub struct Variants {
+    pub checkpoint: String,
+    #[serde(default)]
+    pub recipe: String,
+    /// `gguf`, `onnx-ryzenai` or `collection`; Loach takes `gguf` only.
+    #[serde(default)]
+    pub repo_kind: String,
+    /// The repo's name without its owner.
+    #[serde(default)]
+    pub suggested_name: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub suggested_labels: Vec<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub mmproj_files: Vec<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub variants: Vec<Variant>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Default)]
+pub struct Variant {
+    /// The quantization, e.g. `Q4_K_M`.
+    pub name: String,
+    /// Every file of it, from the registry's listing.
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub sharded: bool,
 }
 
 impl Client {
@@ -385,21 +466,34 @@ impl Client {
     /// cancel the download when closed (Phase 0), is never opened. Calling
     /// it again for a paused or cancelled job resumes it from the bytes it
     /// has. Returns at once with the job.
-    pub async fn start_pull(&self, model: &str) -> Result<Job> {
+    /// With `source`, a Hugging Face model is registered first (see
+    /// [`pull_body`]), and its job is `model:user.<model>`.
+    pub async fn start_pull(&self, model: &str, source: Option<&HfSource>) -> Result<Job> {
+        let body = pull_body(model, source);
+        let named = body["model_name"].as_str().unwrap_or(model).to_string();
         let v = self
-            .call(
-                self.request(Method::POST, "/v1/pull")
-                    .json(&json!({ "model_name": model, "stream": true, "subscribe": false }))
-                    .timeout(Duration::from_secs(60)),
-            )
+            .call(self.request(Method::POST, "/v1/pull").json(&body).timeout(Duration::from_secs(60)))
             .await?;
         // Some answers carry the job; one with nothing to download says
         // only `{"status": "ok"}`.
         Ok(serde_json::from_value::<Job>(v.clone()).unwrap_or_else(|_| Job {
-            id: model_job_id(model),
+            id: model_job_id(&named),
             status: v.get("status").and_then(Value::as_str).unwrap_or_default().to_string(),
             ..Job::default()
         }))
+    }
+
+    /// The variants (quantizations) a Hugging Face repo offers. `lemond`
+    /// asks Hugging Face, so it must be online (`Engine::go_online`).
+    pub async fn pull_variants(&self, checkpoint: &str) -> Result<Variants> {
+        let v = self
+            .call(
+                self.request(Method::GET, "/v1/pull/variants")
+                    .query(&[("checkpoint", checkpoint)])
+                    .timeout(Duration::from_secs(60)),
+            )
+            .await?;
+        serde_json::from_value(v).context("the built-in engine's list of variants didn't parse")
     }
 
     /// Every download job `lemond` knows of.
@@ -515,6 +609,51 @@ pub fn backend_installed(system_info: &Value, backend: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A catalog model by its name; a Hugging Face one registered as
+    /// `user.<name>` with llama.cpp's recipe and its projector.
+    #[test]
+    fn pull_bodies() {
+        assert_eq!(
+            pull_body("Qwen3-0.6B-GGUF", None),
+            json!({ "model_name": "Qwen3-0.6B-GGUF", "stream": true, "subscribe": false })
+        );
+        let src = HfSource { checkpoint: "unsloth/Qwen3.5-2B-GGUF:Q4_K_M".into(), mmproj: Some("mmproj-F16.gguf".into()), embedding: false };
+        assert_eq!(
+            pull_body("Qwen3.5-2B-GGUF-Q4_K_M", Some(&src)),
+            json!({
+                "model_name": "user.Qwen3.5-2B-GGUF-Q4_K_M",
+                "checkpoint": "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",
+                "recipe": "llamacpp",
+                "mmproj": "mmproj-F16.gguf",
+                "vision": true,
+                "stream": true,
+                "subscribe": false,
+            })
+        );
+        let embed = HfSource { checkpoint: "nomic-ai/nomic-embed-text-v2-moe-GGUF:Q8_0".into(), mmproj: None, embedding: true };
+        assert_eq!(pull_body("e", Some(&embed))["embedding"], json!(true));
+    }
+
+    #[test]
+    fn variants_parse_as_the_docs_show_them() {
+        let v: Variants = serde_json::from_value(json!({
+            "checkpoint": "unsloth/Qwen3-8B-GGUF",
+            "source": "huggingface",
+            "recipe": "llamacpp",
+            "repo_kind": "gguf",
+            "suggested_name": "Qwen3-8B-GGUF",
+            "suggested_labels": ["chat"],
+            "mmproj_files": null,
+            "draft_files": [],
+            "variants": [{ "name": "Q4_K_M", "primary_file": "Qwen3-8B-Q4_K_M.gguf", "files": ["Qwen3-8B-Q4_K_M.gguf"], "sharded": false, "size_bytes": 5027784512u64 }]
+        }))
+        .unwrap();
+        assert_eq!(v.variants, vec![Variant { name: "Q4_K_M".into(), size_bytes: 5_027_784_512, sharded: false }]);
+        assert!(v.mmproj_files.is_empty());
+        let job: Job = serde_json::from_value(json!({ "id": "model:user.X", "type": "model", "model_name": "user.X", "status": "paused" })).unwrap();
+        assert_eq!((job.kind.as_str(), job.model_name.as_str()), ("model", "user.X"));
+    }
 
     #[test]
     fn download_frames_parse_into_progress_completion_and_errors() {

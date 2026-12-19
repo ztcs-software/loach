@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  baseSystemPrompt,
   charsPerToken,
   computeContextUsage,
   estimateTokens,
@@ -147,6 +148,24 @@ describe("summary block markers", () => {
     // Idempotent — stripping again changes nothing (re-compaction path).
     expect(stripSummaryBlock(stripped)).toBe("Be terse.");
     expect(stripSummaryBlock(null)).toBe("");
+  });
+});
+
+describe("the base system prompt", () => {
+  const summary = `${SUMMARY_START_TAG}\n- earlier\n${SUMMARY_END_TAG}`;
+  it("picks the Space's instructions, else the chat's, else the global ones", () => {
+    expect(baseSystemPrompt("Chat.", "Global.", "Space.")).toBe("Space.");
+    expect(baseSystemPrompt("Chat.", "Global.")).toBe("Chat.");
+    expect(baseSystemPrompt(null, "Global.")).toBe("Global.");
+  });
+  // Model settings: the model's own prompt joins whichever wins, ahead of
+  // it; a compaction summary still leads.
+  it("joins the model's system prompt ahead of whichever wins", () => {
+    expect(baseSystemPrompt(null, "Global.", "", "Model.")).toBe("Model.\n\nGlobal.");
+    expect(baseSystemPrompt("Chat.", "Global.", "Space.", " Model. ")).toBe("Model.\n\nSpace.");
+    expect(baseSystemPrompt(null, "", "", "Model.")).toBe("Model.");
+    expect(baseSystemPrompt(`${summary}\n\nChat.`, "", "", "Model.")).toBe(`${summary}\n\nModel.\n\nChat.`);
+    expect(baseSystemPrompt(null, "", "", "  ")).toBe("");
   });
 });
 

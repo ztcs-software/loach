@@ -18,7 +18,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   };
 });
 
-import { __testing, layerParams, parseOverrides } from "./chatStore";
+import { __testing, layerParams, modelCanThink, modelSettingsLayer, parseOverrides } from "./chatStore";
 import { useModelsStore } from "./modelsStore";
 import { useSettingsStore } from "./settingsStore";
 import { useSpaceStore } from "./spaceStore";
@@ -89,7 +89,7 @@ describe("stored parameter overrides", () => {
 // F7-01 / F7-03: the Parameters panel had its own merge and parse. It now
 // uses these, so it shows (and saves) what a send uses.
 describe("the panel's merge", () => {
-  const base = { defaultNumCtx: 8192, modelDefaults: undefined, thinkingDefault: true, thinkPref: undefined, spaceLayer: {}, overrides: {} };
+  const base = { defaultNumCtx: 8192, modelDefaults: undefined, thinkingDefault: true, modelSettings: {}, spaceLayer: {}, overrides: {} };
   it("gives an OpenAI chat the window a send assumes, not the app's 8K", async () => {
     expect(layerParams({ ...base, provider: "openai" }).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
     expect((await paramsFor(chat({}))).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
@@ -125,5 +125,84 @@ describe("the panel's merge", () => {
   it("drops wrong-typed stored values instead of handing them to a slider", () => {
     expect(parseOverrides(JSON.stringify({ temperature: "0.7", top_k: 20 }))).toEqual({ top_k: 20 });
     expect(parseOverrides("null")).toEqual({});
+  });
+});
+
+// Model settings: the layer between the provider's own defaults and the
+// Space's (app defaults → provider-reported model defaults → Loach model
+// settings → Space → chat).
+describe("the model settings layer", () => {
+  const row = (provider: string, model: string, params: Record<string, unknown>, system_prompt: string | null = null) => ({
+    provider_id: provider,
+    model_id: model,
+    system_prompt,
+    params_json: JSON.stringify(params),
+    updated_at: 0,
+  });
+
+  it("sits over the model's own defaults and under the Space's and the chat's", () => {
+    const p = layerParams({
+      provider: "ollama",
+      defaultNumCtx: 8192,
+      thinkingDefault: true,
+      modelDefaults: { temperature: 0.1, top_k: 5, num_ctx: 4096 },
+      modelSettings: { temperature: 0.2, top_p: 0.5, think: false, num_ctx: 32768 },
+      spaceLayer: { top_p: 0.6 },
+      overrides: { num_ctx: 65536 },
+    });
+    expect(p).toMatchObject({ temperature: 0.2, top_k: 5, top_p: 0.6, think: false, num_ctx: 65536 });
+    // On an OpenAI-compatible model, over the assumed window.
+    const o = layerParams({
+      provider: "lm-studio",
+      defaultNumCtx: 8192,
+      thinkingDefault: true,
+      modelDefaults: undefined,
+      modelSettings: { num_ctx: 131072 },
+      spaceLayer: {},
+      overrides: {},
+    });
+    expect(o.num_ctx).toBe(131072);
+  });
+
+  it("applies only what the connection's kind takes, each value through the chat's guard", () => {
+    const r = row("x", "m", { temperature: 0.3, num_gpu: 20, num_thread: 8, think: true, top_k: "lots" }, "  Be brief.  ");
+    expect(modelSettingsLayer(r, "ollama")).toEqual({
+      params: { temperature: 0.3, num_gpu: 20, num_thread: 8, think: true },
+      systemPrompt: "Be brief.",
+    });
+    expect(modelSettingsLayer(r, "builtin").params).toEqual({ temperature: 0.3, think: true });
+    expect(modelSettingsLayer(r, "openai").params).toEqual({ temperature: 0.3 });
+    expect(modelSettingsLayer(undefined, "ollama")).toEqual({ params: {}, systemPrompt: "" });
+  });
+
+  it("lets a Thinking default switch a model that doesn't list the capability", () => {
+    expect(modelCanThink(["vision", "tools"], {})).toBe(false);
+    expect(modelCanThink(["vision", "tools"], { think: true })).toBe(true);
+    expect(modelCanThink(["thinking"], {})).toBe(true);
+    expect(modelCanThink(undefined, { think: false })).toBe(true);
+  });
+
+  it("is sent: a built-in Qwen3.5 with a Thinking default thinks, threads stay Ollama's, the prompt joins", async () => {
+    await useModelsStore.getState().ensureModelSettings();
+    useModelsStore.setState({
+      modelDefaults: { "Qwen3.5-2B-GGUF": {}, "qwen3:4b": {} },
+      modelCapabilities: { "Qwen3.5-2B-GGUF": ["vision", "tools"], "qwen3:4b": ["thinking"] },
+      modelContextMax: {},
+      modelSettings: {
+        "builtin/Qwen3.5-2B-GGUF": row("builtin", "Qwen3.5-2B-GGUF", { think: false, num_thread: 4, temperature: 0.4 }, "Answer in French."),
+        "ollama/qwen3:4b": row("ollama", "qwen3:4b", { num_thread: 6, num_ctx: 12288 }),
+      },
+    });
+    useSettingsStore.setState({ default_num_ctx: 16384, thinking_default: true, global_system_prompt: "Global." });
+    const built = { ...chat({}), provider: "builtin", model: "Qwen3.5-2B-GGUF" };
+    const { request } = await __testing.buildTaskRequest(built, built.id, [], "hi", []);
+    expect(request.params.think).toBe(false);
+    expect(request.params.temperature).toBe(0.4);
+    expect(request.params).not.toHaveProperty("num_thread");
+    expect(request.system_prompt).toBe("Answer in French.\n\nGlobal.");
+
+    const ollama = await paramsFor({ ...chat({ temperature: 0.9 }), provider: "ollama", model: "qwen3:4b" });
+    expect(ollama).toMatchObject({ num_thread: 6, num_ctx: 12288, temperature: 0.9, think: true });
+    useSettingsStore.setState({ global_system_prompt: "" });
   });
 });

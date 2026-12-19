@@ -1,9 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Gauge, Loader2, Maximize2, Sparkles, X } from "lucide-react";
-import { parseOverrides, useChatStore } from "@/stores/chatStore";
+import { modelSettingsLayer, parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
-import { isLocalProvider, useProvidersStore } from "@/stores/providersStore";
+import { isLocalProvider, kindOf, useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useGlobalMemoryStore } from "@/stores/globalMemoryStore";
 import { useLibraryStore } from "@/stores/libraryStore";
@@ -31,6 +31,7 @@ import {
   formatTokens,
 } from "@/lib/contextUsage";
 import { cn } from "@/lib/utils";
+import { settingsKey } from "@/lib/modelSettings";
 
 // Stable empty array so the messages selector's no-messages branch keeps a
 // constant reference (a fresh `[]` would re-fire the selector every render).
@@ -46,6 +47,7 @@ const EMPTY_FILES: SpaceFile[] = [];
 function effectiveParams(
   paramsJson: string | null,
   modelDefaults: Partial<GenerationParams> | undefined,
+  modelSettings: Partial<GenerationParams>,
   spaceParamsJson: string | null,
   appNumCtx: number,
 ): GenerationParams {
@@ -55,6 +57,7 @@ function effectiveParams(
     ...DEFAULT_PARAMS,
     num_ctx: appNumCtx,
     ...(modelDefaults ?? {}),
+    ...modelSettings,
     ...parseOverrides(spaceParamsJson),
     ...parseOverrides(paramsJson),
   };
@@ -82,6 +85,12 @@ export function ContextUsageBar() {
         ? OPENAI_COMPAT_DEFAULTS
         : undefined,
   );
+  // The model's own settings (Model settings): its window and system prompt.
+  const kind = useProvidersStore((s) => (session ? kindOf(session.provider, s.connections) : undefined));
+  const modelSettingsRow = useModelsStore((s) =>
+    session ? s.modelSettings[settingsKey(session.provider, session.model)] : undefined,
+  );
+  const own = useMemo(() => modelSettingsLayer(modelSettingsRow, kind), [modelSettingsRow, kind]);
   // The model's trained window, when the server reports it: Expand stops
   // there, as the default does — both clamp a bigger size on load.
   const modelContextMax = useModelsStore((s) =>
@@ -219,10 +228,11 @@ export function ContextUsageBar() {
       effectiveParams(
         session?.params_json ?? null,
         modelDefaults,
+        own.params,
         space?.default_params_json ?? null,
         appNumCtx,
       ),
-    [session?.params_json, modelDefaults, space?.default_params_json, appNumCtx],
+    [session?.params_json, modelDefaults, own.params, space?.default_params_json, appNumCtx],
   );
 
   // The system prompt the request will actually send is the Space's
@@ -239,6 +249,7 @@ export function ContextUsageBar() {
     globalSystemPrompt,
     // In a Space its instructions replace the per-chat prompt, as on send.
     space?.instructions.trim() ?? "",
+    own.systemPrompt,
   );
   const sources = useMemo(
     () =>

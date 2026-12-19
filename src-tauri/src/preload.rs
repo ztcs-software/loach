@@ -133,7 +133,9 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: 
                 _ => return,
             }
             tracing::info!("preload: warming {model} on the built-in engine");
-            let num_ctx = default_num_ctx(settings.get("default_num_ctx").map(String::as_str), None);
+            let own = model_settings_params(&db, &provider, &model);
+            let num_ctx =
+                own.num_ctx.unwrap_or_else(|| default_num_ctx(settings.get("default_num_ctx").map(String::as_str), None));
             if let Err(e) = crate::providers::builtin::preload(&http, &db, &engine, &model, Some(num_ctx)).await {
                 tracing::debug!("preload: the built-in engine didn't warm {model}: {e}");
             }
@@ -182,7 +184,8 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: 
             .map(String::as_str)
             .and_then(crate::providers::ollama::keep_alive_value);
         // Size the warmed runner like the first real request will: the
-        // model's Modelfile `num_ctx` / `num_gpu`, else the app default
+        // model's Model settings (`num_ctx`, `num_gpu`, `num_thread`), over
+        // its Modelfile's `num_ctx` / `num_gpu`, else the app default
         // num_ctx (Settings' default context length, capped at the model's
         // maximum) — as the post-unlock JS preload does. Warming at the app
         // default regardless had Ollama load a model whose Modelfile sets
@@ -196,11 +199,13 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: 
                 ),
                 Err(_) => ((None, None), None),
             };
+        let own = model_settings_params(&db, &provider, &model);
         let app_num_ctx =
             default_num_ctx(settings.get("default_num_ctx").map(String::as_str), model_max);
         let options = crate::providers::ollama::preload_options(
-            Some(num_ctx.unwrap_or(app_num_ctx)),
-            num_gpu,
+            Some(own.num_ctx.or(num_ctx).unwrap_or(app_num_ctx)),
+            own.num_gpu.or(num_gpu),
+            own.num_thread,
         );
         // `preload_model` swallows its own transport errors (timeout,
         // connection refused, 4xx model-not-found) and returns Ok(()).
@@ -210,6 +215,18 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: 
         )
         .await;
     });
+}
+
+/// The parameters a model's Model settings set (none when it has no row, or
+/// one that doesn't read): a new chat with it sends them over the
+/// provider's defaults.
+fn model_settings_params(db: &Database, provider: &str, model: &str) -> crate::providers::GenerationParams {
+    db.get_model_settings(provider, model)
+        .ok()
+        .flatten()
+        .and_then(|m| m.params_json)
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 /// The `num_ctx` and `num_gpu` in `/api/show`'s `parameters` text (one

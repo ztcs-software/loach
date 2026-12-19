@@ -12,7 +12,7 @@ export function PullProgress({ run, className }: { run: AdminProgress; className
     <div
       className={cn("h-1 w-full overflow-hidden rounded-full bg-foreground/[0.08]", className)}
       role="progressbar"
-      aria-label={`${run.kind === "pull" ? "Downloading" : "Creating"} ${run.target}`}
+      aria-label={`Downloading ${run.target}`}
       // Omitted rather than 0 while indeterminate — `aria-valuenow={0}`
       // would announce "0 percent" for a download that may be nearly done.
       aria-valuenow={pct ?? undefined}

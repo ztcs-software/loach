@@ -1839,23 +1839,26 @@ fn local_endpoint(state: &AppState, provider: &str) -> Result<registry::Endpoint
     Ok(endpoint)
 }
 
-/// What a model can do and how large a context it takes, in the shape of
-/// Ollama's `/api/show` answer (with `context_max` filled in): the whole of
-/// that for an Ollama model (the Modelfile editor reads it), capabilities
-/// and maximum for a built-in one.
+/// What a model can do, how large a context it takes, its provider's own
+/// defaults and a few facts about it, for the send's layers and the Model
+/// settings editor.
 #[tauri::command]
 pub async fn model_details(
     state: State<'_, AppState>,
     provider: String,
     model: String,
-) -> Result<providers::ollama::OllamaShowResponse, String> {
+) -> Result<providers::ModelDetails, String> {
     let endpoint = registry::endpoint(&state.db, &provider)?;
     match endpoint.kind {
         ProviderKind::Builtin => providers::builtin::model_details(&state.engine, &model).await,
         ProviderKind::Ollama => {
-            let mut show = providers::ollama::show_model(&state.http, &endpoint.base_url, &model).await.map_err(err)?;
-            show.context_max = providers::builtin::ollama_context_max(show.model_info.as_ref());
-            Ok(show)
+            let show = providers::ollama::show_model(&state.http, &endpoint.base_url, &model).await.map_err(err)?;
+            Ok(providers::ModelDetails {
+                context_max: providers::builtin::ollama_context_max(show.model_info.as_ref()),
+                facts: show.facts(),
+                parameters: show.parameters,
+                capabilities: show.capabilities,
+            })
         }
         // A listing tells nothing more.
         ProviderKind::OpenAi => Ok(Default::default()),
@@ -1873,9 +1876,9 @@ pub async fn model_delete(state: State<'_, AppState>, provider: String, model: S
 }
 
 /// Load a model ahead of a send (the startup preload, the typing warm-up),
-/// sized like the send will be (`num_ctx`, and Ollama's `num_gpu`), so the
-/// send doesn't load it again. Best-effort for Ollama; a built-in load that
-/// fails says why.
+/// sized like the send will be (`num_ctx`, and Ollama's `num_gpu` and
+/// `num_thread`), so the send doesn't load it again. Best-effort for Ollama;
+/// a built-in load that fails says why.
 #[tauri::command]
 pub async fn model_preload(
     state: State<'_, AppState>,
@@ -1883,6 +1886,7 @@ pub async fn model_preload(
     model: String,
     num_ctx: Option<u32>,
     num_gpu: Option<u32>,
+    num_thread: Option<u32>,
 ) -> Result<(), String> {
     let endpoint = local_endpoint(&state, &provider)?;
     match endpoint.kind {
@@ -1896,7 +1900,7 @@ pub async fn model_preload(
                 .flatten()
                 .as_deref()
                 .and_then(providers::ollama::keep_alive_value);
-            let options = providers::ollama::preload_options(num_ctx, num_gpu);
+            let options = providers::ollama::preload_options(num_ctx, num_gpu, num_thread);
             providers::ollama::preload_model(&state.http, &endpoint.base_url, &model, keep_alive, options)
                 .await
                 .map_err(err)
@@ -1914,21 +1918,67 @@ pub async fn model_unload(state: State<'_, AppState>, provider: String, model: S
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct OllamaCopyArgs {
-    pub base_url: String,
-    pub source: String,
-    pub destination: String,
-}
+// ------------ model settings ------------
+//
+// A model's own settings in Loach (system prompt, sampling, context length,
+// Thinking, Ollama's GPU layers and threads), one row per connection and
+// model, layered by the send between the provider's defaults and the
+// Space's (`chatStore.layerParams`).
 
 #[tauri::command]
-pub async fn ollama_copy_model(
+pub async fn model_settings_list(state: State<'_, AppState>) -> Result<Vec<crate::db::ModelSettings>, String> {
+    state.db.list_model_settings().map_err(err)
+}
+
+/// Save a model's settings; with nothing left in them, its row goes. The row
+/// as saved, or `None` when it went.
+#[tauri::command]
+pub async fn model_settings_save(
     state: State<'_, AppState>,
-    args: OllamaCopyArgs,
-) -> Result<(), String> {
-    providers::ollama::copy_model(&state.http, &args.base_url, &args.source, &args.destination)
-        .await
+    provider: String,
+    model: String,
+    system_prompt: Option<String>,
+    params_json: Option<String>,
+) -> Result<Option<crate::db::ModelSettings>, String> {
+    if !state.db.has_provider_connection(&provider) {
+        return Err(format!("There's no connection `{provider}`."));
+    }
+    state
+        .db
+        .save_model_settings(&provider, &model, system_prompt.as_deref(), params_json.as_deref())
         .map_err(err)
+}
+
+// ------------ built-in engine: Hugging Face, downloads, storage ------------
+
+/// The variants (quantizations) a Hugging Face GGUF repo offers, with their
+/// sizes, for "Add from Hugging Face". The engine goes online for the call.
+#[tauri::command]
+pub async fn builtin_variants(state: State<'_, AppState>, repo: String) -> Result<crate::engine::client::Variants, String> {
+    providers::builtin::variants(&state.engine, &repo).await
+}
+
+/// The engine's unfinished model downloads: paused ones, and ones a reload
+/// of the window lost track of. Empty while it isn't running.
+#[tauri::command]
+pub async fn builtin_downloads(state: State<'_, AppState>) -> Result<Vec<providers::builtin::Download>, String> {
+    providers::builtin::downloads(&state.engine).await
+}
+
+/// Remove a stopped download and its partial files.
+#[tauri::command]
+pub async fn builtin_download_remove(state: State<'_, AppState>, model: String) -> Result<(), String> {
+    providers::builtin::remove_download(&state.engine, &model).await
+}
+
+/// The built-in engine's models folder and its size on disk, for the
+/// Storage tile.
+#[tauri::command]
+pub async fn builtin_models_storage(state: State<'_, AppState>) -> Result<providers::builtin::Storage, String> {
+    let engine = state.engine.clone();
+    tokio::task::spawn_blocking(move || providers::builtin::storage(&engine))
+        .await
+        .map_err(|e| format!("storage task panicked: {e}"))
 }
 
 /// Require the caller to have named the event channel, rather than minting an
@@ -1950,6 +2000,10 @@ pub struct ModelPullArgs {
     /// The connection to download into: the built-in engine or Ollama.
     pub provider: String,
     pub name: String,
+    /// The built-in engine only: a Hugging Face model to register under
+    /// `name` (as `user.<name>`, listed as `name`) and download.
+    #[serde(default)]
+    pub hf: Option<crate::engine::client::HfSource>,
     /// Frontend-supplied stream id so the UI can `listen()` on
     /// `admin://{stream_id}` before the task emits its first frame.
     pub stream_id: String,
@@ -1968,6 +2022,9 @@ fn pause_id(stream_id: &str) -> String {
 pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelPullArgs) -> Result<StreamHandle, String> {
     let stream_id = require_stream_id(args.stream_id)?;
     let endpoint = local_endpoint(&state, &args.provider)?;
+    if args.hf.is_some() && endpoint.kind != ProviderKind::Builtin {
+        return Err("Only the built-in engine downloads from Hugging Face.".into());
+    }
     let registry = state.streams.clone();
     // Registered SYNCHRONOUSLY, before spawning — same reasoning as
     // `chat_stream`: a cancel (or pause) arriving during task scheduling or
@@ -1975,11 +2032,11 @@ pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelP
     let cancel = registry.register(stream_id.clone());
     let pause_id = pause_id(&stream_id);
     let pause = registry.register(pause_id.clone());
-    let (http, engine, sid, name) = (state.http.clone(), state.engine.clone(), stream_id.clone(), args.name);
+    let (http, engine, sid, name, hf) = (state.http.clone(), state.engine.clone(), stream_id.clone(), args.name, args.hf);
     tauri::async_runtime::spawn(async move {
         match endpoint.kind {
             ProviderKind::Builtin => {
-                providers::builtin::pull(app, registry, engine, name, sid, cancel, pause_id, pause).await;
+                providers::builtin::pull(app, registry, engine, name, hf, sid, cancel, pause_id, pause).await;
             }
             _ => {
                 let result = providers::ollama::pull_model(
@@ -2015,46 +2072,7 @@ pub async fn model_pull_control(state: State<'_, AppState>, stream_id: String, a
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-pub struct OllamaCreateArgs {
-    pub base_url: String,
-    pub name: String,
-    pub modelfile: String,
-    pub stream_id: String,
-}
-
-#[tauri::command]
-pub async fn ollama_create_model(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    args: OllamaCreateArgs,
-) -> Result<StreamHandle, String> {
-    let stream_id = require_stream_id(args.stream_id)?;
-    let http = state.http.clone();
-    let registry = state.streams.clone();
-    let sid = stream_id.clone();
-    // Registered before the spawn for the same reason as `ollama_pull_model`.
-    let cancel = registry.register(sid.clone());
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = providers::ollama::create_model(
-            app,
-            http,
-            registry,
-            &args.base_url,
-            &args.name,
-            &args.modelfile,
-            sid,
-            cancel,
-        )
-        .await
-        {
-            tracing::warn!("ollama create ended with error: {e:?}");
-        }
-    });
-    Ok(StreamHandle { stream_id })
-}
-
-/// Cancel an in-flight admin stream (pull / create). Same registry as chat,
+/// Cancel an in-flight admin stream (a model pull). Same registry as chat,
 /// but a named-aliased command so the frontend's intent is obvious.
 #[tauri::command]
 pub async fn admin_cancel(state: State<'_, AppState>, stream_id: String) -> Result<(), String> {
