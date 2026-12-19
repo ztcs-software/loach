@@ -10,6 +10,7 @@ import type {
   ChatLabel,
   ChatRequest,
   ChatToolsSize,
+  EnginePlan,
   EngineStatus,
   FetchedPage,
   Folder,
@@ -1906,6 +1907,13 @@ const ENGINE_OUTSIDE_TAURI: EngineStatus = {
 export function engineStatus(): Promise<EngineStatus> {
   if (!isTauri) return notInTauri(ENGINE_OUTSIDE_TAURI);
   return invoke<EngineStatus>("engine_status");
+}
+
+/** What installing the engine would download and where it would go; null
+ *  where there's no build for this platform, and outside the desktop app. */
+export function enginePlan(): Promise<EnginePlan | null> {
+  if (!isTauri) return notInTauri<EnginePlan | null>(null);
+  return invoke<EnginePlan | null>("engine_plan");
 }
 
 /** Every change of the engine's status (`engine://status`). */

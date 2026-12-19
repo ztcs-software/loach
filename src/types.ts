@@ -783,6 +783,9 @@ export interface Settings {
    *  button in the model picker does the same thing on demand and ignores
    *  this setting. */
   ollama_auto_launch: boolean;
+  /** The one-time "Built-in engine available" card (A4) was dismissed, or
+   *  its Install taken: it never shows again. */
+  builtin_offer_dismissed: boolean;
   /** Free-text instructions injected as the system prompt of every new chat.
    *  Keyed `global_system_prompt` for backwards compat with the on-disk KV
    *  table; the UI now surfaces it as "Custom instructions". */
@@ -953,6 +956,7 @@ export const DEFAULT_SETTINGS: Settings = {
   background_style: "gradient",
   font_size: "normal",
   ollama_auto_launch: false,
+  builtin_offer_dismissed: false,
   global_system_prompt: "",
   default_provider: "ollama",
   default_model: "",
@@ -1140,6 +1144,19 @@ export type EngineState =
   | { state: "starting" }
   | { state: "ready"; port: number }
   | { state: "failed"; error: string };
+
+/** What installing the engine would download and where it would go
+ *  (`src-tauri/src/engine/mod.rs::EnginePlan`), for the setup screen. */
+export interface EnginePlan {
+  version: string;
+  /** The engine archive, from `github.com/<engine_repo>`. */
+  engine_bytes: number;
+  engine_repo: string;
+  /** The llama.cpp builds the engine may pick, per backend, also from GitHub. */
+  backends: { backend: string; min_bytes: number; max_bytes: number }[];
+  folder: string;
+  models_folder: string;
+}
 
 /** What `engine_status` returns and the `engine://status` event carries
  *  (`src-tauri/src/engine/mod.rs::EngineStatus`). */

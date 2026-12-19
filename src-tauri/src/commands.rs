@@ -1302,6 +1302,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "background_style",
     "font_size",
     "ollama_auto_launch",
+    "builtin_offer_dismissed",
     "global_system_prompt",
     "default_provider",
     "default_model",
@@ -2132,6 +2133,14 @@ pub async fn admin_cancel(state: State<'_, AppState>, stream_id: String) -> Resu
 #[tauri::command]
 pub async fn engine_status(state: State<'_, AppState>) -> Result<crate::engine::EngineStatus, String> {
     Ok(state.engine.status())
+}
+
+/// What installing the engine would download (sizes, from GitHub) and where
+/// it would go, for the setup screen; `None` where there's no build for this
+/// platform.
+#[tauri::command]
+pub async fn engine_plan(state: State<'_, AppState>) -> Result<Option<crate::engine::EnginePlan>, String> {
+    Ok(state.engine.plan())
 }
 
 /// Download, verify and unpack the pinned engine, start it, and install

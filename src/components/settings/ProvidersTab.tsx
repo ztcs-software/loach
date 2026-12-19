@@ -4,8 +4,8 @@
 //! and removed, each with its own API key in the OS keyring; and one
 //! Anthropic connection, with a key or this computer's Anthropic sign-in.
 
-import { useRef, useState } from "react";
-import { ChevronDown, Loader2, Play, Plug, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, FolderOpen, Loader2, Play, Plug, Plus, RotateCw, Square, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -17,6 +17,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { EngineSetup } from "@/components/EngineSetup";
+import { backendLabel, engineUsable, formatBytes } from "@/lib/engineSetup";
+import { useEngineStore } from "@/stores/engineStore";
 import {
   ANTHROPIC_FALLBACKS_URL,
   ANTHROPIC_KEY_URL,
@@ -28,7 +31,15 @@ import { ConnTestResult, type ConnTestState } from "@/components/settings/ConnTe
 import { SectionTitle, baseUrlProblem } from "@/components/settings/shared";
 import { needsDefaultModel } from "@/lib/modelChoice";
 import { PROVIDER_PRESETS, presetOf, type ProviderPreset } from "@/lib/providerPresets";
-import { openExternal, providerTest } from "@/lib/tauri";
+import {
+  builtinModelsStorage,
+  engineOpenLogs,
+  engineStart,
+  engineStop,
+  engineUninstall,
+  openExternal,
+  providerTest,
+} from "@/lib/tauri";
 import { useModelsStore } from "@/stores/modelsStore";
 import { suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -109,10 +120,10 @@ export function ProvidersTab() {
         The servers Loach sends chats to. Each model picker lists the models of every connection switched on here.
       </p>
 
+      <EngineCard connection={connections.find((c) => c.kind === "builtin")} />
+
       {connections.map((c) =>
-        c.kind === "builtin" ? (
-          <BuiltinCard key={c.id} connection={c} />
-        ) : c.kind === "anthropic" ? (
+        c.kind === "builtin" ? null : c.kind === "anthropic" ? (
           <AnthropicCard key={c.id} connection={c} />
         ) : (
           <ConnectionCard key={c.id} connection={c} />
@@ -205,15 +216,53 @@ function TestButton({ test, disabled, onClick }: { test: ConnTestState; disabled
   );
 }
 
-/** The built-in engine's connection: there while an engine is installed. No
- *  URL (its port changes with every launch) and no key; it can be renamed
- *  and switched off. Its status, models folder and uninstall live on the
- *  engine's own card. */
-function BuiltinCard({ connection: c }: { connection: ProviderConnection }) {
+/** What the engine is doing, in a few words. */
+function engineState(status: ReturnType<typeof useEngineStore.getState>["status"]): string {
+  switch (status?.state) {
+    case "ready":
+      return "Running";
+    case "starting":
+      return "Starting…";
+    case "stopped":
+      return "Stopped — it starts when a chat needs it";
+    case "failed":
+      return `Stopped after an error: ${status.error}`;
+    case "installing":
+      return "Installing…";
+    default:
+      return "";
+  }
+}
+
+/**
+ * The built-in engine: its setup while it isn't installed (the same screen
+ * onboarding shows), else how it's doing — running or stopped, its version
+ * and llama.cpp build, its models folder — with Start / Stop, its logs, an
+ * update when this Loach pins a newer engine, and Uninstall. Its connection
+ * (there while it's installed) can be renamed and switched off here too.
+ */
+function EngineCard({ connection: c }: { connection: ProviderConnection | undefined }) {
+  const status = useEngineStore((s) => s.status);
+  const setStatus = useEngineStore((s) => s.setStatus);
   const save = useProvidersStore((s) => s.save);
-  const [name, setName] = useState(c.name);
+  const { confirm } = useConfirm();
+  const [name, setName] = useState(c?.name ?? "Built-in");
   const [busy, setBusy] = useState(false);
+  const [storage, setStorage] = useState<{ path: string; bytes: number } | null>(null);
+  const usable = engineUsable(status);
+
+  useEffect(() => {
+    if (c) setName(c.name);
+  }, [c]);
+  useEffect(() => {
+    if (!usable) return;
+    void builtinModelsStorage()
+      .then(setStorage)
+      .catch(() => setStorage(null));
+  }, [usable]);
+
   const persist = async (fields: { name: string; enabled: boolean }) => {
+    if (!c) return;
     setBusy(true);
     try {
       const saved = await save({ id: c.id, base_url: "", ...fields });
@@ -225,31 +274,143 @@ function BuiltinCard({ connection: c }: { connection: ProviderConnection }) {
       setBusy(false);
     }
   };
+
+  const run = async (what: string, action: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      toastError(what, e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onUninstall = async (removeModels: boolean) => {
+    const ok = await confirm({
+      title: removeModels ? "Uninstall the engine and delete its models?" : "Uninstall the built-in engine?",
+      body: removeModels
+        ? `The engine, its llama.cpp build and every downloaded model${storage ? ` (${formatBytes(storage.bytes)})` : ""} are deleted from this computer. Chats keep their messages.`
+        : "The engine and its llama.cpp build are deleted; downloaded models stay, for a later reinstall. Chats keep their messages.",
+      confirmLabel: "Uninstall",
+      destructive: true,
+    });
+    if (!ok) return;
+    await run("Couldn't uninstall the engine", async () => setStatus(await engineUninstall(removeModels)));
+  };
+
+  const running = status?.state === "ready" || status?.state === "starting";
   return (
     <Card>
       <div className="flex items-center gap-2">
-        <Input
-          aria-label="Connection name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={() => {
-            if (name.trim() && name.trim() !== c.name) void persist({ name: name.trim(), enabled: c.enabled });
-          }}
-          className="h-8 max-w-[240px] font-medium"
-        />
-        <KindTag kind={c.kind} />
-        <div className="ml-auto flex items-center gap-2">
-          <Switch
-            checked={c.enabled}
-            disabled={busy}
-            onCheckedChange={(next) => void persist({ name: c.name, enabled: next })}
-            aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+        {c ? (
+          <Input
+            aria-label="Connection name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => {
+              if (name.trim() && name.trim() !== c.name) void persist({ name: name.trim(), enabled: c.enabled });
+            }}
+            className="h-8 max-w-[240px] font-medium"
           />
-        </div>
+        ) : (
+          <span className="text-[13px] font-medium">Built-in engine</span>
+        )}
+        <KindTag kind="builtin" />
+        {c && (
+          <div className="ml-auto flex items-center gap-2">
+            <Switch
+              checked={c.enabled}
+              disabled={busy}
+              onCheckedChange={(next) => void persist({ name: c.name, enabled: next })}
+              aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+            />
+          </div>
+        )}
       </div>
       <p className="text-xs text-foreground/50">
         Loach's own engine (Lemonade running llama.cpp), on this computer. It starts when a chat needs it.
       </p>
+
+      {!usable || status?.update_available ? (
+        <EngineSetup />
+      ) : (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+            <dt className="text-foreground/50">Status</dt>
+            <dd className="min-w-0 break-words">{engineState(status)}</dd>
+            <dt className="text-foreground/50">Version</dt>
+            <dd>Lemonade {status?.version} · llama.cpp for {backendLabel(status?.backend ?? "")}</dd>
+            {storage && (
+              <>
+                <dt className="text-foreground/50">Models</dt>
+                <dd className="min-w-0 break-all">
+                  {formatBytes(storage.bytes)} in <span className="font-mono text-xs">{storage.path}</span>
+                </dd>
+              </>
+            )}
+          </dl>
+          <div className="flex flex-wrap items-center gap-2">
+            {running ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void run("Couldn't stop the engine", async () => setStatus(await engineStop()))}
+                  className="gap-1.5"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Stop
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    void run("Couldn't restart the engine", async () => {
+                      await engineStop();
+                      setStatus(await engineStart());
+                    })
+                  }
+                  className="gap-1.5"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  Restart
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void run("Couldn't start the engine", async () => setStatus(await engineStart()))}
+                className="gap-1.5"
+              >
+                <Play className="h-3.5 w-3.5" />
+                Start
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => void run("Couldn't open the logs", engineOpenLogs)} className="gap-1.5">
+              <FolderOpen className="h-3.5 w-3.5" />
+              Open logs
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="ghost" disabled={busy} className="gap-1.5 text-foreground/60">
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Uninstall
+                  <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem onSelect={() => void onUninstall(false)}>Uninstall, keep the models</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void onUninstall(true)}>Uninstall and delete the models</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </>
+      )}
     </Card>
   );
 }

@@ -129,6 +129,48 @@ pub struct EngineStatus {
     pub backend: Option<String>,
 }
 
+/// What an install would download, and where it would go, for the setup
+/// screen to say before anything downloads (plan 5, step 2).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EnginePlan {
+    /// The Lemonade version this build pins.
+    pub version: String,
+    /// The engine archive's size, from `github.com/<engine_repo>`.
+    pub engine_bytes: u64,
+    pub engine_repo: String,
+    /// The llama.cpp builds the engine may pick for this machine, also from
+    /// GitHub: per backend, its smallest and largest archive.
+    pub backends: Vec<BackendSize>,
+    /// Where the engine and its llama.cpp go.
+    pub folder: String,
+    /// Where models go.
+    pub models_folder: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BackendSize {
+    pub backend: String,
+    pub min_bytes: u64,
+    pub max_bytes: u64,
+}
+
+/// `target`'s backends as [`BackendSize`]s: the GPU ones first, CPU last.
+fn backend_sizes(target: &Target) -> Vec<BackendSize> {
+    let rank = |b: &str| ["cuda", "rocm-stable", "metal", "vulkan", "cpu"].iter().position(|x| *x == b).unwrap_or(9);
+    let mut out: Vec<BackendSize> = Vec::new();
+    for a in &target.backends {
+        match out.iter_mut().find(|b| b.backend == a.backend) {
+            Some(b) => {
+                b.min_bytes = b.min_bytes.min(a.size);
+                b.max_bytes = b.max_bytes.max(a.size);
+            }
+            None => out.push(BackendSize { backend: a.backend.clone(), min_bytes: a.size, max_bytes: a.size }),
+        }
+    }
+    out.sort_by_key(|b| (rank(&b.backend), b.backend.clone()));
+    out
+}
+
 /// What moves the state machine. Every change goes through [`next`], so its
 /// tests cover the rules the engine runs by.
 #[derive(Debug, Clone)]
@@ -862,6 +904,21 @@ impl Engine {
 
     // ---------- models ----------
 
+    /// What an install would download and where it would go; `None` where
+    /// there's no build for this platform.
+    pub fn plan(&self) -> Option<EnginePlan> {
+        let target = self.target?;
+        let m = manifest();
+        Some(EnginePlan {
+            version: m.lemonade.version.clone(),
+            engine_bytes: target.engine.size,
+            engine_repo: m.lemonade.repo.clone(),
+            backends: backend_sizes(target),
+            folder: self.dirs.engine().display().to_string(),
+            models_folder: self.dirs.models().display().to_string(),
+        })
+    }
+
     /// The folder `lemond` keeps models in (its `models_dir`).
     pub fn models_dir(&self) -> PathBuf {
         self.dirs.models()
@@ -1211,6 +1268,24 @@ impl From<InstallProgress> for crate::stream::AdminEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_plan_sizes_each_backend_from_the_manifest_gpu_first() {
+        let target = manifest().target("windows-x64").expect("windows target");
+        let sizes = backend_sizes(target);
+        assert_eq!(sizes.first().map(|b| b.backend.as_str()), Some("cuda"));
+        assert_eq!(sizes.last().map(|b| b.backend.as_str()), Some("cpu"));
+        for b in &sizes {
+            assert!(b.min_bytes > 0 && b.min_bytes <= b.max_bytes, "{b:?}");
+            let listed: Vec<u64> = target.backends.iter().filter(|a| a.backend == b.backend).map(|a| a.size).collect();
+            assert_eq!(Some(b.min_bytes), listed.iter().copied().min());
+            assert_eq!(Some(b.max_bytes), listed.iter().copied().max());
+        }
+        // Each backend once.
+        let mut names: Vec<&str> = sizes.iter().map(|b| b.backend.as_str()).collect();
+        names.dedup();
+        assert_eq!(names.len(), sizes.len());
+    }
     use EngineState as S;
 
     fn crash(retrying: bool) -> Event {

@@ -48,7 +48,7 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Local LLM chat client",
-    "longDescription": "Loach is a native desktop chat client for local and OpenAI-compatible LLMs with a developer-focused UI.",
+    "longDescription": "Loach is a native desktop chat client for LLMs: models on your computer with its built-in engine or Ollama, or Anthropic and OpenAI-compatible APIs, with a developer-focused UI.",
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"

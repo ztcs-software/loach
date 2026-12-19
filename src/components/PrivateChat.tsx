@@ -478,8 +478,8 @@ function PrivateChatBody() {
                 ? "Only models on this machine can be used here: the built-in engine's and Ollama's."
                 : `Only the built-in engine's models and Ollama's can be used here; messages to Ollama go to its server at ${ollamaBaseUrl}.`
               : isLoopbackUrl(ollamaBaseUrl)
-                ? "Only local Ollama models can be used here."
-                : `Only Ollama models can be used here, and messages go to the Ollama server at ${ollamaBaseUrl}.`}
+                ? "Only models on this machine can be used here: Ollama's, or the built-in engine's once it's set up in Settings → Providers."
+                : `Only Ollama's models can be used here, and messages go to its server at ${ollamaBaseUrl}. The built-in engine's can too, once it's set up in Settings → Providers.`}
           </p>
         </div>
       </div>

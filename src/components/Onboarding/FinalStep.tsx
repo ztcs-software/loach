@@ -2,6 +2,7 @@ import { PartyPopper } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
 import { useModelsStore } from "@/stores/modelsStore";
+import { isLocalProvider } from "@/stores/providersStore";
 import { useOnboardingStore } from "@/stores/onboardingStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -30,15 +31,18 @@ export function FinalStep({ onClose }: { onClose: () => void }) {
     (s) => s.setPendingOpenModelPicker,
   );
   const downloading = useLivePulls().length > 0;
+  // A download that failed or was cancelled, and no local model (the
+  // built-in engine's or Ollama's) to chat with instead.
   const stalled = useModelsStore(
     (s) =>
-      !s.models.some((m) => m.provider === "ollama") &&
+      !s.models.some((m) => isLocalProvider(m.provider)) &&
       Object.values(s.runs).some(
         (r) => r.kind === "pull" && (r.finished === "error" || r.finished === "cancelled"),
       ),
   );
-  const onOpenAI = useSettingsStore((s) => s.default_provider === "openai" && !!s.default_model);
-  const noModel = !downloading && stalled && !onOpenAI;
+  // A verified API connection set the default: it has a model without one.
+  const onApi = useSettingsStore((s) => !!s.default_model && !isLocalProvider(s.default_provider));
+  const noModel = !downloading && stalled && !onApi;
 
   const handleStart = async () => {
     // Arm the picker before complete() runs — complete() creates the
@@ -75,8 +79,8 @@ export function FinalStep({ onClose }: { onClose: () => void }) {
         <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-foreground/60">
           {noModel ? (
             <>
-              There's no model to chat with yet. Go back to pick or pull one —
-              or finish now and get one later from the Models page.
+              There's no model to chat with yet. Go back to pick or download
+              one — or finish now and get one later from the Models page.
             </>
           ) : downloading ? (
             <>

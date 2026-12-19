@@ -699,6 +699,7 @@ pub fn run() {
             commands::updater_supported,
             commands::open_in_vscode,
             commands::engine_status,
+            commands::engine_plan,
             commands::engine_install,
             commands::engine_install_cancel,
             commands::engine_start,

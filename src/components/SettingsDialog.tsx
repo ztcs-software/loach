@@ -245,7 +245,9 @@ export function SettingsDialog() {
                   </div>
                 </div>
                 <p className="text-sm leading-relaxed text-foreground/75">
-                  A native AI desktop workspace for local and remote LLMs with Ollama and OpenAI-compatible API support.
+                  A native AI desktop workspace for local and remote LLMs: models on this computer with its built-in
+                  engine (Lemonade running llama.cpp) or Ollama, and Anthropic, OpenAI, Gemini or any
+                  OpenAI-compatible API.
                 </p>
                 <Separator />
                 <div className="flex flex-wrap gap-2">

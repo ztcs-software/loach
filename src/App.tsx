@@ -76,13 +76,14 @@ import { ToastHost } from "@/components/ToastHost";
 import { ConfirmDialogHost } from "@/components/ConfirmDialog";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
-import { RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
+import { Cpu, RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
 import { installedIn, modelSettingsLayer, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { connectionOf, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { chatCancelAll, modelPreload, ollamaStart, onEngineStatus } from "@/lib/tauri";
+import { useEngineStore } from "@/stores/engineStore";
 import { logger } from "@/lib/logger";
 import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
@@ -395,7 +396,9 @@ export default function App() {
   useEffect(() => {
     if (!securityHydrated || !unlocked) return;
     let wasReady: boolean | null = null;
+    void useEngineStore.getState().hydrate();
     const unlisten = onEngineStatus((status) => {
+      useEngineStore.getState().setStatus(status);
       // The backend adds or removes the row before it sends the status.
       if (status.state === "installing") return;
       const installed = status.version !== null;
@@ -909,6 +912,50 @@ function HeroComposer() {
             </button>
           </div>
         )}
+        <BuiltinOfferCard />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The one-time "Built-in engine available" card (A4): installs that set up
+ * another provider aren't moved onto the built-in engine, they're told about
+ * it, once. Shown while the engine can run here and isn't installed; Set it
+ * up opens the engine's setup in Settings → Providers, and either button
+ * puts the card away for good (`builtin_offer_dismissed`).
+ */
+function BuiltinOfferCard() {
+  const hydrated = useSettingsStore((s) => s.hydrated);
+  const dismissed = useSettingsStore((s) => s.builtin_offer_dismissed);
+  const notInstalled = useEngineStore((s) => s.status?.state === "not_installed");
+  if (!hydrated || dismissed || !notInstalled) return null;
+  const dismiss = () => void useSettingsStore.getState().update("builtin_offer_dismissed", true);
+  return (
+    <div className="mx-auto mt-8 flex max-w-xl items-start gap-3 rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3.5 text-left">
+      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <Cpu className="h-4 w-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-medium">Built-in engine available</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-foreground/60">
+          Loach can now run models on this computer by itself, without a separate app: it downloads its own engine
+          (Lemonade with llama.cpp) once you say so. Your current setup stays as it is.
+        </p>
+        <div className="mt-2.5 flex gap-2">
+          <Button
+            size="sm"
+            onClick={() => {
+              dismiss();
+              useUIStore.getState().openSettingsTab("providers");
+            }}
+          >
+            Set it up
+          </Button>
+          <Button size="sm" variant="ghost" onClick={dismiss}>
+            Not now
+          </Button>
+        </div>
       </div>
     </div>
   );
