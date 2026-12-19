@@ -70,8 +70,8 @@
 
   const SETTINGS = {
     onboarding_completed: "true",
-    default_provider: "ollama",
-    default_model: "gemma4:12b",
+    default_provider: "builtin",
+    default_model: "Qwen3.5-9B-GGUF",
     calculate_tool_enabled: "true",
     plan_checklist_enabled: "true",
     delegate_enabled: "true",
@@ -232,11 +232,35 @@
       vram_bytes: 8 * 2 ** 30,
       gpu_name: "GPU",
     }),
-    // The connections are the browser preview's (Ollama and OpenAI); only
-    // Ollama serves a model.
+    // One connection, the built-in engine (its row as the engine install
+    // adds it), running and serving one model.
+    providersList: async () => [
+      {
+        id: "builtin", kind: "builtin", preset: null, name: "Built-in", base_url: "",
+        enabled: true, sort_order: -1, options_json: null, created_at: NOW, updated_at: NOW,
+      },
+    ],
+    engineStatus: async () => ({
+      state: "ready",
+      port: 13305,
+      version: "2026.51.5",
+      pinned_version: "2026.51.5",
+      update_available: false,
+      backend: "cuda",
+    }),
     providerModels: async (id) =>
-      id === "ollama"
-        ? [{ id: "gemma4:12b", label: "gemma4:12b", provider: "ollama", family: "gemma4", size: 8.1e9 }]
+      id === "builtin"
+        ? [
+            {
+              id: "Qwen3.5-9B-GGUF",
+              label: "Qwen3.5-9B-GGUF",
+              provider: "builtin",
+              family: null,
+              size: 6.88 * 2 ** 30,
+              capabilities: ["thinking", "tools", "vision"],
+              context_max: 262144,
+            },
+          ]
         : [],
     modelDetails: async () => ({
       modelfile: null,
@@ -244,9 +268,9 @@
       template: null,
       system: null,
       license: null,
-      details: { family: "gemma4", parameter_size: "12B", quantization_level: "Q4_K_M" },
-      model_info: { "gemma4.context_length": 131072 },
-      capabilities: ["completion", "tools", "vision"],
+      details: { family: "qwen35", parameter_size: "9B", quantization_level: "Q4_K_M" },
+      model_info: { "qwen35.context_length": 262144 },
+      capabilities: ["completion", "tools", "vision", "thinking"],
     }),
     listAgents: async () => AGENTS.map((a) => ({ ...a })),
     startChatStream: async (request, onEvent) => {

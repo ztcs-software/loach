@@ -77,6 +77,13 @@ const MAPPINGS: Mapping[] = [
     match: ["tls", "ssl", "certificate", "invalid peer", "x509"],
     build: () => "TLS/certificate error. The endpoint's HTTPS configuration may be broken.",
   },
+  // The server went away mid-reply (the built-in engine or Ollama crashed or
+  // was stopped): reqwest reports the cut-off body as a decoding error. The
+  // built-in engine restarts on its own, so sending again is the fix.
+  {
+    match: ["error decoding response body"],
+    build: () => "the connection dropped during the reply. Send again to retry.",
+  },
   // HTTP status codes. Order matters: we want `429` to match before
   // `400-4xx` if we ever add a generic bucket. Currently each row is exact.
   {

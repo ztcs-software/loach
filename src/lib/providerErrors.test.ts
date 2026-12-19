@@ -84,6 +84,15 @@ describe("formatProviderError", () => {
     expect(out).toContain("too long for this model's context window");
   });
 
+  it("says so when the server went away mid-reply", () => {
+    // What a reply read when the built-in engine was killed during it.
+    const out = formatProviderError({
+      provider: "builtin", label: "Built-in",
+      raw: "stream error: error decoding response body",
+    });
+    expect(out).toBe("Built-in — the connection dropped during the reply. Send again to retry.");
+  });
+
   it("keeps the raw message on fallthrough, stripping a leading 'Error: '", () => {
     const out = formatProviderError({ provider: "ollama", label: "Ollama", raw: "Error: kaboom xyz" });
     expect(out).toBe("Ollama — kaboom xyz");

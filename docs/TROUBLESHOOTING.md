@@ -10,6 +10,62 @@ that reproduce it are usually enough to file a useful bug report.
 
 ## 1. Providers and connections
 
+### The built-in engine won't install
+
+**Problem.** **Install** on the built-in engine (in onboarding, or on its
+card in **Settings → Providers**) stops with an error.
+
+**Solution.** The setup names what went wrong; each case has its own fix,
+and **Connect a provider instead** is always there.
+
+- **Couldn't download the engine** — no internet connection, or GitHub
+  couldn't be reached. Check the connection (and any proxy or firewall
+  that blocks `github.com`), then **Try again**.
+- **The download didn't match what Loach expects** — nothing was
+  installed. Try again; if it keeps happening, something on the network
+  (a proxy that rewrites downloads) is changing the files.
+- **Something blocked the engine** — security software stopped or
+  quarantined it. Allow the engine folder the setup names (on Windows,
+  `%LOCALAPPDATA%\dev.loach.app\engine`), then try again.
+- **The engine couldn't open a local port** — another program holds the
+  ports it tried. Try again in a moment, or restart Loach.
+- **Not enough disk space** — free up space on that drive. The llama.cpp
+  build for an NVIDIA GPU is about 500–640 MB, before any model.
+
+Cancelling partway is safe: nothing is left half-installed. A cancel during
+the llama.cpp step leaves the engine installed, and its card offers
+**Finish setting up**.
+
+### "This computer can't run the built-in engine"
+
+**Problem.** Onboarding's **Built-in engine** card is greyed out, or the
+setup shows this message with a reason.
+
+**Solution.** On Linux the engine needs glibc 2.38 or newer, OpenSSL 3 and
+libdrm: Ubuntu 24.04, Debian 13, Fedora 39 or newer. The reason names what's
+missing:
+
+- **glibc** or **a newer C++ runtime** — the distribution is too old
+  (Ubuntu 22.04, Debian 12, RHEL 9 and their derivatives). Use Ollama or an
+  API provider there.
+- **OpenSSL 3** — on Fedora 45 and newer, install `openssl3-libs`
+  (`sudo dnf install openssl3-libs`), then press **Install** again.
+- **libdrm** — install `libdrm` (`libdrm-amdgpu1` on Debian and Ubuntu).
+
+The built-in engine isn't available on Intel Macs, Windows on ARM or Linux
+on ARM.
+
+### The built-in engine stopped after an error
+
+**Problem.** Its card in **Settings → Providers** reads **Stopped after an
+error**, or replies fail with "The built-in engine stopped answering".
+
+**Solution.** The engine restarts by itself after a crash, three times; after
+that it waits for you. Press **Start** on its card. **Open logs** opens the
+folder with `lemond.log`, which says why it stopped — include the end of it
+in a bug report. A model that doesn't fit in memory is a common cause:
+pick a smaller one, or a smaller context length.
+
 ### Ollama is installed but Loach can't see it
 
 **Problem.** **Test connection** in **Settings → Providers** says
@@ -33,13 +89,15 @@ the model dropdown is empty even though `ollama list` works in a terminal.
    connections on the chosen port and that `OLLAMA_HOST=0.0.0.0` is set on
    the server side (Ollama binds to localhost by default).
 
-### OpenAI says "invalid key" or returns 401
+### An API connection says "invalid key" or returns 401
 
-**Problem.** You added an OpenAI key but every request fails with 401.
+**Problem.** You added a key to an OpenAI-compatible connection (OpenAI,
+Gemini, OpenRouter, …) but every request fails with 401.
 
 **Solution.**
 
-1. Re-enter the key under **OpenAI API key** in **Settings → Providers**.
+1. Re-enter the key on that connection's card in **Settings → Providers**
+   (each connection has its own).
    Keys are stored in the operating system's credential store, not on
    disk. Leading and trailing spaces are trimmed before saving, so a
    sloppy copy-paste isn't the problem — a truncated one can be.
@@ -48,8 +106,8 @@ the model dropdown is empty even though `ollama list` works in a terminal.
 3. If you're using a custom OpenAI-compatible endpoint (vLLM, LM Studio,
    LiteLLM, OpenRouter, Groq), make sure the **API base URL** is the one
    its docs give — usually ending in `/v1` (LiteLLM's is
-   `http://localhost:4000`; the presets dropdown next to the field fills
-   in the common ones) — and that the endpoint accepts the same
+   `http://localhost:4000`; **Add a connection** fills in the common ones
+   from its presets) — and that the endpoint accepts the same
    `Authorization: Bearer …` header the real OpenAI API uses.
 4. A server on another machine reached over plain `http://` never gets the
    key: Loach only sends it over `https://`, or over `http://` to this
@@ -59,9 +117,36 @@ the model dropdown is empty even though `ollama list` works in a terminal.
    ("API key withheld because the base URL is http:// to another
    machine") rather than "API key invalid or expired".
 
+### A Gemini or OpenRouter connection lists no models
+
+**Problem.** The connection is switched on, but no models appear and the
+Models page shows no section for it.
+
+**Solution.** A hosted preset (OpenAI, Google Gemini, OpenRouter) is asked
+for its models only once it has a key — without one it could only answer
+401. Save the key on its card; the models appear once it's stored.
+
+### Anthropic says the credentials aren't accepted
+
+**Problem.** Replies or **Test connection** on the Anthropic card fail with
+"Anthropic didn't accept the credentials".
+
+**Solution.**
+
+1. With an API key: re-enter it on the Anthropic card in **Settings →
+   Providers** (keys are created in the Claude Console), and check it
+   hasn't been revoked or expired.
+2. With **Use this computer's Anthropic sign-in**: run `ant auth login` in a
+   terminal again (a sign-in expires), or check `ANTHROPIC_API_KEY` in the
+   environment Loach starts in — an app started from the Start menu or the
+   Dock doesn't see variables set only in a terminal. Then press **Test
+   connection**.
+3. "Anthropic's rate limit was reached" and "Anthropic is overloaded" are
+   temporary: wait a moment and send again.
+
 ### Key won't save on Linux
 
-**Problem.** Saving the OpenAI key throws an error, or when you reopen
+**Problem.** Saving an API key throws an error, or when you reopen
 Settings the key field shows the `sk-…` placeholder instead of
 `•••••••• (stored)`. (The field itself is always blank — a saved key is
 never shown back.)
@@ -80,11 +165,12 @@ no Secret Service running.
 
 ### Models list shows no models
 
-**Problem.** Ollama is reachable but the list is empty.
+**Problem.** The built-in engine or Ollama is running but its list is empty.
 
-**Solution.** You haven't pulled any models yet. In the **Models** tab, click
-**Pull model**, type a tag (for example `llama3.1:8b`), and wait for the
-download to finish. The list refreshes automatically.
+**Solution.** You haven't downloaded any models yet. In the **Models** tab,
+download one from **Recommended for this machine** (built-in engine) or
+click **Pull model** and type a tag (Ollama, for example `llama3.1:8b`), and
+wait for the download to finish. The list refreshes automatically.
 
 ---
 
@@ -1039,49 +1125,55 @@ wakes.
 
 ---
 
-## 9. Models editor
+## 9. Models and Model settings
 
-### "Save as new model" rejects my Modelfile
+### "Save as new model" and "Duplicate" are gone
 
-**Problem.** Saving a derived model fails with a validation error.
+**Problem.** The Modelfile editor from Loach 1.8 isn't there any more.
 
-**Solution.** The editor refuses Modelfiles that could smuggle extra
-directives.
+**Solution.** Per-model customization is now **Model settings**: open any
+model on the **Models** page (on any connection) to set its system prompt,
+Thinking default and parameters, stored in Loach. Models you made with
+**Save as** or **Duplicate** in 1.8 stay in Ollama, keep listing and
+chatting, and their Modelfile values still apply as their defaults. To make
+a new Modelfile-based model, use `ollama create` in a terminal.
 
-- The **base tag** must only contain letters, digits, `.`, `_`, `/`, or
-  `-`, plus one `:` before the tag (so `llama3.1:8b` and a Hugging Face
-  pull such as `hf.co/user/repo:Q4_K_M` are fine); a private registry's
-  `host:port/` prefix is accepted too. No spaces, no quotes, no empty path
-  segments (`a//b`, or a leading or trailing `/`), and 255 characters at
-  most.
-- The **SYSTEM** and **TEMPLATE** bodies cannot contain `"""`. If you need
-  a triple-quote in your system prompt, rephrase.
-- **Save as new model** writes under the tag you type. If a model with that
-  tag already exists — or the tag is the base model's own — Loach asks
-  before replacing it; pick a tag that isn't taken if you want to keep the
-  old one.
-
-### A model pull is stuck
+### A model download is stuck
 
 **Problem.** The progress chip is hanging at the same percentage.
 
 **Solution.**
 
-1. Click the ✕ on the progress chip and start the pull again.
-2. Confirm Ollama is still reachable — when it isn't, the model picker in
-   the chat header shows an amber warning next to **Ollama**, "Not
-   running" and a **Start Ollama** button, and **Settings → Providers →
-   Test connection** checks the base URL.
-3. Check disk space on the drive Ollama uses for its model cache.
+1. Pause the download and resume it, or cancel it and start it again:
+   both the built-in engine and Ollama keep what they already fetched, so
+   it resumes from there.
+2. For Ollama, confirm it's still reachable — when it isn't, the model
+   picker in the chat header shows an amber warning next to **Ollama**,
+   "Not running" and a **Start Ollama** button.
+3. Check disk space on the drive the models go to (the built-in engine's
+   models folder is on its card in **Settings → Providers**).
+4. A built-in download that was paused when Loach closed isn't listed
+   after a restart, but its files stay: downloading the same model again
+   resumes from them.
+
+### A model disappeared while another downloads
+
+**Problem.** A built-in model from a Hugging Face repository drops out of
+the lists while you download another quantization of the same repository.
+
+**Solution.** The engine counts that repository as incomplete while the
+second download runs or sits paused. Finish the download, or remove it
+(**Remove** on its row), and the model is back.
 
 ### Can't delete a model
 
 **Problem.** Delete fails with a *Couldn't delete model* toast.
 
-**Solution.** The toast quotes Ollama's own error — Loach never blocks a
-delete itself. Check that Ollama is still reachable (the chat-header model
-picker shows an amber warning and "Not running" when it isn't) and that
-the tag matches what `ollama list` shows, then retry from the Models tab.
+**Solution.** The toast quotes the provider's own error — Loach never blocks
+a delete itself. For Ollama, check that it's still reachable and that the tag
+matches what `ollama list` shows, then retry from the Models tab. For the
+built-in engine, delete it from **Settings → Data → Storage** if the Models
+page can't.
 
 ---
 

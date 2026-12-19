@@ -173,6 +173,18 @@ describe("rankChatModels", () => {
     ]);
   });
 
+  it("moves Gemini's music, video, robotics and live-audio models behind its chat models", () => {
+    const ranked = rankChatModels([
+      m("models/lyria-3"),
+      m("models/veo-4.0-generate"),
+      m("models/gemini-3.8-flash-live"),
+      m("models/gemini-robotics-er-2"),
+      m("models/genie-4"),
+      m("models/gemini-3.8-flash"),
+    ]);
+    expect(ranked[0].id).toBe("models/gemini-3.8-flash");
+  });
+
   it("preserves the endpoint's order within each group", () => {
     const ranked = rankChatModels([m("zeta"), m("alpha"), m("mid")]);
     expect(ranked.map((x) => x.id)).toEqual(["zeta", "alpha", "mid"]);

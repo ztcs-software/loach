@@ -167,6 +167,17 @@ describe("which connections the model listing asks", () => {
     expect(isListable(conn("openai", { enabled: false }), { openai: true })).toBe(false);
   });
 
+  it("asks a hosted preset only with a key, unless it points somewhere else", () => {
+    const gemini = conn("gemini", { preset: "gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai/" });
+    expect(isListable(gemini, {})).toBe(false);
+    expect(isListable(gemini, { gemini: true })).toBe(true);
+    const openrouter = conn("openrouter", { preset: "openrouter", base_url: "https://openrouter.ai/api/v1/" });
+    expect(isListable(openrouter, {})).toBe(false);
+    // A preset connection moved to a local server is judged by its URL.
+    expect(isListable(conn("openai", { preset: "openai", base_url: "http://localhost:1234/v1" }), {})).toBe(true);
+    expect(isListable(conn("lan", { preset: "lmstudio", base_url: "http://localhost:1234/v1" }), {})).toBe(true);
+  });
+
   it("asks Anthropic once it has a key or this computer's sign-in", () => {
     const anthropic = (fields: Partial<ProviderConnection> = {}) =>
       conn("anthropic", { kind: "anthropic", base_url: "https://api.anthropic.com", ...fields });

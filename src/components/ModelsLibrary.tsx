@@ -30,6 +30,7 @@ import {
 import { useConfirm } from "@/components/ConfirmDialog";
 import { FitBadge } from "@/components/FitBadge";
 import { useChatStore } from "@/stores/chatStore";
+import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import type { AdminProgress } from "@/stores/modelsStore";
 import { useProvidersStore } from "@/stores/providersStore";
@@ -72,6 +73,9 @@ export function ModelsLibrary() {
   }, [hydrate]);
 
   const shown = connections.filter((c) => c.enabled);
+  // The built-in engine has no section until it's installed (no row): say
+  // where it's set up instead, where this system can run it.
+  const engineOffer = useEngineStore((s) => s.status?.state === "not_installed");
 
   return (
     <Page>
@@ -95,6 +99,19 @@ export function ModelsLibrary() {
       )}
 
       <div className="space-y-12">
+        {engineOffer && (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">
+            <div className="min-w-0">
+              <p className="text-[15px] font-semibold tracking-tight">Built-in engine</p>
+              <p className="mt-1 text-[13px] text-foreground/60">
+                Run models on this computer without a separate app. Loach downloads its engine once you set it up.
+              </p>
+            </div>
+            <Button variant="outline" onClick={() => useUIStore.getState().openSettingsTab("providers")}>
+              Set it up in Settings
+            </Button>
+          </section>
+        )}
         {shown.map((c) =>
           c.kind === "builtin" ? (
             <BuiltinSection key={c.id} connection={c} host={host} />

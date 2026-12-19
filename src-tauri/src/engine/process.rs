@@ -1,7 +1,8 @@
 //! Running `lemond`: a fresh loopback port and fresh keys each launch, the
 //! process adopted into a Windows job / Unix process group so every
-//! `llama-server` it starts goes with it, a health wait, the restart policy
-//! for crashes, and the Linux gate (D9).
+//! `llama-server` it starts goes with it, a watchdog pipe so it shuts down
+//! when Loach dies on Linux and macOS, a health wait, the restart policy for
+//! crashes, and the Linux gate (D9).
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -103,6 +104,74 @@ pub struct Spawned {
     pub child: tokio::process::Child,
     pub tree: ProcessTree,
     pub output: OutputTail,
+    /// Held for as long as the process should run (Unix).
+    pub watchdog: Watchdog,
+}
+
+/// The write end of `lemond`'s watchdog pipe (`--watchdog-fd`), on Linux and
+/// macOS. `lemond` reads its end until the pipe closes, then shuts itself
+/// down, `llama-server`s included. Loach never writes to it: when Loach
+/// exits, however it exits (a crash, a kill), the OS closes this end. On
+/// Windows the kill-on-close job does the same, so there's nothing to hold.
+pub struct Watchdog {
+    #[cfg(unix)]
+    _write: std::os::fd::OwnedFd,
+}
+
+/// A pipe whose ends no child inherits unless one is opened up for it: on
+/// Linux atomically (`pipe2`), elsewhere set right after, so a process
+/// another thread starts meanwhile could catch one — it would then only keep
+/// the watchdog from firing until that process exits.
+#[cfg(unix)]
+fn cloexec_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let mut fds = [0 as libc::c_int; 2];
+    #[cfg(target_os = "linux")]
+    // SAFETY: `pipe2` writes two fresh descriptors into `fds`.
+    let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
+    #[cfg(not(target_os = "linux"))]
+    // SAFETY: `pipe` writes two fresh descriptors into `fds`.
+    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
+    if rc == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: both were just returned by the call above and nothing else
+    // owns them.
+    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::os::fd::AsRawFd;
+        for fd in [&read, &write] {
+            // SAFETY: `fd` is a valid, open descriptor owned above.
+            if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+    }
+    Ok((read, write))
+}
+
+/// Give the child `cmd` starts the read end of a fresh watchdog pipe as
+/// `--watchdog-fd <n>`; the returned read end is to be dropped once it has
+/// started, the [`Watchdog`] kept.
+#[cfg(unix)]
+fn add_watchdog(cmd: &mut tokio::process::Command) -> std::io::Result<(std::os::fd::OwnedFd, Watchdog)> {
+    use std::os::fd::AsRawFd;
+    let (read, write) = cloexec_pipe()?;
+    let fd = read.as_raw_fd();
+    cmd.arg("--watchdog-fd").arg(fd.to_string());
+    // SAFETY: runs in the child between fork and exec, and calls only
+    // `fcntl`, which is async-signal-safe: it lets the read end survive the
+    // exec, in this child alone.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok((read, Watchdog { _write: write }))
 }
 
 pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawned> {
@@ -133,7 +202,14 @@ pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawn
         // Its own process group, which `ProcessTree` stops as one.
         cmd.process_group(0);
     }
+    #[cfg(unix)]
+    let (watchdog_read, watchdog) = add_watchdog(&mut cmd).context("couldn't set up the engine's watchdog pipe")?;
+    #[cfg(not(unix))]
+    let watchdog = Watchdog {};
     let mut child = cmd.spawn().with_context(|| format!("couldn't start {}", lemond.display()))?;
+    // The child has its copy of the read end; Loach keeps only the write end.
+    #[cfg(unix)]
+    drop(watchdog_read);
     // Adopted at once: `llama-server` starts only when a model loads.
     let tree = ProcessTree::adopt(&child);
     let output = OutputTail::default();
@@ -143,7 +219,7 @@ pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawn
     if let Some(err) = child.stderr.take() {
         tokio::spawn(drain(err, output.clone()));
     }
-    Ok(Spawned { child, tree, output })
+    Ok(Spawned { child, tree, output, watchdog })
 }
 
 /// Keep reading a pipe so `lemond` never blocks on a full one.
@@ -330,6 +406,47 @@ pub async fn test_start(lemond: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stand-in for `lemond`: waits for its watchdog descriptor (the last
+    /// argument, as `add_watchdog` appends it) to close, then says so.
+    #[cfg(unix)]
+    fn watched_child() -> (tokio::process::Child, Watchdog) {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            // `/dev/fd/<n>`, not `<&n`: dash redirects only descriptors 0-9.
+            .arg(r#"for a; do fd="$a"; done; head -c1 "/dev/fd/$fd" >/dev/null; echo closed"#)
+            .arg("sh")
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        let (read, watchdog) = add_watchdog(&mut cmd).expect("pipe");
+        let child = cmd.spawn().expect("sh");
+        drop(read);
+        (child, watchdog)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_engine_hears_loach_go_through_its_watchdog_pipe() {
+        let (mut child, watchdog) = watched_child();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(child.try_wait().expect("status").is_none(), "runs while Loach holds the write end");
+
+        // Another process Loach starts doesn't inherit either end, or it
+        // would keep the pipe open past Loach.
+        let fds = std::process::Command::new("ls").arg("/dev/fd").output().expect("ls");
+        let listed = String::from_utf8_lossy(&fds.stdout);
+        use std::os::fd::AsRawFd;
+        let write_fd = watchdog._write.as_raw_fd().to_string();
+        assert!(!listed.split_whitespace().any(|fd| fd == write_fd), "fd {write_fd} leaked into {listed:?}");
+
+        // Loach gone: the write end closes and the child ends.
+        drop(watchdog);
+        let out = tokio::time::timeout(Duration::from_secs(5), child.wait_with_output())
+            .await
+            .expect("ended once the pipe closed")
+            .expect("output");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "closed");
+    }
 
     #[test]
     fn ports_skip_lemonades_and_ollamas_defaults() {

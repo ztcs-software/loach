@@ -156,15 +156,21 @@ export function useOllamaBaseUrl(): string {
   );
 }
 
-/** Whether to ask `c` for its models: switched on, and either Ollama, or
- *  holding a key, or aimed somewhere other than OpenAI's own API — local
- *  servers (llama-server, LM Studio, vLLM) take no key, while OpenAI without
- *  one can only answer 401. Anthropic: with a key, or with this computer's
- *  sign-in switched on. */
+/** Whether to ask `c` for its models: switched on, and either a local kind,
+ *  or holding a key, or a server that takes none: local servers (llama-server,
+ *  LM Studio, vLLM) don't, while a hosted one without a key can only answer
+ *  401. Hosted means a preset that needs a key (OpenAI, Gemini, OpenRouter)
+ *  still on that preset's URL; anything else is judged by its URL, where only
+ *  OpenAI's own needs a key (1.8's rule). Anthropic: with a key, or with this
+ *  computer's sign-in. */
 export function isListable(c: ProviderConnection, keySet: Record<string, boolean>): boolean {
   if (!c.enabled) return false;
   if (c.kind === "anthropic") return !!keySet[c.id] || anthropicOptions(c).machine_auth;
   // The built-in engine's row exists only while an engine is installed;
   // listing starts it if it's stopped.
-  return isLocalKind(c.kind) || !!keySet[c.id] || c.base_url.trim() !== OPENAI_BASE_URL;
+  if (isLocalKind(c.kind) || keySet[c.id]) return true;
+  const url = c.base_url.trim().replace(/\/+$/, "");
+  const preset = presetOf(c);
+  const hosted = preset?.needs_key && url === preset.base_url.replace(/\/+$/, "");
+  return !hosted && url !== OPENAI_BASE_URL;
 }

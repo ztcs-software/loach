@@ -249,6 +249,25 @@ export function SettingsDialog() {
                   engine (Lemonade running llama.cpp) or Ollama, and Anthropic, OpenAI, Gemini or any
                   OpenAI-compatible API.
                 </p>
+                <p className="text-xs leading-relaxed text-foreground/55">
+                  The built-in engine is{" "}
+                  <button
+                    type="button"
+                    onClick={() => void openExternal("https://github.com/lemonade-sdk/lemonade")}
+                    className="underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    Lemonade
+                  </button>{" "}
+                  (Apache License 2.0), which runs models with{" "}
+                  <button
+                    type="button"
+                    onClick={() => void openExternal("https://github.com/ggml-org/llama.cpp")}
+                    className="underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    llama.cpp
+                  </button>{" "}
+                  (MIT License). Both are downloaded from their GitHub releases when you install the engine.
+                </p>
                 <Separator />
                 <div className="flex flex-wrap gap-2">
                   <Button

@@ -1235,7 +1235,9 @@ fn remove_with_retry(dir: &Path) -> Result<()> {
 /// anything it left running (a `llama-server` orphaned when `lemond` alone
 /// died), and report the exit.
 async fn watch_process(engine: Arc<Engine>, id: u64, spawned: Spawned, exited: watch::Sender<bool>, kill: oneshot::Receiver<()>) {
-    let Spawned { mut child, tree, output } = spawned;
+    // The watchdog's write end lives as long as this does: until after the
+    // process has exited.
+    let Spawned { mut child, tree, output, watchdog: _watchdog } = spawned;
     let status = tokio::select! {
         status = child.wait() => status.ok(),
         _ = kill => {

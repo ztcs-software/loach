@@ -222,7 +222,7 @@ export function recommendVariant<T extends SizedVariant & { tag: string }>(
  *  on purpose: a false positive demotes a model the user may actually want,
  *  and the list is a ranking hint, not a filter — nothing is ever hidden. */
 const NON_CHAT_PATTERN =
-  /(embed|whisper|tts|text-to-speech|speech|transcrib|audio|dall-?e|moderation|rerank|guard|^clip|image)/i;
+  /(embed|whisper|tts|text-to-speech|speech|transcrib|audio|dall-?e|moderation|rerank|guard|^clip|image|lyria|veo|robotics|genie|-live\b)/i;
 
 /**
  * Sort a provider's models so the most plausible chat model comes first,

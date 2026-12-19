@@ -24,6 +24,8 @@ const WRAP = [
   "modelDetails",
   "listAgents",
   "systemInfo",
+  "providersList",
+  "engineStatus",
 ];
 
 function must(code, re, file) {

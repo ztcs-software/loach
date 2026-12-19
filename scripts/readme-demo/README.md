@@ -47,10 +47,10 @@ the system font.
   scripted backend, picks the greeting per scene and always uses the first set
   of suggestion pills. It throws when the code it rewrites has moved; update its
   patterns rather than the app.
-- `backend.js` is that backend: settings, one Ollama model, two saved agents,
-  and the reply for each scene as stream events (text, tool calls, plan,
-  sub-agent text, metrics). The scene is picked from the last user message
-  (`sceneOf`).
+- `backend.js` is that backend: settings, the built-in engine running with one
+  model, two saved agents, and the reply for each scene as stream events
+  (text, tool calls, plan, sub-agent text, metrics). The scene is picked from
+  the last user message (`sceneOf`).
 - `record.mjs` drives headless Chromium on Playwright's fake clock and pins
   CSS animations to it, so every 40 ms frame is exact. No cursor is drawn: hover
   and press states show where it is. Identical frames are merged.
