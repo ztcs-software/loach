@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { TitleBar } from "@/components/TitleBar";
 import { Sidebar } from "@/components/Sidebar";
+import { ShellLight } from "@/components/ShellLight";
 import { ChatHeader } from "@/components/ChatHeader";
 import { ChatCanvas } from "@/components/ChatCanvas";
 import { ChatInput } from "@/components/ChatInput";
@@ -441,6 +442,9 @@ export default function App() {
     }
   }, [rightPanelOpen]);
 
+  // The chat card, which ShellLight leaves unlit.
+  const cardRef = useRef<HTMLDivElement>(null);
+
   // While waiting for the security probe to land, render only the
   // background — no titlebar, no sidebar, no chat. Otherwise users would
   // see a brief flash of the unlocked UI before the lock screen mounts.
@@ -503,13 +507,13 @@ export default function App() {
             would be sent to that chat, saved, and read by its memory
             extractor. The same while onboarding is up: a message typed
             behind the wizard went out to a provider not yet set up. */}
-        <div className="flex min-h-0 flex-1" inert={privateChatOpen || showOnboarding}>
+        <div data-shell className="flex min-h-0 flex-1" inert={privateChatOpen || showOnboarding}>
           <Sidebar />
           {/* Two layers: the title bar, sidebar and Parameters panel sit on
               the app background, and whatever this slot shows is one card in
               front of it — no dividing lines between them. On dark Aurora
               the background around the card is darkened (`.shell-dim`). */}
-          <div className="surface-card shell-dim relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl">
+          <div ref={cardRef} className="surface-card shell-dim relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl">
           {/* Every boundary in this slot is keyed by what it shows. They all
               sit at the same position, so unkeyed React kept one instance
               across them and a crash's fallback stayed up on the next page,
@@ -594,6 +598,8 @@ export default function App() {
             </>
           )}
           </div>
+          {/* Between the card and the right slot on purpose: see ShellLight. */}
+          <ShellLight cardRef={cardRef} />
           {/* Right slot: code canvas wins over parameters when both are
               open. Stacking them would need a tab UI we haven't designed
               yet; mutually exclusive matches ChatGPT's behaviour and
