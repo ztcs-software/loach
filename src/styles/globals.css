@@ -95,6 +95,15 @@
     /* The reveal light's centre (`.shell-light`): the foreground colour, so
        a soft grey on light grounds and a white glow on dark ones. */
     --shell-light: hsl(var(--foreground) / 0.06);
+
+    /* `.chat-backdrop`: the shade that darkens the chat's top once its
+       first message is sent. */
+    --chat-shade: hsl(var(--foreground) / 0.05);
+    /* The sending outline's colours after the accent (`.composer-ring`):
+       the Aurora mesh's pink, violet and blue. */
+    --ring-2: 330 85% 64%;
+    --ring-3: 268 70% 66%;
+    --ring-4: 215 90% 62%;
   }
 
   .dark {
@@ -156,6 +165,7 @@
     --shell-dim: rgb(0 0 0 / 0.4);
     /* A light reads fainter on dark grounds than a shade does on light. */
     --shell-light: hsl(var(--foreground) / 0.14);
+    --chat-shade: rgb(0 0 0 / 0.35);
   }
 
   /* Solid background → azure accent in both light and dark modes. The
@@ -174,6 +184,10 @@
        already its own colour, so nothing dims it. */
     --surface: var(--background);
     --shell-dim: transparent;
+    /* Around the azure accent: sky, indigo, pale azure. */
+    --ring-2: 195 95% 55%;
+    --ring-3: 235 85% 66%;
+    --ring-4: 210 100% 72%;
   }
   /* Light Solid ground. `:root`'s `--background` is a WARM 30-hue off-white
      chosen to sit under Aurora's peach mesh; Solid shows it bare next to an
@@ -307,6 +321,73 @@
     );
   }
 
+  /* While a new chat is open (`data-live`, set in App) the mesh wanders: the
+     gradient zooms in and loops along a Lissajous path, and its blurred
+     glows swing round against it. One clock (`--mesh-a`) drives both, so
+     the loop repeats seamlessly; `--mesh-amp` scales the whole motion and
+     eases between 0 and 1, so a new chat wakes the background up and the
+     first message stops the clock and lets it glide back to rest, into
+     `.app-mesh-settled` below. The shift never exceeds half the zoom, so
+     the edges stay covered. */
+  .app-mesh {
+    transform:
+      translate(
+        calc(sin(var(--mesh-a)) * 12% * var(--mesh-amp)),
+        calc(cos(var(--mesh-a) * 2) * 9% * var(--mesh-amp))
+      )
+      scale(calc(1 + 0.35 * var(--mesh-amp)));
+    animation: mesh-clock 24s linear infinite paused;
+    transition: --mesh-amp 2.2s ease-in-out;
+  }
+  .app-mesh::before {
+    transform:
+      translate(
+        calc(cos(var(--mesh-a) * 3) * 10% * var(--mesh-amp)),
+        calc(sin(var(--mesh-a) * 2) * 8% * var(--mesh-amp))
+      )
+      rotate(calc(sin(var(--mesh-a)) * 30deg * var(--mesh-amp)));
+  }
+  .app-mesh[data-live] {
+    --mesh-amp: 1;
+    animation-play-state: running;
+  }
+
+  /* Where the drift settles once the chat has its first message (the mesh's
+     `data-settled`): the same colours rearranged, dark at the top and warm
+     along the bottom, faded in over the mesh as the motion eases out. */
+  .app-mesh-settled {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 2.2s ease-in-out;
+    background-color: #f4efe8;
+    background-image:
+      radial-gradient(at 18% 0%, hsla(202, 85%, 90%, 0.85) 0px, transparent 55%),
+      radial-gradient(at 85% 4%, hsla(268, 70%, 93%, 0.75) 0px, transparent 50%),
+      radial-gradient(at 68% 105%, hsla(18, 92%, 84%, 0.9) 0px, transparent 60%),
+      radial-gradient(at 18% 110%, hsla(28, 95%, 88%, 0.95) 0px, transparent 55%),
+      radial-gradient(at 96% 96%, hsla(342, 85%, 90%, 0.85) 0px, transparent 50%),
+      linear-gradient(180deg, #f4f2e7 0%, #eee0f2 40%, #f8d7cf 75%, #f8c9a8 100%);
+  }
+  .dark .app-mesh-settled {
+    background-color: #06070f;
+    background-image:
+      radial-gradient(at 18% 0%, hsla(225, 75%, 15%, 0.95) 0px, transparent 55%),
+      radial-gradient(at 85% 4%, hsla(255, 60%, 14%, 0.85) 0px, transparent 50%),
+      radial-gradient(at 50% 68%, hsla(305, 60%, 18%, 0.45) 0px, transparent 55%),
+      radial-gradient(at 68% 105%, hsla(14, 80%, 32%, 0.9) 0px, transparent 60%),
+      radial-gradient(at 18% 110%, hsla(8, 85%, 28%, 0.85) 0px, transparent 55%),
+      linear-gradient(180deg, #080a1a 0%, #140e22 40%, #361618 78%, #4a1a10 100%);
+  }
+  .app-mesh[data-settled] .app-mesh-settled {
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .app-mesh[data-live] {
+      --mesh-amp: 0;
+    }
+  }
+
   /* Solid background variant */
   .app-solid {
     background-color: hsl(var(--shell, var(--background)));
@@ -391,6 +472,23 @@
       linear-gradient(#000 0 0),
       linear-gradient(#000 0 0) var(--hole, 0 0 / 0 0) no-repeat;
     mask-composite: exclude;
+  }
+
+  /* Behind the chat (first child of its `isolate`d <main>): once the chat
+     has its first message, the top settles darker under the header; the
+     bottom is left to the background's warm glow (`.app-mesh-settled`).
+     Clear while a new chat waits (`data-live`), when the background itself
+     drifts instead (`.app-mesh[data-live]`). */
+  .chat-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(to bottom, var(--chat-shade), transparent 24%);
+    transition: opacity 1.8s ease;
+  }
+  .chat-backdrop[data-live] {
+    opacity: 0;
   }
 
   /* Heavier glass — popovers, dialogs.
@@ -491,6 +589,39 @@
     display: none;                  /* Chromium / WebView2 */
   }
 
+  /* The composer's outline while a message goes out (`data-sending`, from
+     the send until the reply starts arriving), in the theme's colours: its
+     accent, then `--ring-2..4`. A conic gradient turned by `--ring-a`,
+     masked down to a ring over the composer's border; paused while hidden.
+     30px is the composer's 28px radius plus the ring. */
+  .composer-ring::before {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    padding: 2px;
+    border-radius: 30px;
+    pointer-events: none;
+    background: conic-gradient(
+      from var(--ring-a),
+      hsl(var(--primary)),
+      hsl(var(--ring-2)),
+      hsl(var(--ring-3)),
+      hsl(var(--ring-4)),
+      hsl(var(--primary))
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.35s ease;
+    animation: composer-ring-spin 2.5s linear infinite paused;
+  }
+  .composer-ring[data-sending]::before {
+    opacity: 1;
+    animation-play-state: running;
+  }
+
   .glass-prompt:focus-within {
     border-color: hsl(var(--foreground) / 0.24);
     box-shadow:
@@ -539,6 +670,39 @@
       0 0 0 2px var(--drop-ring-strong),
       0 1px 0 0 rgb(255 255 255 / var(--glass-highlight)) inset,
       0 14px 56px -10px var(--drop-glow-strong);
+  }
+}
+
+/* `.app-mesh`'s clock and the strength of its motion, registered so they
+   animate and transition as values. */
+@property --mesh-a {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+@property --mesh-amp {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@keyframes mesh-clock {
+  to {
+    --mesh-a: 360deg;
+  }
+}
+
+/* The angle `.composer-ring` turns its gradient by. */
+@property --ring-a {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes composer-ring-spin {
+  to {
+    --ring-a: 360deg;
   }
 }
 

@@ -218,6 +218,10 @@ interface ChatState {
    *  actually being generated — switching to another chat must NOT show
    *  Stop there. */
   streamingSessionId: string | null;
+  /** Chats whose send or regenerate is still building its request: the
+   *  reactive copy of `sendingSessions` (`isPreparingSend`), which the
+   *  composer's sending outline renders from. */
+  preparingSends: Record<string, true>;
 
   /** The single task currently streaming — or null if nothing is running.
    *  The app runs exactly one task at a time across ALL chats. */
@@ -923,6 +927,19 @@ const sendingSessions = new Set<string>();
  *  composer keeps its draft instead of clearing it. */
 export function isPreparingSend(sessionId: string): boolean {
   return sendingSessions.has(sessionId);
+}
+
+/** Claims a chat in `sendingSessions`, or releases it, keeping the state's
+ *  `preparingSends` copy in step. */
+function markPreparing(set: Setter, sessionId: string, on: boolean) {
+  if (on) sendingSessions.add(sessionId);
+  else sendingSessions.delete(sessionId);
+  set((s) => {
+    const preparingSends = { ...s.preparingSends };
+    if (on) preparingSends[sessionId] = true;
+    else delete preparingSends[sessionId];
+    return { preparingSends };
+  });
 }
 
 /** Per-chat count of `cancelForSession` calls. Work for a chat that is in
@@ -2277,6 +2294,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
   isStreaming: false,
   streamingSessionId: null,
+  preparingSends: {},
   runningTask: null,
   queue: [],
   unread: {},
@@ -3134,7 +3152,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       snap.queue.some((t) => t.sessionId === sessionId) ||
       sendingSessions.has(sessionId);
     if (alreadyBusy) return;
-    sendingSessions.add(sessionId);
+    markPreparing(set, sessionId, true);
     const cancels = cancelCount(sessionId);
     try {
 
@@ -3247,7 +3265,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // Released only once the task is visible in `runningTask`/`queue` (or
       // the send bailed), so there is never a gap where neither the
       // reservation nor the queue accounts for this session.
-      sendingSessions.delete(sessionId);
+      markPreparing(set, sessionId, false);
     }
   },
 
@@ -3277,7 +3295,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (state.runningTask?.sessionId === sessionId) return;
     if (state.queue.some((t) => t.sessionId === sessionId)) return;
     if (sendingSessions.has(sessionId)) return;
-    sendingSessions.add(sessionId);
+    markPreparing(set, sessionId, true);
     const cancels = cancelCount(sessionId);
     try {
       const messages = state.messages[sessionId] ?? [];
@@ -3368,7 +3386,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         set((s) => ({ queue: [...s.queue, task] }));
       }
     } finally {
-      sendingSessions.delete(sessionId);
+      markPreparing(set, sessionId, false);
     }
   },
 

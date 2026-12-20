@@ -45,7 +45,8 @@ import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
 import { openSessionWorkspace } from "@/lib/tauri";
-import { chatRetrievalMode } from "@/lib/sources";
+import { chatRetrievalMode, SOURCES_TOOL } from "@/lib/sources";
+import { NOTICE_TOOL } from "@/lib/notices";
 import { AgentChip, ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
 import { AgentPalette, AgentSubmenu } from "./AgentPicker";
 import { WorkspaceNotice } from "./WorkspaceNotice";
@@ -84,7 +85,7 @@ import {
 } from "@/lib/commands/parser";
 import { orderByRecency, parseRecentCommands } from "@/lib/commands/recency";
 import type { CommandResult } from "@/lib/commands/types";
-import { type Attachment } from "@/types";
+import { type Attachment, type Message } from "@/types";
 
 interface ChatInputProps {
   centered?: boolean;
@@ -111,6 +112,23 @@ const AGENT_LIST_ID = "composer-agents";
  *  so a newer one at mount is a primer (a snippet's Run, a failed send put
  *  back) that landed while none was. */
 let appliedInsertSeq = 0;
+
+/** Records a reply carries before the model says anything: the chat's
+ *  Library sources, the pages fetched for the message, notices. */
+const PRE_REPLY_TOOLS = new Set([SOURCES_TOOL, "web_fetch", NOTICE_TOOL]);
+
+/** Whether a streaming reply has started arriving: a word, a thought, or a
+ *  tool call of the model's own. */
+function replyStarted(reply: Message): boolean {
+  if (reply.content !== "" || reply.thinking) return true;
+  if (!reply.tool_calls_json) return false;
+  try {
+    const calls = JSON.parse(reply.tool_calls_json) as { tool: string }[];
+    return calls.some((c) => !PRE_REPLY_TOOLS.has(c.tool));
+  } catch {
+    return false;
+  }
+}
 
 // A deleted chat's draft goes with it: kept, it held the text and files (up
 // to 20 MB each) until restart. A Space page's draft is keyed `space:<id>`.
@@ -144,6 +162,17 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   );
   const streamingThisChat =
     !!composerSessionId && streamingSessionId === composerSessionId;
+  // From the send until the reply starts arriving: while the send builds its
+  // request, then while the reply waits on the model. Shows the composer's
+  // sending outline. A boolean, so streaming flushes don't re-render this.
+  const sendingHere = useChatStore((s) => {
+    if (!composerSessionId) return false;
+    if (s.preparingSends[composerSessionId]) return true;
+    if (s.streamingSessionId !== composerSessionId) return false;
+    const msgs = s.messages[composerSessionId];
+    const reply = msgs?.[msgs.length - 1];
+    return !!reply && reply.id in s.streamingByMessage && !replyStarted(reply);
+  });
   const send = useChatStore((s) => s.sendUserMessage);
   const cancelForSession = useChatStore((s) => s.cancelForSession);
   // The chat's workspace directory, if it has one. Read off the session
@@ -1308,9 +1337,10 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
         )}
         <div
           className={cn(
-            "glass-prompt relative flex flex-col rounded-[28px] px-4 py-3 transition-all",
+            "glass-prompt composer-ring relative flex flex-col rounded-[28px] px-4 py-3 transition-all",
             dragging && "drop-zone-target",
           )}
+          data-sending={sendingHere || undefined}
         >
           {/* Drag hint — rendered only while the user is dragging files.
               Sits over the textarea row with `pointer-events-none` so the

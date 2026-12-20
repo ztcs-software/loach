@@ -458,6 +458,14 @@ export default function App() {
   const showOnboarding =
     !showLock && !probing && settingsHydrated && !settingsLoadError && !onboardingCompleted;
 
+  // The chat is what the card shows (the last branch of its ternary). A new
+  // one still waiting for its first message animates the background; any
+  // other chat (one loading counts, so switching chats doesn't flicker)
+  // settles it, dark at the top and warm at the bottom.
+  const chatView = !showLock && !probing && !viewingSpaceId && !viewingModel && sidebarTab === "chats";
+  const newChatOpen = chatView && !!session && transcriptLoaded && !hasMessages;
+  const chatSettled = chatView && !newChatOpen;
+
   return (
     <>
       {/* SwitchVariantProvider tells the Switch primitive which visual
@@ -479,8 +487,12 @@ export default function App() {
           "fixed inset-0 -z-10 overflow-hidden",
           backgroundStyle === "gradient" ? "app-mesh" : "app-solid",
         )}
+        data-live={newChatOpen || undefined}
+        data-settled={chatSettled || undefined}
         aria-hidden
-      />
+      >
+        {backgroundStyle === "gradient" && <div className="app-mesh-settled" />}
+      </div>
 
       {/* Lock gate. While the security probe is in flight we render nothing
           past the background so the app boot doesn't briefly leak chat UI
@@ -568,7 +580,10 @@ export default function App() {
                   half to work with. The right slot is outside the card,
                   below. */}
               <ErrorBoundary key={`chat:${session?.id ?? ""}`} name="Chat">
-                <main className="relative flex min-w-0 flex-1 flex-col">
+                <main className="relative isolate flex min-w-0 flex-1 flex-col">
+                  {/* Settles to a darker top once this chat has its first
+                      message. */}
+                  <div aria-hidden className="chat-backdrop" data-live={newChatOpen || undefined} />
                   <ChatHeader session={session} />
                   {!session ? (
                     // During the brief hydrate window we don't yet know
@@ -607,7 +622,7 @@ export default function App() {
               this swap, so the user's snippet is still there if they
               toggle params back. Only beside the chat, which is the last
               branch above. */}
-          {!viewingSpaceId && !viewingModel && sidebarTab === "chats" && (
+          {chatView && (
             <ErrorBoundary
               key={canvasOpen ? "canvas" : `params:${session?.id ?? ""}`}
               name={canvasOpen ? "Code canvas" : "Parameters"}
