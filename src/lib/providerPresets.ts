@@ -8,7 +8,7 @@ import type { ProviderConnection } from "@/types";
  *  checks the two lists agree).
  *
  *  URLs and model ids were checked against each provider's docs on
- *  2026-12-19; re-check them before a release. */
+ *  2026-12-19 and again on 2026-12-20; re-check them before a release. */
 export interface ProviderPreset {
   id: string;
   label: string;

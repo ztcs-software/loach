@@ -56,12 +56,12 @@ install, and no separate app to keep running.
   this computer (a curated list over Lemonade's own catalog), and any GGUF
   model on Hugging Face can be added by its repository. Downloads can be
   paused, resumed and cancelled.
-- **Running** — the engine listens only on this computer, on a port chosen
-  at each start, with keys that change every launch. It starts when a chat
-  needs it, unloads models after **Settings → Features → Keep models loaded**,
-  and switching between it and Ollama unloads the other side's models so
-  they don't compete for graphics memory. Nothing is loaded into memory
-  while the app lock (§13) is unanswered.
+- **Running** — the engine accepts connections only from this computer, on
+  a port chosen at each start, with keys that change every launch. It
+  starts when a chat needs it, unloads models after **Settings → Features →
+  Keep models loaded**, and switching between it and Ollama unloads the
+  other side's models so they don't compete for graphics memory. Nothing is
+  loaded into memory while the app lock (§13) is unanswered.
 - **The engine card** — status (running, stopped, failed), the Lemonade
   version and llama.cpp build, the models folder and its size, **Start**,
   **Stop**, **Restart**, **Open logs**, and **Uninstall** (keeping the models
@@ -1091,7 +1091,7 @@ applies them at send time (§8):
 - **Save** / **Revert** in the header, **Delete** for a local model, **New
   chat** on the model. Settings are stored in Loach, go into exports (§14),
   and stay when a model is deleted, so a re-download brings them back.
-  Private Chat (§2.8) doesn't apply them.
+  Private Chat (§2.8) applies them too, the system prompt included.
 
 Ollama's Modelfile **Save as** and **Duplicate** from 1.8 are gone. Models
 made with them stay in Ollama, keep listing and chatting, and their Modelfile
@@ -2464,9 +2464,14 @@ verification happens before the binary is replaced.
   one. Every download is checked against a checksum before use. The rest of
   the time it runs offline: it doesn't check for updates or contact anyone
   when it starts or loads a model, its telemetry and network broadcast are
-  off, and it never sends prompts or replies anywhere. It listens only on
-  this computer, on a port and with keys that change every launch, and its
-  model servers refuse requests from web pages.
+  off, and it never sends prompts or replies anywhere. It accepts
+  connections only from this computer (loopback), on a port and with keys
+  that change every launch, and its model servers refuse requests from web
+  pages. On Windows it also holds two UDP sockets, one of them bound to all
+  network addresses: its WebSocket library (libwebsockets) uses the pair
+  only to wake its own event loop, sending one-byte messages from one to
+  the other over loopback, and never reads from the network through them.
+  Windows Firewall doesn't ask about them.
 - **Anthropic** requests go to `api.anthropic.com` (or to
   `ANTHROPIC_BASE_URL` when the connection uses this computer's sign-in and
   that's set). Anthropic's SDK adds headers naming the operating system,

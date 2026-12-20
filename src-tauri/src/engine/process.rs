@@ -49,11 +49,13 @@ pub fn acceptable_port(port: u16) -> bool {
 /// Another process could take it between here and `lemond` binding it; the
 /// health wait then fails and the launch is retried like a crash.
 pub fn free_port() -> Result<u16> {
+    pick_port(|| std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()))
+}
+
+/// The first acceptable port `ask` offers, in at most 16 offers.
+fn pick_port(mut ask: impl FnMut() -> std::io::Result<u16>) -> Result<u16> {
     for _ in 0..16 {
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .and_then(|l| l.local_addr())
-            .context("couldn't find a free port for the engine")?
-            .port();
+        let port = ask().context("couldn't find a free port for the engine")?;
         if acceptable_port(port) {
             return Ok(port);
         }
@@ -454,11 +456,24 @@ mod tests {
         assert!(!acceptable_port(11434));
         assert!(!acceptable_port(0));
         assert!(acceptable_port(49152));
+        // An offer of a reserved port (or none) is turned down and the OS
+        // asked again; an OS that keeps offering them gets a plain error.
+        let mut offers = [13305, 11434, 0, 50123].into_iter();
+        assert_eq!(pick_port(|| Ok(offers.next().unwrap())).unwrap(), 50123);
+        let mut asked = 0;
+        assert!(pick_port(|| {
+            asked += 1;
+            Ok(13305)
+        })
+        .is_err());
+        assert_eq!(asked, 16);
+        assert!(pick_port(|| Err(std::io::ErrorKind::AddrInUse.into())).is_err());
+        // The OS's own offers. Not bound again here: other tests running at
+        // the same time bind loopback ports too, and one of them can take a
+        // port in between (seen once, `AddrInUse` in the Linux container).
         for _ in 0..20 {
             let p = free_port().unwrap();
             assert!(acceptable_port(p));
-            // It really is free right now.
-            std::net::TcpListener::bind(("127.0.0.1", p)).unwrap();
         }
     }
 

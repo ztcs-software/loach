@@ -236,7 +236,7 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 
 Loach launches and works completely offline as long as you stick to local providers. The **Models** library, **Spaces**, the **Library**, **Snippets**, search, parameter sidebar, app lock, and chat history are all available without network access. Only chat generations against remote endpoints (Anthropic, OpenAI, Gemini, OpenRouter, …), installing the built-in engine and downloading models, web fetch and Library links, embeddings from a remote endpoint, remote MCP servers (and the first launch of an `npx`/`uvx` one, which downloads its package), update checks and, depending on your system, voice dictation require an internet connection.
 
-The built-in engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent anywhere, listening only on your computer.
+The built-in engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent off your computer, and it accepts connections only from your computer. On Windows it also holds two UDP sockets, one of them open on all network addresses, which its WebSocket library uses only to send itself one-byte wake-up messages over loopback; Windows Firewall doesn't ask about them.
 
 ---
 
