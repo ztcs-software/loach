@@ -85,8 +85,10 @@ export function Sidebar() {
     return <CollapsedRail />;
   }
 
+  // z-10: above the chat card's `.shell-dim`, which darkens the background
+  // under the sidebar but must not dim its contents.
   return (
-    <aside className="relative flex h-full w-64 flex-col">
+    <aside className="relative z-10 flex h-full w-64 flex-col">
       <Quicklinks />
       <ChatScroller />
       <SidebarFooter />
@@ -182,7 +184,7 @@ function CollapsedRail() {
   };
 
   return (
-    <aside className="relative flex h-full w-14 shrink-0 flex-col items-center">
+    <aside className="relative z-10 flex h-full w-14 shrink-0 flex-col items-center">
       <nav className="flex flex-col items-center gap-1 px-1 pt-3">
         <RailIcon
           icon={<SquarePen className="h-4 w-4" />}

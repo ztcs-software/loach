@@ -507,8 +507,9 @@ export default function App() {
           <Sidebar />
           {/* Two layers: the title bar, sidebar and Parameters panel sit on
               the app background, and whatever this slot shows is one card in
-              front of it — no dividing lines between them. */}
-          <div className="surface-card relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl">
+              front of it — no dividing lines between them. On dark Aurora
+              the background around the card is darkened (`.shell-dim`). */}
+          <div className="surface-card shell-dim relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl">
           {/* Every boundary in this slot is keyed by what it shows. They all
               sit at the same position, so unkeyed React kept one instance
               across them and a crash's fallback stayed up on the next page,
