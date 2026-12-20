@@ -163,8 +163,9 @@
     --surface-border: 0 0% 100% / 0.08;
     --surface-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.7);
     --shell-dim: rgb(0 0 0 / 0.4);
-    /* A light reads fainter on dark grounds than a shade does on light. */
-    --shell-light: hsl(var(--foreground) / 0.14);
+    /* Barely above the light theme's: on the dark (and dimmed) ground a
+       white glow stands out much more than a grey shade does on light. */
+    --shell-light: hsl(var(--foreground) / 0.07);
     --chat-shade: rgb(0 0 0 / 0.35);
   }
 
