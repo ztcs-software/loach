@@ -289,9 +289,8 @@ export function ModelSettingsView() {
 /**
  * The model's Thinking default: follow the app-wide one (Settings → Features),
  * or on, or off. A model whose capabilities don't list thinking can still be
- * given one — the built-in engine's Qwen 3.5 reasons by default without a
- * `reasoning` label, and setting it here is what gives its chats a Thinking
- * switch at all.
+ * given one, for one that reasons without saying so: setting it here is what
+ * gives its chats a Thinking switch at all.
  */
 function ThinkingSection({
   value,
@@ -339,7 +338,7 @@ function ThinkingSection({
           ? "Reading the model's capabilities…"
           : listed
             ? "Whether new chats with this model think before they answer. A chat's own Thinking switch still wins."
-            : "This model doesn't say it can think, so its chats have no Thinking switch. Set On or Off only if you know it reasons — Qwen 3.5 on the built-in engine does, by default."}
+            : "This model doesn't say it can think, so its chats have no Thinking switch. Set On or Off only if you know it reasons."}
       </p>
     </section>
   );

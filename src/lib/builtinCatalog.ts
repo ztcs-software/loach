@@ -41,8 +41,8 @@ function v(tag: string, label: string, catalogGb: number, extra: Partial<SizedVa
 export const BUILTIN_CATALOG: BuiltinFamily[] = [
   {
     family: "Qwen 3.5",
-    // Reasons by default without a `reasoning` label: its Thinking switch
-    // comes from a Thinking default in Model settings.
+    // Reasons by default without a `reasoning` label (like Gemma 4 and
+    // Qwen 3.6): its Thinking switch comes from its chat template.
     variants: [
       v("Qwen3.5-0.8B-GGUF", "0.8B", 0.764),
       v("Qwen3.5-2B-GGUF", "2B", 2.01),

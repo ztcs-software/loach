@@ -814,9 +814,8 @@ function readSessionParams(session: Session | undefined): GenerationParams {
   // without the field cost a second request on every message. Capabilities
   // not loaded (the `/api/show` above failed) count as no — leaving the field
   // out lets the model use its own default. The built-in engine takes it as
-  // `enable_thinking`, from its `reasoning` label — or from a Thinking
-  // default in the model's settings, for one that reasons without the label
-  // (Qwen3.5).
+  // `enable_thinking`, from its `reasoning` label or its chat template — or
+  // from a Thinking default in the model's settings, for one neither shows.
   if (local && !modelCanThink(modelsState?.modelCapabilities[session.model], own)) {
     delete merged.think;
   }
@@ -828,8 +827,7 @@ function readSessionParams(session: Session | undefined): GenerationParams {
 
 /** Whether a local model takes the Thinking switch: its capabilities list
  *  "thinking", or its Model settings set a Thinking default — what lets one
- *  that reasons without saying so (Qwen3.5 on the built-in engine has no
- *  `reasoning` label) be switched at all. */
+ *  that reasons without its capabilities saying so be switched at all. */
 export function modelCanThink(
   capabilities: string[] | undefined,
   modelSettings: Partial<GenerationParams>,

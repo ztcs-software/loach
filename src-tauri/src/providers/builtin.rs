@@ -9,6 +9,7 @@
 //! size (Phase 0) — and the engine's port and key, which change with every
 //! launch, asked of it per request.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,8 +22,8 @@ use tokio::sync::Notify;
 use super::registry::ProviderKind;
 use super::{ChatRequest, ModelInfo};
 use crate::db::Database;
-use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, Variants, USER_PREFIX};
-use crate::engine::{Engine, InstallProgress, Need, CANCELLED};
+use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, ModelEntry, Variants, USER_PREFIX};
+use crate::engine::{gguf, Engine, InstallProgress, Need, CANCELLED};
 use crate::stream::{admin_channel, event_channel, AdminEvent, StreamEvent, StreamRegistry};
 
 /// How often a download's job is read back for its progress. Two frames a
@@ -182,25 +183,45 @@ async fn model_entry(client: &Client, model: &str) -> Option<crate::engine::clie
     client.models(false).await.ok()?.into_iter().find(|m| m.id == model)
 }
 
+/// A model's capabilities: its labels', and `thinking` when no `reasoning`
+/// label says so but its chat template takes `enable_thinking` (`gguf`).
+/// Reads the model's file, so it runs off the async runtime.
+fn capabilities(models_dir: &Path, m: &ModelEntry) -> Vec<String> {
+    let mut caps = m.capabilities();
+    if !caps.iter().any(|c| c == "thinking")
+        && m.downloaded
+        && m.is_chat()
+        && m.checkpoint.as_deref().is_some_and(|c| gguf::takes_thinking(models_dir, c))
+    {
+        caps.push("thinking".into());
+    }
+    caps
+}
+
 /// The downloaded models, as the pickers list them.
 pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String> {
     let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
     let models = client.models(false).await.map_err(|e| describe(&e))?;
-    Ok(models
-        .into_iter()
-        .filter(|m| m.downloaded)
-        .map(|m| ModelInfo {
-            label: m.id.clone(),
-            provider: super::registry::BUILTIN_ID.into(),
-            family: None,
-            // GiB, as `lemond` reports it (1.87 for a 2,007,979,968-byte
-            // download).
-            size: m.size.filter(|s| *s > 0.0).map(|s| (s * 1_073_741_824.0) as u64),
-            capabilities: Some(m.capabilities()),
-            context_max: m.max_context_window.and_then(|n| u32::try_from(n).ok()),
-            id: m.id,
-        })
-        .collect())
+    let dir = engine.models_dir();
+    tokio::task::spawn_blocking(move || {
+        models
+            .into_iter()
+            .filter(|m| m.downloaded)
+            .map(|m| ModelInfo {
+                label: m.id.clone(),
+                provider: super::registry::BUILTIN_ID.into(),
+                family: None,
+                // GiB, as `lemond` reports it (1.87 for a 2,007,979,968-byte
+                // download).
+                size: m.size.filter(|s| *s > 0.0).map(|s| (s * 1_073_741_824.0) as u64),
+                capabilities: Some(capabilities(&dir, &m)),
+                context_max: m.max_context_window.and_then(|n| u32::try_from(n).ok()),
+                id: m.id,
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("model list task panicked: {e}"))
 }
 
 /// What `model_details` says of a built-in model: its capabilities, context
@@ -210,9 +231,13 @@ pub async fn model_details(engine: &Arc<Engine>, model: &str) -> Result<super::M
     let entry = model_entry(&client, model)
         .await
         .ok_or_else(|| format!("The built-in engine doesn't have {model}."))?;
+    let dir = engine.models_dir();
+    let (caps, entry) = tokio::task::spawn_blocking(move || (capabilities(&dir, &entry), entry))
+        .await
+        .map_err(|e| format!("model details task panicked: {e}"))?;
     Ok(super::ModelDetails {
         parameters: None,
-        capabilities: Some(entry.capabilities()),
+        capabilities: Some(caps),
         context_max: entry.max_context_window.and_then(|n| u32::try_from(n).ok()),
         facts: entry.checkpoint.into_iter().collect(),
     })

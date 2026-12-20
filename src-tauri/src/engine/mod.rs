@@ -17,6 +17,7 @@
 //! ```
 
 pub mod client;
+pub mod gguf;
 pub mod install;
 pub mod manifest;
 pub mod process;
