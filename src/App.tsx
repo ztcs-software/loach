@@ -491,7 +491,14 @@ export default function App() {
         data-settled={chatSettled || undefined}
         aria-hidden
       >
-        {backgroundStyle === "gradient" && <div className="app-mesh-settled" />}
+        {backgroundStyle === "gradient" && (
+          <>
+            {/* Keyed by chat, so each new chat gets a fresh drift that
+                starts exactly on the still mesh (see `.app-mesh-drift`). */}
+            <div key={session?.id ?? ""} className="app-mesh-drift" />
+            <div className="app-mesh-settled" />
+          </>
+        )}
       </div>
 
       {/* Lock gate. While the security probe is in flight we render nothing
