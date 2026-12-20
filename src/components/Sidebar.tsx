@@ -71,7 +71,7 @@ import type { Folder, Session } from "@/types";
  *   │   …chats…              │   │    │
  *   │  TODAY                 │   │    │
  *   │   …chats…              │   │    │
- *   ├────────────────────────┤   ├────┤
+ *   │                        │   │    │
  *   │  ⚙  Settings           │   │ ⚙  │
  *   └────────────────────────┘   └────┘
  *
@@ -86,7 +86,7 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="glass-subtle relative flex h-full w-64 flex-col border-r">
+    <aside className="relative flex h-full w-64 flex-col">
       <Quicklinks />
       <ChatScroller />
       <SidebarFooter />
@@ -182,7 +182,7 @@ function CollapsedRail() {
   };
 
   return (
-    <aside className="glass-subtle relative flex h-full w-14 shrink-0 flex-col items-center border-r">
+    <aside className="relative flex h-full w-14 shrink-0 flex-col items-center">
       <nav className="flex flex-col items-center gap-1 px-1 pt-3">
         <RailIcon
           icon={<SquarePen className="h-4 w-4" />}
@@ -224,7 +224,7 @@ function CollapsedRail() {
       <div className="flex-1" />
 
       {/* Bottom slot — settings, mirrors the expanded sidebar's footer. */}
-      <div className="border-t border-foreground/[0.06] w-full p-2 flex justify-center">
+      <div className="w-full p-2 flex justify-center">
         <RailIcon
           icon={<Settings className="h-4 w-4" />}
           label="Settings"
@@ -1308,7 +1308,7 @@ function SidebarFooter() {
     s.sessions.reduce((n, x) => n + (x.archived_at ? 1 : 0), 0),
   );
   return (
-    <div className="border-t border-foreground/[0.06] p-2">
+    <div className="p-2">
       {archivedCount > 0 && (
         <button
           type="button"

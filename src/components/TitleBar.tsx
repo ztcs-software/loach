@@ -133,7 +133,9 @@ export function TitleBar() {
       // drag area went dead while one was open.
       data-titlebar
       className={cn(
-        "pointer-events-auto relative z-[70] flex h-9 items-center gap-2 border-b border-foreground/8 bg-foreground/[0.03] pr-0 select-none backdrop-blur-2xl",
+        // No fill or bottom line: the bar is part of the background layer,
+        // with the sidebar and the chat card below it.
+        "pointer-events-auto relative z-[70] flex h-9 items-center gap-2 pr-0 select-none",
         // 76px: the native buttons sit at x = 14 and span 54px
         // (`trafficLightPosition` in tauri.macos.conf.json), plus a gap.
         nativeControls && !isFullscreen ? "pl-[76px]" : "pl-1.5",

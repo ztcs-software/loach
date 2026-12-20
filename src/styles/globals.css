@@ -84,6 +84,12 @@
        (so syntax-highlighted code stays legible underneath) but lands
        firmly above the I'm-not-sure threshold. */
     --selection-bg: hsl(var(--foreground) / 0.28);
+
+    /* Foreground layer (`.surface-card`). On Aurora a frosted sheet over
+       the mesh; Solid points it at `--background` (see `.bg-solid`). */
+    --surface: 0 0% 100% / 0.55;
+    --surface-border: 230 25% 12% / 0.08;
+    --surface-shadow: 0 1px 2px rgba(24, 18, 44, 0.05), 0 12px 32px -16px rgba(24, 18, 44, 0.16);
   }
 
   .dark {
@@ -136,6 +142,12 @@
        faint on light reads cleanly here — the dark backdrop gives the
        near-white foreground plenty of contrast at the same opacity. */
     --selection-bg: hsl(var(--foreground) / 0.20);
+
+    /* Dark Aurora: the mesh dimmed under the card, so the reading surface
+       is calmer than the shell around it. */
+    --surface: 230 30% 6% / 0.55;
+    --surface-border: 0 0% 100% / 0.08;
+    --surface-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.7);
   }
 
   /* Solid background → azure accent in both light and dark modes. The
@@ -150,6 +162,8 @@
        the orange but still short of AA. Same treatment: drop the lightness
        only for the text role. */
     --primary-text: 210 100% 42%;
+    /* The card is the page's own ground; `--shell` is the layer around it. */
+    --surface: var(--background);
   }
   /* Light Solid ground. `:root`'s `--background` is a WARM 30-hue off-white
      chosen to sit under Aurora's peach mesh; Solid shows it bare next to an
@@ -162,9 +176,14 @@
      `:not(.dark)` rather than plain `.bg-solid`: `.bg-solid` and `.dark`
      have equal specificity and `.bg-solid` is declared later, so an
      unqualified rule here would win over `.dark`'s near-black background
-     and wash out the dark Solid theme. */
+     and wash out the dark Solid theme.
+
+     That off-white is now the shell (title bar, sidebar, side panels) and
+     the card in front of it is white: the shell's contrast is unchanged and
+     the card's only rises. */
   .bg-solid:not(.dark) {
-    --background: 230 25% 97%;
+    --shell: 230 25% 97%;
+    --background: 0 0% 100%;
   }
 
   .bg-solid.dark {
@@ -175,6 +194,10 @@
     --ring: 210 100% 58%;
     --prompt-glow: 0 10px 40px -8px rgba(36, 150, 255, 0.30);
     --primary-text: 210 100% 58%;
+    /* The near-black stays the shell; the card is a step lighter, as a
+       raised surface is in the dark. */
+    --shell: 230 30% 6%;
+    --background: 230 25% 9%;
   }
 
   * {
@@ -276,7 +299,7 @@
 
   /* Solid background variant */
   .app-solid {
-    background-color: hsl(var(--background));
+    background-color: hsl(var(--shell, var(--background)));
   }
 
   /* Custom scrollbar */
@@ -322,19 +345,22 @@
     @apply text-2xs font-semibold uppercase tracking-[0.12em];
   }
 
-  /* Translucent glass — sidebar / titlebar.
+  /* The foreground layer: the chat (and every page in its slot) and the code
+     canvas, each one card in front of the app background. The title bar,
+     sidebar and Parameters panel sit bare on that background, so nothing
+     between them needs a dividing line. */
+  .surface-card {
+    background: hsl(var(--surface));
+    border: 1px solid hsl(var(--surface-border));
+    box-shadow: var(--surface-shadow);
+  }
+
+  /* Heavier glass — popovers, dialogs.
      `backdrop-filter` is written unprefixed only, here and in every glass
      rule below. Lightning CSS (Vite's minifier) deletes the unprefixed copy
      when a -webkit- one sits beside it, which shipped v1.4.0/v1.4.1 with no
      blur at all; it adds the prefix itself for the Safari target instead.
      tests/backdropFilter.test.ts guards this. */
-  .glass-subtle {
-    background: hsl(var(--foreground) / 0.04);
-    backdrop-filter: blur(2px);
-    border-color: hsl(var(--foreground) / 0.06);
-  }
-
-  /* Heavier glass — popovers, dialogs, parameter panel */
   .glass-panel {
     background: linear-gradient(
       180deg,
@@ -362,9 +388,8 @@
      -700 tier).
 
      Raising the fill for `.glass-panel` alone lands the card at
-     ~#f4f3f3 → #ebebeb and leaves `.glass-subtle` / `.glass-prompt`
-     untouched, so only the over-scrim surface changes. Dark mode is
-     unaffected: there the scrim and the panel pull the same direction,
+     ~#f4f3f3 → #ebebeb and leaves `.glass-prompt` untouched, so only
+     the over-scrim surface changes. Dark mode is unaffected: there the scrim and the panel pull the same direction,
      and the existing tokens already give ~13:1 on body copy. */
   html:not(.dark) .glass-panel {
     background: linear-gradient(

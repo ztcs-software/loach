@@ -505,6 +505,10 @@ export default function App() {
             behind the wizard went out to a provider not yet set up. */}
         <div className="flex min-h-0 flex-1" inert={privateChatOpen || showOnboarding}>
           <Sidebar />
+          {/* Two layers: the title bar, sidebar and Parameters panel sit on
+              the app background, and whatever this slot shows is one card in
+              front of it — no dividing lines between them. */}
+          <div className="surface-card relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl">
           {/* Every boundary in this slot is keyed by what it shows. They all
               sit at the same position, so unkeyed React kept one instance
               across them and a crash's fallback stayed up on the next page,
@@ -556,7 +560,8 @@ export default function App() {
               {/* Chat surface and right slot get their own boundaries so a
                   crash in markdown rendering or a parameter widget doesn't
                   take the whole pair down — the user still has the other
-                  half to work with. */}
+                  half to work with. The right slot is outside the card,
+                  below. */}
               <ErrorBoundary key={`chat:${session?.id ?? ""}`} name="Chat">
                 <main className="relative flex min-w-0 flex-1 flex-col">
                   <ChatHeader session={session} />
@@ -585,25 +590,29 @@ export default function App() {
                   )}
                 </main>
               </ErrorBoundary>
-              {/* Right slot: code canvas wins over parameters when both are
-                  open. Stacking them would need a tab UI we haven't designed
-                  yet; mutually exclusive matches ChatGPT's behaviour and
-                  keeps the layout legible. The canvas store survives across
-                  this swap, so the user's snippet is still there if they
-                  toggle params back. */}
-              <ErrorBoundary
-                key={canvasOpen ? "canvas" : `params:${session?.id ?? ""}`}
-                name={canvasOpen ? "Code canvas" : "Parameters"}
-              >
-                {canvasOpen ? (
-                  <Suspense fallback={null}>
-                    <CodeCanvas />
-                  </Suspense>
-                ) : (
-                  <ParameterPanel session={session} />
-                )}
-              </ErrorBoundary>
             </>
+          )}
+          </div>
+          {/* Right slot: code canvas wins over parameters when both are
+              open. Stacking them would need a tab UI we haven't designed
+              yet; mutually exclusive matches ChatGPT's behaviour and
+              keeps the layout legible. The canvas store survives across
+              this swap, so the user's snippet is still there if they
+              toggle params back. Only beside the chat, which is the last
+              branch above. */}
+          {!viewingSpaceId && !viewingModel && sidebarTab === "chats" && (
+            <ErrorBoundary
+              key={canvasOpen ? "canvas" : `params:${session?.id ?? ""}`}
+              name={canvasOpen ? "Code canvas" : "Parameters"}
+            >
+              {canvasOpen ? (
+                <Suspense fallback={null}>
+                  <CodeCanvas />
+                </Suspense>
+              ) : (
+                <ParameterPanel session={session} />
+              )}
+            </ErrorBoundary>
           )}
         </div>
         {/* Dialogs each get their own boundary. They're mounted unconditionally

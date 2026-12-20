@@ -203,7 +203,9 @@ export function CodeCanvas() {
     <aside
       style={{ width: dragWidth ?? width, minWidth: CANVAS_MIN_WIDTH }}
       className={cn(
-        "relative flex h-full flex-col overflow-hidden border-l border-foreground/[0.06]",
+        // A card of its own beside the chat's, on the background layer
+        // (`.surface-card`), rather than a pane split off it by a line.
+        "surface-card relative mb-2 mr-2 flex flex-col overflow-hidden rounded-xl",
         // Solid theme-aware fill — see the original note: a flat surface keeps
         // the canvas from reading as two stacked panels under the dark
         // syntax-highlight slab.
@@ -230,7 +232,7 @@ export function CodeCanvas() {
         <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-primary/40 group-focus-visible:bg-primary/70" />
       </div>
 
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-foreground/[0.06] px-3">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Button
             variant="ghost"
@@ -289,7 +291,7 @@ export function CodeCanvas() {
       </header>
 
       {previewable && (
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-foreground/[0.06] px-3">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-3">
           <Tabs value={view} onValueChange={(v) => setView(v as CanvasView)}>
             <TabsList className="h-7 rounded-lg p-0.5">
               <TabsTrigger value="code" className="rounded-md px-2.5 py-0.5 text-xs">

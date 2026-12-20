@@ -330,7 +330,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   };
 
   return (
-    <aside className="glass-subtle relative flex h-full w-72 flex-col overflow-hidden">
+    <aside className="relative flex h-full w-72 flex-col overflow-hidden">
       <div className="relative flex h-12 shrink-0 items-center justify-between px-4">
         <span className="text-sm font-semibold tracking-tight">Parameters</span>
         <Button

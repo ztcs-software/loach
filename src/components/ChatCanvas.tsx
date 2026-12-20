@@ -901,7 +901,7 @@ function PinnedBar({
   onJump: (id: string) => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-foreground/5 bg-foreground/[0.04] px-4 py-1.5 backdrop-blur-xl">
+    <div className="flex shrink-0 items-center gap-2 px-4 py-1.5">
       <span className="flex shrink-0 items-center gap-1 eyebrow text-foreground/45">
         <Pin className="h-3 w-3" />
         Pinned
