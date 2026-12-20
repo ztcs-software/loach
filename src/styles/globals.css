@@ -89,7 +89,12 @@
        the mesh; Solid points it at `--background` (see `.bg-solid`). */
     --surface: 0 0% 100% / 0.55;
     --surface-border: 230 25% 12% / 0.08;
-    --surface-shadow: 0 1px 2px rgba(24, 18, 44, 0.05), 0 12px 32px -16px rgba(24, 18, 44, 0.16);
+    /* A contact shadow, a near one and a wide, soft one: the card reads as
+       lifted off the background rather than drawn on it. */
+    --surface-shadow:
+      0 1px 2px rgba(24, 18, 44, 0.06),
+      0 6px 16px -4px rgba(24, 18, 44, 0.08),
+      0 28px 64px -16px rgba(24, 18, 44, 0.24);
     /* What `.shell-dim` lays over the background around the chat card. */
     --shell-dim: transparent;
     /* The reveal light's centre (`.shell-light`): the foreground colour, so
@@ -160,9 +165,16 @@
     /* Dark Aurora: the card is clear, so the chat keeps the full mesh, and
        the background around it is darkened instead (`.shell-dim`). */
     --surface: 0 0% 100% / 0;
-    --surface-border: 0 0% 100% / 0.08;
-    --surface-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.7);
-    --shell-dim: rgb(0 0 0 / 0.4);
+    /* A shadow barely shows on a dark ground, so the lift comes as much from
+       the edge: a light border and top highlight, as on glass, ringed by a
+       dark line outside it, then the shadow. */
+    --surface-border: 0 0% 100% / 0.11;
+    --surface-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.08),
+      0 0 0 1px rgb(0 0 0 / 0.55),
+      0 4px 12px rgb(0 0 0 / 0.4),
+      0 30px 80px -10px rgb(0 0 0 / 0.85);
+    --shell-dim: rgb(0 0 0 / 0.5);
     /* Barely above the light theme's: on the dark (and dimmed) ground a
        white glow stands out much more than a grey shade does on light. */
     --shell-light: hsl(var(--foreground) / 0.07);
