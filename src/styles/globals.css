@@ -623,6 +623,14 @@
     animation-play-state: running;
   }
 
+  /* A message just sent (see ChatCanvas): it rises out of the composer's
+     direction and fades in. `backwards`, so nothing is held once it ends;
+     reduced motion makes it instant (the media query at the end). */
+  .message-sent {
+    transform-origin: bottom right;
+    animation: message-sent 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+
   .glass-prompt:focus-within {
     border-color: hsl(var(--foreground) / 0.24);
     box-shadow:
@@ -691,6 +699,13 @@
 @keyframes mesh-clock {
   to {
     --mesh-a: 360deg;
+  }
+}
+
+@keyframes message-sent {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
   }
 }
 

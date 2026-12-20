@@ -717,6 +717,9 @@ export function ChatCanvas() {
                     "rounded-3xl transition-[background-color,box-shadow] duration-300",
                     highlightId === m.id &&
                       "bg-primary/[0.09] ring-1 ring-primary/40",
+                    // Just sent, not loaded with the chat: animate it in.
+                    // Dropping the class on a later render changes nothing.
+                    m.role === "user" && Date.now() - m.created_at < 1500 && "message-sent",
                   )}
                 >
                   {marker}
