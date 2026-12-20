@@ -208,8 +208,9 @@ export function CodeCanvas() {
         "surface-card relative mb-2 mr-2 flex flex-col overflow-hidden rounded-xl",
         // Solid theme-aware fill — see the original note: a flat surface keeps
         // the canvas from reading as two stacked panels under the dark
-        // syntax-highlight slab.
-        "bg-background",
+        // syntax-highlight slab. On Aurora a dimmed sheet the mesh shows
+        // through, like the chat card (`--canvas-surface`).
+        "bg-[hsl(var(--canvas-surface))]",
         // Neutralise github-dark.css's nested padding/background on the code so
         // the gutter lines up and the code blends into the canvas surface.
         "[&_.hljs]:bg-transparent [&_pre_code.hljs]:bg-transparent [&_pre_code.hljs]:p-0",

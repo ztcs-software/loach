@@ -649,7 +649,7 @@ export function ChatCanvas() {
           scroll-to-bottom pill sit inside the transcript area instead of
           on top of the pinned bar. */}
       <div className="relative min-h-0 flex-1">
-        <div ref={scrollerRef} className="h-full overflow-y-auto">
+        <div ref={scrollerRef} className="transcript-fade h-full overflow-y-auto">
           <div ref={contentRef} className="mx-auto w-full max-w-3xl px-4">
             {hiddenBefore > 0 && (
               <div className="flex justify-center py-4">

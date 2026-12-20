@@ -89,8 +89,12 @@
        the mesh; Solid points it at `--background` (see `.bg-solid`). */
     --surface: 0 0% 100% / 0.55;
     /* A contact shadow, a near one and a wide, soft one: the card reads as
-       lifted off the background rather than drawn on it. */
+       lifted off the background rather than drawn on it. The first two are
+       even all round, so the top edge (which a falling shadow leaves bare)
+       stands off the off-white too, without a line. */
     --surface-shadow:
+      0 0 3px rgba(24, 18, 44, 0.07),
+      0 0 24px -4px rgba(24, 18, 44, 0.1),
       0 1px 2px rgba(24, 18, 44, 0.06),
       0 6px 16px -4px rgba(24, 18, 44, 0.08),
       0 28px 64px -16px rgba(24, 18, 44, 0.24);
@@ -108,6 +112,18 @@
     --ring-2: 330 85% 64%;
     --ring-3: 268 70% 66%;
     --ring-4: 215 90% 62%;
+    /* The code canvas's ground: on Aurora a dimmed sheet the mesh shows
+       through, the same material as the clear chat card; Solid points it
+       at `--background`, as the chat card is. */
+    --canvas-surface: 0 0% 100% / 0.78;
+
+    /* Shared motion. `--settle`: the background and the chat easing into
+       place after the first message. `--quick`: small state changes (the
+       reveal light, the send outline, a message or reply arriving). */
+    --settle-duration: 2.2s;
+    --settle-ease: cubic-bezier(0.45, 0, 0.2, 1);
+    --quick-duration: 0.32s;
+    --quick-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .dark {
@@ -173,6 +189,9 @@
        white glow stands out much more than a grey shade does on light. */
     --shell-light: hsl(var(--foreground) / 0.07);
     --chat-shade: rgb(0 0 0 / 0.35);
+    /* Lighter than the light theme's: the mesh behind the canvas is already
+       dimmed by the chat card's `.shell-dim`. */
+    --canvas-surface: 230 30% 6% / 0.45;
   }
 
   /* Solid background → azure accent in both light and dark modes. The
@@ -195,6 +214,7 @@
     --ring-2: 195 95% 55%;
     --ring-3: 235 85% 66%;
     --ring-4: 210 100% 72%;
+    --canvas-surface: var(--background);
   }
   /* Light Solid ground. `:root`'s `--background` is a WARM 30-hue off-white
      chosen to sit under Aurora's peach mesh; Solid shows it bare next to an
@@ -344,7 +364,7 @@
       )
       scale(calc(1 + 0.35 * var(--mesh-amp)));
     animation: mesh-clock 24s linear infinite paused;
-    transition: --mesh-amp 2.2s ease-in-out;
+    transition: --mesh-amp var(--settle-duration) var(--settle-ease);
   }
   .app-mesh::before {
     transform:
@@ -366,7 +386,7 @@
     position: absolute;
     inset: 0;
     opacity: 0;
-    transition: opacity 2.2s ease-in-out;
+    transition: opacity var(--settle-duration) var(--settle-ease);
     background-color: #f4efe8;
     background-image:
       radial-gradient(at 18% 0%, hsla(202, 85%, 90%, 0.85) 0px, transparent 55%),
@@ -472,7 +492,7 @@
     height: 440px;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 0.25s ease;
+    transition: opacity var(--quick-duration) var(--quick-ease);
     background: radial-gradient(circle closest-side, var(--shell-light), transparent);
     mask:
       linear-gradient(#000 0 0),
@@ -491,10 +511,37 @@
     z-index: -1;
     pointer-events: none;
     background: linear-gradient(to bottom, var(--chat-shade), transparent 24%);
-    transition: opacity 1.8s ease;
+    transition: opacity var(--settle-duration) var(--settle-ease);
   }
   .chat-backdrop[data-live] {
     opacity: 0;
+  }
+
+  /* CodeView's line numbers, pinned over code that scrolls sideways under
+     them. On the canvas's own ground where that is opaque (Solid); on
+     Aurora's see-through canvas a solid fill would show as a slab, so the
+     column is frosted instead: clear over the canvas, and code passing
+     beneath it blurs away. */
+  .code-gutter {
+    background: hsl(var(--canvas-surface));
+  }
+  .bg-gradient .code-gutter {
+    background: transparent;
+    backdrop-filter: blur(14px);
+  }
+
+  /* The transcript's scroller (ChatCanvas): text fades out under the
+     header and above the composer instead of being cut off at them. 16px
+     at the top is the first message's own padding and the bottom has a
+     spacer, so nothing is faded with the list scrolled to either end. */
+  .transcript-fade {
+    mask-image: linear-gradient(
+      to bottom,
+      transparent,
+      #000 16px,
+      #000 calc(100% - 24px),
+      transparent
+    );
   }
 
   /* Heavier glass — popovers, dialogs.
@@ -620,7 +667,7 @@
       linear-gradient(#000 0 0);
     mask-composite: exclude;
     opacity: 0;
-    transition: opacity 0.35s ease;
+    transition: opacity var(--quick-duration) var(--quick-ease);
     animation: composer-ring-spin 2.5s linear infinite paused;
   }
   .composer-ring[data-sending]::before {
@@ -633,7 +680,14 @@
      reduced motion makes it instant (the media query at the end). */
   .message-sent {
     transform-origin: bottom right;
-    animation: message-sent 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation: message-sent var(--quick-duration) var(--quick-ease) backwards;
+  }
+
+  /* A reply arriving (see Message): its waiting dots, then its text as it
+     takes over from them, fade up into place, a step behind the sent
+     message's rise. */
+  .reply-in {
+    animation: reply-in var(--quick-duration) var(--quick-ease) 60ms backwards;
   }
 
   .glass-prompt:focus-within {
@@ -711,6 +765,13 @@
   from {
     opacity: 0;
     transform: translateY(16px) scale(0.97);
+  }
+}
+
+@keyframes reply-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
   }
 }
 

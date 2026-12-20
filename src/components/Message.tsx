@@ -1093,7 +1093,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
           <ToolCallsBlock calls={toolCalls} interactive={!!isStreaming} />
         )}
         {message.content.length === 0 && isStreaming && !message.thinking && toolCalls.length === 0 ? (
-          <div className="flex items-center gap-1.5 py-1 text-muted-foreground">
+          <div className="reply-in flex items-center gap-1.5 py-1 text-muted-foreground">
             <span className="inline-block h-1.5 w-1.5 animate-blink rounded-full bg-current" />
             <span className="inline-block h-1.5 w-1.5 animate-blink rounded-full bg-current [animation-delay:200ms]" />
             <span className="inline-block h-1.5 w-1.5 animate-blink rounded-full bg-current [animation-delay:400ms]" />
@@ -1108,7 +1108,9 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
           // Stopped before anything arrived: say so, not an empty gap.
           <p className="py-1 text-xs italic text-muted-foreground">Stopped before replying.</p>
         ) : (
-          <div ref={bodyRef} data-search-root>
+          // Mounts as the reply's text takes over from the waiting dots: fade
+          // it in then. A settled reply (an opened chat) mounts without it.
+          <div ref={bodyRef} data-search-root className={cn(isStreaming && "reply-in")}>
             <MarkdownSourceProvider value={markdownSource}>
               {/* While streaming, only the trailing block re-parses per flush
                   (and skips highlighting) — completed blocks render once. Once
