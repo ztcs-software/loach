@@ -1,10 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
-  Bot,
   ChevronDown,
   ChevronRight,
-  Cpu,
   Check,
   Folder as FolderIcon,
   FolderInput,
@@ -13,7 +11,6 @@ import {
   FolderPlus,
   GitFork,
   Layers,
-  Library,
   Loader2,
   MessagesSquare,
   MoreHorizontal,
@@ -21,8 +18,8 @@ import {
   Pin,
   PinOff,
   Settings,
+  SlidersHorizontal,
   SquarePen,
-  SquareTerminal,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
@@ -41,6 +38,7 @@ import { ChatLabelDot, ChatLabelSubmenu } from "@/components/ChatLabelMenu";
 import { ChatSpaceSubmenu } from "@/components/ChatSpaceMenu";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { NAV_ITEMS, SidebarCustomizer } from "@/components/SidebarCustomizer";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { findChatLabel } from "@/lib/labels";
@@ -53,6 +51,14 @@ import { useUIStore } from "@/stores/uiStore";
 import type { SidebarTab } from "@/stores/uiStore";
 import { cn, relativeDay } from "@/lib/utils";
 import { useGrowingWindow } from "@/lib/useGrowingWindow";
+import {
+  moreEntries,
+  NAV_LAYOUT_KEY,
+  parseNavLayout,
+  railEntries,
+  type NavId,
+  type NavLayout,
+} from "@/lib/sidebarNav";
 import type { Folder, Session } from "@/types";
 
 /**
@@ -71,6 +77,10 @@ import type { Folder, Session } from "@/types";
  *   │      │
  *   │  ⚙   │  Settings
  *   └──────┘
+ *
+ * That's the default: right-clicking the rail, or More's Customize, picks
+ * which entries sit on the rail and which under More, and their order
+ * (`SidebarCustomizer`). Chats stays first and Settings at the foot.
  */
 export function Sidebar() {
   const section = useSection();
@@ -80,44 +90,110 @@ export function Sidebar() {
   const archivedCount = useChatStore((s) =>
     s.sessions.reduce((n, x) => n + (x.archived_at ? 1 : 0), 0),
   );
+  const [layout, setLayout] = useState(() => parseNavLayout(window.localStorage.getItem(NAV_LAYOUT_KEY)));
+  const [customizing, setCustomizing] = useState(false);
+  // Where the rail was right-clicked, relative to it: the anchor of its menu.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+
+  const saveLayout = (next: NavLayout) => {
+    setLayout(next);
+    window.localStorage.setItem(NAV_LAYOUT_KEY, JSON.stringify(next));
+  };
+  const open = (id: NavId) => {
+    const target = NAV_ITEMS[id].section;
+    // Archived chats live in Settings → Archive; without this entry an
+    // archived chat looks gone for good.
+    if (target) goToSection(target);
+    else openSettingsTab("archive");
+  };
+  const count = (id: NavId) => (id === "archive" && archivedCount > 0 ? archivedCount : undefined);
+  const more = moreEntries(layout);
 
   // z-10: above the chat card's `.shell-dim`, which darkens the background
   // under the rail but must not dim its contents.
   return (
-    <aside className="relative z-10 flex h-full w-[72px] shrink-0 flex-col items-center pb-2">
+    <aside
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        setMenuAt({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      }}
+      className="relative z-10 flex h-full w-[72px] shrink-0 flex-col items-center pb-2"
+    >
       <nav aria-label="Sections" className="flex flex-col items-center gap-1.5 pt-2">
         <RailItem icon={MessagesSquare} label="Chats" active={section === "chats"} onClick={() => goToSection("chats")} />
-        <RailItem icon={Bot} label="Agents" active={section === "agents"} onClick={() => goToSection("agents")} />
-        <RailItem icon={Layers} label="Spaces" active={section === "spaces"} onClick={() => goToSection("spaces")} />
-        <RailItem icon={Library} label="Library" active={section === "library"} onClick={() => goToSection("library")} />
-        <RailItem icon={Cpu} label="Models" active={section === "models"} onClick={() => goToSection("models")} />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <RailItem icon={MoreHorizontal} label="More" active={section === "snippets"} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
-            <DropdownMenuItem onSelect={() => goToSection("snippets")} className={MORE_TILE}>
-              <SquareTerminal className="h-5 w-5" />
-              <span className="leading-none">Snippets</span>
-            </DropdownMenuItem>
-            {/* Archived chats live in Settings → Archive; without this an
-                archived chat looks gone for good. */}
-            <DropdownMenuItem onSelect={() => openSettingsTab("archive")} className={MORE_TILE}>
-              <Archive className="h-5 w-5" />
-              <span className="leading-none">Archive</span>
-              {archivedCount > 0 && (
-                <span className="absolute right-1.5 top-1.5 text-2xs leading-none tabular-nums text-foreground/45">
-                  {archivedCount}
-                </span>
-              )}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {railEntries(layout).map((id) => (
+          <RailItem
+            key={id}
+            icon={NAV_ITEMS[id].icon}
+            label={NAV_ITEMS[id].label}
+            active={NAV_ITEMS[id].section === section}
+            count={count(id)}
+            onClick={() => open(id)}
+          />
+        ))}
+        {more.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <RailItem
+                icon={MoreHorizontal}
+                label="More"
+                active={more.some((id) => NAV_ITEMS[id].section === section)}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
+              {more.map((id) => {
+                const { icon: Icon, label } = NAV_ITEMS[id];
+                const n = count(id);
+                return (
+                  <DropdownMenuItem key={id} onSelect={() => open(id)} className={MORE_TILE}>
+                    <Icon className="h-5 w-5" />
+                    <span className="leading-none">{label}</span>
+                    {n !== undefined && (
+                      <span className="absolute right-1.5 top-1.5 text-2xs leading-none tabular-nums text-foreground/45">
+                        {n}
+                      </span>
+                    )}
+                  </DropdownMenuItem>
+                );
+              })}
+              {/* Top right, over the tiles; last in the DOM so the keyboard
+                  reaches the tiles first. */}
+              <DropdownMenuItem
+                onSelect={() => setCustomizing(true)}
+                className="order-first col-span-2 justify-self-end gap-1 px-2 py-1 text-[11px] font-medium text-foreground/55 focus:text-foreground"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Customize
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </nav>
 
       <div className="flex-1" />
 
       <RailItem icon={Settings} label="Settings" onClick={() => openSettingsTab("general")} />
+
+      <DropdownMenu open={menuAt !== null} onOpenChange={(o) => !o && setMenuAt(null)}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-hidden
+            tabIndex={-1}
+            className="pointer-events-none absolute h-0 w-0 opacity-0"
+            style={{ left: menuAt?.x ?? 0, top: menuAt?.y ?? 0 }}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" collisionPadding={8}>
+          <DropdownMenuItem onSelect={() => setCustomizing(true)}>
+            <SlidersHorizontal className="h-4 w-4 text-foreground/60" />
+            Customize
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <SidebarCustomizer open={customizing} onOpenChange={setCustomizing} layout={layout} onChange={saveLayout} />
     </aside>
   );
 }
@@ -147,20 +223,22 @@ function goToSection(tab: SidebarTab) {
 }
 
 /** A rail entry: the icon on a tile, filled while its section is open, and
- *  its name under it. Takes a ref and props so it can be a menu trigger. */
+ *  its name under it, with `count` in its corner when given (Archive's).
+ *  Takes a ref and props so it can be a menu trigger. */
 function RailItem({
   icon: Icon,
   label,
   active = false,
+  count,
   className,
   ...props
-}: React.ComponentProps<"button"> & { icon: LucideIcon; label: string; active?: boolean }) {
+}: React.ComponentProps<"button"> & { icon: LucideIcon; label: string; active?: boolean; count?: number }) {
   return (
     <button
       type="button"
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group/rail flex w-16 flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium transition-colors",
+        "group/rail relative flex w-16 flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
         active ? "text-foreground" : "text-foreground/65 hover:text-foreground",
         className,
@@ -178,6 +256,11 @@ function RailItem({
         <Icon className="h-[18px] w-[18px]" />
       </span>
       <span className="leading-none">{label}</span>
+      {count !== undefined && (
+        <span className="absolute right-1 top-0.5 text-2xs leading-none tabular-nums text-foreground/45">
+          {count}
+        </span>
+      )}
     </button>
   );
 }
