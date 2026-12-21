@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { TitleBar } from "@/components/TitleBar";
-import { Sidebar } from "@/components/Sidebar";
+import { ChatColumn, Sidebar } from "@/components/Sidebar";
 import { ShellLight } from "@/components/ShellLight";
 import { ChatHeader } from "@/components/ChatHeader";
 import { ChatCanvas } from "@/components/ChatCanvas";
@@ -420,10 +420,10 @@ export default function App() {
     };
   }, [securityHydrated, unlocked]);
 
-  // Narrow-window squeeze relief. At the 900 px minimum, the expanded
-  // sidebar (256 px) plus a right panel (~260 px) leave the transcript a
-  // ~310 px ribbon — so when a right panel OPENS below the breakpoint,
-  // borrow the sidebar's width by collapsing it to the icon rail, and give
+  // Narrow-window squeeze relief. At the 900 px minimum, the icon rail
+  // (72 px), the list column (256 px) and a right panel (~260 px) leave the
+  // transcript a ~240 px ribbon — so when a right panel OPENS below the
+  // breakpoint, borrow the chat list's width by hiding it, and give
   // it back when the right slot empties again. One-shot on the open/close
   // transition (not a continuous override) so the title-bar toggle always
   // wins: a manual toggle clears `sidebarAutoCollapsed`, which also cancels
@@ -435,7 +435,7 @@ export default function App() {
     prevRightPanelOpen.current = rightPanelOpen;
     if (rightPanelOpen === was) return;
     const ui = useUIStore.getState();
-    if (rightPanelOpen && window.innerWidth < 1080 && ui.sidebarOpen) {
+    if (rightPanelOpen && window.innerWidth < 1152 && ui.sidebarOpen) {
       useUIStore.setState({ sidebarOpen: false, sidebarAutoCollapsed: true });
     } else if (!rightPanelOpen && ui.sidebarAutoCollapsed) {
       useUIStore.setState({ sidebarOpen: true, sidebarAutoCollapsed: false });
@@ -528,6 +528,9 @@ export default function App() {
             behind the wizard went out to a provider not yet set up. */}
         <div data-shell className="flex min-h-0 flex-1" inert={privateChatOpen || showOnboarding}>
           <Sidebar />
+          {/* On the Chats view, the chat list: on the background with the
+              rail, beside the card. */}
+          {chatView && <ChatColumn />}
           {/* Two layers: the title bar, sidebar and Parameters panel sit on
               the app background, and whatever this slot shows is one card in
               front of it — no dividing lines between them. On dark Aurora

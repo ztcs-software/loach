@@ -17,7 +17,7 @@ import { PullProgress } from "@/components/PullProgress";
  * Finished pulls stay visible ("Downloaded" / "Failed") instead of the row
  * evaporating at 100% — a download that silently disappears reads as lost,
  * not done. Only cancelled pulls are dropped: the user dismissed those
- * themselves.
+ * themselves. A retry takes its failed row's place (`pullModel`).
  */
 export function PullStrip() {
   const runs = useModelsStore((s) => s.runs);

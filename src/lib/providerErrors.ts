@@ -42,6 +42,13 @@ const MAPPINGS: Mapping[] = [
     build: () =>
       "API key withheld because the base URL is http:// to another machine. Switch to https:// to authenticate.",
   },
+  // The backend's hint on a 401/403 when the connection has no key to send
+  // (`providers/openai.rs`, `missing_key_note`): a restored backup carries
+  // none, and the status rule below read that as a wrong key.
+  {
+    match: ["has no api key for this connection"],
+    build: () => "Loach has no API key for this connection. Add one in Settings → Providers.",
+  },
   // Out of memory while loading or running the model. Ollama reports it as a
   // 500 whose body carries the runner's text ("cudaMalloc failed: out of
   // memory", "model requires more system memory … than is available",

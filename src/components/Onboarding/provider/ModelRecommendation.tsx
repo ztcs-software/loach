@@ -113,10 +113,10 @@ export function ModelCatalog({
     // Instead, after a tick, find this tag's run and remember its id for
     // progress display.
     //
-    // Crucially this looks for an UNFINISHED run. Failed runs are never
-    // dismissed during onboarding, so plain `find` returned the first
-    // (already errored) one — Retry re-bound the row to the dead run and
-    // appeared to do nothing while the new pull streamed invisibly.
+    // Crucially this looks for an UNFINISHED run. A plain `find` once
+    // returned an earlier, already errored run of the tag — Retry re-bound
+    // the row to the dead run and appeared to do nothing while the new pull
+    // streamed invisibly.
     window.setTimeout(() => {
       const all = useModelsStore.getState().runs;
       const match = Object.entries(all).find(

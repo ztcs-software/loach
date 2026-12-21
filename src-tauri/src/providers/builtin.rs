@@ -42,10 +42,34 @@ pub fn context_size(requested: Option<u32>, model_max: Option<u32>) -> u32 {
     }
 }
 
+/// What a download that doesn't fit on the disk says.
+const DISK_FULL: &str =
+    "Not enough disk space for the built-in engine's download. Free up space on the drive Loach keeps its models on, then try again.";
+
+/// Where the engine's message says the disk is full, if it does. `lemond`
+/// refuses a download that won't fit ("Insufficient disk space: download
+/// requires 0.4 GB but only 0.2 GB is available on …") and stops one that
+/// fills the disk ("Disk full: not enough space to complete download"
+/// after the file's URL), both as a bare HTTP 500 with no code.
+fn disk_full_at(message: &str) -> Option<usize> {
+    // ASCII lowercasing keeps every byte offset.
+    let lower = message.to_ascii_lowercase();
+    ["insufficient disk space", "disk full", "no space left on device", "not enough space on the disk"]
+        .iter()
+        .filter_map(|p| lower.find(p))
+        .min()
+}
+
 /// A refusal from the engine in words the user can act on. Every message
 /// says "built-in engine", which the frontend's `formatProviderError` passes
 /// through as it is.
 pub fn describe_error(e: &ApiError) -> String {
+    // From what the engine said about the disk on: not "HTTP 500", nor the
+    // URL of the file it was fetching.
+    if let Some(at) = disk_full_at(&e.message) {
+        let said: String = e.message[at..].trim().chars().take(200).collect();
+        return format!("{DISK_FULL} ({said})");
+    }
     let hint = match (e.code.as_deref(), e.status) {
         (Some("model_not_found" | "unknown_model" | "model_not_supported"), _) => {
             "The built-in engine doesn't have this model. Download it on the Models page, or pick another model."
@@ -724,6 +748,40 @@ mod tests {
         assert!(plain.ends_with("(HTTP 502: bad gateway)"), "{plain}");
         // Not a refusal: still names the engine.
         assert!(describe(&anyhow::anyhow!("connection refused")).contains("built-in engine"));
+    }
+
+    #[test]
+    fn a_full_disk_is_named_without_the_status_or_url() {
+        // Refused up front, before anything downloads.
+        let refused = describe_error(&ApiError {
+            status: 500,
+            code: None,
+            message: "Insufficient disk space: download requires 0.4 GB but only 0.2 GB is available on /data/models".into(),
+        });
+        assert_eq!(
+            refused,
+            format!("{DISK_FULL} (Insufficient disk space: download requires 0.4 GB but only 0.2 GB is available on /data/models)")
+        );
+        assert!(refused.contains("built-in engine"), "the frontend passes it through: {refused}");
+        // Stopped partway, read back from the job.
+        let stopped = Job {
+            status: "error".into(),
+            error: Some(
+                "Failed to download file https://huggingface.co/a/b/resolve/main/m.gguf: Disk full: not enough space to complete download"
+                    .into(),
+            ),
+            ..Job::default()
+        };
+        assert_eq!(
+            job_end(&stopped),
+            JobEnd::Failed(format!("{DISK_FULL} (Disk full: not enough space to complete download)"))
+        );
+        // The OS's own words, as a write fails.
+        let os = describe_error(&ApiError { status: 500, code: None, message: "write failed: No space left on device (os error 28)".into() });
+        assert!(os.starts_with(DISK_FULL), "{os}");
+        // Anything else is as it was.
+        let other = describe_error(&ApiError { status: 500, code: None, message: "Disk read error".into() });
+        assert!(other.starts_with("The built-in engine refused the request."), "{other}");
     }
 
     #[test]

@@ -14,7 +14,8 @@
 //! Platform notes:
 //!   - **Windows** — DXGI. Vendor-neutral (NVIDIA / AMD / Intel alike) and
 //!     needs no external tooling.
-//!   - **Linux** — `nvidia-smi` when present, else the amdgpu sysfs node.
+//!   - **Linux** — `nvidia-smi` when present (on PATH, or WSL's own copy),
+//!     else the amdgpu sysfs node.
 //!     Intel Arc is not covered; it reports as unknown and falls back to RAM.
 //!   - **macOS** — deliberately unimplemented. Apple Silicon is unified
 //!     memory, so system RAM already *is* the GPU's budget and reporting a
@@ -143,21 +144,34 @@ fn detect_impl() -> Option<GpuInfo> {
 #[cfg(target_os = "linux")]
 const NVIDIA_SMI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Where WSL keeps `nvidia-smi`: it comes with the Windows driver and isn't
+/// on PATH there. Without it, a WSL install with an NVIDIA GPU read as
+/// CPU-only — the engine's setup screen offered the CPU llama.cpp build's
+/// size while the engine (which finds the GPU through NVML) downloaded the
+/// CUDA one, twenty times larger.
+#[cfg(target_os = "linux")]
+const WSL_NVIDIA_SMI: &str = "/usr/lib/wsl/lib/nvidia-smi";
+
 /// `nvidia-smi --query-gpu=memory.total,name` → "8192, NVIDIA GeForce RTX 4060".
 /// Memory is reported in MiB.
 #[cfg(target_os = "linux")]
 fn nvidia_smi() -> Option<GpuInfo> {
     use std::process::Stdio;
 
-    let mut child = std::process::Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=memory.total,name",
-            "--format=csv,noheader,nounits",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let spawn = |program: &str| {
+        std::process::Command::new(program)
+            .args([
+                "--query-gpu=memory.total,name",
+                "--format=csv,noheader,nounits",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    };
+    // WSL's copy only when there's none on PATH: one that's there but hangs
+    // has had its timeout, and the other would hang on the same driver.
+    let mut child = spawn("nvidia-smi").or_else(|| spawn(WSL_NVIDIA_SMI))?;
 
     // Poll rather than block: the output is two short lines, so it can't fill
     // the pipe buffer and stall a process that is otherwise healthy.

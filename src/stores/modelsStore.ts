@@ -448,7 +448,20 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
 
     set((s) => ({
       runs: {
-        ...s.runs,
+        // It takes the place of this model's runs that ended without it
+        // (failed, cancelled, paused), as `resumeRun`'s does: each Retry
+        // left another "Failed" row in onboarding's download strip.
+        ...Object.fromEntries(
+          Object.entries(s.runs).filter(
+            ([, r]) =>
+              !(
+                r.kind === "pull" &&
+                r.finished !== null &&
+                r.finished !== "ok" &&
+                sameModel(provider, { id: r.target, provider: r.provider }, name)
+              ),
+          ),
+        ),
         [streamId]: {
           kind: "pull",
           provider,

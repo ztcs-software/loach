@@ -15,6 +15,7 @@ import {
   Layers,
   Library,
   Loader2,
+  MessagesSquare,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -23,6 +24,7 @@ import {
   SquarePen,
   SquareTerminal,
   Trash2,
+  type LucideIcon,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -54,45 +56,151 @@ import { useGrowingWindow } from "@/lib/useGrowingWindow";
 import type { Folder, Session } from "@/types";
 
 /**
- * ChatGPT-style sidebar with two states. The sidebar is ALWAYS rendered —
- * primary navigation is always one click away. The collapse/expand toggle
- * lives in the window's title bar (`TitleBar`), so neither state of the
- * sidebar carries a toggle itself — items start flush at the top.
+ * The icon rail on the far left, on the background layer under the card.
+ * Always shown: it's the app's primary navigation. On the Chats view the
+ * chat list is the column beside it, on the background too (`ChatColumn`),
+ * which the title bar's toggle hides.
  *
- *   Expanded (w-64)              Collapsed rail (w-14)
- *   ┌────────────────────────┐   ┌────┐
- *   │  ✎  New chat           │   │ ✎  │
- *   │  ▢  Spaces             │   │ ▢  │
- *   │  ▥  Library            │   │ ▥  │
- *   │  ▤  Snippets           │   │ ▤  │
- *   │  ⌘  Models             │   │ ⌘  │
- *   │                        │   │    │
- *   │  PINNED                │   │    │
- *   │   …chats…              │   │    │
- *   │  TODAY                 │   │    │
- *   │   …chats…              │   │    │
- *   │                        │   │    │
- *   │  ⚙  Settings           │   │ ⚙  │
- *   └────────────────────────┘   └────┘
- *
- * Why never collapse to zero: the rail keeps the user's primary navigation
- * always one click away regardless of which canvas surface is active.
+ *   ┌──────┐
+ *   │  ▣   │  Chats
+ *   │  ☺   │  Agents
+ *   │  ▢   │  Spaces
+ *   │  ▥   │  Library
+ *   │  ⌘   │  Models
+ *   │  ⋯   │  More ▸ Snippets, Archive
+ *   │      │
+ *   │  ⚙   │  Settings
+ *   └──────┘
  */
 export function Sidebar() {
-  const sidebarOpen = useUIStore((s) => s.sidebarOpen);
-
-  if (!sidebarOpen) {
-    return <CollapsedRail />;
-  }
+  const section = useSection();
+  const openSettingsTab = useUIStore((s) => s.openSettingsTab);
+  // Primitive selector so the rail only re-renders when the count changes,
+  // not on every sessions-array identity change mid-stream.
+  const archivedCount = useChatStore((s) =>
+    s.sessions.reduce((n, x) => n + (x.archived_at ? 1 : 0), 0),
+  );
 
   // z-10: above the chat card's `.shell-dim`, which darkens the background
-  // under the sidebar but must not dim its contents.
+  // under the rail but must not dim its contents.
   return (
-    <aside className="relative z-10 flex h-full w-64 flex-col">
-      <Quicklinks />
-      <ChatScroller />
-      <SidebarFooter />
+    <aside className="relative z-10 flex h-full w-[72px] shrink-0 flex-col items-center pb-2">
+      <nav aria-label="Sections" className="flex flex-col items-center gap-1.5 pt-2">
+        <RailItem icon={MessagesSquare} label="Chats" active={section === "chats"} onClick={() => goToSection("chats")} />
+        <RailItem icon={Bot} label="Agents" active={section === "agents"} onClick={() => goToSection("agents")} />
+        <RailItem icon={Layers} label="Spaces" active={section === "spaces"} onClick={() => goToSection("spaces")} />
+        <RailItem icon={Library} label="Library" active={section === "library"} onClick={() => goToSection("library")} />
+        <RailItem icon={Cpu} label="Models" active={section === "models"} onClick={() => goToSection("models")} />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <RailItem icon={MoreHorizontal} label="More" active={section === "snippets"} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" align="start" className="min-w-[180px]">
+            <DropdownMenuItem onSelect={() => goToSection("snippets")}>
+              <SquareTerminal className="h-4 w-4" /> Snippets
+            </DropdownMenuItem>
+            {/* Archived chats live in Settings → Archive; without this an
+                archived chat looks gone for good. */}
+            <DropdownMenuItem onSelect={() => openSettingsTab("archive")}>
+              <Archive className="h-4 w-4" /> Archive
+              {archivedCount > 0 && (
+                <span className="ml-auto text-2xs tabular-nums text-foreground/45">{archivedCount}</span>
+              )}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </nav>
+
+      <div className="flex-1" />
+
+      <RailItem icon={Settings} label="Settings" onClick={() => openSettingsTab("general")} />
     </aside>
+  );
+}
+
+/** The section on screen. A Space's or a model's page belongs to Spaces or
+ *  Models whatever tab it was opened from: App shows them over any tab. */
+export function useSection(): SidebarTab {
+  const tab = useUIStore((s) => s.sidebarTab);
+  const space = useSpaceStore((s) => s.viewingSpaceId !== null);
+  const model = useModelsStore((s) => s.viewingModel !== null);
+  return space ? "spaces" : model ? "models" : tab;
+}
+
+/** Open a section on its own page: App prioritizes viewingSpaceId and
+ *  viewingModel over sidebarTab, so those are cleared, and an open dataset
+ *  too, so Library lands on its list the way Spaces lands on its grid. */
+function goToSection(tab: SidebarTab) {
+  useSpaceStore.getState().setViewingSpace(null);
+  useModelsStore.getState().setViewingModel(null);
+  useLibraryStore.getState().setViewingDataset(null);
+  useUIStore.getState().setSidebarTab(tab);
+}
+
+/** A rail entry: the icon on a tile, filled while its section is open, and
+ *  its name under it. Takes a ref and props so it can be a menu trigger. */
+function RailItem({
+  icon: Icon,
+  label,
+  active = false,
+  className,
+  ...props
+}: React.ComponentProps<"button"> & { icon: LucideIcon; label: string; active?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "group/rail flex w-16 flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium transition-colors",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        active ? "text-foreground" : "text-foreground/65 hover:text-foreground",
+        className,
+      )}
+      {...props}
+    >
+      <span
+        className={cn(
+          "grid h-9 w-9 place-items-center rounded-xl transition-colors",
+          active
+            ? "bg-foreground text-background"
+            : "group-hover/rail:bg-foreground/[0.08] group-data-[state=open]/rail:bg-foreground/[0.08]",
+        )}
+      >
+        <Icon className="h-[18px] w-[18px]" />
+      </span>
+      <span className="leading-none">{label}</span>
+    </button>
+  );
+}
+
+/**
+ * The chat list, on the Chats view: on the background beside the rail, so
+ * all the navigation is on one layer and the card holds only the chat. New
+ * chat on top, level with the chat's header, then the chats.
+ */
+export function ChatColumn() {
+  const open = useUIStore((s) => s.sidebarOpen);
+  if (!open) return null;
+  // z-10, as the rail: above the chat card's `.shell-dim`.
+  return (
+    <div className="relative z-10 flex w-64 shrink-0 flex-col">
+      <div className="flex h-12 shrink-0 items-center px-2">
+        <button
+          type="button"
+          onClick={() => void useChatStore.getState().newSession({ spaceId: null })}
+          className="group/link flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium text-foreground/75 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+        >
+          <SquarePen className="h-4 w-4 shrink-0 text-foreground/55 group-hover/link:text-foreground/80" />
+          <span className="min-w-0 flex-1 truncate text-left">New chat</span>
+        </button>
+      </div>
+      <ChatScroller />
+      {/* The hairline between the rail and the list, fading out at both ends. */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-y-2 left-0 w-px bg-[linear-gradient(to_bottom,transparent,hsl(var(--foreground)/0.12)_12%,hsl(var(--foreground)/0.12)_88%,transparent)]"
+      />
+    </div>
   );
 }
 
@@ -149,234 +257,6 @@ function ChatScroller() {
         </div>
       )}
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Collapsed rail — narrow icon-only column shown when `sidebarOpen` is false.
-// Mirrors the expanded layout's regions: primary actions, tab navigators,
-// settings on the bottom. The collapse/expand toggle now lives in the
-// window's title bar (`TitleBar`), so neither state of the sidebar carries it itself — both
-// states' navigation starts flush at the top.
-// ---------------------------------------------------------------------------
-
-function CollapsedRail() {
-  const sidebarTab = useUIStore((s) => s.sidebarTab);
-  const setSidebarTab = useUIStore((s) => s.setSidebarTab);
-  const openSettingsTab = useUIStore((s) => s.openSettingsTab);
-  const newSession = useChatStore((s) => s.newSession);
-  const setViewingSpace = useSpaceStore((s) => s.setViewingSpace);
-  const setViewingModel = useModelsStore((s) => s.setViewingModel);
-  const setViewingDataset = useLibraryStore((s) => s.setViewingDataset);
-
-  const goToTab = (tab: SidebarTab) => {
-    setViewingSpace(null);
-    setViewingModel(null);
-    setViewingDataset(null);
-    setSidebarTab(tab);
-  };
-
-  const handleNewChat = () => {
-    setViewingSpace(null);
-    setViewingModel(null);
-    setSidebarTab("chats");
-    void newSession({ spaceId: null });
-  };
-
-  return (
-    <aside className="relative z-10 flex h-full w-14 shrink-0 flex-col items-center">
-      <nav className="flex flex-col items-center gap-1 px-1 pt-3">
-        <RailIcon
-          icon={<SquarePen className="h-4 w-4" />}
-          label="New chat"
-          onClick={handleNewChat}
-        />
-        <RailIcon
-          icon={<Layers className="h-4 w-4" />}
-          label="Spaces"
-          onClick={() => goToTab("spaces")}
-          active={sidebarTab === "spaces"}
-        />
-        <RailIcon
-          icon={<Library className="h-4 w-4" />}
-          label="Library"
-          onClick={() => goToTab("library")}
-          active={sidebarTab === "library"}
-        />
-        <RailIcon
-          icon={<SquareTerminal className="h-4 w-4" />}
-          label="Snippets"
-          onClick={() => goToTab("snippets")}
-          active={sidebarTab === "snippets"}
-        />
-        <RailIcon
-          icon={<Bot className="h-4 w-4" />}
-          label="Agents & Skills"
-          onClick={() => goToTab("agents")}
-          active={sidebarTab === "agents"}
-        />
-        <RailIcon
-          icon={<Cpu className="h-4 w-4" />}
-          label="Models"
-          onClick={() => goToTab("models")}
-          active={sidebarTab === "models"}
-        />
-      </nav>
-
-      <div className="flex-1" />
-
-      {/* Bottom slot — settings, mirrors the expanded sidebar's footer. */}
-      <div className="w-full p-2 flex justify-center">
-        <RailIcon
-          icon={<Settings className="h-4 w-4" />}
-          label="Settings"
-          onClick={() => openSettingsTab("general")}
-        />
-      </div>
-    </aside>
-  );
-}
-
-function RailIcon({
-  icon,
-  label,
-  onClick,
-  active = false,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  active?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      className={cn(
-        "inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors",
-        active
-          ? "bg-foreground/[0.10] text-foreground"
-          : "text-foreground/65 hover:bg-foreground/[0.07] hover:text-foreground",
-      )}
-    >
-      {icon}
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Quicklinks — primary navigation. New chat is first, the three "library"
-// surfaces follow. Search lives in the title bar (centered pill); it is not
-// duplicated here.
-// ---------------------------------------------------------------------------
-
-function Quicklinks() {
-  const sidebarTab = useUIStore((s) => s.sidebarTab);
-  const setSidebarTab = useUIStore((s) => s.setSidebarTab);
-  const newSession = useChatStore((s) => s.newSession);
-  const activeSessionId = useChatStore((s) => s.activeSessionId);
-  const setViewingSpace = useSpaceStore((s) => s.setViewingSpace);
-  const setViewingModel = useModelsStore((s) => s.setViewingModel);
-  const setViewingDataset = useLibraryStore((s) => s.setViewingDataset);
-
-  const goToTab = (tab: SidebarTab) => {
-    // Clearing override views ensures the new tab's canvas actually renders;
-    // App.tsx prioritizes viewingSpaceId and viewingModel over sidebarTab.
-    // An open dataset is cleared too, so the Library entry lands on the
-    // Library list the way the Spaces entry lands on the Spaces grid.
-    setViewingSpace(null);
-    setViewingModel(null);
-    setViewingDataset(null);
-    setSidebarTab(tab);
-  };
-
-  const handleNewChat = () => {
-    setViewingSpace(null);
-    setViewingModel(null);
-    setSidebarTab("chats");
-    void newSession({ spaceId: null });
-  };
-
-  // A quicklink is "active" when its tab matches the current sidebarTab,
-  // EXCEPT for "chats" which we only mark active when the user is actually
-  // looking at a chat (an active session id) — otherwise the active row in
-  // the chat list serves as the navigation indicator and a redundant
-  // highlight on the New chat tile would be misleading.
-  const tabActive = (t: SidebarTab) =>
-    t === "chats"
-      ? sidebarTab === "chats" && !activeSessionId
-      : sidebarTab === t;
-
-  return (
-    <nav className="space-y-0.5 px-2 pb-3 pt-3">
-      <Quicklink
-        icon={<SquarePen className="h-4 w-4" />}
-        label="New chat"
-        onClick={handleNewChat}
-      />
-      <Quicklink
-        icon={<Layers className="h-4 w-4" />}
-        label="Spaces"
-        onClick={() => goToTab("spaces")}
-        active={tabActive("spaces")}
-      />
-      <Quicklink
-        icon={<Library className="h-4 w-4" />}
-        label="Library"
-        onClick={() => goToTab("library")}
-        active={tabActive("library")}
-      />
-      <Quicklink
-        icon={<SquareTerminal className="h-4 w-4" />}
-        label="Snippets"
-        onClick={() => goToTab("snippets")}
-        active={tabActive("snippets")}
-      />
-      <Quicklink
-        icon={<Bot className="h-4 w-4" />}
-        label="Agents & Skills"
-        onClick={() => goToTab("agents")}
-        active={tabActive("agents")}
-      />
-      <Quicklink
-        icon={<Cpu className="h-4 w-4" />}
-        label="Models"
-        onClick={() => goToTab("models")}
-        active={tabActive("models")}
-      />
-    </nav>
-  );
-}
-
-function Quicklink({
-  icon,
-  label,
-  onClick,
-  active = false,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  active?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "group/link flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
-        active
-          ? "bg-foreground/[0.10] text-foreground"
-          : "text-foreground/75 hover:bg-foreground/[0.07] hover:text-foreground",
-      )}
-    >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-foreground/55 group-hover/link:text-foreground/80">
-        {icon}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-    </button>
   );
 }
 
@@ -1293,45 +1173,3 @@ const SessionRow = memo(function SessionRowImpl({
     </li>
   );
 });
-
-// ---------------------------------------------------------------------------
-// Footer — Settings, plus a quiet "Archived" row whenever archived chats
-// exist. Archived chats live in Settings → Archive, which nothing else
-// signposts — without this row an archived chat looks gone for good.
-// Profile/account isn't a concept in Loach (it's a local-first app), so we
-// just pin the gear here where ChatGPT puts the user avatar.
-// ---------------------------------------------------------------------------
-
-function SidebarFooter() {
-  const openSettingsTab = useUIStore((s) => s.openSettingsTab);
-  // Primitive selector so the row only re-renders when the count changes,
-  // not on every sessions-array identity change mid-stream.
-  const archivedCount = useChatStore((s) =>
-    s.sessions.reduce((n, x) => n + (x.archived_at ? 1 : 0), 0),
-  );
-  return (
-    <div className="p-2">
-      {archivedCount > 0 && (
-        <button
-          type="button"
-          onClick={() => openSettingsTab("archive")}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium text-foreground/75 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
-        >
-          <Archive className="h-4 w-4 text-foreground/55" />
-          <span>Archived</span>
-          <span className="ml-auto text-2xs text-foreground/45">
-            {archivedCount}
-          </span>
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={() => openSettingsTab("general")}
-        className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium text-foreground/75 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
-      >
-        <Settings className="h-4 w-4 text-foreground/55" />
-        <span>Settings</span>
-      </button>
-    </div>
-  );
-}

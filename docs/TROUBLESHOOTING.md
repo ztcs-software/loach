@@ -116,6 +116,9 @@ Gemini, OpenRouter, …) but every request fails with 401.
    When the server rejects the request for that reason, the error says so
    ("API key withheld because the base URL is http:// to another
    machine") rather than "API key invalid or expired".
+5. A backup holds no API keys, so after a restore each connection needs
+   its key entered again. A connection with no key says so ("Loach has no
+   API key for this connection") rather than "API key invalid or expired".
 
 ### A Gemini or OpenRouter connection lists no models
 
@@ -359,7 +362,8 @@ NVIDIA GeForce RTX 4060 · 120 GB free on disk", or a RAM figure when
 there's no usable GPU reading. Which one you get:
 
 - **Windows** reads dedicated video memory directly, for any vendor.
-- **Linux** reads `nvidia-smi`, then the amdgpu sysfs node. **Intel Arc
+- **Linux** reads `nvidia-smi` (under WSL, Windows' copy in
+  `/usr/lib/wsl/lib`), then the amdgpu sysfs node. **Intel Arc
   isn't covered** and falls back to system RAM, which is usually more than
   the card holds — so the pick can overflow it. If Ollama runs on your Arc,
   choose a variant that fits its VRAM by hand.

@@ -8,6 +8,7 @@ import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSecurityStore } from "@/stores/securityStore";
+import { useSection } from "@/components/Sidebar";
 import topBarLogo from "@/assets/loach-icon.png";
 
 // The search pill's key label, from the binding SearchBar listens for.
@@ -50,6 +51,8 @@ export function TitleBar() {
   // of the private session.
   const privateChatOpen = usePrivateChatStore((s) => s.open);
   const topBarLocked = onboardingActive || privateChatOpen;
+  // The toggle shows and hides the chat list, which only the Chats view has.
+  const onChats = useSection() === "chats";
 
   useEffect(() => {
     if (!isTauri) return;
@@ -141,10 +144,9 @@ export function TitleBar() {
         nativeControls && !isFullscreen ? "pl-[76px]" : "pl-1.5",
       )}
     >
-      {/* Sidebar collapse/expand toggle. Lives at the leftmost slot of the
-          window's title bar so the user always knows where to find it,
-          regardless of which canvas surface (chat / Spaces / Snippets /
-          Models / Space detail) is active.
+      {/* Chat list show/hide toggle. Lives at the leftmost slot of the
+          window's title bar so the user always knows where to find it;
+          disabled off the Chats view, which is the only one with the list.
 
           Single static icon + tooltip-flips for the affordance — the same
           convention Linear / Notion / Slack use. The button breaks out of
@@ -155,9 +157,9 @@ export function TitleBar() {
         <button
           type="button"
           onClick={toggleSidebar}
-          disabled={topBarLocked}
-          aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+          disabled={topBarLocked || !onChats}
+          aria-label={sidebarOpen ? "Hide chat list" : "Show chat list"}
+          title={sidebarOpen ? "Hide chat list" : "Show chat list"}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground/55 transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
         >
           <PanelLeft className="h-3.5 w-3.5" />

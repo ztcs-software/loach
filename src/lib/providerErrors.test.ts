@@ -61,6 +61,16 @@ describe("formatProviderError", () => {
     expect(out).not.toContain("invalid or expired");
   });
 
+  it("says the connection has no key instead of calling it invalid", () => {
+    const out = formatProviderError({
+      provider: "openai", label: "OpenAI",
+      raw:
+        'OpenAI HTTP 401 Unauthorized: {"error":"missing key"} (Loach has no API key for this ' +
+        "connection — add one in Settings → Providers)",
+    });
+    expect(out).toBe("OpenAI — Loach has no API key for this connection. Add one in Settings → Providers.");
+  });
+
   it("classifies out-of-memory errors ahead of the generic 5xx rule", () => {
     for (const body of [
       "llama runner process has terminated: cudaMalloc failed: out of memory",

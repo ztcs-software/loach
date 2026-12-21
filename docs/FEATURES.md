@@ -2252,8 +2252,8 @@ on small-RAM/big-GPU ones. Detection lives in `src-tauri/src/gpu.rs`:
 
 - **Windows** — DXGI `DedicatedVideoMemory`, vendor-neutral across NVIDIA / AMD
   / Intel, no external tooling.
-- **Linux** — `nvidia-smi`, else the amdgpu sysfs node. Intel Arc is not
-  covered and falls back to RAM.
+- **Linux** — `nvidia-smi` (on PATH, or WSL's own in `/usr/lib/wsl/lib`),
+  else the amdgpu sysfs node. Intel Arc is not covered and falls back to RAM.
 - **macOS** — deliberately none. Apple Silicon is unified memory, so system RAM
   already *is* the GPU budget and a separate figure would double-count it.
 

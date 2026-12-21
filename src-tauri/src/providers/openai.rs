@@ -109,9 +109,9 @@ pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provi
         .send()
         .await?
         .error_for_status()
-        .map_err(|e| match withheld_key_note(e.status(), withheld) {
-            "" => anyhow::Error::from(e),
-            note => anyhow!("{e}{note}"),
+        .map_err(|e| match (withheld_key_note(e.status(), withheld), missing_key_note(e.status(), key)) {
+            ("", "") => anyhow::Error::from(e),
+            (withheld, missing) => anyhow!("{e}{withheld}{missing}"),
         })?;
     let body: ModelsResponse = resp.json().await?;
     Ok(body
@@ -918,7 +918,11 @@ async fn run_one_turn(
         // to a non-loopback host, surface the *why* — a bare "401" against
         // an OpenAI-compatible endpoint is otherwise indistinguishable from
         // a wrong key.
-        let suffix = withheld_key_note(Some(status), bearer_withheld);
+        let suffix = format!(
+            "{}{}",
+            withheld_key_note(Some(status), bearer_withheld),
+            missing_key_note(Some(status), api_key)
+        );
         let message = match dialect {
             Dialect::Lemonade => {
                 super::builtin::describe_error(&crate::engine::client::parse_api_error(status.as_u16(), &text))
@@ -1377,6 +1381,20 @@ pub(crate) fn withheld_key_note(status: Option<reqwest::StatusCode>, withheld: b
     }
 }
 
+/// What to add to an endpoint's 401/403 when the connection has no key to
+/// send — a restored backup carries none — so it doesn't read as a wrong
+/// key ("invalid or expired") in the chat, or in either model listing.
+pub(crate) fn missing_key_note(status: Option<reqwest::StatusCode>, key: Option<&str>) -> &'static str {
+    match status {
+        Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+            if key.is_none_or(|k| k.trim().is_empty()) =>
+        {
+            " (Loach has no API key for this connection — add one in Settings → Providers)"
+        }
+        _ => "",
+    }
+}
+
 /// Decide whether it's safe to attach a bearer token to a request going
 /// to `base_url`. Safe iff:
 ///   - the URL is https://, OR
@@ -1704,6 +1722,19 @@ mod tests {
         assert_eq!(withheld_key_note(Some(StatusCode::UNAUTHORIZED), false), "");
         assert_eq!(withheld_key_note(Some(StatusCode::NOT_FOUND), true), "");
         assert_eq!(withheld_key_note(None, true), "");
+    }
+
+    #[test]
+    fn missing_key_note_only_explains_an_auth_refusal_with_no_key() {
+        use reqwest::StatusCode;
+        for key in [None, Some(""), Some("  ")] {
+            assert!(missing_key_note(Some(StatusCode::UNAUTHORIZED), key).contains("no API key for this connection"));
+            assert!(missing_key_note(Some(StatusCode::FORBIDDEN), key).contains("Settings → Providers"));
+        }
+        // A key that was sent: a 401 is about that key.
+        assert_eq!(missing_key_note(Some(StatusCode::UNAUTHORIZED), Some("sk-x")), "");
+        assert_eq!(missing_key_note(Some(StatusCode::NOT_FOUND), None), "");
+        assert_eq!(missing_key_note(None, None), "");
     }
 
     // --- is_safe_for_bearer -------------------------------------------------
