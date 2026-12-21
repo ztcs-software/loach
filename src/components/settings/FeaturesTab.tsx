@@ -1,4 +1,4 @@
-//! Settings -> Features: the opt-in behaviours (memory, temporal awareness, snippet template vars).
+//! Settings -> Features: the opt-in behaviours (memory, chat naming, temporal awareness, snippet template vars).
 
 import {
   BookMarked,
@@ -8,6 +8,7 @@ import {
   Clock,
   Gauge,
   Image as ImageIcon,
+  PenLine,
 } from "lucide-react";
 import { ContextLengthSwitch, KeepAliveSwitch } from "./switches";
 import { Button } from "@/components/ui/button";
@@ -158,6 +159,33 @@ export function FeaturesTab() {
                     open={globalMemoriesOpen}
                     onOpenChange={setGlobalMemoriesOpen}
                   />
+                </div>
+
+                <Separator />
+
+                <div>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <Label htmlFor="setting-auto-title" className="flex items-center gap-1.5">
+                        <PenLine className="h-3.5 w-3.5 text-foreground/60" />
+                        Name chats automatically
+                      </Label>
+                      <p className="mt-1 text-xs text-foreground/50">
+                        After a new chat's first reply, the same model gives
+                        the chat a short title in a quick background request.
+                        Until then it's named after your first message. A
+                        title you set yourself is never replaced.
+                      </p>
+                    </div>
+                    <Switch id="setting-auto-title"
+                      checked={settings.auto_title_enabled}
+                      onCheckedChange={(next) =>
+                        settings.update("auto_title_enabled", next)
+                      }
+                      className="shrink-0"
+                      aria-label="Name chats automatically"
+                    />
+                  </div>
                 </div>
 
                 <Separator />

@@ -1049,6 +1049,9 @@ const SessionRow = memo(function SessionRowImpl({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(session.title);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The title the row mounted with: one that changes after (the model's
+  // title replacing the first message's) fades in instead of jumping.
+  const [mountedTitle] = useState(session.title);
 
   // Seed the draft from the live title at the moment editing begins. Rows
   // mount before a new chat is auto-titled, so the initial
@@ -1167,7 +1170,15 @@ const SessionRow = memo(function SessionRowImpl({
           !session.forked_from_session_id && (
             <Layers className="mr-1.5 h-3 w-3 shrink-0 text-foreground/35" />
           )}
-        <span className="min-w-0 flex-1 truncate">{session.title}</span>
+        <span
+          key={session.title}
+          className={cn(
+            "min-w-0 flex-1 truncate",
+            session.title !== mountedTitle && "animate-in fade-in duration-500",
+          )}
+        >
+          {session.title}
+        </span>
 
         {/* Activity indicator — shares the right-side slot with the kebab.
             When the row isn't hovered (and the menu isn't open), this is

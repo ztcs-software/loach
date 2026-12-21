@@ -1,6 +1,7 @@
-import { listMessages, makeRequestId, startChatStream } from "@/lib/tauri";
+import { listMessages } from "@/lib/tauri";
 import { stripInlinedAttachments } from "@/lib/files";
 import { logger } from "@/lib/logger";
+import { runOneShot, thinkingOff } from "@/lib/oneShot";
 import { profileStorageKey } from "@/lib/profiles";
 import {
   MAX_MEMORY_CHARS,
@@ -14,7 +15,6 @@ import {
   selectMemoriesForPrompt,
 } from "@/lib/memoryRules";
 import { useGlobalMemoryStore } from "@/stores/globalMemoryStore";
-import { useModelsStore } from "@/stores/modelsStore";
 import { isLocalProvider } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -113,9 +113,10 @@ const runKey = (run: { sessionId: string; scope: MemoryScope }) =>
  *  reaches the turns it is reading as well as the parked ones. */
 let extracting: PendingRun | null = null;
 
-/** Bumped by `cancelMemoryExtraction`. A run that started before the bump
- *  saves nothing, and the queue behind it waits for the next idle moment. */
-let cancelEpoch = 0;
+/** Aborted (and replaced) by `cancelMemoryExtraction`. A run that started
+ *  under an aborted one saves nothing, and the queue behind it waits for the
+ *  next idle moment. */
+let memoryAbort = new AbortController();
 
 /** One pass over the queue at a time: two would compete for the model. */
 let draining = false;
@@ -336,16 +337,16 @@ export async function extractMemories(
 ): Promise<void> {
   if (draining) return;
   draining = true;
-  const epoch = cancelEpoch;
+  const signal = memoryAbort.signal;
   try {
-    while (epoch === cancelEpoch) {
+    while (!signal.aborted) {
       const next = pendingTurns.entries().next();
       if (next.done) break;
       const [key, run] = next.value;
       pendingTurns.delete(key);
       extracting = run;
       try {
-        await extractRun(run, epoch, runnerOptions);
+        await extractRun(run, signal, runnerOptions);
       } finally {
         extracting = null;
         // Its turns are read, dropped or parked again by now.
@@ -379,7 +380,7 @@ export async function extractMemories(
  */
 async function extractRun(
   run: PendingRun,
-  epoch: number,
+  signal: AbortSignal,
   runnerOptions?: (sessionId: string, model: string, provider: ProviderId) => Promise<RunnerOptions>,
 ): Promise<void> {
   const { scope, sessionId, provider, model } = run;
@@ -447,15 +448,25 @@ async function extractRun(
 
   let raw: string | null;
   try {
-    raw = await runOneShotStream(
+    raw = await runOneShot(
       {
         provider,
         model,
-        systemPrompt,
-        userMessage: turnPrompt,
-        runner,
+        system_prompt: systemPrompt,
+        messages: [{ role: "user", content: turnPrompt, images: [] }],
+        params: {
+          ...runner,
+          // Small budget — a JSON object with a handful of one-line facts
+          // shouldn't need more.
+          max_tokens: 512,
+          // Low temperature — we want deterministic-ish dedupe behaviour.
+          temperature: 0.2,
+          // Suppress chain-of-thought; we only care about the final JSON.
+          ...thinkingOff(provider, model),
+        },
+        no_tools: true,
       },
-      epoch,
+      { signal, timeoutMs: 60_000, what: "memory extraction" },
     );
   } catch (e) {
     logger.warn("memory extraction stream failed", e);
@@ -567,19 +578,6 @@ async function extractRun(
   for (const announce of [...addToasts, ...editToasts]) announce();
 }
 
-// Handle to the in-flight extractor stream's `stop()` (which routes through
-// chat_cancel on the Rust side), or null when no extraction is running. Lets a
-// new user send abort a still-running extractor so it stops competing for the
-// model's generation slot. See `cancelMemoryExtraction`.
-let memoryStopFn: (() => Promise<void>) | null = null;
-
-/** Abort any in-flight memory extraction. Called when the user sends a new
- *  message so the extractor — a second full generation against the same model
- *  — doesn't keep hogging the generation slot and inflating the new turn's
- *  time-to-first-token. Best-effort: the Rust stream is told to cancel and
- *  the extractor re-parks its turns for the next run (its partial output is
- *  never parsed). Also stops a pass between runs, or a run whose stream
- *  hasn't connected yet, from starting a generation. */
 /** Stop the extractor for an erase or an import (Settings → Data): its model
  *  call, as `cancelMemoryExtraction` does, and also the writes of a run past
  *  it — `global_memories` has no parent row to fail on, so a fact from an
@@ -594,175 +592,16 @@ export function haltMemoryExtraction(): () => void {
   };
 }
 
+/** Abort any in-flight memory extraction. Called when the user sends a new
+ *  message so the extractor — a second full generation against the same model
+ *  — doesn't keep hogging the generation slot and inflating the new turn's
+ *  time-to-first-token. Best-effort: the Rust stream is told to cancel and
+ *  the extractor re-parks its turns for the next run (its partial output is
+ *  never parsed). Also stops a pass between runs, or a run whose stream
+ *  hasn't connected yet, from starting a generation. */
 export function cancelMemoryExtraction(): void {
-  cancelEpoch++;
-  const stop = memoryStopFn;
-  memoryStopFn = null;
-  if (stop) void stop().catch(() => {});
-}
-
-/**
- * Issue a single non-streaming chat call against the user-selected model
- * and resolve to the concatenated assistant text — or `null` when the run
- * was cancelled. We re-use `startChatStream` so we don't have to duplicate
- * the per-provider request shaping in JS — we just buffer the tokens it
- * emits, ignore the rest, and resolve on `done`.
- *
- * Concurrent with the user's next chat: yes, but Ollama serialises
- * generation per-model and the extractor finishes quickly given the small
- * prompt + tight max_tokens. A new user send aborts it via
- * `cancelMemoryExtraction` so it never delays the visible turn.
- */
-async function runOneShotStream(
-  args: {
-    provider: ProviderId;
-    model: string;
-    systemPrompt: string;
-    userMessage: string;
-    runner: RunnerOptions;
-  },
-  epoch: number,
-): Promise<string | null> {
-  const { provider, model, systemPrompt, userMessage, runner } = args;
-  // A send landed while this run read the memory list.
-  if (epoch !== cancelEpoch) return null;
-  const streamId = makeRequestId();
-
-  return new Promise<string | null>((resolve, reject) => {
-    let buffer = "";
-    let unlistenFn: (() => void) | null = null;
-    // This run's own stop handle. Kept separately from the module-global
-    // `memoryStopFn` so cleanup can tell "my handle" from "a newer run's".
-    let stopFn: (() => Promise<unknown>) | null = null;
-    // `settled` covers the races where the run ends before
-    // `startChatStream` resolves: the timer fires first, or the stream's own
-    // done / error / cancelled arrives first — either way `unlistenFn` is
-    // still null because the `.then` hasn't run. Without this flag the
-    // `.then` installed the listener and the module-global stop handle of a
-    // run that was already over, and nothing would ever remove them.
-    let settled = false;
-
-    const cleanup = () => {
-      settled = true;
-      try {
-        unlistenFn?.();
-      } catch {
-        /* already unlistened — harmless */
-      }
-      unlistenFn = null;
-      // Only clear the module-global when it still points at THIS run. A
-      // superseded run's late `cancelled` event would otherwise wipe the
-      // handle a newer extraction had just installed, leaving that one with
-      // no working `cancelMemoryExtraction`.
-      if (memoryStopFn === stopFn) memoryStopFn = null;
-      stopFn = null;
-    };
-
-    // Hard ceiling on extractor wall-clock. If a model goes off the rails
-    // and never emits `done`, we'd otherwise leak a listener.
-    const timeoutId = window.setTimeout(() => {
-      // Stop the backend generation, don't just drop the listener: the model
-      // would otherwise keep burning a generation slot with nobody reading
-      // it, competing with the user's next visible turn — and since cleanup
-      // clears the stop handle, no later `cancelMemoryExtraction()` could
-      // reach it either. Same reasoning as `generateSummary`'s `finally`.
-      const stop = stopFn;
-      cleanup();
-      if (stop) void stop().catch(() => {});
-      reject(new Error("memory extraction timed out"));
-    }, 60_000);
-
-    startChatStream(
-      {
-        stream_id: streamId,
-        provider,
-        model,
-        system_prompt: systemPrompt,
-        messages: [
-          { role: "user", content: userMessage, images: [] },
-        ],
-        params: {
-          ...runner,
-          // Small budget — a JSON object with a handful of one-line facts
-          // shouldn't need more.
-          max_tokens: 512,
-          // Low temperature — we want deterministic-ish dedupe behaviour.
-          temperature: 0.2,
-          // Suppress chain-of-thought; we only care about the final JSON.
-          // On a local model (Ollama's, the built-in engine's) only when it
-          // lists the capability: Ollama answers any other with a 400, and
-          // the retry without it made every run two requests
-          // (`readSessionParams` avoids it the same way).
-          ...(!isLocalProvider(provider) || useModelsStore.getState().modelCapabilities[model]?.includes("thinking")
-            ? { think: false }
-            : {}),
-        },
-        no_tools: true,
-      },
-      (ev) => {
-        if (ev.kind === "token") {
-          buffer += ev.delta;
-        } else if (ev.kind === "done") {
-          window.clearTimeout(timeoutId);
-          cleanup();
-          // A send that landed while the stream connected had no stop handle
-          // to call, so this run may have finished anyway: its output is
-          // still never used.
-          resolve(epoch === cancelEpoch ? buffer : null);
-        } else if (ev.kind === "error") {
-          window.clearTimeout(timeoutId);
-          cleanup();
-          reject(new Error(ev.message));
-        } else if (ev.kind === "cancelled") {
-          // Aborted by a new user send (cancelMemoryExtraction). Resolve NULL
-          // — never parse the partial output — so the caller saves nothing
-          // and re-parks the turns instead of logging a failure.
-          window.clearTimeout(timeoutId);
-          cleanup();
-          resolve(null);
-        }
-      },
-    )
-      .then((handle) => {
-        // The run may already be over — timed out, or its stream ended. If
-        // it is, the handle's unlisten is the only thing keeping the
-        // Rust-side event listener alive — call it immediately rather
-        // than stashing it.
-        if (settled) {
-          try {
-            handle.unlisten();
-          } catch {
-            /* ignore */
-          }
-          // Stop the generation too — after a timeout nobody reads it any
-          // more, so leaving it running would strand the model exactly as
-          // the timeout path above describes. (A stream that ended on its
-          // own just ignores the stop.)
-          void handle.stop().catch(() => {});
-          return;
-        }
-        if (epoch !== cancelEpoch) {
-          // A send landed while this stream connected, before there was a
-          // stop handle for `cancelMemoryExtraction` to call.
-          window.clearTimeout(timeoutId);
-          try {
-            handle.unlisten();
-          } catch {
-            /* ignore */
-          }
-          void handle.stop().catch(() => {});
-          resolve(null);
-          return;
-        }
-        unlistenFn = handle.unlisten;
-        stopFn = handle.stop;
-        memoryStopFn = handle.stop;
-      })
-      .catch((e) => {
-        window.clearTimeout(timeoutId);
-        reject(e);
-      });
-  });
+  memoryAbort.abort();
+  memoryAbort = new AbortController();
 }
 
 // ---------------------------------------------------------------------------

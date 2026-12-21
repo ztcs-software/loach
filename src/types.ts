@@ -822,6 +822,11 @@ export interface Settings {
    *  from space-less chats. Off by default: on, every chat (not just Space
    *  chats) pays the extractor's second generation after each reply. */
   global_memory_enabled: boolean;
+  /** When true, a chat still wearing its first message as its title is
+   *  named by the model once a reply ends with the model idle — one short
+   *  background request (`src/lib/autoTitle.ts`). A title the user set is
+   *  never replaced. On by default. */
+  auto_title_enabled: boolean;
   /** When true, URLs detected in the user's prompt are fetched and their
    *  plain-text content is inlined into the outgoing message. Requires a
    *  network round-trip per URL — default is off so Loach stays offline-first
@@ -976,6 +981,7 @@ export const DEFAULT_SETTINGS: Settings = {
   user_name: "",
   temporal_awareness: true,
   global_memory_enabled: false,
+  auto_title_enabled: true,
   web_fetch_enabled: false,
   calculate_tool_enabled: false,
   datetime_tool_enabled: false,

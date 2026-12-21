@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { logger } from "@/lib/logger";
 import { appendMessage, makeRequestId, startChatStream, updateMessage } from "@/lib/tauri";
-import { cutText, imagesFromAttachments, inlineTextAttachments } from "@/lib/files";
+import { imagesFromAttachments, inlineTextAttachments } from "@/lib/files";
+import { cancelChatTitles, placeholderTitle } from "@/lib/autoTitle";
 import { resolveImageScaling } from "@/lib/imageScaling";
 import { cancelMemoryExtraction } from "@/lib/memory";
 import { settingsKey } from "@/lib/modelSettings";
@@ -396,8 +397,9 @@ export const useArenaStore = create<ArenaState>((set, get) => ({
     if (!a.provider || !a.model || !b.provider || !b.model) {
       throw new Error("Pick a model on both sides.");
     }
-    // A memory extraction running for a chat would compete for the model and
-    // skew the speeds; its turns stay queued.
+    // A title call or a memory extraction running for a chat would compete
+    // for the model and skew the speeds; its chats and turns stay queued.
+    cancelChatTitles();
     cancelMemoryExtraction();
     // A blind comparison shuffles its sides once, at the start, so which
     // side is which model is a coin toss the user didn't see.
@@ -566,11 +568,13 @@ export const useArenaStore = create<ArenaState>((set, get) => ({
     if (side.systemPrompt.trim()) await chat.setSessionSystemPrompt(session.id, side.systemPrompt.trim());
     if (Object.keys(side.params).length > 0) await chat.setSessionParams(session.id, side.params);
     const first = side.messages.find((m) => m.role === "user");
-    const title = (first?.text ?? first?.content ?? "").trim();
+    // A chat's own first-message title, which the model replaces after the
+    // chat's next reply.
+    const title = placeholderTitle(first?.text ?? first?.content ?? "");
     if (title) {
       // Best-effort, as a chat's own first-message title is.
       await chat
-        .rename(session.id, title.length > 28 ? cutText(title, 28).trimEnd() + "…" : title)
+        .rename(session.id, title)
         .catch((e) => logger.warn("couldn't title the chat continued from Arena", e));
     }
     useSpaceStore.getState().setViewingSpace(null);

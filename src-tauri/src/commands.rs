@@ -1328,6 +1328,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "user_name",
     "temporal_awareness",
     "global_memory_enabled",
+    "auto_title_enabled",
     "web_fetch_enabled",
     "ollama_keep_alive",
     "default_num_ctx",

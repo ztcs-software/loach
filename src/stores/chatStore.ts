@@ -53,7 +53,17 @@ import {
   extractMemories,
   queueMemoryTurn,
   type MemoryScope,
+  type RunnerOptions,
 } from "@/lib/memory";
+import {
+  cancelChatTitles,
+  nameChats,
+  placeholderTitle,
+  queueChatTitle,
+  resetAutoTitleForTests,
+  wantsTitle,
+  type TitleJob,
+} from "@/lib/autoTitle";
 import { selectMemoriesForPrompt } from "@/lib/memoryRules";
 import { useGlobalMemoryStore } from "./globalMemoryStore";
 import { buildCompactedMarkdown } from "@/lib/export";
@@ -84,7 +94,7 @@ import {
   temporalPreamble,
   temporalVars,
 } from "@/lib/temporal";
-import { chatImageScaling, cutText, resolveSources } from "@/lib/sources";
+import { chatImageScaling, resolveSources } from "@/lib/sources";
 import {
   buildFetchToolRecords,
   extractUrls,
@@ -1370,10 +1380,9 @@ async function maybeAutoTitle(
   const session = store().sessions.find((s) => s.id === sessionId);
   if (!session) return;
   if (session.title && session.title !== "New chat") return;
-  const raw = firstUserContent.trim();
-  // `cutText`, not `slice`: half an emoji fails the rename's IPC decode, and
-  // that failure aborted the chat's first send.
-  const draft = raw.length > 28 ? cutText(raw, 28).trimEnd() + "…" : raw;
+  // Replaced by the model's own title once the first reply ends
+  // (`queueChatTitle`).
+  const draft = placeholderTitle(firstUserContent);
   if (!draft) return;
   // Best-effort: the user's turn is already saved, and a throw here failed
   // the send — the composer put the draft back, and sending it again
@@ -1624,6 +1633,31 @@ function finishRunning(
     };
   })();
 
+  // A chat still wearing its placeholder title (`wantsTitle`) gets one from
+  // the model, read from its first exchange — this one, on a first reply.
+  const titleJob = ((): TitleJob | null => {
+    if (reason !== "done" || !running || !buf || !producedContent || !finishedId) return null;
+    if (!useSettingsStore.getState().auto_title_enabled) return null;
+    const title = get().sessions.find((s) => s.id === finishedId)?.title;
+    const messages = get().messages[finishedId] ?? [];
+    const first = messages.findIndex((m) => m.role === "user");
+    if (title === undefined || first < 0) return null;
+    const userText = stripInlinedAttachments(messages[first].content);
+    if (!wantsTitle(title, userText)) return null;
+    // This reply's text lives in the buffer; the message row may lag it.
+    const reply = messages[first + 1];
+    const replyText =
+      reply?.role === "assistant" && reply.id !== buf.assistantMsgId ? reply.content : buf.content;
+    return {
+      sessionId: finishedId,
+      provider: running.request.provider,
+      model: running.request.model,
+      placeholder: title,
+      userText,
+      replyText,
+    };
+  })();
+
   runningBuffers = null;
 
   const stream = get().activeStream;
@@ -1671,33 +1705,50 @@ function finishRunning(
   // promoted so the user's next message starts streaming without waiting on
   // us; failures are logged inside the extractor and never bubble up.
   if (memorySnapshot) queueMemoryTurn(memorySnapshot);
-  // Extract once a reply ends normally — in whichever chat — with nothing
-  // else wanting the model: no queued message (still in `queue` here;
+  if (titleJob) queueChatTitle(titleJob);
+  // Title and extract once a reply ends normally — in whichever chat — with
+  // nothing else wanting the model: no queued message (still in `queue` here;
   // `promoteQueueHead` only shifts it on the next microtask), no send still
-  // building its request, no queue held for Private Chat. The extractor is a
-  // second full LLM generation against the same model, so firing it now would
-  // make it compete with the user's visible turn for the generation slot and
-  // inflate that turn's time-to-first-token. Turns stay parked meanwhile, this
-  // chat's and any other's. A stop or an error starts nothing: archive,
+  // building its request, no queue held for Private Chat. Each is another
+  // generation against the same model, so firing it now would make it
+  // compete with the user's visible turn for the generation slot and inflate
+  // that turn's time-to-first-token. Chats and turns stay parked meanwhile,
+  // this chat's and any other's. A stop or an error starts nothing: archive,
   // delete, /clear and Private Chat end replies that way too, just as they
   // put the chat away or want the model themselves.
   if (reason !== "done") return;
   if (queueHeld || get().queue.length > 0 || sendingSessions.size > 0) {
-    logger.debug("memory extraction deferred — model busy");
+    logger.debug("chat titles and memory extraction deferred — model busy");
     return;
   }
-  // Each run is sized the way a send in its chat to the run's model would be
-  // — the model its turns ran on, which the chat may have switched from.
-  void extractMemories(async (sessionId, model, provider) => {
+  const runnerOptions = runnerOptionsFor(get);
+  // Titles first: a short call, and one the user sees. A send (or anything
+  // else that wants the model) cancels the pass, and then extraction waits
+  // for the next idle moment too.
+  void nameChats({
+    runnerOptions,
+    titleOf: (id) => get().sessions.find((s) => s.id === id)?.title,
+    rename: (id, title) => get().rename(id, title),
+  })
+    .then((finished) => (finished ? extractMemories(runnerOptions) : undefined))
+    .catch((e) => {
+      logger.warn("memory extraction failed", e);
+    });
+}
+
+/** Runner options for a background call (a title, a memory extraction) to
+ *  `model` on `provider` for a chat: sized the way a send in the chat to that
+ *  model would be — the model the reply ran on, which the chat may have
+ *  switched from — so the local server keeps the model it loaded. */
+function runnerOptionsFor(get: Getter) {
+  return async (sessionId: string, model: string, provider: ProviderId): Promise<RunnerOptions> => {
     const chat = get().sessions.find((s) => s.id === sessionId);
     if (!chat) return {};
     const session: Session = { ...chat, provider, model };
     await warmModelDefaults(session);
     const { num_ctx, num_gpu, num_thread } = readSessionParams(session);
     return { num_ctx, num_gpu, num_thread };
-  }).catch((e) => {
-    logger.warn("memory extraction failed", e);
-  });
+  };
 }
 
 /** Promotes the head of the waiting queue to be the running task. Deferred
@@ -2232,6 +2283,7 @@ function resetForTests() {
   stopSavingReplySoFar();
   replyWrites = Promise.resolve();
   lastTypingWarm = null;
+  resetAutoTitleForTests();
 }
 export const __testing = { startTask, resetForTests, buildTaskRequest, summaryTranscript };
 
@@ -3059,8 +3111,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   sendUserMessage: async (rawContent, attachments, opts) => {
-    // Abort any in-flight memory extraction so it stops competing with this
-    // turn for the model's generation slot (best-effort; no-op when idle).
+    // Abort any in-flight title or memory extraction so it stops competing
+    // with this turn for the model's generation slot (best-effort; no-op when
+    // idle).
+    cancelChatTitles();
     cancelMemoryExtraction();
     // If viewing a space, exit the space view and create a session in that space
     const spaceStore = useSpaceStore.getState();
@@ -3341,8 +3395,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // import group the import-card renderer treats as atomic; deleting it here
       // would desync the rendered card from its remaining DB rows.
       if (last.import_group != null) return;
-      // As on a send: stop an extraction still competing for the model, and
-      // don't let one read the reply this replaces later.
+      // As on a send: stop a title or an extraction still competing for the
+      // model, and don't let one read the reply this replaces later.
+      cancelChatTitles();
       cancelMemoryExtraction();
       dropMemoryTurns(sessionId, last.id);
 
@@ -3530,7 +3585,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
       return;
     }
-    // Nor beside the memory extractor, for the same reason.
+    // Nor beside a title call or the memory extractor, for the same reason.
+    cancelChatTitles();
     cancelMemoryExtraction();
 
     const all = state.messages[sessionId] ?? [];
@@ -3695,6 +3751,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   setQueueHeld: (held) => {
     queueHeld = held;
+    // Whatever holds the queue (Private Chat, an erase, a profile switch)
+    // wants the model or the data: a title call under way stops.
+    if (held) cancelChatTitles();
     // Releasing has to nudge the dispatcher: anything queued while the hold
     // was in place is sitting there with nothing scheduled to pick it up.
     if (!held) promoteQueueHead(get, set);
