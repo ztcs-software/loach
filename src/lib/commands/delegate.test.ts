@@ -55,6 +55,19 @@ describe("/delegate", () => {
     expect(sendUserMessage).toHaveBeenCalledWith("tighten this", [], { delegateTo: "Writer" });
   });
 
+  // A built-in agent's tool list names no sub-agents: its chat hands none
+  // a task, and says so rather than that none exist.
+  it("refuses in a chat whose agent ticks no sub-agents, naming it", async () => {
+    useChatStore.setState({
+      sessions: [{ id: "chat-1", space_id: null, agent_id: "builtin:translator" } as Session],
+    });
+    const outcome = await dispatch("/delegate Reader find the parser", deps);
+    expect(outcome).toMatchObject({
+      result: { kind: "toast", tone: "error", body: expect.stringContaining("Translator can't hand tasks") },
+    });
+    expect(sendUserMessage).not.toHaveBeenCalled();
+  });
+
   it("refuses while the chat's reply is running", async () => {
     useChatStore.setState({ runningTask: { sessionId: "chat-1" } } as never);
     const outcome = await dispatch("/delegate Reader find the parser", deps);

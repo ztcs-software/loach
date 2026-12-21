@@ -44,7 +44,13 @@ describe("built-in agents", () => {
     for (const [i, a] of BUILT_IN_AGENTS.entries()) {
       expect(a.instructions).toBe(personas[i]!.systemPrompt);
       expect(a.icon).not.toBe("bot");
-      expect(a).toMatchObject({ builtIn: true, model: null, tools_json: null });
+      expect(a).toMatchObject({ builtIn: true, model: null });
+      // Its own tools (checked against the backend's in
+      // tests/builtinAgentTools.test.ts) and starter prompts.
+      expect(agentToolIds(a)).not.toBeNull();
+      expect(agentStarters(a).length).toBeGreaterThan(0);
+      // Translator reads others' text, which memory would take as the user's.
+      expect(a.memory).toBe(a.id !== "builtin:translator");
     }
   });
 });

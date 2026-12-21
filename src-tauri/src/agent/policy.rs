@@ -1,8 +1,9 @@
 //! Agents: saved bundles of instructions, an icon, a model and its settings,
 //! the tools they may use and a round limit. Rows live in `db.rs`; the
-//! built-in agents (the former personas) live in the frontend and restrict
-//! nothing. This module checks an agent's fields before they're stored, and
-//! turns a chat's agent into what one of its turns may use ([`Policy`]).
+//! built-in agents (the former personas) live in the frontend, all but their
+//! tool lists ([`BUILTIN_TOOLS`]). This module checks an agent's fields
+//! before they're stored, and turns a chat's agent into what one of its
+//! turns may use ([`Policy`]).
 //!
 //! The instructions and the model never pass through here: the frontend
 //! layers the instructions into the system prompt, as it did a persona's, and
@@ -20,6 +21,30 @@ pub const MAX_ROUNDS_LIMIT: u32 = 50;
 
 /// Prefix of a built-in agent's id. Those have no row.
 pub const BUILTIN_PREFIX: &str = "builtin:";
+
+/// The built-in agents' tool lists, by the id after [`BUILTIN_PREFIX`]. The
+/// frontend's `BUILT_IN_EXTRAS` (`src/lib/agents.ts`) lists the same, to
+/// show them; `tests/builtinAgentTools.test.ts` checks the two agree. A
+/// built-in not here restricts nothing.
+const BUILTIN_TOOLS: &[(&str, &[&str])] = &[
+    // Reads the chat's folder; can't change it.
+    (
+        "code-reviewer",
+        &[
+            "builtin:list_directory",
+            "builtin:find_files",
+            "builtin:read_file",
+            "builtin:search_files",
+            "builtin:diff_text",
+            "builtin:update_plan",
+            "builtin:ask_user",
+        ],
+    ),
+    ("writing-editor", &[]),
+    ("brainstorm", &[]),
+    ("eli5", &[]),
+    ("translator", &[]),
+];
 
 const MAX_NAME_CHARS: usize = 80;
 /// An agent's description, which `delegate` shows every turn.
@@ -62,7 +87,7 @@ pub struct Policy {
 }
 
 impl Default for Policy {
-    /// No agent, or a built-in one: every tool, the default round limit.
+    /// No agent: every tool, the default round limit.
     fn default() -> Self {
         Self { tools: None, max_rounds: DEFAULT_TOOL_ROUNDS, preloaded: Vec::new() }
     }
@@ -96,9 +121,15 @@ impl Policy {
 
     /// The policy of the agent named `agent_id` (none, a built-in, or a row).
     pub fn for_agent(db: &Database, agent_id: Option<&str>) -> Self {
-        let Some(id) = agent_id.filter(|id| !id.starts_with(BUILTIN_PREFIX)) else {
-            return Self::default();
-        };
+        let Some(id) = agent_id else { return Self::default() };
+        if let Some(key) = id.strip_prefix(BUILTIN_PREFIX) {
+            // One this build doesn't know runs as no agent, as the frontend
+            // shows it.
+            let Some((_, ids)) = BUILTIN_TOOLS.iter().find(|(k, _)| *k == key) else {
+                return Self::default();
+            };
+            return Self { tools: Some(ids.iter().map(|id| (*id).to_owned()).collect()), ..Self::default() };
+        }
         match db.get_agent(id) {
             Ok(Some(agent)) => Self::of(&agent),
             // Deleting an agent clears the chats naming it, so this is a
@@ -488,9 +519,25 @@ mod tests {
     }
 
     #[test]
-    fn a_built_in_agent_restricts_nothing() {
+    fn a_built_in_agent_has_its_own_tool_list() {
         let (db, _dir) = fresh_db();
-        assert_eq!(Policy::for_agent(&db, Some("builtin:code-reviewer")), Policy::default());
+        let reviewer = Policy::for_agent(&db, Some("builtin:code-reviewer"));
+        assert!(reviewer.allows(&def(BUILTIN_SERVER_ID, "read_file")));
+        assert!(!reviewer.allows(&def(BUILTIN_SERVER_ID, "write_file")), "reads, never writes");
+        assert!(reviewer.allows_workspace() && !reviewer.allows_mcp());
+        assert_eq!(reviewer.max_rounds, DEFAULT_TOOL_ROUNDS);
+        let translator = Policy::for_agent(&db, Some("builtin:translator"));
+        assert_eq!(translator.tools, Some(HashSet::new()));
+        assert!(!translator.allows_workspace() && !translator.allows_agent("any"));
+        // One this build doesn't know runs as no agent.
+        assert_eq!(Policy::for_agent(&db, Some("builtin:gone")), Policy::default());
+        // Every tool listed is one an agent's tool list can name: a typo
+        // would quietly take it away.
+        let known: HashSet<String> =
+            crate::commands::agent_builtin_tools().into_iter().map(|t| format!("builtin:{}", t.name)).collect();
+        for id in BUILTIN_TOOLS.iter().flat_map(|(_, ids)| ids.iter()) {
+            assert!(known.contains(*id), "`{id}` names no built-in tool");
+        }
         assert!(check_ref(&db, Some("builtin:code-reviewer")).is_ok());
         assert!(check_ref(&db, Some("builtin:Not A Key")).is_err());
         assert!(check_ref(&db, Some("no-such-row")).is_err());

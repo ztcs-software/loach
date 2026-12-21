@@ -66,8 +66,8 @@ export const MAX_ROUNDS_LIMIT = 50;
 export const BUILT_IN_PREFIX = "builtin:";
 
 /** An agent as the pickers and the Agents page show it. Built-in ones are
- *  fixed: they can't be edited or deleted, use the chat's model and every
- *  tool, and are never sub-agents. */
+ *  fixed: they can't be edited or deleted, use the chat's model, and are
+ *  never sub-agents. */
 export interface AgentView extends Agent {
   builtIn: boolean;
 }
@@ -76,30 +76,97 @@ function iconKeyOf(icon: LucideIcon): string {
   return Object.entries(AGENT_ICONS).find(([, i]) => i === icon)?.[0] ?? DEFAULT_AGENT_ICON;
 }
 
+/** What a built-in agent has beyond its persona's text, by persona id: the
+ *  tools it may use — `BUILTIN_TOOLS` in src-tauri/src/agent/policy.rs
+ *  applies them and must list the same (`tests/builtinAgentTools.test.ts`)
+ *  — its starter prompts, and whether it uses memory. */
+const BUILT_IN_EXTRAS: Record<string, { tools: string[]; starters: string[]; memory?: boolean }> = {
+  "code-reviewer": {
+    // Reads the chat's folder; can't change it.
+    tools: [
+      "builtin:list_directory",
+      "builtin:find_files",
+      "builtin:read_file",
+      "builtin:search_files",
+      "builtin:diff_text",
+      "builtin:update_plan",
+      "builtin:ask_user",
+    ],
+    starters: [
+      "Review this code for bugs and security issues: ",
+      "Review this diff before I merge it: ",
+      "Check this for injection and unsafe input handling: ",
+      "Is this function correct for every input? ",
+    ],
+  },
+  "writing-editor": {
+    tools: [],
+    starters: [
+      "Tighten this email without changing its tone: ",
+      "Edit this for clarity and concision: ",
+      "Make this message shorter and more direct: ",
+      "What's unclear or weak in this draft? ",
+    ],
+  },
+  brainstorm: {
+    tools: [],
+    starters: [
+      "Give me ideas for ",
+      "Help me come up with a name for ",
+      "Poke holes in this idea: ",
+      "Help me choose between these options: ",
+    ],
+  },
+  eli5: {
+    tools: [],
+    starters: [
+      "Explain this simply: ",
+      "How does the internet actually work?",
+      "What does an AI model like you actually do?",
+      "Why do planes stay in the air?",
+    ],
+  },
+  translator: {
+    tools: [],
+    starters: [
+      "Translate into English: ",
+      "Translate into Spanish, keeping it casual: ",
+      "Translate this email into German, formal register: ",
+      "What does this phrase mean, and how would a native speaker say it? ",
+    ],
+    // What it's given is someone else's text, often in the first person:
+    // the memory extractor could save it as facts about the user.
+    memory: false,
+  },
+};
+
 /** Today's personas, as built-in agents. Private Chat still offers the same
  *  texts as persona pills — agents aren't available there. */
 export const BUILT_IN_AGENTS: AgentView[] = PERSONAS.filter((p) => p.id !== DEFAULT_PERSONA_ID).map(
-  (p) => ({
-    id: `${BUILT_IN_PREFIX}${p.id}`,
-    name: p.label,
-    icon: iconKeyOf(p.icon),
-    instructions: p.systemPrompt,
-    provider: null,
-    model: null,
-    params_json: null,
-    tools_json: null,
-    max_rounds: DEFAULT_MAX_ROUNDS,
-    description: p.description,
-    delegatable: false,
-    tone_id: null,
-    starters_json: null,
-    workspace_root: null,
-    memory: true,
-    skills_json: null,
-    created_at: 0,
-    updated_at: 0,
-    builtIn: true,
-  }),
+  (p) => {
+    const extras = BUILT_IN_EXTRAS[p.id];
+    return {
+      id: `${BUILT_IN_PREFIX}${p.id}`,
+      name: p.label,
+      icon: iconKeyOf(p.icon),
+      instructions: p.systemPrompt,
+      provider: null,
+      model: null,
+      params_json: null,
+      tools_json: extras ? JSON.stringify(extras.tools) : null,
+      max_rounds: DEFAULT_MAX_ROUNDS,
+      description: p.description,
+      delegatable: false,
+      tone_id: null,
+      starters_json: extras ? JSON.stringify(extras.starters) : null,
+      workspace_root: null,
+      memory: extras?.memory ?? true,
+      skills_json: null,
+      created_at: 0,
+      updated_at: 0,
+      builtIn: true,
+    };
+  },
 );
 
 export function savedAgentView(agent: Agent): AgentView {

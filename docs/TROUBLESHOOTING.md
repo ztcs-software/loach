@@ -748,7 +748,9 @@ it couldn't do something.
   own has **Sub-agent** switched on in its editor (**Agents & Skills →
   Agents**) — built-in agents aren't offered. If the chat runs as an agent
   with a tool list, tick the sub-agent under **Sub-agents** in that
-  agent's editor. `/delegate <agent> <task>` hands it a task yourself.
+  agent's editor. A chat running as a built-in agent hands tasks to none:
+  switch it to another agent, or **Customize** the built-in one and tick
+  the sub-agent there. `/delegate <agent> <task>` hands it a task yourself.
 - The model picks a sub-agent by its description: give each a line that
   says what it's for.
 - A sub-agent gets only the tools this chat has *and* its own list

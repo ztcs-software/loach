@@ -551,10 +551,15 @@ async function runDelegate(rest: string): Promise<CommandResult> {
       : newChatAgentId(),
     saved,
   );
-  const allowed = chatAgent && !chatAgent.builtIn ? agentToolIds(chatAgent) : null;
+  const allowed = chatAgent ? agentToolIds(chatAgent) : null;
   const subAgents = saved.filter(
     (a) => a.delegatable && a.id !== chatAgent?.id && (allowed === null || allowed.includes(`agent:${a.id}`)),
   );
+  // Sub-agents exist, but this chat's agent ticks none of them (every
+  // built-in agent among them): not "none of your agents is a sub-agent".
+  if (chatAgent && subAgents.length === 0 && saved.some((a) => a.delegatable && a.id !== chatAgent.id)) {
+    throw new Error(`${chatAgent.name} can't hand tasks to sub-agents. Switch this chat to another agent, or none.`);
+  }
   const parsed = parseDelegation(rest, delegationNames(subAgents));
   if ("error" in parsed) throw new Error(parsed.error);
   // `sendUserMessage` drops a send to a busy chat without a word, and the

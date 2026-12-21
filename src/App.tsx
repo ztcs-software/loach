@@ -89,7 +89,7 @@ import { logger } from "@/lib/logger";
 import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useAgentStore } from "@/stores/agentStore";
-import { agentStarters } from "@/lib/agents";
+import { agentStarters, findAgent } from "@/lib/agents";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
 import { BUILTIN_ID, OLLAMA_ID, type Snippet } from "@/types";
@@ -843,9 +843,7 @@ function HeroComposer() {
   // A chat with an agent that offers starter prompts shows those instead of
   // the general suggestions.
   const agentId = useChatStore((s) => s.sessions.find((x) => x.id === s.activeSessionId)?.agent_id ?? null);
-  const startersJson = useAgentStore((s) =>
-    agentId ? (s.agents.find((a) => a.id === agentId)?.starters_json ?? null) : null,
-  );
+  const startersJson = useAgentStore((s) => findAgent(agentId, s.agents)?.starters_json ?? null);
   const starters = useMemo(() => agentStarters({ starters_json: startersJson }), [startersJson]);
   const homePills = useSettingsStore((s) => s.home_pills);
   const snippets = useSnippetStore((s) => s.snippets);

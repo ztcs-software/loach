@@ -1177,12 +1177,19 @@ to **Skills** (§9.5).
   there start as, unless you pick another — or **No agent** — first. An
   agent's model wins over the Space's default model.
 - **Built-in agents** — the former personas, which can't be edited or
-  deleted. They use the chat's model and every tool:
+  deleted. They use the chat's model and offer starter prompts of their
+  own. None hands tasks to sub-agents.
   - **Code Reviewer** — bug hunts, security checks, blunt PR feedback.
-  - **Writing Editor** — tighten prose without flattening voice.
+    Reads the chat's folder (the read-only file tools, plus the text diff,
+    the plan checklist and questions) but can't change it.
+  - **Writing Editor** — tighten prose without flattening voice. No tools.
   - **Brainstorm Partner** — diverge first, converge later, pushes back.
-  - **Explain Like I'm 5** — plain language and concrete analogies.
+    No tools.
+  - **Explain Like I'm 5** — plain language and concrete analogies. No
+    tools.
   - **Translator** — accurate translation that preserves tone and idiom.
+    No tools, and memory off: what it's given is usually someone else's
+    words, which memory would take as facts about you.
 
 On the page each card shows how many chats and Spaces use the agent, and
 its **⋯** menu has:

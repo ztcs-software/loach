@@ -12,6 +12,7 @@ import { useMcpStore } from "@/stores/mcpStore";
 import { selectMemoriesForPrompt } from "@/lib/memoryRules";
 import { agentSourcesId, estimateChatSources } from "@/lib/sources";
 import { useAgentStore } from "@/stores/agentStore";
+import { findAgent } from "@/lib/agents";
 import { chatToolsSize } from "@/lib/tauri";
 import {
   DEFAULT_PARAMS,
@@ -118,9 +119,7 @@ export function ContextUsageBar() {
     session?.space_id ? s.spaceMemories[session.space_id] : undefined,
   );
   // None when the chat's agent has memory off, as on send.
-  const agentMemoryOff = useAgentStore(
-    (s) => !!session?.agent_id && s.agents.find((a) => a.id === session.agent_id)?.memory === false,
-  );
+  const agentMemoryOff = useAgentStore((s) => findAgent(session?.agent_id, s.agents)?.memory === false);
   const memoryText = useMemo(() => {
     if (agentMemoryOff) return null;
     const rows = [
