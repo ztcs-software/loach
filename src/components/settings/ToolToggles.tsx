@@ -6,7 +6,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/types";
-import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, ListChecks, Network, Ruler, Terminal } from "lucide-react";
+import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Ruler, Terminal } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -221,6 +221,37 @@ export const RUN_SCRIPT_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   ),
 };
 
+/** Settings → Tools → Search sources. Not in `TOOL_TOGGLES`, whose
+ *  onboarding presets are the stateless utilities: this one reads the
+ *  chat's Library items and Space files. */
+export const SEARCH_SOURCES_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
+  key: "search_sources_enabled",
+  icon: LibraryBig,
+  title: "Search sources",
+  blurb: "Search a chat's Library items and Space files",
+  description: (
+    <>
+      Lets the model search the Library items and Space files linked to a
+      chat, for passages the excerpts sent with your message missed.
+    </>
+  ),
+};
+
+/** Settings → Tools → Search chats. Not in `TOOL_TOGGLES` either: it reads
+ *  every other chat, which onboarding's presets shouldn't switch on. */
+export const SEARCH_CHATS_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
+  key: "search_chats_enabled",
+  icon: MessagesSquare,
+  title: "Search chats",
+  blurb: "Look up what was said in your other chats",
+  description: (
+    <>
+      Lets the model search your other chats, archived ones aside, when you
+      refer to something discussed before.
+    </>
+  ),
+};
+
 /** Settings → Tools → Plan checklist. Not in `TOOL_TOGGLES` either: it's on
  *  by default and only ever offered beside other tools, so onboarding's
  *  presets have nothing to say about it. */
@@ -248,6 +279,21 @@ export const DELEGATE_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
     <>
       Lets the model hand a task to one of your agents with Sub-agent on.
       Only its answer comes back, saving context.
+    </>
+  ),
+};
+
+/** Settings → Tools → Ask questions. Not in `TOOL_TOGGLES`, like the plan
+ *  checklist: on by default, and only offered beside other tools. */
+export const ASK_USER_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
+  key: "ask_user_enabled",
+  icon: MessageCircleQuestion,
+  title: "Ask questions",
+  blurb: "The model can stop and ask you something mid-reply",
+  description: (
+    <>
+      Lets the model ask you a question partway through a reply and carry on
+      with your answer, instead of guessing.
     </>
   ),
 };

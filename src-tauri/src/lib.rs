@@ -687,6 +687,7 @@ pub fn run() {
             commands::mcp_tools,
             commands::mcp_warm,
             commands::tool_approval_respond,
+            commands::tool_question_respond,
             commands::storage_stats,
             commands::export_data_to_file,
             commands::import_data_with_dialog,

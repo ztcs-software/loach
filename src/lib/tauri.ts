@@ -1713,6 +1713,13 @@ export function toolApprovalRespond(
   return invoke<boolean>("tool_approval_respond", { streamId, callId, decision });
 }
 
+/** Answer an `ask_user` question — `""` skips it. Resolves like
+ *  {@link toolApprovalRespond}. */
+export function toolQuestionRespond(streamId: string, callId: string, answer: string): Promise<boolean> {
+  if (!isTauri) return Promise.resolve(false);
+  return invoke<boolean>("tool_question_respond", { streamId, callId, answer });
+}
+
 /** Probe the given config (handshake + tools/list) without persisting it.
  *  Always resolves — failures land inside `McpTestResult.error`. */
 export function mcpTest(input: McpServerInput): Promise<McpTestResult> {

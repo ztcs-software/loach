@@ -32,6 +32,7 @@ import {
   renameSession,
   startChatStream,
   toolApprovalRespond,
+  toolQuestionRespond,
   updateMessage,
   updateSessionLabel,
   setSessionAgent as persistSessionAgent,
@@ -124,6 +125,7 @@ import { useSkillStore } from "./skillStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
 import { withPlan } from "@/lib/plan";
+import { isQuestion } from "@/lib/askUser";
 import { replayToolCalls, shorten, STORED_RESULT_CHARS } from "@/lib/toolReplay";
 
 interface ActiveStream {
@@ -212,6 +214,9 @@ interface ChatState {
    *  decision to the backend; the eventual `tool_result` settles the
    *  record either way. No-op when nothing is streaming. */
   respondToolApproval: (callId: string, decision: ToolApprovalDecision) => Promise<void>;
+  /** Answer an `ask_user` question on the running stream — `""` skips it.
+   *  Clears the card the same way as `respondToolApproval`. */
+  respondToolQuestion: (callId: string, answer: string) => Promise<void>;
   isStreaming: boolean;
   /** Which session the active stream belongs to (mirrors `runningTask`).
    *  Used by the composer to scope the "Stop generating" button to the chat
@@ -1394,16 +1399,52 @@ type FinishReason = "done" | "cut_off" | "cancelled" | "error";
 /** A tool call is waiting for an answer in a chat the user isn't looking
  *  at. Every other chat's reply queues behind it until it's answered or the
  *  prompt times out, ten minutes on — so say so, with a way there. */
-function announceApprovalElsewhere(sessionId: string, get: Getter) {
+function announceApprovalElsewhere(sessionId: string, get: Getter, question: boolean) {
   if (get().activeSessionId === sessionId) return;
   const title = get().sessions.find((s) => s.id === sessionId)?.title || "Another chat";
   useToastStore.getState().push({
     kind: "info",
-    title: `“${title}” is waiting for your approval`,
+    title: `“${title}” is waiting for your ${question ? "answer" : "approval"}`,
     body: "Replies in other chats wait until you answer it.",
     action: { label: "Open", onClick: () => void get().selectSession(sessionId) },
     durationMs: 15_000,
   });
+}
+
+/** Answer a call parked on the user — an approval prompt or an `ask_user`
+ *  question — on the running stream: clear its card at once, then
+ *  `deliver` the answer; the eventual `tool_result` settles the record
+ *  either way. No-op when nothing is streaming. */
+async function answerWaitingCall(
+  get: Getter,
+  set: Setter,
+  callId: string,
+  deliver: (streamId: string) => Promise<boolean>,
+) {
+  const stream = get().activeStream;
+  const buf = runningBuffers;
+  if (!stream || !buf) return;
+  const record = buf.toolCalls.find((c) => c.id === callId);
+  if (!record?.awaiting_approval) return;
+  delete record.awaiting_approval;
+  pendingDirty.toolCalls = true;
+  scheduleFlush(get, set);
+  try {
+    await deliver(stream.streamId);
+  } catch (e) {
+    // Put the card back so the answer can be given again — the call is
+    // still parked — unless the stream moved on meanwhile.
+    if (runningBuffers === buf && record.result === null) {
+      record.awaiting_approval = true;
+      pendingDirty.toolCalls = true;
+      scheduleFlush(get, set);
+    }
+    useToastStore.getState().push({
+      kind: "error",
+      title: "Couldn't send your answer",
+      body: `${e instanceof Error ? e.message : String(e)} — try again.`,
+    });
+  }
 }
 
 /** Called when a stream ends (done event, manual cancel, or error).
@@ -1957,7 +1998,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           // On record at once: a pre-approved write runs right after this.
           interimDirty.toolCalls = true;
           saveReplySoFar(get);
-          if (ev.approval_required) announceApprovalElsewhere(task.sessionId, get);
+          if (ev.approval_required) announceApprovalElsewhere(task.sessionId, get, isQuestion(ev));
         } else if (ev.kind === "tool_result") {
           const existing = buf.toolCalls.find((c) => c.id === ev.id);
           // Capped as stored: the model saw no more than this of it, and
@@ -2266,32 +2307,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: {},
   streamingByMessage: {},
   activeStream: null,
-  respondToolApproval: async (callId, decision) => {
-    const stream = get().activeStream;
-    const buf = runningBuffers;
-    if (!stream || !buf) return;
-    const record = buf.toolCalls.find((c) => c.id === callId);
-    if (!record?.awaiting_approval) return;
-    delete record.awaiting_approval;
-    pendingDirty.toolCalls = true;
-    scheduleFlush(get, set);
-    try {
-      await toolApprovalRespond(stream.streamId, callId, decision);
-    } catch (e) {
-      // Put the card back so the answer can be given again — the call is
-      // still parked — unless the stream moved on meanwhile.
-      if (runningBuffers === buf && record.result === null) {
-        record.awaiting_approval = true;
-        pendingDirty.toolCalls = true;
-        scheduleFlush(get, set);
-      }
-      useToastStore.getState().push({
-        kind: "error",
-        title: "Couldn't send your answer",
-        body: `${e instanceof Error ? e.message : String(e)} — try again.`,
-      });
-    }
-  },
+  respondToolApproval: (callId, decision) =>
+    answerWaitingCall(get, set, callId, (streamId) => toolApprovalRespond(streamId, callId, decision)),
+  respondToolQuestion: (callId, answer) =>
+    answerWaitingCall(get, set, callId, (streamId) => toolQuestionRespond(streamId, callId, answer)),
   isStreaming: false,
   streamingSessionId: null,
   preparingSends: {},

@@ -141,7 +141,9 @@ pub enum StreamEvent {
     ///
     /// `approval_required` tells the UI to render the consent prompt: the
     /// backend is parked waiting for `tool_approval_respond` (or a Stop, or
-    /// the approval timeout) before it will dispatch this call.
+    /// the approval timeout) before it will dispatch this call. For the
+    /// built-in `ask_user` it's the question card instead, answered through
+    /// `tool_question_respond`.
     ///
     /// `existing_bytes` is set for the built-in `write_file` only: the size
     /// of the file the write would replace, or `null` when it would create
@@ -269,10 +271,16 @@ pub enum ApprovalDecision {
 ///   a restart, which is the right lifetime for blanket permission to write
 ///   to someone's files; changing the chat's folder or deleting the chat
 ///   ends it sooner ([`revoke_session`](Self::revoke_session)).
+///
+/// Beside them, `questions`: pending `ask_user` calls, keyed like `inner`.
+/// The provider loop parks a `oneshot` there the same way, and
+/// `tool_question_respond` delivers the user's answer — `""` for a skipped
+/// question.
 #[derive(Clone, Default)]
 pub struct ApprovalRegistry {
     inner: Arc<DashMap<String, oneshot::Sender<ApprovalDecision>>>,
     grants: Arc<DashMap<String, ()>>,
+    questions: Arc<DashMap<String, oneshot::Sender<String>>>,
 }
 
 impl ApprovalRegistry {
@@ -335,6 +343,27 @@ impl ApprovalRegistry {
 
     pub fn forget(&self, stream_id: &str, call_id: &str) {
         self.inner.remove(&Self::key(stream_id, call_id));
+    }
+
+    /// Park a pending `ask_user` question and hand back the receiving end.
+    pub fn ask(&self, stream_id: &str, call_id: &str) -> oneshot::Receiver<String> {
+        let (tx, rx) = oneshot::channel();
+        self.questions.insert(Self::key(stream_id, call_id), tx);
+        rx
+    }
+
+    /// Deliver the user's answer to a question. `false` when nothing was
+    /// waiting — the call was already cancelled, timed out, or answered.
+    pub fn answer(&self, stream_id: &str, call_id: &str, answer: String) -> bool {
+        match self.questions.remove(&Self::key(stream_id, call_id)) {
+            Some((_, tx)) => tx.send(answer).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Drop a question nobody will answer now (Stop, the timeout).
+    pub fn forget_question(&self, stream_id: &str, call_id: &str) {
+        self.questions.remove(&Self::key(stream_id, call_id));
     }
 }
 
@@ -608,6 +637,24 @@ mod tests {
         assert!(reg.granted("chat-10", "ws", "__builtin__", "write_file"));
         reg.revoke_all();
         assert!(!reg.granted("chat-10", "ws", "__builtin__", "write_file"));
+    }
+
+    /// A question gets exactly the answer sent for its (stream, call) pair,
+    /// once, and an approval answer can't reach it — nor the other way round.
+    #[tokio::test]
+    async fn a_question_is_answered_once_by_stream_and_call() {
+        let reg = ApprovalRegistry::new();
+        let rx = reg.ask("s1", "call_0");
+        assert!(!reg.resolve("s1", "call_0", ApprovalDecision::AllowOnce), "not an approval");
+        assert!(!reg.answer("s2", "call_0", "x".into()), "wrong stream id");
+        assert!(reg.answer("s1", "call_0", "Blue".into()));
+        assert_eq!(rx.await.unwrap(), "Blue");
+        assert!(!reg.answer("s1", "call_0", "Red".into()), "already answered");
+
+        let rx = reg.ask("s1", "call_1");
+        reg.forget_question("s1", "call_1");
+        assert!(!reg.answer("s1", "call_1", "late".into()));
+        assert!(rx.await.is_err(), "receiver sees the sender gone");
     }
 
     #[test]

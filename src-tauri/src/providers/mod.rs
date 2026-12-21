@@ -151,6 +151,10 @@ pub(crate) async fn execute_tool_call(
     // Raced against Stop, like the call itself: on a network share these
     // reads can stall for as long as the share takes to fail.
     let builtin = tool_def.server_id == crate::tools::builtin::BUILTIN_SERVER_ID;
+    // A question waits for an answer rather than a yes or no.
+    if builtin && tool_name == crate::tools::ask_user::TOOL_NAME {
+        return ask_user(ctx, call_id, tool_def, args).await;
+    }
     let (existing_bytes, in_git_dir) = match ctx.workspace_root {
         Some(root) if builtin && crate::tools::fs::requires_approval(tool_name) => {
             let (root, args) = (root.to_path_buf(), args.clone());
@@ -318,6 +322,10 @@ pub(crate) async fn execute_tool_call(
             Ok(crate::tools::run_script::dispatch(ctx.db, ctx.workspace_root, args).await)
         } else if builtin && tool_name == crate::tools::plan::TOOL_NAME {
             Ok(crate::tools::plan::dispatch(args))
+        } else if builtin && tool_name == crate::tools::search_sources::TOOL_NAME {
+            Ok(crate::tools::search_sources::dispatch(ctx.app, ctx.session_id, args).await)
+        } else if builtin && tool_name == crate::tools::search_chats::TOOL_NAME {
+            Ok(crate::tools::search_chats::dispatch(ctx.app, ctx.session_id, args).await)
         } else {
             crate::mcp::dispatch_tool_call(
                 ctx.db,
@@ -387,6 +395,85 @@ pub(crate) async fn execute_tool_call(
         return None;
     }
     Some(ToolOutcome { for_model, is_error })
+}
+
+/// Run an `ask_user` call: show the question — a `ToolCall` with
+/// `approval_required`, which the frontend reads as "waiting for you" and
+/// draws as a question card for this tool — and park until the answer comes
+/// back through `tool_question_respond`, Stop, or the approval timeout.
+/// Returns `None` on Stop, as [`execute_tool_call`] does.
+async fn ask_user(
+    ctx: &ToolCallCtx<'_>,
+    call_id: &str,
+    tool_def: &McpToolDef,
+    args: &Value,
+) -> Option<ToolOutcome> {
+    // Parked before the card is announced, so an answer can never arrive
+    // ahead of the entry it resolves.
+    let parked = crate::tools::ask_user::parse(args)
+        .map(|q| (q.to_value(), ctx.approvals.ask(ctx.stream_id, call_id)));
+    let _ = ctx.app.emit(
+        ctx.channel,
+        StreamEvent::ToolCall {
+            id: call_id.to_string(),
+            server_id: tool_def.server_id.clone(),
+            server_name: tool_def.server_name.clone(),
+            tool: tool_def.qualified_name.clone(),
+            tool_name: tool_def.name.clone(),
+            arguments: parked.as_ref().map_or_else(|_| args.clone(), |(shown, _)| shown.clone()),
+            approval_required: parked.is_ok(),
+            existing_bytes: None,
+            script_run: None,
+            via: ctx.via.map(str::to_owned),
+            parent: ctx.parent.map(str::to_owned),
+        },
+    );
+    let (content, is_error, timed_out) = match parked {
+        Err(e) => (e, true, false),
+        Ok((_, rx)) => {
+            let waiting_since = std::time::Instant::now();
+            let answer = select! {
+                biased;
+                _ = ctx.cancel.notified() => {
+                    ctx.approvals.forget_question(ctx.stream_id, call_id);
+                    return None;
+                }
+                // A dropped sender can only mean the entry was cleared out
+                // from under us: as good as skipped.
+                a = rx => Some(a.unwrap_or_default()),
+                _ = tokio::time::sleep(APPROVAL_TIMEOUT) => {
+                    ctx.approvals.forget_question(ctx.stream_id, call_id);
+                    None
+                }
+            };
+            ctx.approval_wait_ms.fetch_add(
+                waiting_since.elapsed().as_millis() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            match answer {
+                Some(answer) => (
+                    crate::tools::ask_user::answered(&answer)
+                        .unwrap_or_else(|| crate::tools::ask_user::SKIPPED.to_string()),
+                    false,
+                    false,
+                ),
+                None => (crate::tools::ask_user::UNANSWERED.to_string(), true, true),
+            }
+        }
+    };
+    let _ = ctx.app.emit(
+        ctx.channel,
+        StreamEvent::ToolResult {
+            id: call_id.to_string(),
+            content: content.clone(),
+            is_error,
+            attachments: Vec::new(),
+            // Unanswered, it reads as an approval nobody answered.
+            denied: timed_out,
+            timed_out,
+        },
+    );
+    Some(ToolOutcome { for_model: content, is_error })
 }
 
 /// Truncate a tool result to `max_bytes` on a UTF-8 boundary and append a

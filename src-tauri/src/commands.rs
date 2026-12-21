@@ -620,12 +620,14 @@ pub async fn read_workspace_instructions(
 }
 
 /// The tools Loach offers from its own process: the built-ins switched on
-/// (the workspace ones only with a folder) and `run_script`. One list for the
-/// send and the context bar's count, so the two can't drift.
+/// (the workspace ones only with a folder), `run_script`, and the two that
+/// search what chat `session_id` can see. One list for the send and the
+/// context bar's count, so the two can't drift.
 fn local_tool_defs(
     db: &crate::db::Database,
     has_workspace: bool,
     private: bool,
+    session_id: Option<&str>,
 ) -> Vec<mcp::McpToolDef> {
     let mut defs = crate::tools::builtin::enabled_builtin_defs(db, has_workspace);
     // Not in the registry: a run is a process, asked about every time
@@ -634,6 +636,16 @@ fn local_tool_defs(
     // the renderer's `no_tools` kept it out.
     if !private && crate::tools::run_script::enabled(db) {
         defs.push(crate::tools::run_script::tool_def(has_workspace));
+    }
+    // Both search on the chat's behalf, so only in a saved chat: its
+    // sources, when it has any to search, and the user's other chats.
+    if let Some(sid) = session_id.filter(|_| !private) {
+        if crate::tools::search_sources::offered(db, sid) {
+            defs.push(crate::tools::search_sources::tool_def());
+        }
+        if crate::tools::search_chats::enabled(db) {
+            defs.push(crate::tools::search_chats::tool_def());
+        }
     }
     defs
 }
@@ -696,19 +708,20 @@ pub async fn chat_tools_size(
     } else {
         None
     };
-    let (roots, db) = (state.skill_roots.clone(), state.db.clone());
+    let (roots, db, sid) = (state.skill_roots.clone(), state.db.clone(), session_id.clone());
     let (has_workspace, skills) = tokio::task::spawn_blocking(move || {
         let has_workspace = stored_root.is_some_and(|stored| {
             std::path::Path::new(&stored).canonicalize().is_ok_and(|p| p.is_dir())
         });
-        (has_workspace, crate::skills::prepare_turn(&roots, &db, &session_id))
+        (has_workspace, crate::skills::prepare_turn(&roots, &db, &sid))
     })
     .await
     .map_err(|e| format!("tools size task panicked: {e}"))?;
-    tools.extend(local_tool_defs(&state.db, has_workspace, false));
+    tools.extend(local_tool_defs(&state.db, has_workspace, false, Some(&session_id)));
     policy.retain(&mut tools);
     tools.extend(skills.tools);
     crate::tools::plan::offer(&state.db, &mut tools, |t| policy.allows(t));
+    crate::tools::ask_user::offer(&state.db, &mut tools, |t| policy.allows(t));
     // Its definition lists the agents; the sizes don't depend on the rest.
     crate::agent::delegate::offer(
         &state.db,
@@ -799,15 +812,18 @@ pub struct BuiltinToolInfo {
     pub setting_key: &'static str,
 }
 
-/// Every built-in tool, `run_script` and `update_plan` included, in
-/// catalogue order. Not `delegate`: a tool list names the agents it may hand
-/// tasks to instead (`agent:<id>`).
+/// Every built-in tool, `run_script`, the two search tools, `update_plan`
+/// and `ask_user` included, in catalogue order. Not `delegate`: a tool list
+/// names the agents it may hand tasks to instead (`agent:<id>`).
 #[tauri::command]
 pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
     crate::tools::builtin::names_and_settings()
         .chain([
             (crate::tools::run_script::TOOL_NAME, crate::tools::run_script::SETTING_KEY),
+            (crate::tools::search_sources::TOOL_NAME, crate::tools::search_sources::SETTING_KEY),
+            (crate::tools::search_chats::TOOL_NAME, crate::tools::search_chats::SETTING_KEY),
             (crate::tools::plan::TOOL_NAME, crate::tools::plan::SETTING_KEY),
+            (crate::tools::ask_user::TOOL_NAME, crate::tools::ask_user::SETTING_KEY),
         ])
         .map(|(name, setting_key)| BuiltinToolInfo { name, setting_key })
         .collect()
@@ -1332,6 +1348,9 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "run_script_enabled",
     "plan_checklist_enabled",
     "delegate_enabled",
+    "search_sources_enabled",
+    "search_chats_enabled",
+    "ask_user_enabled",
 ];
 
 /// Whether `key` is a setting the app is allowed to write. Built-in tool
@@ -3600,6 +3619,19 @@ pub async fn tool_approval_respond(
     Ok(state.approvals.resolve(&stream_id, &call_id, decision))
 }
 
+/// Deliver the user's answer to an `ask_user` question — `""` when they
+/// skipped it. `true` when the question was still waiting; `false` means it
+/// had already been cancelled, timed out, or answered.
+#[tauri::command]
+pub async fn tool_question_respond(
+    state: State<'_, AppState>,
+    stream_id: String,
+    call_id: String,
+    answer: String,
+) -> Result<bool, String> {
+    Ok(state.approvals.answer(&stream_id, &call_id, answer))
+}
+
 /// Probe the given MCP server config (handshake + list tools). Accepts the
 /// *input* rather than an id so the user can try a config before saving it.
 /// A stdio config runs through the consent dialog first — a test *starts
@@ -3968,6 +4000,7 @@ pub async fn chat_stream(
                 &db,
                 request.workspace_root.is_some(),
                 request.private,
+                request.session_id.as_deref(),
             ));
         }
         // The agent's tool list, over MCP and built-ins alike. Tool calls
@@ -3975,8 +4008,10 @@ pub async fn chat_stream(
         // called either. The skill tools were narrowed by `prepare_turn`.
         policy.retain(&mut request.tools);
         request.tools.extend(skill_tools);
-        // The plan checklist, beside any other tools (`tools::plan`).
+        // The plan checklist and questions to the user, beside any other
+        // tools (`tools::plan`, `tools::ask_user`).
         crate::tools::plan::offer(&db, &mut request.tools, |t| policy.allows(t));
+        crate::tools::ask_user::offer(&db, &mut request.tools, |t| policy.allows(t));
         // Sub-agents, beside other tools too (`agent::delegate`) — or on
         // their own, when the user asked for one (`/delegate`).
         let asked = request.delegate_first.is_some() && !request.private && !request.no_tools;
@@ -6193,14 +6228,16 @@ mod tests {
 
     /// The context bar sizes the same local tools the send adds: switched-on
     /// built-ins, the workspace ones only with a folder, `run_script` never
-    /// in a private request — measured as the provider serializes them.
+    /// in a private request, the search tools only for a saved chat (and
+    /// `search_sources` only when it has sources) — measured as the provider
+    /// serializes them.
     #[test]
     fn local_tools_are_listed_and_sized_as_the_send_sends_them() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let db = crate::db::Database::open(&dir.path().join("loach.db")).expect("open");
         db.migrate().expect("migrate");
         assert_eq!(
-            tools_size(&local_tool_defs(&db, true, false)),
+            tools_size(&local_tool_defs(&db, true, false, None)),
             ChatToolsSize { count: 0, chars: 0, skills_chars: 0 }
         );
 
@@ -6208,11 +6245,28 @@ mod tests {
         db.set_setting(crate::tools::fs::SETTING_KEY, "true").unwrap();
         db.set_setting(crate::tools::run_script::SETTING_KEY, "true").unwrap();
         let names = |defs: Vec<mcp::McpToolDef>| defs.into_iter().map(|d| d.name).collect::<Vec<_>>();
-        assert_eq!(names(local_tool_defs(&db, false, false)), ["calculate", "run_script"]);
-        assert_eq!(local_tool_defs(&db, true, false).len(), 2 + 8, "the eight workspace tools");
-        assert_eq!(names(local_tool_defs(&db, false, true)), ["calculate"]);
+        assert_eq!(names(local_tool_defs(&db, false, false, None)), ["calculate", "run_script"]);
+        assert_eq!(local_tool_defs(&db, true, false, None).len(), 2 + 8, "the eight workspace tools");
+        assert_eq!(names(local_tool_defs(&db, false, true, None)), ["calculate"]);
 
-        let defs = local_tool_defs(&db, false, false);
+        let space = db.create_space("S", "", "").unwrap();
+        let chat = db.create_session("c", "ollama", "m", None, Some(&space.id)).unwrap();
+        db.set_setting(crate::tools::search_sources::SETTING_KEY, "true").unwrap();
+        db.set_setting(crate::tools::search_chats::SETTING_KEY, "true").unwrap();
+        assert_eq!(
+            names(local_tool_defs(&db, false, false, Some(&chat.id))),
+            ["calculate", "run_script", "search_chats"],
+            "no sources to search yet"
+        );
+        db.add_space_file(&space.id, "notes.md", "text/markdown", "text", "notes", 5, 0).unwrap();
+        assert_eq!(
+            names(local_tool_defs(&db, false, false, Some(&chat.id))),
+            ["calculate", "run_script", "search_sources", "search_chats"]
+        );
+        assert_eq!(names(local_tool_defs(&db, false, true, Some(&chat.id))), ["calculate"], "private");
+        assert_eq!(names(local_tool_defs(&db, false, false, None)), ["calculate", "run_script"], "no chat");
+
+        let defs = local_tool_defs(&db, false, false, None);
         let size = tools_size(&defs);
         let sent = serde_json::to_string(&defs.iter().map(providers::ollama::ollama_tool_def).collect::<Vec<_>>())
             .unwrap();

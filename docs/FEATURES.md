@@ -1334,6 +1334,20 @@ checklist**, but only offered in a chat that already has other tools (so
 a model that can't take tools never gets sent one); an agent's tool list
 can leave it out.
 
+**Questions.** With the built-in `ask_user` tool the model can stop
+partway through a reply to ask you something: which of two readings you
+meant, or a choice only you can make. It can offer a few answers to pick
+from. The question shows as a card above the reply, like an approval
+prompt, with a button for each offered answer, a box for your own, and
+**Skip**, which tells the model to carry on with its best judgement and
+say what it assumed. The reply waits for the answer, up to the same ten
+minutes as an approval; one nobody answers reads *No answer*, and the
+model goes on the same way. A chat waiting behind it says so, as for an
+approval. The question and your answer stay on the reply's tool card. On
+by default in **Settings → Tools → Ask questions**, but only offered in a
+chat that already has other tools, like the plan checklist. A sub-agent
+never gets it, and an agent's tool list can leave it out.
+
 **Sub-agents.** With the built-in `delegate` tool the model can hand a
 self-contained task — exploring a folder, searching, reading a lot to
 answer one question — to one of your agents marked as a sub-agent (§7.1),
@@ -1846,6 +1860,34 @@ as a skill script's is, and what a script prints becomes part of the
 conversation: with
 a cloud provider, it's sent there like any other message. Not in Private
 Chat.
+
+### 9.7 Searching sources and chats
+
+Two built-in tools let the model look things up for itself. Both are off
+by default; switch them on in **Settings → Tools**. They run on your
+computer like the utilities (§9.3), but what they find goes to the model,
+so with a cloud provider it's sent there like any other message. Neither
+is offered in Private Chat, and an agent's tool list can leave either out.
+
+- **Search sources** (`search_sources`) searches the Library items and
+  Space files a chat draws on (§4.3, §3.1): the ones linked to the chat,
+  to its agent and to its Space, switched-on ones only, a dataset as its
+  items. Images aren't searched. It uses the same keyword-and-meaning
+  search as excerpts (§4.5), so the model can find a passage the excerpts
+  sent with your message missed: another part of a document, or a
+  different topic. It returns up to 10 excerpts, about 10,000 characters,
+  each under its source's title and labelled as reference material, not
+  instructions. It's only offered in a chat with a text source to search,
+  and what it searches is worked out from the chat itself, never from the
+  model's arguments.
+- **Search chats** (`search_chats`) searches your other chats for a few
+  keywords when you refer back to something: your messages and the
+  model's replies, in every chat except archived ones and the one asking.
+  Words inside an attached file or fetched page don't count. Messages with
+  the most of the keywords come first, then the newest, up to 20. Each
+  comes as an excerpt with its chat's title, who wrote it and the date. As
+  in the search palette (§10), case is ignored for unaccented letters
+  only.
 
 ---
 

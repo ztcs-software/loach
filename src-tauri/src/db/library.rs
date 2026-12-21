@@ -176,6 +176,16 @@ pub struct PendingChunk {
     pub title: String,
 }
 
+/// A document a chat's `search_sources` tool searches
+/// ([`Database::chat_source_docs`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceDoc {
+    /// [`DOC_LIBRARY`] or [`DOC_SPACE_FILE`].
+    pub kind: &'static str,
+    pub id: String,
+    pub title: String,
+}
+
 /// A chunk id with its unit-length embedding.
 pub type ChunkVector = (i64, Vec<f32>);
 
@@ -811,6 +821,68 @@ impl Database {
             params![enabled as i64, id],
         )?;
         Ok(())
+    }
+
+    /// The text documents chat `session_id` draws on, for its
+    /// `search_sources` tool: the set the send resolves in
+    /// `src/lib/sources.ts`, in its order — the Library items linked to the
+    /// chat, then to its agent, then its Space's own text uploads, then the
+    /// Library items linked to its Space. Switched-off links and uploads are
+    /// left out, a dataset counts as its items, images aren't searchable, and
+    /// an item linked twice counts once. Empty for a chat that doesn't exist.
+    pub fn chat_source_docs(&self, session_id: &str) -> Result<Vec<SourceDoc>> {
+        self.with_read(|conn| {
+            let Some((space_id, agent_id)) = conn
+                .query_row(
+                    "SELECT space_id, agent_id FROM sessions WHERE id = ?1",
+                    params![session_id],
+                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?
+            else {
+                return Ok(Vec::new());
+            };
+            let mut docs: Vec<SourceDoc> = Vec::new();
+            let add_linked = |owner: SourceOwner, owner_id: &str, docs: &mut Vec<SourceDoc>| -> Result<()> {
+                // A link names an item or a dataset; a dataset's members
+                // come in its own order.
+                let mut stmt = conn.prepare(&format!(
+                    "SELECT i.id, i.title FROM {} s
+                       LEFT JOIN library_dataset_items di ON di.dataset_id = s.dataset_id
+                       JOIN library_items i ON i.id = COALESCE(s.item_id, di.item_id)
+                      WHERE s.owner_id = ?1 AND s.enabled = 1 AND i.media <> 'image'
+                      ORDER BY s.position, s.created_at, di.position",
+                    owner.table()
+                ))?;
+                let rows = stmt.query_map(params![owner_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                for row in rows {
+                    let (id, title) = row?;
+                    if !docs.iter().any(|d| d.kind == DOC_LIBRARY && d.id == id) {
+                        docs.push(SourceDoc { kind: DOC_LIBRARY, id, title });
+                    }
+                }
+                Ok(())
+            };
+            add_linked(SourceOwner::Session, session_id, &mut docs)?;
+            // A built-in agent has no row, so nothing links to it.
+            if let Some(agent_id) = agent_id.as_deref() {
+                add_linked(SourceOwner::Agent, agent_id, &mut docs)?;
+            }
+            if let Some(space_id) = space_id.as_deref() {
+                let mut stmt = conn.prepare(
+                    "SELECT id, name FROM space_files
+                      WHERE space_id = ?1 AND enabled = 1 AND kind = 'text'
+                      ORDER BY position, created_at",
+                )?;
+                let files = stmt.query_map(params![space_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                for file in files {
+                    let (id, title) = file?;
+                    docs.push(SourceDoc { kind: DOC_SPACE_FILE, id, title });
+                }
+                add_linked(SourceOwner::Space, space_id, &mut docs)?;
+            }
+            Ok(docs)
+        })
     }
 
     /// Spaces and agents (by name) and the number of chats that link any of
@@ -1815,5 +1887,83 @@ mod tests {
         }
         let snap: crate::db::DatabaseSnapshot = serde_json::from_value(v).unwrap();
         db.restore_snapshot(&snap).unwrap();
+    }
+
+    /// What `search_sources` may search is what the send uses: the chat's
+    /// links, its agent's, the Space's text uploads and the Space's links, in
+    /// that order — datasets as their items, each item once, nothing
+    /// switched off and no images.
+    #[test]
+    fn a_chats_source_docs_follow_the_send() {
+        let (db, _dir) = fresh_db();
+        let space = db.create_space("Thesis", "", "").unwrap();
+        let chat = db.create_session("c", "ollama", "m", None, Some(&space.id)).unwrap();
+        let (a, b, c, off) = (
+            text_item(&db, "A", "a body"),
+            text_item(&db, "B", "b body"),
+            text_item(&db, "C", "c body"),
+            text_item(&db, "Off", "off body"),
+        );
+        let image = db
+            .create_library_item(
+                &NewLibraryItem {
+                    kind: "file",
+                    title: "Photo",
+                    mime: "image/png",
+                    media: "image",
+                    content: "iVBORw0KGgo=",
+                    size: 8,
+                    url: None,
+                    fetched_at: None,
+                    truncated: false,
+                },
+                None,
+            )
+            .unwrap();
+        let agent = db
+            .create_agent(&crate::db::AgentFields {
+                name: "Reader".into(),
+                icon: "bot".into(),
+                instructions: String::new(),
+                provider: None,
+                model: None,
+                params_json: None,
+                tools_json: None,
+                max_rounds: 10,
+                description: String::new(),
+                delegatable: false,
+                tone_id: None,
+                starters_json: None,
+                memory: true,
+                skills_json: None,
+            })
+            .unwrap();
+        db.set_session_agent(&chat.id, Some(&agent.id)).unwrap();
+        let ds = db.create_library_dataset("D", "", &[c.id.clone(), a.id.clone(), image.id.clone()]).unwrap();
+
+        db.add_library_sources(SourceOwner::Session, &chat.id, std::slice::from_ref(&b.id), &[]).unwrap();
+        db.add_library_sources(SourceOwner::Agent, &agent.id, std::slice::from_ref(&a.id), &[]).unwrap();
+        db.add_library_sources(SourceOwner::Space, &space.id, &[], std::slice::from_ref(&ds.id)).unwrap();
+        let linked = db.add_library_sources(SourceOwner::Space, &space.id, std::slice::from_ref(&off.id), &[]).unwrap();
+        let off_link = linked.iter().find(|l| l.item_id.as_deref() == Some(off.id.as_str())).unwrap();
+        db.set_library_source_enabled(SourceOwner::Space, &off_link.id, false).unwrap();
+        let notes = db.add_space_file(&space.id, "notes.md", "text/markdown", "text", "space notes", 11, 0).unwrap();
+        db.add_space_file(&space.id, "pic.png", "image/png", "image", "iVBORw0KGgo=", 8, 1).unwrap();
+        let hidden = db.add_space_file(&space.id, "old.md", "text/markdown", "text", "old", 3, 2).unwrap();
+        db.set_space_file_enabled(&hidden.id, false).unwrap();
+
+        let docs = db.chat_source_docs(&chat.id).unwrap();
+        let got: Vec<(&str, &str)> = docs.iter().map(|d| (d.kind, d.title.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (DOC_LIBRARY, "B"),
+                (DOC_LIBRARY, "A"),
+                (DOC_SPACE_FILE, "notes.md"),
+                (DOC_LIBRARY, "C"),
+            ]
+        );
+        assert_eq!(docs[2].id, notes.id);
+        assert!(db.chat_source_docs("no-such-chat").unwrap().is_empty());
     }
 }

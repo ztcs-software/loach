@@ -12,6 +12,7 @@ import {
   FileText,
   GitFork,
   Loader2,
+  MessageCircleQuestion,
   MoreHorizontal,
   Pin,
   PinOff,
@@ -24,6 +25,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { AttachmentActions } from "./AttachmentActions";
 import { BUILTIN_SERVER_ID, Revealed, workspaceApproval } from "./WorkspaceApproval";
 import { Markdown, StreamingMarkdown } from "./Markdown";
@@ -57,6 +59,7 @@ import { SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL, PAUSED_TOOL } from "@/lib/notices";
 import { liveTail, nestCalls } from "@/lib/delegation";
 import { PLAN_TOOL, UPDATE_PLAN_TOOL } from "@/lib/plan";
+import { isQuestion, questionOf } from "@/lib/askUser";
 import { SourcesUsedChip } from "./library/SourcesUsedChip";
 
 interface MessageProps {
@@ -291,6 +294,84 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
   );
 }
 
+/**
+ * An `ask_user` question, above the collapsed tool block while the reply
+ * waits for the answer — the question, a button for each answer the model
+ * offered, a box for the user's own, and Skip, which tells the model to go
+ * on without one. Rendered as plain text: the question is the model's, and
+ * may carry anything it read.
+ */
+function QuestionCard({ call }: { call: ToolCallRecord }) {
+  const respond = useChatStore((s) => s.respondToolQuestion);
+  const [sent, setSent] = useState(false);
+  const [text, setText] = useState("");
+  const q = questionOf(call.arguments);
+  const answer = (value: string) => {
+    setSent(true);
+    // As on the approval card: a failed send is toasted and the card put
+    // back by the store, so the buttons re-arm once it settles.
+    void respond(call.id, value).finally(() => setSent(false));
+  };
+  return (
+    <div role="group" aria-label="Question from the model" className="mb-2 rounded-xl border border-primary/35 bg-primary/[0.06] p-3 text-xs">
+      <div className="flex items-start gap-1.5 font-medium text-foreground/85">
+        <MessageCircleQuestion className="mt-px h-3.5 w-3.5 shrink-0 text-primary" />
+        {/* An alert, so a screen reader announces the question when the
+            card appears — the reply is stalled until it's answered. */}
+        <span role="alert" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <Revealed text={q?.question ?? "The model has a question."} />
+        </span>
+      </div>
+      {q && q.options.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {q.options.map((option) => (
+            <Button
+              key={option}
+              size="sm"
+              variant="outline"
+              className="h-auto min-h-7 whitespace-normal px-3 py-1 text-left text-xs"
+              disabled={sent}
+              onClick={() => answer(option)}
+            >
+              <Revealed text={option} />
+            </Button>
+          ))}
+        </div>
+      )}
+      <form
+        className="mt-2.5 flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) answer(text.trim());
+        }}
+      >
+        <Input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={q && q.options.length > 0 ? "Or write your own answer…" : "Your answer…"}
+          aria-label="Your answer"
+          maxLength={2000}
+          disabled={sent}
+          className="h-7 min-w-0 flex-1 rounded-lg px-2.5 text-xs"
+        />
+        <Button type="submit" size="sm" className="h-7 px-3 text-xs" disabled={sent || !text.trim()}>
+          Send
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-7 px-3 text-xs text-foreground/70"
+          disabled={sent}
+          onClick={() => answer("")}
+        >
+          Skip
+        </Button>
+      </form>
+    </div>
+  );
+}
+
 /** What a sub-agent is writing — or thinking — as it works, on its
  *  `delegate` card. `folded`: only the last lines, under the tool block's
  *  header. */
@@ -357,7 +438,11 @@ function ToolCallItem({
           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
         )}
         {pending && call.awaiting_approval ? (
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          isQuestion(call) ? (
+            <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0 text-primary" />
+          ) : (
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          )
         ) : pending ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/55" />
         ) : denied ? (
@@ -441,7 +526,11 @@ function ToolCallItem({
           )}
           {pending && (
             <div className="text-xs italic text-foreground/50">
-              {call.awaiting_approval ? "Waiting for your approval…" : "Running…"}
+              {call.awaiting_approval
+                ? isQuestion(call)
+                  ? "Waiting for your answer…"
+                  : "Waiting for your approval…"
+                : "Running…"}
             </div>
           )}
         </div>
@@ -475,9 +564,10 @@ function ToolCallsBlock({
   const anyFailed = top.some((c) => c.result !== null && c.is_error && !c.denied);
 
   const working = top.find((c) => c.result === null && delegatedTo(c));
+  const asking = awaiting.length > 0 && awaiting.every(isQuestion);
   let label: string;
   if (awaiting.length > 0) {
-    label = "Waiting for your approval…";
+    label = asking ? "Waiting for your answer…" : "Waiting for your approval…";
   } else if (working) {
     label = `Working with ${delegatedTo(working)}…`;
   } else if (anyPending) {
@@ -493,9 +583,9 @@ function ToolCallsBlock({
 
   return (
     <div className="mb-2">
-      {awaiting.map((c) => (
-        <ApprovalCard key={c.id} call={c} />
-      ))}
+      {awaiting.map((c) =>
+        isQuestion(c) ? <QuestionCard key={c.id} call={c} /> : <ApprovalCard key={c.id} call={c} />,
+      )}
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -507,7 +597,9 @@ function ToolCallsBlock({
         ) : (
           <ChevronRight className="h-3.5 w-3.5" />
         )}
-        {awaiting.length > 0 ? (
+        {asking ? (
+          <MessageCircleQuestion className="h-3.5 w-3.5 text-primary" />
+        ) : awaiting.length > 0 ? (
           <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
         ) : anyPending ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />

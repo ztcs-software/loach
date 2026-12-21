@@ -804,6 +804,18 @@ pub struct MessageHit {
     pub created_at: i64,
 }
 
+/// One message `search_chats` found ([`Database::search_chats`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatHit {
+    pub session_id: String,
+    pub session_title: String,
+    /// `user` or `assistant`.
+    pub role: String,
+    pub created_at: i64,
+    /// A window of the message around its first match, on one line.
+    pub excerpt: String,
+}
+
 /// What Settings -> Data reports about on-disk usage. See
 /// `Database::storage_stats` for how the two size notions differ.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -2470,6 +2482,75 @@ impl Database {
                 .collect::<Result<std::collections::HashMap<String, i64>, _>>()?;
             Ok(map)
         })
+    }
+
+    /// Messages from chats other than `exclude_session` that contain any of
+    /// `terms`, for the model's `search_chats` tool: those with the most of
+    /// the terms first, then the newest. The rows [`Self::search_messages`]
+    /// searches — the user's and the model's turns, in chats that aren't
+    /// archived, imports' hidden turns left out — with the same re-check
+    /// against the displayed text, so a term found only inside an inlined
+    /// attachment or fetched page doesn't count. Terms match as
+    /// `build_snippet` does: ASCII case folded, any other letter as given.
+    pub fn search_chats(&self, terms: &[String], exclude_session: &str, limit: usize) -> Result<Vec<ChatHit>> {
+        let terms: Vec<&String> = terms.iter().filter(|t| !t.is_empty()).collect();
+        if terms.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Rows matching more of the terms first, as the raw `content` has
+        // them; the re-check below orders by the displayed text.
+        let likes: Vec<String> = (0..terms.len())
+            .map(|i| format!("(m.content LIKE ?{} ESCAPE '\\')", i + 2))
+            .collect();
+        let sql = format!(
+            "SELECT m.session_id, s.title, m.role, m.content, m.created_at
+             FROM messages m
+             JOIN sessions s ON s.id = m.session_id
+             WHERE s.archived_at IS NULL
+               AND m.session_id <> ?1
+               AND m.import_hidden = 0
+               AND m.role IN ('user', 'assistant')
+               AND ({})
+             ORDER BY ({}) DESC, m.created_at DESC
+             LIMIT {}",
+            likes.join(" OR "),
+            likes.join(" + "),
+            limit.saturating_mul(5).min(500)
+        );
+        let mut values = vec![exclude_session.to_string()];
+        values.extend(terms.iter().map(|t| format!("%{}%", escape_like(t))));
+        let rows = self.with_read(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(values.iter()), |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+
+        let mut hits: Vec<(usize, ChatHit)> = Vec::new();
+        for (session_id, session_title, role, content, created_at) in rows {
+            let displayed = if role == "user" { strip_inlined_attachments(&content) } else { content.as_str() };
+            let folded = displayed.to_ascii_lowercase();
+            let found: Vec<&&String> = terms.iter().filter(|t| folded.contains(&t.to_ascii_lowercase())).collect();
+            let Some(first) = found.first() else {
+                continue;
+            };
+            let Some(excerpt) = snippet_around(displayed, first, 120, 400) else {
+                continue;
+            };
+            hits.push((found.len(), ChatHit { session_id, session_title, role, created_at, excerpt }));
+        }
+        // Stable: equal counts keep the newest-first order of the query.
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.created_at.cmp(&a.1.created_at)));
+        Ok(hits.into_iter().take(limit).map(|(_, hit)| hit).collect())
     }
 
     /// Full-text-ish search across every live chat transcript, backing the
@@ -5061,6 +5142,12 @@ fn strip_inlined_attachments(content: &str) -> &str {
 /// length as its input — unlike `str::to_lowercase`, where 'ß' becomes "ss" —
 /// so a match offset in the folded copy is a valid offset into `text`.
 fn build_snippet(text: &str, needle: &str) -> Option<String> {
+    snippet_around(text, needle, SNIPPET_LEAD, SNIPPET_LEN)
+}
+
+/// [`build_snippet`] with `lead` characters before the match and `len` in
+/// all.
+fn snippet_around(text: &str, needle: &str, lead: usize, len: usize) -> Option<String> {
     if needle.is_empty() {
         return None;
     }
@@ -5074,13 +5161,13 @@ fn build_snippet(text: &str, needle: &str) -> Option<String> {
 
     // Widen to a character window around the hit. `at` is a char boundary
     // because ASCII folding never touches a multi-byte sequence.
-    let start = text[..at].chars().count().saturating_sub(SNIPPET_LEAD);
+    let start = text[..at].chars().count().saturating_sub(lead);
     let mut out = String::new();
     if start > 0 {
         out.push('…');
     }
     let mut chars = text.chars().skip(start);
-    for _ in 0..SNIPPET_LEN {
+    for _ in 0..len {
         match chars.next() {
             Some(c) => out.push(c),
             None => break,

@@ -881,6 +881,17 @@ export interface Settings {
    *  other tools and when there's a saved agent to hand work to. On by
    *  default. */
   delegate_enabled: boolean;
+  /** Settings → Tools → Search sources: whether `search_sources` is
+   *  offered, in a chat with Library items or Space files to search. Off by
+   *  default. */
+  search_sources_enabled: boolean;
+  /** Settings → Tools → Search chats: whether `search_chats` is offered,
+   *  for the model to look through the user's other chats. Off by default. */
+  search_chats_enabled: boolean;
+  /** Settings → Tools → Ask questions: whether `ask_user` is offered,
+   *  beside other tools only, for the model to ask the user something
+   *  partway through a reply. On by default. */
+  ask_user_enabled: boolean;
   /** How long Ollama keeps the resolved model resident in VRAM after each
    *  request (the `keep_alive` field). The default `"5m"` matches Ollama's
    *  own idle-unload timeout; longer values (or `"-1"` = until unloaded)
@@ -985,6 +996,9 @@ export const DEFAULT_SETTINGS: Settings = {
   run_script_enabled: false,
   plan_checklist_enabled: true,
   delegate_enabled: true,
+  search_sources_enabled: false,
+  search_chats_enabled: false,
+  ask_user_enabled: true,
   ollama_keep_alive: "5m",
   default_num_ctx: 16384,
   thinking_default: true,

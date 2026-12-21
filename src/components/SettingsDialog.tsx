@@ -37,8 +37,11 @@ import { ProvidersTab } from "@/components/settings/ProvidersTab";
 import { SectionTitle } from "@/components/settings/shared";
 import {
   InstructionsFallbackToggle,
+  ASK_USER_TOGGLE,
   DELEGATE_TOGGLE,
   PLAN_TOGGLE,
+  SEARCH_CHATS_TOGGLE,
+  SEARCH_SOURCES_TOGGLE,
   RUN_SCRIPT_TOGGLE,
   TOOL_TOGGLES,
   ToolToggleRow,
@@ -186,7 +189,10 @@ export function SettingsDialog() {
                   </ToolToggleRow>
                 ))}
                 <ToolToggleRow tool={RUN_SCRIPT_TOGGLE} />
+                <ToolToggleRow tool={SEARCH_SOURCES_TOGGLE} />
+                <ToolToggleRow tool={SEARCH_CHATS_TOGGLE} />
                 <ToolToggleRow tool={PLAN_TOGGLE} />
+                <ToolToggleRow tool={ASK_USER_TOGGLE} />
                 <ToolToggleRow tool={DELEGATE_TOGGLE} />
               </TabsContent>
 

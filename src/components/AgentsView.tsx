@@ -64,7 +64,15 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { DefaultModelPicker } from "@/components/DefaultModelPicker";
 import { SectionTitle } from "@/components/settings/shared";
 import { SkillsActions, SkillsTab } from "@/components/settings/SkillsTab";
-import { DELEGATE_TOGGLE, PLAN_TOGGLE, RUN_SCRIPT_TOGGLE, TOOL_TOGGLES } from "@/components/settings/ToolToggles";
+import {
+  ASK_USER_TOGGLE,
+  DELEGATE_TOGGLE,
+  PLAN_TOGGLE,
+  RUN_SCRIPT_TOGGLE,
+  SEARCH_CHATS_TOGGLE,
+  SEARCH_SOURCES_TOGGLE,
+  TOOL_TOGGLES,
+} from "@/components/settings/ToolToggles";
 import {
   AGENT_ICONS,
   DEFAULT_AGENT_ICON,
@@ -1891,7 +1899,15 @@ function ToolPicker({
   const switchOn = (key: string) =>
     (useSettingsStore.getState() as unknown as Record<string, unknown>)[key] === true;
   const toggleTitle = (key: string) =>
-    [...TOOL_TOGGLES, RUN_SCRIPT_TOGGLE, PLAN_TOGGLE, DELEGATE_TOGGLE].find((t) => t.key === key)?.title ?? key;
+    [
+      ...TOOL_TOGGLES,
+      RUN_SCRIPT_TOGGLE,
+      SEARCH_SOURCES_TOGGLE,
+      SEARCH_CHATS_TOGGLE,
+      PLAN_TOGGLE,
+      ASK_USER_TOGGLE,
+      DELEGATE_TOGGLE,
+    ].find((t) => t.key === key)?.title ?? key;
   const delegateOn = switchOn(DELEGATE_TOGGLE.key);
 
   const modes = [

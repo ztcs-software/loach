@@ -220,10 +220,13 @@ impl Delegation {
             .iter()
             .filter(|t| {
                 // Never its own delegation (one level) or the plan (it would
-                // replace the reply's). The chat's skill tools neither: they
-                // load into the chat, so `add_skills` brings its own.
+                // replace the reply's), nor questions to the user: it works
+                // on its own and reports back. The chat's skill tools
+                // neither: they load into the chat, so `add_skills` brings
+                // its own.
                 let withheld = is_delegate_tool(t)
                     || crate::tools::plan::is_plan_tool(t)
+                    || crate::tools::ask_user::is_ask_tool(t)
                     || (t.server_id == BUILTIN_SERVER_ID && crate::skills::is_skill_tool(&t.name));
                 !withheld && policy.allows(t)
             })

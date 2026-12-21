@@ -22,8 +22,9 @@ const mocks = vi.hoisted(() => {
   }
   const streams: FakeStream[] = [];
   const respond = vi.fn(() => Promise.resolve(true));
+  const answer = vi.fn(() => Promise.resolve(true));
   const updates: Array<{ tool_calls_json?: string | null }> = [];
-  return { streams, respond, updates };
+  return { streams, respond, answer, updates };
 });
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
@@ -31,6 +32,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   return {
     ...actual,
     toolApprovalRespond: mocks.respond,
+    toolQuestionRespond: mocks.answer,
     updateMessage: vi.fn(async (args: { tool_calls_json?: string | null }) => {
       mocks.updates.push(args);
       return args;
@@ -126,6 +128,7 @@ beforeEach(() => {
   mocks.streams.length = 0;
   mocks.updates.length = 0;
   mocks.respond.mockClear();
+  mocks.answer.mockClear();
   __testing.resetForTests();
   useChatStore.setState({
     sessions: [],
@@ -250,6 +253,45 @@ describe("per-call tool approvals", () => {
     stream.onEvent({ kind: "done" });
     await tick();
     await p;
+  });
+
+  // `ask_user` waits on the user the same way, but its answer is text and
+  // goes through its own command.
+  it("delivers an answer to a question, and says a chat elsewhere is waiting for one", async () => {
+    useChatStore.setState({ sessions: [{ id: "sess-A", title: "Pantry" }] } as never);
+    useToastStore.getState().clear();
+    const p = startConnected();
+    await tick();
+    const stream = mocks.streams[0];
+    const QUESTION = {
+      kind: "tool_call",
+      id: "call_0_0",
+      server_id: "__builtin__",
+      server_name: "Loach",
+      tool: "ask_user",
+      tool_name: "ask_user",
+      arguments: { question: "Which shelf?", options: ["Top", "Bottom"] },
+      approval_required: true,
+    };
+    stream.onEvent(QUESTION);
+    await tick();
+    expect(toolCalls("sess-A")[0]).toMatchObject({ awaiting_approval: true, result: null });
+
+    await get().respondToolQuestion("call_0_0", "Top");
+    expect(mocks.answer).toHaveBeenCalledWith(stream.streamId, "call_0_0", "Top");
+    expect(mocks.respond).not.toHaveBeenCalled();
+    await tick();
+    expect(toolCalls("sess-A")[0].awaiting_approval).toBeUndefined();
+    stream.onEvent({ kind: "tool_result", id: "call_0_0", content: "The user answered: Top", is_error: false });
+
+    useChatStore.setState({ activeSessionId: "sess-B" } as never);
+    stream.onEvent({ ...QUESTION, id: "call_1_0" });
+    expect(useToastStore.getState().toasts[0]?.title).toBe("“Pantry” is waiting for your answer");
+
+    stream.onEvent({ kind: "done" });
+    await tick();
+    await p;
+    expect(toolCalls("sess-A")[0]).toMatchObject({ result: "The user answered: Top" });
   });
 
   it("keeps what a write would replace, and a prompt nobody answered", async () => {

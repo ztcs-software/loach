@@ -21,6 +21,7 @@
 //!   workspace, asking every time. Outside the registry: a run is a
 //!   process, not an in-process call.
 
+pub mod ask_user;
 pub mod base64_tool;
 pub mod builtin;
 pub mod calculate;
@@ -35,6 +36,8 @@ pub mod json_tool;
 pub mod pdf;
 pub mod plan;
 pub mod run_script;
+pub mod search_chats;
+pub mod search_sources;
 pub mod sort_tool;
 pub mod unit_convert;
 pub mod uuid_gen;

@@ -1018,8 +1018,9 @@ function highlightTextNodes(
  * Shown on a chat whose prompt is waiting behind another chat's reply.
  * "Respond now" cancels the currently-running chat (in whichever session
  * that is) and promotes this chat to the front of the queue. When that
- * reply is itself waiting for the user to approve a tool call, `approvalIn`
- * names its chat and a button goes there.
+ * reply is itself waiting for the user to approve a tool call or answer a
+ * question (`ask_user`), `approvalIn` names its chat and a button goes
+ * there.
  */
 function WaitingForOtherChats({
   approvalIn,
@@ -1041,7 +1042,7 @@ function WaitingForOtherChats({
         <div className="flex min-w-0 max-w-[78%] flex-col gap-2">
           <div className="rounded-3xl rounded-tl-lg border border-dashed border-foreground/15 bg-foreground/[0.04] px-4 py-2.5 text-sm text-foreground/70 backdrop-blur-xl">
             {approvalIn
-              ? `Waiting for your approval of a tool call in “${approvalIn}”…`
+              ? `Waiting for your answer in “${approvalIn}”…`
               : "Waiting for other chats to finish…"}
           </div>
           <div className="flex items-center gap-2 pl-1">
@@ -1052,7 +1053,7 @@ function WaitingForOtherChats({
                 size="sm"
                 onClick={onOpenApproval}
                 className="h-7 gap-1.5 rounded-full bg-foreground/[0.06] px-3 text-xs font-medium text-foreground/75 hover:bg-foreground/10 hover:text-foreground"
-                title="Open the chat that is waiting for your approval"
+                title="Open the chat that is waiting for your answer"
               >
                 <ShieldAlert className="h-3 w-3" />
                 Go to it
