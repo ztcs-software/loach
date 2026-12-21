@@ -95,16 +95,20 @@ export function Sidebar() {
           <DropdownMenuTrigger asChild>
             <RailItem icon={MoreHorizontal} label="More" active={section === "snippets"} />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="right" align="start" className="min-w-[180px]">
-            <DropdownMenuItem onSelect={() => goToSection("snippets")}>
-              <SquareTerminal className="h-4 w-4" /> Snippets
+          <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
+            <DropdownMenuItem onSelect={() => goToSection("snippets")} className={MORE_TILE}>
+              <SquareTerminal className="h-5 w-5" />
+              <span className="leading-none">Snippets</span>
             </DropdownMenuItem>
             {/* Archived chats live in Settings → Archive; without this an
                 archived chat looks gone for good. */}
-            <DropdownMenuItem onSelect={() => openSettingsTab("archive")}>
-              <Archive className="h-4 w-4" /> Archive
+            <DropdownMenuItem onSelect={() => openSettingsTab("archive")} className={MORE_TILE}>
+              <Archive className="h-5 w-5" />
+              <span className="leading-none">Archive</span>
               {archivedCount > 0 && (
-                <span className="ml-auto text-2xs tabular-nums text-foreground/45">{archivedCount}</span>
+                <span className="absolute right-1.5 top-1.5 text-2xs leading-none tabular-nums text-foreground/45">
+                  {archivedCount}
+                </span>
               )}
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -117,6 +121,11 @@ export function Sidebar() {
     </aside>
   );
 }
+
+/** An entry of the rail's More menu: a tile on a translucent wash, the icon
+ *  above its name, as the rail's own entries are. */
+const MORE_TILE =
+  "w-[76px] flex-col gap-1.5 bg-foreground/[0.06] px-2 py-3 text-[11px] font-medium text-foreground/75 focus:bg-foreground/[0.12]";
 
 /** The section on screen. A Space's or a model's page belongs to Spaces or
  *  Models whatever tab it was opened from: App shows them over any tab. */
