@@ -743,6 +743,55 @@ export function providerTest(args: ProviderTestArgs): Promise<ModelInfo[]> {
   return invoke("provider_test", { args });
 }
 
+// ------------ profiles ------------
+
+/** A profile: a set of everything Loach keeps — chats, Spaces, snippets,
+ *  providers, settings — of which one is open at a time. */
+export interface Profile {
+  id: string;
+  name: string;
+}
+
+export interface ProfileRegistry {
+  /** The open profile's id. */
+  active: string;
+  /** Default (id `"default"`) first, then the others in the order added. */
+  profiles: Profile[];
+}
+
+export function profilesList(): Promise<ProfileRegistry> {
+  if (!isTauri)
+    return notInTauri<ProfileRegistry>({
+      active: "default",
+      profiles: [{ id: "default", name: "Default" }],
+    });
+  return invoke("profiles_list");
+}
+
+/** Add a profile, empty and past the setup wizard. Doesn't open it. */
+export function profileCreate(name: string): Promise<Profile> {
+  if (!isTauri) return notInTauri<Profile>({ id: mockId("mock-profile"), name: name.trim() });
+  return invoke("profile_create", { name });
+}
+
+export function profileRename(id: string, name: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("profile_rename", { id, name });
+}
+
+/** Delete a profile — not Default, not the open one — with all its data. */
+export function profileDelete(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("profile_delete", { id });
+}
+
+/** Open a profile. The window must reload after: every store still holds
+ *  the last profile's data. */
+export function profileSwitch(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("profile_switch", { id });
+}
+
 // ------------ security (app lock) ------------
 
 /**

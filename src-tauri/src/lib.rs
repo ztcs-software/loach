@@ -6,6 +6,7 @@ mod gpu;
 mod mcp;
 mod ollama_launch;
 mod preload;
+mod profiles;
 mod providers;
 mod rag;
 mod sandbox;
@@ -145,6 +146,8 @@ pub struct AppState {
     /// The built-in engine's supervisor (`engine`). Starts nothing by
     /// itself: a command does.
     pub engine: Arc<engine::Engine>,
+    /// The profiles there are and the open one, whose file `db` is on.
+    pub profiles: Arc<profiles::Profiles>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -241,7 +244,13 @@ pub fn run() {
                 tracing::warn!("couldn't create the skills folder: {e}");
             }
 
-            let db_path = data_dir.join("loach.db");
+            // The profile open when Loach last quit; Default — `loach.db`,
+            // where an install from before profiles has its data — if none.
+            let profiles = profiles::Profiles::load(&data_dir);
+            let db_path = match profiles.active_db_path() {
+                Ok(p) => p,
+                Err(e) => fatal_setup_error(handle, "the profile's folder couldn't be created", e),
+            };
             let db = match Database::open(&db_path) {
                 Ok(d) => d,
                 Err(e) => fatal_setup_error(
@@ -404,6 +413,7 @@ pub fn run() {
                 skill_roots,
                 pending_agent_folder: Default::default(),
                 engine,
+                profiles: Arc::new(profiles),
             };
             app.manage(state);
 
@@ -589,6 +599,11 @@ pub fn run() {
             commands::provider_clear_key,
             commands::provider_test,
             commands::provider_models,
+            commands::profiles_list,
+            commands::profile_create,
+            commands::profile_rename,
+            commands::profile_delete,
+            commands::profile_switch,
             commands::security_status,
             commands::security_setup,
             commands::security_unlock,

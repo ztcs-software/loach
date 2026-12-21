@@ -12,7 +12,8 @@ use std::time::Duration;
 // every unrelated write. WAL mode lets readers + 1 writer run
 // concurrently at the SQLite level — the mutex was the bottleneck, not
 // SQLite itself.
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -856,11 +857,19 @@ pub struct Database {
     /// everything in-process. Pool is small on purpose: 4 readers is
     /// plenty for a desktop app and keeps the file-descriptor / mmap
     /// footprint modest.
-    read_pool: Pool<SqliteConnectionManager>,
+    read_pool: RwLock<Pool<SqliteConnectionManager>>,
     /// The file we were opened from. Kept so `storage_stats` can size the
     /// database (plus its -wal / -shm sidecars) without re-deriving the
     /// path from the app data dir and drifting out of sync with `lib.rs`.
-    path: PathBuf,
+    path: RwLock<PathBuf>,
+    /// Bumped by [`reopen`](Self::reopen), which points this handle at
+    /// another profile's file. Work that read rows before an await and
+    /// writes after it checks this (`same_file_as`), as row ids from one
+    /// profile's file mean other rows in the next.
+    generation: AtomicU64,
+    /// Held for writing while `reopen` swaps files, and for reading by a
+    /// `same_file_as` guard, so a guarded write can't land in the new file.
+    swapping: RwLock<()>,
 }
 
 impl Database {
@@ -926,9 +935,44 @@ impl Database {
 
         Ok(Self {
             conn: Mutex::new(conn),
-            read_pool,
-            path: path.to_path_buf(),
+            read_pool: RwLock::new(read_pool),
+            path: RwLock::new(path.to_path_buf()),
+            generation: AtomicU64::new(0),
+            swapping: RwLock::new(()),
         })
+    }
+
+    /// Point this handle at the database at `path` — another profile's —
+    /// opening and migrating it first, so every holder of the handle (the
+    /// app state, the indexer, the engine's callback) moves with it. A
+    /// failure leaves the handle on the file it was on. Reads already
+    /// running finish on the old file.
+    pub fn reopen(&self, path: &Path) -> Result<()> {
+        let fresh = Database::open(path)?;
+        fresh.migrate()?;
+        let Database { conn, read_pool, path, .. } = fresh;
+        let _swapping = self.swapping.write();
+        // Under the writer lock, so no write straddles the swap.
+        let mut writer = self.conn.lock();
+        *writer = conn.into_inner();
+        *self.read_pool.write() = read_pool.into_inner();
+        *self.path.write() = path.into_inner();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Which file this handle is on, as a number that changes with each
+    /// [`reopen`](Self::reopen). Pass it to `same_file_as` later.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// A guard to write under when the handle is still on the file it was
+    /// on at `generation`: `None` once a `reopen` moved it. Holding it keeps
+    /// a `reopen` from starting until it is dropped.
+    pub fn same_file_as(&self, generation: u64) -> Option<parking_lot::RwLockReadGuard<'_, ()>> {
+        let guard = self.swapping.read();
+        (self.generation() == generation).then_some(guard)
     }
 
     /// Run a read-only closure against a pooled connection. Use this for
@@ -946,7 +990,9 @@ impl Database {
         if PINNED_READ.with(|p| p.borrow().is_some()) {
             return PINNED_READ.with(|p| f(p.borrow().as_deref().expect("pinned just above")));
         }
-        let conn = self.read_pool.get().context("acquire read connection")?;
+        // A clone (an `Arc`), so the lock isn't held through the query.
+        let pool = self.read_pool.read().clone();
+        let conn = pool.get().context("acquire read connection")?;
         f(&conn)
     }
 
@@ -2652,12 +2698,13 @@ impl Database {
         let file_len = |p: std::path::PathBuf| -> u64 {
             std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
         };
-        let db_bytes = file_len(self.path.clone());
+        let path = self.path.read().clone();
+        let db_bytes = file_len(path.clone());
         // WAL mode keeps two sidecars next to the database. The -wal in
         // particular can hold tens of MB between checkpoints, so leaving it
         // out would under-report what the folder costs.
         let sidecar = |suffix: &str| {
-            let mut name = self.path.as_os_str().to_os_string();
+            let mut name = path.as_os_str().to_os_string();
             name.push(suffix);
             file_len(std::path::PathBuf::from(name))
         };
@@ -2668,7 +2715,7 @@ impl Database {
                 Ok(conn.query_row(sql, [], |r| r.get::<_, i64>(0))?)
             };
             Ok(StorageStats {
-                db_path: self.path.display().to_string(),
+                db_path: path.display().to_string(),
                 db_bytes,
                 wal_bytes,
 
@@ -4120,7 +4167,8 @@ impl Database {
     /// used to hold the whole database, and the writer lock, until it was
     /// written.
     pub fn write_snapshot(&self, out: impl std::io::Write) -> Result<()> {
-        let conn = self.read_pool.get().context("acquire read connection")?;
+        let pool = self.read_pool.read().clone();
+        let conn = pool.get().context("acquire read connection")?;
         let _pinned = PinnedRead::begin(conn)?;
         let mcp_servers: Vec<McpServer> = self
             .list_mcp_servers()?
@@ -6723,6 +6771,29 @@ mod tests {
     /// on every subsequent launch — an install with no recovery path short of
     /// hand-editing the database. The `spaces` trio was the live example: it
     /// probed `default_model` while adding `default_provider` first.
+    /// A profile switch moves the one handle to another file: reads and
+    /// writes follow it, the old file keeps its rows, and a write guarded by
+    /// the file it was read from (the indexer's) isn't let into the new one.
+    #[test]
+    fn reopen_moves_the_handle_to_another_file() {
+        let dir = TempDir::new().expect("tempdir");
+        let (a, b) = (dir.path().join("a.db"), dir.path().join("b.db"));
+        let db = Database::open(&a).expect("open");
+        db.migrate().expect("migrate");
+        db.set_setting("theme", "dark").unwrap();
+        let before = db.generation();
+        assert!(db.same_file_as(before).is_some());
+
+        db.reopen(&b).expect("reopen");
+        assert_eq!(db.get_setting("theme").unwrap(), None, "b is migrated and empty");
+        db.set_setting("theme", "light").unwrap();
+        assert!(db.same_file_as(before).is_none());
+        assert!(db.storage_stats().unwrap().db_path.ends_with("b.db"));
+
+        db.reopen(&a).expect("reopen");
+        assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("dark"));
+    }
+
     #[test]
     fn migrate_repairs_a_half_applied_column_batch() {
         let dir = TempDir::new().expect("tempdir");

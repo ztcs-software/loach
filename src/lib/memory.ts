@@ -1,6 +1,7 @@
 import { listMessages, makeRequestId, startChatStream } from "@/lib/tauri";
 import { stripInlinedAttachments } from "@/lib/files";
 import { logger } from "@/lib/logger";
+import { profileStorageKey } from "@/lib/profiles";
 import {
   MAX_MEMORY_CHARS,
   buildExtractorSystemPrompt,
@@ -126,7 +127,8 @@ let halted = false;
 /** localStorage key mirroring the queue, so a restart doesn't lose the turns
  *  waiting in it. References only — the chat, the turn's two messages and the
  *  scope picked at send time; the words are read back from the database by
- *  `restoreMemoryTurns`, never stored here. */
+ *  `restoreMemoryTurns`, never stored here. One per profile
+ *  (`profileStorageKey`): another profile's chats aren't in this database. */
 const QUEUE_KEY = "loach:memory-queue";
 
 interface QueuedTurnRef {
@@ -149,8 +151,8 @@ function saveQueue(): void {
     })),
   );
   try {
-    if (refs.length > 0) localStorage.setItem(QUEUE_KEY, JSON.stringify(refs));
-    else localStorage.removeItem(QUEUE_KEY);
+    if (refs.length > 0) localStorage.setItem(profileStorageKey(QUEUE_KEY), JSON.stringify(refs));
+    else localStorage.removeItem(profileStorageKey(QUEUE_KEY));
   } catch {
     // No storage: the queue still runs this launch, only a restart loses it.
   }
@@ -178,7 +180,7 @@ export async function restoreMemoryTurns(
 ): Promise<void> {
   let saved: unknown;
   try {
-    saved = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]");
+    saved = JSON.parse(localStorage.getItem(profileStorageKey(QUEUE_KEY)) ?? "[]");
   } catch {
     return;
   }

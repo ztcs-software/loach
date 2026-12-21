@@ -1,0 +1,189 @@
+import { useRef } from "react";
+import { Check, ChevronDown, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { DEFAULT_PROFILE_ID } from "@/lib/profiles";
+import type { Profile } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+import { useProfileStore } from "@/stores/profileStore";
+import { useToastStore } from "@/stores/toastStore";
+
+function failed(title: string, e: unknown) {
+  useToastStore.getState().push({
+    kind: "error",
+    title,
+    body: e instanceof Error ? e.message : String(e),
+  });
+}
+
+/** The title bar's profile dropdown: the profiles, the open one ticked; a
+ *  click opens another (the window reloads). Each row renames (F2) and,
+ *  but for Default and the open one, deletes (Delete); "Add profile" makes
+ *  an empty one and opens it. */
+export function ProfileSwitcher({ disabled }: { disabled: boolean }) {
+  const profiles = useProfileStore((s) => s.profiles);
+  const activeId = useProfileStore((s) => s.activeId);
+  const { confirm, prompt } = useConfirm();
+  const active = profiles.find((p) => p.id === activeId) ?? profiles[0];
+  // A row's rename or delete button, clicked: the row's own select (which
+  // closes the menu) runs it in place of opening the profile.
+  const rowAction = useRef<(() => void) | null>(null);
+
+  const open = async (id: string) => {
+    try {
+      await useProfileStore.getState().switchTo(id);
+    } catch (e) {
+      failed("Couldn't open the profile", e);
+    }
+  };
+
+  const add = async () => {
+    const name = await prompt({
+      title: "Add profile",
+      body: "A new profile starts empty, with its own chats, Spaces, snippets, providers and settings.",
+      placeholder: "Profile name",
+      confirmLabel: "Add profile",
+    });
+    if (!name?.trim()) return;
+    try {
+      await useProfileStore.getState().create(name);
+    } catch (e) {
+      failed("Couldn't add the profile", e);
+    }
+  };
+
+  const rename = async (profile: Profile) => {
+    const name = await prompt({
+      title: "Rename profile",
+      defaultValue: profile.name,
+      placeholder: "Profile name",
+      confirmLabel: "Rename",
+    });
+    if (!name?.trim() || name.trim() === profile.name) return;
+    try {
+      await useProfileStore.getState().rename(profile.id, name);
+    } catch (e) {
+      failed("Couldn't rename the profile", e);
+    }
+  };
+
+  const remove = async (profile: Profile) => {
+    const ok = await confirm({
+      title: `Delete “${profile.name}”?`,
+      body: "Its chats, Spaces, snippets, Library, agents, memories, providers, API keys and settings are deleted for good.",
+      confirmLabel: "Delete profile",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await useProfileStore.getState().remove(profile.id);
+    } catch (e) {
+      failed("Couldn't delete the profile", e);
+    }
+  };
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        aria-label={`Profile: ${active.name}`}
+        title="Switch profile"
+        className="inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md px-2 text-foreground/55 transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground"
+      >
+        <UserRound className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 truncate text-xs">{active.name}</span>
+        <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel>Profiles</DropdownMenuLabel>
+        {profiles.map((p) => {
+          const isActive = p.id === activeId;
+          const deletable = p.id !== DEFAULT_PROFILE_ID && !isActive;
+          const act = (action: () => void) => {
+            rowAction.current = action;
+          };
+          return (
+            <DropdownMenuItem
+              key={p.id}
+              className="group pr-1"
+              aria-keyshortcuts={deletable ? "F2 Delete" : "F2"}
+              onSelect={() => {
+                const action = rowAction.current;
+                rowAction.current = null;
+                if (action) action();
+                else void open(p.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "F2") act(() => void rename(p));
+                else if (e.key === "Delete" && deletable) act(() => void remove(p));
+                else return;
+                e.preventDefault();
+                e.currentTarget.click();
+              }}
+            >
+              <Check className={cn("h-3.5 w-3.5 shrink-0", !isActive && "invisible")} />
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-data-[highlighted]:opacity-100">
+                <RowButton label={`Rename “${p.name}” (F2)`} onClick={() => act(() => void rename(p))}>
+                  <Pencil className="h-3 w-3" />
+                </RowButton>
+                {deletable && (
+                  <RowButton
+                    label={`Delete “${p.name}” (Delete)`}
+                    onClick={() => act(() => void remove(p))}
+                    className="hover:text-destructive"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </RowButton>
+                )}
+              </span>
+            </DropdownMenuItem>
+          );
+        })}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void add()}>
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          Add profile
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** A rename / delete button on a profile row. Its click goes on to the row,
+ *  whose select runs what this one set. Out of the tab order: the menu is
+ *  walked with the arrow keys, and the row's F2 / Delete do the same. */
+function RowButton({
+  label,
+  onClick,
+  className,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-6 w-6 items-center justify-center rounded-md text-foreground/50 hover:bg-foreground/10 hover:text-foreground",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}

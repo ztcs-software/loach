@@ -13,6 +13,7 @@ use crate::db::{
 };
 use crate::rag::{self, indexer::IndexStatus};
 use crate::mcp::{self, McpTestResult};
+use crate::profiles::{self, Profile, Registry};
 use crate::providers::registry::{self, ProviderKind};
 use crate::providers::{self, ChatRequest, ModelInfo};
 use crate::secrets;
@@ -1707,6 +1708,92 @@ async fn list_connection_models(
         ProviderKind::OpenAi => providers::openai::list_models(http, base_url, key, provider).await.map_err(err),
         ProviderKind::Anthropic => providers::anthropic::list_models(http, options, key, provider).await,
     }
+}
+
+// ---------- profiles ----------
+//
+// Each profile is its own database file (see `profiles`). Switching moves
+// the one `Database` handle to the other file; the renderer reloads after,
+// as it does after a restore, so every store reads the new profile.
+
+#[tauri::command]
+pub async fn profiles_list(state: State<'_, AppState>) -> Result<Registry, String> {
+    Ok(state.profiles.registry())
+}
+
+/// Add a profile, empty and past the setup wizard. It isn't opened:
+/// `profile_switch` does that.
+#[tauri::command]
+pub async fn profile_create(state: State<'_, AppState>, name: String) -> Result<Profile, String> {
+    // Creates and migrates its database: on the blocking pool.
+    let profiles = state.profiles.clone();
+    tokio::task::spawn_blocking(move || profiles.create(&name))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn profile_rename(state: State<'_, AppState>, id: String, name: String) -> Result<(), String> {
+    state.profiles.rename(&id, &name).map_err(err)
+}
+
+/// Delete profile `id` — not Default, not the open one — with its data and
+/// its API keys.
+#[tauri::command]
+pub async fn profile_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let profiles = state.profiles.clone();
+    tokio::task::spawn_blocking(move || {
+        for conn in profiles.delete(&id)? {
+            if let Err(e) = secrets::clear_profile_key(&id, &conn) {
+                tracing::warn!("couldn't clear the API key of `{conn}` in a deleted profile: {e:?}");
+            }
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Open profile `id`, the one the next launch opens too.
+#[tauri::command]
+pub async fn profile_switch(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if id == profiles::active_id() {
+        return Ok(());
+    }
+    open_profile(&state, &id).await
+}
+
+/// Move the database to profile `id`'s file, and drop what the process held
+/// for the one before. As in `wipe_user_data`, every chat stream stops first,
+/// so none writes into the other profile.
+async fn open_profile(state: &AppState, id: &str) -> Result<(), String> {
+    let path = state.profiles.db_path(id).map_err(err)?;
+    state.streams.cancel_chats();
+    // Opens, and may migrate, the file: on the blocking pool.
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.reopen(&path))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    state.profiles.mark_active(id).map_err(err)?;
+    // The last profile's MCP servers and tool grants.
+    crate::mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;
+    crate::mcp::drop_all_sessions();
+    state.approvals.revoke_all();
+    // The built-in engine's connection is in every profile exactly while an
+    // engine is installed, as `lib.rs` keeps it in the open one.
+    let row = if state.engine.is_installed() {
+        state.db.ensure_builtin_connection().map(drop)
+    } else {
+        state.db.delete_provider_connection(registry::BUILTIN_ID)
+    };
+    if let Err(e) = row {
+        tracing::warn!("couldn't update the built-in engine's connection: {e:#}");
+    }
+    state.indexer.wake();
+    Ok(())
 }
 
 // ---------- security (app lock) ----------
@@ -5418,8 +5505,9 @@ pub async fn wipe_user_data(
 }
 
 /// Factory reset: wipe_user_data + drop all settings + clear the stored
-/// OpenAI key. After this the app should look exactly like a fresh
-/// install, save for the DB file itself (which is empty but preserved).
+/// OpenAI key, and delete every profile but Default, which it reopens.
+/// After this the app should look exactly like a fresh install, save for
+/// the DB file itself (which is empty but preserved).
 ///
 /// Gated on the app-lock credentials when a lock is configured. The
 /// internal `security::clear()` it calls afterwards is the unchecked
@@ -5432,6 +5520,11 @@ pub async fn factory_reset(
     auth: Option<DestructiveAuthArgs>,
 ) -> Result<(), String> {
     check_destructive_auth(auth).await?;
+    // Every profile goes, and the app comes back on Default: opened first, so
+    // what follows resets Default's data and keys.
+    if profiles::active_id() != profiles::DEFAULT_ID {
+        open_profile(&state, profiles::DEFAULT_ID).await?;
+    }
     // The keys go too: every connection's (read before the wipe drops the
     // rows), and the legacy account `openai` keeps.
     let mut key_ids: Vec<String> = state
@@ -5466,11 +5559,25 @@ pub async fn factory_reset(
     // `clear_provider_key`, ignored. A hard failure here (keyring daemon
     // dead, etc.) shouldn't undo the DB wipe. All are blocking keyring
     // calls, so they go to the blocking pool too.
+    let profiles = state.profiles.clone();
     let _ = tokio::task::spawn_blocking(move || {
         for id in &key_ids {
             if let Err(e) = secrets::clear_provider_key(id) {
                 tracing::warn!("clearing the API key of `{id}` during factory_reset failed: {e:?}");
             }
+        }
+        // The other profiles, their files and keys.
+        match profiles.delete_all_but_default() {
+            Ok(gone) => {
+                for (profile, conns) in gone {
+                    for conn in &conns {
+                        if let Err(e) = secrets::clear_profile_key(&profile, conn) {
+                            tracing::warn!("clearing the API key of `{conn}` in a profile during factory_reset failed: {e:?}");
+                        }
+                    }
+                }
+            }
+            Err(e) => tracing::warn!("deleting the profiles during factory_reset failed: {e:#}"),
         }
         if let Err(e) = security::clear() {
             tracing::warn!("security::clear during factory_reset failed: {e:?}");

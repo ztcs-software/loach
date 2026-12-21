@@ -20,6 +20,7 @@ import { haltMemoryExtraction } from "@/lib/memory";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useEffect, useRef, useState } from "react";
 import { useSecurityStore } from "@/stores/securityStore";
+import { useProfileStore } from "@/stores/profileStore";
 import { useToastStore } from "@/stores/toastStore";
 
 type BusyKind = "export" | "import" | "archive-all" | null;
@@ -470,6 +471,10 @@ function EraseDialog({
   onDone: (successMessage: string) => void;
 }) {
   const [mode, setMode] = useState<EraseMode>("user-data");
+  // With profiles added, which data each option erases is worth saying.
+  const profileName = useProfileStore((s) =>
+    s.profiles.length > 1 ? s.profiles.find((p) => p.id === s.activeId)?.name : undefined,
+  );
   const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -562,6 +567,7 @@ function EraseDialog({
                 <strong>agents</strong>, and <strong>MCP servers</strong>.
                 Keeps your settings (theme, provider URLs, system prompt) and
                 your stored OpenAI API key.
+                {profileName && <> Only in the “{profileName}” profile; your other profiles keep theirs.</>}
               </>
             }
           />
@@ -574,8 +580,9 @@ function EraseDialog({
               <>
                 Everything above, <strong>plus</strong> all app settings, the{" "}
                 <strong>app lock</strong> and your stored{" "}
-                <strong>OpenAI API key</strong>. The app will look like a
-                fresh install; skill folders on disk stay.
+                <strong>OpenAI API key</strong>.
+                {profileName && <> Every profile but Default is deleted, with all its data and keys.</>}{" "}
+                The app will look like a fresh install; skill folders on disk stay.
               </>
             }
           />

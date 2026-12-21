@@ -9,6 +9,7 @@ import {
   type SecuritySetupArgs,
 } from "@/lib/tauri";
 import { logger } from "@/lib/logger";
+import { resumingUnlocked } from "@/lib/profiles";
 
 interface SecurityState {
   /** Latest snapshot from the backend. `configured: false` until hydrate(). */
@@ -165,6 +166,9 @@ export const useSecurityStore = create<SecurityState>((set, get) => ({
  *  separate function so the UI can also flip the locked flag synchronously
  *  before any backend call lands — avoiding a flash of the unlocked UI. */
 export function lockUntilHydrated() {
+  // The reload of a profile switch made unlocked stays unlocked: the lock
+  // guards every profile alike, and the user just got past it.
+  if (resumingUnlocked()) return;
   // Pessimistic: assume locked until status() resolves. If no lock is
   // configured, the hydrate() call clears this immediately.
   useSecurityStore.setState({ unlocked: false });

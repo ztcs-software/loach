@@ -48,13 +48,26 @@ pub fn keyring_entry(service: &str, user: &str) -> keyring::Result<Entry> {
     entry
 }
 
-/// The keyring account of connection `id`'s API key: `provider_key:<id>`,
-/// or the legacy account for `openai`.
+/// The keyring account of connection `id`'s API key in the open profile.
 fn account(id: &str) -> String {
-    if id == crate::providers::registry::LEGACY_OPENAI_ID {
+    account_in(&crate::profiles::active_id(), id)
+}
+
+/// The keyring account of connection `id`'s API key in profile `profile`:
+/// `provider_key:<id>`, or the legacy account for `openai` — under
+/// `profile:<profile>:` for any profile but Default, whose accounts are the
+/// ones from before profiles. Connection ids repeat across profiles (each
+/// has its own `openai`), their keys don't.
+fn account_in(profile: &str, id: &str) -> String {
+    let account = if id == crate::providers::registry::LEGACY_OPENAI_ID {
         LEGACY_OPENAI_ACCOUNT.to_string()
     } else {
         format!("provider_key:{id}")
+    };
+    if profile == crate::profiles::DEFAULT_ID {
+        account
+    } else {
+        format!("profile:{profile}:{account}")
     }
 }
 
@@ -99,7 +112,17 @@ pub fn has_provider_key(id: &str) -> bool {
 }
 
 pub fn clear_provider_key(id: &str) -> Result<()> {
-    match entry(id)?.delete_credential() {
+    delete(entry(id)?)
+}
+
+/// Clear connection `id`'s API key in profile `profile` — one being deleted,
+/// not the open one.
+pub fn clear_profile_key(profile: &str, id: &str) -> Result<()> {
+    delete(keyring_entry(SERVICE, &account_in(profile, id))?)
+}
+
+fn delete(entry: Entry) -> Result<()> {
+    match entry.delete_credential() {
         Ok(_) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.into()),
@@ -116,9 +139,19 @@ mod tests {
     /// migration; every other connection gets its own.
     #[test]
     fn the_openai_connection_keeps_the_legacy_account() {
-        assert_eq!(account("openai"), "openai_api_key");
-        assert_eq!(account("gemini"), "provider_key:gemini");
-        assert_eq!(account("openai-2"), "provider_key:openai-2");
+        let default = crate::profiles::DEFAULT_ID;
+        assert_eq!(account_in(default, "openai"), "openai_api_key");
+        assert_eq!(account_in(default, "gemini"), "provider_key:gemini");
+        assert_eq!(account_in(default, "openai-2"), "provider_key:openai-2");
+    }
+
+    /// Default keeps the accounts from before profiles; another profile's
+    /// keys, same connection ids and all, are its own.
+    #[test]
+    fn other_profiles_keep_their_keys_apart() {
+        let work = "0b6c5d5e-8f4c-4f4e-9a57-6b0e2f6a3c11";
+        assert_eq!(account_in(work, "openai"), format!("profile:{work}:openai_api_key"));
+        assert_eq!(account_in(work, "gemini"), format!("profile:{work}:provider_key:gemini"));
     }
 
     #[test]

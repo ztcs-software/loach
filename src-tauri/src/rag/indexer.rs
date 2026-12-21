@@ -126,6 +126,10 @@ impl Indexer {
     ) -> Outcome {
         loop {
             let d = db.clone();
+            // The file the pending chunks are read from: a profile switch
+            // (`Database::reopen`) during the request must not get their
+            // vectors stored on the next profile's chunks of the same ids.
+            let generation = db.generation();
             let next = blocking(move || {
                 let cfg = EmbedConfig::from_db(&d);
                 let key = cfg.as_ref().map(EmbedConfig::model_key);
@@ -197,6 +201,9 @@ impl Indexer {
             let Isolated { rows, set_aside, failure } = done;
             let (d, k) = (db.clone(), key);
             let stored = blocking(move || {
+                let Some(_same_file) = d.same_file_as(generation) else {
+                    return Ok(());
+                };
                 d.store_rag_embeddings(&k, &rows)?;
                 d.skip_rag_chunks(&k, &set_aside)
             })

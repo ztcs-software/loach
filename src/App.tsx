@@ -101,6 +101,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { useAutoLock } from "@/lib/autoLock";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
+import { useProfileStore } from "@/stores/profileStore";
 import { cn } from "@/lib/utils";
 import { defaultNumCtx } from "@/lib/modelParams";
 import { settingsKey } from "@/lib/modelSettings";
@@ -272,6 +273,12 @@ export default function App() {
     const keyP = hydrateProviderKeys();
     const chatsP = hydrateChats();
     const spacesP = hydrateSpaces();
+    // The title bar's switcher, and the profile `restoreMemoryTurns` reads
+    // its queue for.
+    const profilesP = useProfileStore
+      .getState()
+      .hydrate()
+      .catch((e) => logger.warn("couldn't list the profiles", e));
     void hydrateSnippets();
     // The composer's agent chip and `@` list read these; a send waits for
     // them itself (`ensureLoaded`), so nothing needs to hold on this.
@@ -293,8 +300,9 @@ export default function App() {
     const modelSettingsP = useModelsStore.getState().ensureModelSettings();
     // Memory-extraction turns still queued when the app last quit. Checked
     // against the chats and against each scope's memory switch — a Space's
-    // or the global setting — so it waits for all three.
-    void Promise.all([settingsP, chatsP, spacesP])
+    // or the global setting — so it waits for all three, and for the open
+    // profile, whose queue it is.
+    void Promise.all([settingsP, chatsP, spacesP, profilesP])
       .then(() =>
         restoreMemoryTurns((id) =>
           useChatStore.getState().sessions.find((s) => s.id === id),

@@ -9,6 +9,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useSection } from "@/components/Sidebar";
+import { ProfileSwitcher } from "@/components/ProfileSwitcher";
 import topBarLogo from "@/assets/loach-icon.png";
 
 // The search pill's key label, from the binding SearchBar listens for.
@@ -231,15 +232,16 @@ export function TitleBar() {
 
       <div className="min-w-0 flex-1" />
 
-      {/* Right — Private Chat trigger, then window controls. The Private
-          Chat button sits immediately to the left of the OS-style
-          minimize/maximize/close cluster with a small margin so it reads
-          as a related-but-separate action, not part of the window
-          chrome itself. Disabled during onboarding for the same reason
-          the sidebar toggle and search pill are disabled — the wizard
-          owns the user's attention. */}
+      {/* Right — Private Chat trigger and the profile switcher, then window
+          controls. The switcher sits immediately to the left of the
+          OS-style minimize/maximize/close cluster with a small margin so it
+          reads as a related-but-separate action, not part of the window
+          chrome itself; Private Chat to its left. Both disabled during
+          onboarding for the same reason the sidebar toggle and search pill
+          are disabled — the wizard owns the user's attention — and in a
+          Private Chat, which a switch's reload would end. */}
       {!appLocked && (
-        <div className="flex shrink-0 items-center pr-2">
+        <div className="flex shrink-0 items-center gap-1 pr-2">
           <button
             type="button"
             onClick={openPrivateChat}
@@ -254,6 +256,7 @@ export function TitleBar() {
           >
             <Ghost className="h-3.5 w-3.5" />
           </button>
+          <ProfileSwitcher disabled={topBarLocked} />
         </div>
       )}
       {!nativeControls && (
