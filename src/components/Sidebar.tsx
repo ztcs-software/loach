@@ -73,7 +73,7 @@ import type { Folder, Session } from "@/types";
  *   │  ▢   │  Spaces
  *   │  ▥   │  Library
  *   │  ⌘   │  Models
- *   │  ⋯   │  More ▸ Snippets, Archive
+ *   │  ⋯   │  More ▸ Snippets, Arena, Archive
  *   │      │
  *   │  ⚙   │  Settings
  *   └──────┘

@@ -785,10 +785,6 @@ export function layerParams(l: {
 function readSessionParams(session: Session | undefined): GenerationParams {
   if (!session) return { ...DEFAULT_PARAMS };
   const overrides = parseOverrides(session.params_json);
-  const kind = kindOf(session.provider);
-  const local = kind === "ollama" || kind === "builtin";
-  const modelsState = local || kind === "anthropic" ? useModelsStore.getState() : null;
-  const settingsState = useSettingsStore.getState();
   // Space-level defaults sit between model defaults and per-session
   // overrides — that way a per-chat slider edit still wins, but a fresh
   // chat in a space starts from the space's pinned settings rather than
@@ -806,13 +802,30 @@ function readSessionParams(session: Session | undefined): GenerationParams {
     // instead of the guard quietly dropping the bad key.
     spaceLayer = parseOverrides(space?.default_params_json ?? null);
   }
-  const own = sessionModelSettings(session).params;
-  const contextMax = modelsState?.modelContextMax[session.model];
+  return resolveTurnParams(session.provider, session.model, spaceLayer, overrides);
+}
+
+/** The parameters a turn to `model` on `provider` sends: [`layerParams`]'s
+ *  layers under `spaceLayer` and `overrides`, with `think` dropped for a
+ *  model that can't think and the fields its connection doesn't take. A
+ *  chat's (`readSessionParams`) and an Arena side's, which has no Space. */
+export function resolveTurnParams(
+  provider: ProviderId,
+  model: string,
+  spaceLayer: Partial<GenerationParams>,
+  overrides: Partial<GenerationParams>,
+): GenerationParams {
+  const kind = kindOf(provider);
+  const local = kind === "ollama" || kind === "builtin";
+  const modelsState = local || kind === "anthropic" ? useModelsStore.getState() : null;
+  const settingsState = useSettingsStore.getState();
+  const own = sessionModelSettings({ provider, model }).params;
+  const contextMax = modelsState?.modelContextMax[model];
   const merged = layerParams({
-    provider: session.provider,
+    provider,
     defaultNumCtx:
       kind === "anthropic" ? anthropicNumCtx(contextMax) : defaultNumCtx(settingsState.default_num_ctx, contextMax),
-    modelDefaults: local ? modelsState?.modelDefaults[session.model] : undefined,
+    modelDefaults: local ? modelsState?.modelDefaults[model] : undefined,
     thinkingDefault: settingsState.thinking_default,
     modelSettings: own,
     spaceLayer,
@@ -825,7 +838,7 @@ function readSessionParams(session: Session | undefined): GenerationParams {
   // out lets the model use its own default. The built-in engine takes it as
   // `enable_thinking`, from its `reasoning` label or its chat template — or
   // from a Thinking default in the model's settings, for one neither shows.
-  if (local && !modelCanThink(modelsState?.modelCapabilities[session.model], own)) {
+  if (local && !modelCanThink(modelsState?.modelCapabilities[model], own)) {
     delete merged.think;
   }
   // GPU layers are Ollama's: the built-in engine offloads on its own.

@@ -9,6 +9,7 @@ import {
   Library,
   MessagesSquare,
   SquareTerminal,
+  Swords,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ export const NAV_ITEMS: Record<NavId, { label: string; icon: LucideIcon; section
   library: { label: "Library", icon: Library, section: "library" },
   models: { label: "Models", icon: Cpu, section: "models" },
   snippets: { label: "Snippets", icon: SquareTerminal, section: "snippets" },
+  arena: { label: "Arena", icon: Swords, section: "arena" },
   archive: { label: "Archive", icon: Archive },
 };
 

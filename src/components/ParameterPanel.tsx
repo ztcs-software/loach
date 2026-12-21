@@ -669,7 +669,7 @@ function TonePill({
   );
 }
 
-function Section({
+export function Section({
   title,
   children,
 }: {
@@ -692,7 +692,7 @@ function Section({
  * feels consistent. Disabled state mutes the row but keeps the label
  * legible — users still get the affordance + a hint about WHY it's off.
  */
-function ThinkingRow({
+export function ThinkingRow({
   checked,
   disabled,
   disabledHint,
@@ -728,7 +728,7 @@ function ThinkingRow({
   );
 }
 
-function SliderRow({
+export function SliderRow({
   label,
   value,
   min,
@@ -856,7 +856,7 @@ function SliderRow({
  * No upper bound is enforced — the layer count is model-specific (some
  * have 32, others 80+) and Ollama caps to the actual count anyway.
  */
-function GpuLayersRow({
+export function GpuLayersRow({
   value,
   inherited,
   onChange,
@@ -956,7 +956,7 @@ function GpuLayersRow({
   );
 }
 
-function SeedRow({
+export function SeedRow({
   value,
   onChange,
 }: {
