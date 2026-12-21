@@ -186,7 +186,7 @@ export function AgentsView() {
       <PageHeader
         icon={Bot}
         title="Agents & Skills"
-        description="Agents are saved setups for a kind of work: instructions, a model and tools. Pick one for a chat from the composer's + menu or by typing @. Skills teach the model a kind of task."
+        description="Agents are saved setups for a kind of work: instructions, a model and tools. Pick one for a chat from the composer's agent picker or by typing @. Skills teach the model a kind of task."
         actions={
           tab === "agents" ? (
             <>

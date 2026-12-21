@@ -17,7 +17,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
@@ -47,8 +46,9 @@ import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
 import { openSessionWorkspace } from "@/lib/tauri";
 import { chatRetrievalMode, SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL } from "@/lib/notices";
-import { AgentChip, ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
-import { AgentPalette, AgentSubmenu } from "./AgentPicker";
+import { ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
+import { AgentPalette, AgentSelector } from "./AgentPicker";
+import { ThinkToggle } from "./ThinkToggle";
 import { WorkspaceNotice } from "./WorkspaceNotice";
 import { PlanChecklist } from "./PlanChecklist";
 import { LibraryPicker, type LibrarySelection } from "./library/LibraryPicker";
@@ -515,7 +515,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
 
   const acceptAgent = (agent: AgentView) => {
     if (!agentMention) return;
-    // Drop the `@query` token itself; the chip above says which agent it is.
+    // Drop the `@query` token itself; the agent picker says which agent it is.
     const before = text.slice(0, agentMention.start);
     const after = text.slice(caret).replace(/^ /, "");
     setText(before + after);
@@ -1272,18 +1272,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             onDismiss={() => setCommandResult(null)}
           />
         )}
-        {(attachments.length > 0 || activeAgent || activeTone || hasChatSources || chatSkills.length > 0) && (
+        {(attachments.length > 0 || preloadedSkills.length > 0 || activeTone || hasChatSources || chatSkills.length > 0) && (
           // Config chips first, then payload. The divider marks the lifetime
           // boundary — everything left of it survives the send, everything
-          // right of it goes with the message.
+          // right of it goes with the message. The agent has no chip: the
+          // toolbar's agent picker names it.
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {activeAgent && (
-              <AgentChip
-                agent={activeAgent}
-                fromSpace={agentFromSpace}
-                onRemove={() => applyAgent(null)}
-              />
-            )}
             {activeTone && (
               <ToneChip
                 tone={activeTone}
@@ -1297,7 +1291,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
               <SkillChip key={name} name={name} onRemove={() => removeSkill(name)} />
             ))}
             <ChatSourceChips sessionId={composerSessionId} spaceId={sourcesSpaceId} />
-            {(activeAgent || activeTone || hasChatSources || chatSkills.length > 0) &&
+            {(preloadedSkills.length > 0 || activeTone || hasChatSources || chatSkills.length > 0) &&
               attachments.length > 0 && <ChipDivider />}
             {attachments.map((a, i) => (
               <FileChip
@@ -1370,25 +1364,202 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             />
           )}
 
-          <div className="flex items-end gap-2">
+          <Textarea
+            ref={textareaRef}
+            // Where the chat finder hands focus back when it closes.
+            data-composer=""
+            // Not left to the placeholder: it is the only thing naming this
+            // control, and it swaps to "Replying — press the Stop button…"
+            // mid-stream, so the composer's accessible name would change
+            // under the user. A fixed label keeps it stable; the placeholder
+            // stays as the visible status hint.
+            aria-label="Message"
+            // The open palette and its highlighted entry, for screen
+            // readers: arrowing through it said nothing. The caret stays
+            // here, so the entry is named through the textbox.
+            aria-autocomplete={paletteOpen || mentionOpen || agentOpen ? "list" : undefined}
+            aria-controls={
+              paletteOpen
+                ? COMMAND_LIST_ID
+                : mentionOpen
+                  ? MENTION_LIST_ID
+                  : agentOpen
+                    ? AGENT_LIST_ID
+                    : undefined
+            }
+            aria-activedescendant={
+              paletteOpen
+                ? `${COMMAND_LIST_ID}-${paletteIndex}`
+                : mentionOpen
+                  ? `${MENTION_LIST_ID}-${mentionIndex}`
+                  : agentOpen
+                    ? `${AGENT_LIST_ID}-${agentIndex}`
+                    : undefined
+            }
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setCaret(e.target.selectionStart ?? e.target.value.length);
+              if (composerSessionId) void warmModelForTyping(composerSessionId);
+              useMcpStore.getState().warmTools();
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+            onKeyDown={(e) => {
+              // keyCode 229 too: WebKit (macOS, Linux) fires the Enter that
+              // confirms an IME candidate after `compositionend`, so
+              // `isComposing` is already false and the message would send.
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (mentionOpen && mention) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIndex((i) => (i + 1) % mentionEntries.length);
+                  setMentionNavigated(true);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIndex((i) => (i - 1 + mentionEntries.length) % mentionEntries.length);
+                  setMentionNavigated(true);
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && mentionNavigated)) {
+                  e.preventDefault();
+                  const entry = mentionEntries[mentionIndex];
+                  if (entry) acceptMention(entry);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMentionDismissedAt(mention.start);
+                  return;
+                }
+              }
+              // The `@` list, by the `#` list's rules: Enter picks only once
+              // the arrows have moved, so a message ending in `@name` sends.
+              if (agentOpen && agentMention) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setAgentIndex((i) => (i + 1) % agentEntries.length);
+                  setAgentNavigated(true);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setAgentIndex((i) => (i - 1 + agentEntries.length) % agentEntries.length);
+                  setAgentNavigated(true);
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && agentNavigated)) {
+                  e.preventDefault();
+                  const entry = agentEntries[agentIndex];
+                  if (entry) acceptAgent(entry);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setAgentDismissedAt(agentMention.start);
+                  return;
+                }
+              }
+              // Palette navigation. Order matters: Tab/Enter accept the
+              // highlighted entry into the textarea (no message send);
+              // Enter without an open palette still sends, so unknown
+              // commands fall through to submit() and the "ignore
+              // unknown" rule kicks in inside there.
+              if (paletteOpen) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setPaletteIndex((i) => (i + 1) % paletteEntries.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setPaletteIndex(
+                    (i) => (i - 1 + paletteEntries.length) % paletteEntries.length,
+                  );
+                  return;
+                }
+                // Tab always autocompletes the highlighted entry. Enter only
+                // autocompletes when doing so would change the text — i.e. it
+                // completes a partial command (`/he` → `/help`) or steps into
+                // a subcommand. Once the typed text already equals the entry
+                // (a complete command such as `/new`), Enter falls through to
+                // `submit()` so the command actually dispatches. Without that
+                // fall-through, fully-typed no-arg commands could never run:
+                // every Enter re-selected the same text and never reached
+                // `submit()`. Shift+Enter still inserts a newline (handled
+                // by the Enter branch below, which leaves Shift+Enter alone).
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                  const entry = paletteEntries[paletteIndex];
+                  if (e.key === "Tab" || (entry && entry.insertText !== text)) {
+                    e.preventDefault();
+                    if (entry) acceptPaletteEntry(entry);
+                    return;
+                  }
+                  // Enter on an already-complete command → fall through.
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setPaletteDismissed(true);
+                  return;
+                }
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+            onPaste={(e) => void onPaste(e)}
+            onContextMenu={(e) => {
+              // Opened from the keyboard (the Menu key, Shift+F10), the
+              // native menu stays: this one is for the mouse — its items
+              // act on mousedown, and nothing moves focus into it.
+              if (e.button !== 2) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const el = textareaRef.current;
+              setCtxMenu({
+                x: e.clientX,
+                y: e.clientY,
+                selStart: el?.selectionStart ?? 0,
+                selEnd: el?.selectionEnd ?? 0,
+              });
+            }}
+            placeholder={placeholder}
+            className={cn(
+              "min-h-[28px] max-h-[220px] resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-md leading-relaxed text-foreground placeholder:text-foreground/40 shadow-none ring-0 outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:outline-none focus-visible:bg-transparent rounded-none scrollbar-hidden transition-opacity",
+              dragging && "opacity-0",
+            )}
+            rows={1}
+          />
+
+          {/* The toolbar under the text: what shapes the chat on the left,
+              speak / send on the right. No rule between it and the text —
+              the bar reads as one surface. Faded with the text while files
+              are dragged in, so the drop hint has the bar to itself. */}
+          <div
+            className={cn(
+              "-mx-1 mt-1 flex items-center gap-1 transition-opacity",
+              dragging && "opacity-0",
+            )}
+          >
             {/* Composer "+" menu. Two ways to bring material into a chat, and
                 they are not variants of each other: "Attach files" copies the
                 contents into this one message, while "Work in directory"
                 grants the model tools over a folder for the rest of the chat.
                 The labels lean on that difference — picking the wrong one
-                silently does something quite unlike what was intended. The
-                agent, a setting rather than material, sits below a divider. */}
+                silently does something quite unlike what was intended. */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="Add files, Library sources, a directory or an agent"
-                  title="Add files, Library sources, a directory or an agent"
-                  className="rounded-full text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+                  aria-label="Add files, Library sources or a directory"
+                  title="Add files, Library sources or a directory"
+                  className="h-7 w-7 rounded-full text-foreground/65 hover:bg-foreground/10 hover:text-foreground [&_svg]:size-3.5"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-[248px]">
@@ -1416,8 +1587,6 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
                   <Library className="mr-2 h-4 w-4" />
                   Add from Library
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <AgentSubmenu activeId={activeAgent?.id ?? null} onPick={applyAgent} />
               </DropdownMenuContent>
             </DropdownMenu>
             <input
@@ -1428,175 +1597,14 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
               className="hidden"
               onChange={onPick}
             />
-
-            <Textarea
-              ref={textareaRef}
-              // Where the chat finder hands focus back when it closes.
-              data-composer=""
-              // Not left to the placeholder: it is the only thing naming this
-              // control, and it swaps to "Replying — press the Stop button…"
-              // mid-stream, so the composer's accessible name would change
-              // under the user. A fixed label keeps it stable; the placeholder
-              // stays as the visible status hint.
-              aria-label="Message"
-              // The open palette and its highlighted entry, for screen
-              // readers: arrowing through it said nothing. The caret stays
-              // here, so the entry is named through the textbox.
-              aria-autocomplete={paletteOpen || mentionOpen || agentOpen ? "list" : undefined}
-              aria-controls={
-                paletteOpen
-                  ? COMMAND_LIST_ID
-                  : mentionOpen
-                    ? MENTION_LIST_ID
-                    : agentOpen
-                      ? AGENT_LIST_ID
-                      : undefined
-              }
-              aria-activedescendant={
-                paletteOpen
-                  ? `${COMMAND_LIST_ID}-${paletteIndex}`
-                  : mentionOpen
-                    ? `${MENTION_LIST_ID}-${mentionIndex}`
-                    : agentOpen
-                      ? `${AGENT_LIST_ID}-${agentIndex}`
-                      : undefined
-              }
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setCaret(e.target.selectionStart ?? e.target.value.length);
-                if (composerSessionId) void warmModelForTyping(composerSessionId);
-                useMcpStore.getState().warmTools();
-              }}
-              onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-              onKeyDown={(e) => {
-                // keyCode 229 too: WebKit (macOS, Linux) fires the Enter that
-                // confirms an IME candidate after `compositionend`, so
-                // `isComposing` is already false and the message would send.
-                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                if (mentionOpen && mention) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setMentionIndex((i) => (i + 1) % mentionEntries.length);
-                    setMentionNavigated(true);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setMentionIndex((i) => (i - 1 + mentionEntries.length) % mentionEntries.length);
-                    setMentionNavigated(true);
-                    return;
-                  }
-                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && mentionNavigated)) {
-                    e.preventDefault();
-                    const entry = mentionEntries[mentionIndex];
-                    if (entry) acceptMention(entry);
-                    return;
-                  }
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setMentionDismissedAt(mention.start);
-                    return;
-                  }
-                }
-                // The `@` list, by the `#` list's rules: Enter picks only once
-                // the arrows have moved, so a message ending in `@name` sends.
-                if (agentOpen && agentMention) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setAgentIndex((i) => (i + 1) % agentEntries.length);
-                    setAgentNavigated(true);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setAgentIndex((i) => (i - 1 + agentEntries.length) % agentEntries.length);
-                    setAgentNavigated(true);
-                    return;
-                  }
-                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && agentNavigated)) {
-                    e.preventDefault();
-                    const entry = agentEntries[agentIndex];
-                    if (entry) acceptAgent(entry);
-                    return;
-                  }
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setAgentDismissedAt(agentMention.start);
-                    return;
-                  }
-                }
-                // Palette navigation. Order matters: Tab/Enter accept the
-                // highlighted entry into the textarea (no message send);
-                // Enter without an open palette still sends, so unknown
-                // commands fall through to submit() and the "ignore
-                // unknown" rule kicks in inside there.
-                if (paletteOpen) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setPaletteIndex((i) => (i + 1) % paletteEntries.length);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setPaletteIndex(
-                      (i) => (i - 1 + paletteEntries.length) % paletteEntries.length,
-                    );
-                    return;
-                  }
-                  // Tab always autocompletes the highlighted entry. Enter only
-                  // autocompletes when doing so would change the text — i.e. it
-                  // completes a partial command (`/he` → `/help`) or steps into
-                  // a subcommand. Once the typed text already equals the entry
-                  // (a complete command such as `/new`), Enter falls through to
-                  // `submit()` so the command actually dispatches. Without that
-                  // fall-through, fully-typed no-arg commands could never run:
-                  // every Enter re-selected the same text and never reached
-                  // `submit()`. Shift+Enter still inserts a newline (handled
-                  // by the Enter branch below, which leaves Shift+Enter alone).
-                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                    const entry = paletteEntries[paletteIndex];
-                    if (e.key === "Tab" || (entry && entry.insertText !== text)) {
-                      e.preventDefault();
-                      if (entry) acceptPaletteEntry(entry);
-                      return;
-                    }
-                    // Enter on an already-complete command → fall through.
-                  }
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setPaletteDismissed(true);
-                    return;
-                  }
-                }
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void submit();
-                }
-              }}
-              onPaste={(e) => void onPaste(e)}
-              onContextMenu={(e) => {
-                // Opened from the keyboard (the Menu key, Shift+F10), the
-                // native menu stays: this one is for the mouse — its items
-                // act on mousedown, and nothing moves focus into it.
-                if (e.button !== 2) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const el = textareaRef.current;
-                setCtxMenu({
-                  x: e.clientX,
-                  y: e.clientY,
-                  selStart: el?.selectionStart ?? 0,
-                  selEnd: el?.selectionEnd ?? 0,
-                });
-              }}
-              placeholder={placeholder}
-              className={cn(
-                "min-h-[28px] max-h-[220px] flex-1 resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-md leading-relaxed text-foreground placeholder:text-foreground/40 shadow-none ring-0 outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:outline-none focus-visible:bg-transparent rounded-none scrollbar-hidden transition-opacity",
-                dragging && "opacity-0",
-              )}
-              rows={1}
+            <AgentSelector
+              activeId={activeAgent?.id ?? null}
+              fromSpace={agentFromSpace}
+              onPick={applyAgent}
             />
+            <ThinkToggle sessionId={composerSessionId} />
+
+            <div className="flex-1" />
 
             {/* Voice dictation — hidden entirely when the platform doesn't
                 expose the Web Speech API (most Linux WebKit builds). Sits
@@ -1616,7 +1624,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
                 aria-pressed={listening}
                 title={listening ? "Stop dictation" : "Voice dictation"}
                 className={cn(
-                  "relative rounded-full transition-colors",
+                  "relative h-7 w-7 rounded-full transition-colors [&_svg]:size-3.5",
                   listening
                     ? "bg-rose-500/15 text-rose-700 hover:bg-rose-500/25 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
                     : "text-foreground/65 hover:bg-foreground/10 hover:text-foreground",
@@ -1624,7 +1632,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
               >
                 <Mic
                   className={cn(
-                    "h-4 w-4 transition-transform",
+                    "transition-transform",
                     listening && "animate-pulse",
                   )}
                 />

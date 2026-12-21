@@ -302,6 +302,8 @@ transcript of messages.
 The input box at the bottom of every chat.
 
 - **Multiline input** with Enter to send and Shift+Enter for newline.
+- **Toolbar** — under the text, with no rule between them: **+**, the agent
+  picker and **Think** on the left; voice dictation and send on the right.
 - **Slash commands** — type `/` at the start of the composer to open the
   command palette and run chat actions, switch model, fetch a URL, and
   more without leaving the keyboard (see §2.9).
@@ -309,8 +311,12 @@ The input box at the bottom of every chat.
   works anywhere in the window); **Work in directory** gives the chat a
   workspace folder, and reads **Change directory** once it has one (§9.4);
   **Add from Library** links saved texts, files, links and datasets to the
-  chat — or type `#` in the message box (§4.3). Below a divider, **Agent**
-  picks the agent.
+  chat — or type `#` in the message box (§4.3).
+- **Think** — click to turn the chat's Thinking (§8.1) on or off: bold
+  while it's on, plain while it's off, in step with the Parameters panel's
+  switch. Greyed out, with the reason in its tooltip, for a model that
+  can't think and on a Space's page before its chat exists; not shown in
+  an Anthropic chat.
 - **Suggestion chips** — on the welcome hero screen of an empty chat, four
   pills seed the composer with a starter prompt. Like the greeting above
   them, each visit picks one of five sets at random; every set mixes
@@ -319,17 +325,18 @@ The input box at the bottom of every chat.
   them pins snippets to slots or switches the pills off (§5.2). A chat with
   an agent that has starter
   prompts shows those instead, without **Customize**.
-- **Agent picker** — **+ → Agent** picks the agent the chat runs as
-  (§7.1), or the one a new chat starts as on the welcome screen and a
-  Space's page. Typing `@` in the message box offers the same list:
-  arrow to one and press Enter or Tab, and the `@name` is taken out of the
-  message.
-- **Chip row** — the active agent and tone, the skills loaded in the chat
-  (§9.5) and its linked Library sources (§4.3) show as chips above the
-  input, sharing the row with the attachment chips. These stick across
-  sends; file chips are neutral and leave on send, with a divider between
-  the two groups. Click a chip's ✕ to clear it (swap the agent from
-  **+ → Agent**, the tone from the parameters panel). Clearing a tone clears
+- **Agent picker** — the toolbar's agent button picks the agent the chat
+  runs as (§7.1), or the one a new chat starts as on the welcome screen and
+  a Space's page. It names the agent, in bold, while one is picked, and
+  **No agent** in its list clears it. Typing `@` in the message box offers
+  the same list: arrow to one and press Enter or Tab, and the `@name` is
+  taken out of the message.
+- **Chip row** — the active tone, the skills loaded in the chat (§9.5)
+  and its linked Library sources (§4.3) show as chips above the input,
+  sharing the row with the attachment chips. These stick across sends;
+  file chips are neutral and leave on send, with a divider between the two
+  groups. Click a chip's ✕ to clear it (swap the tone from the parameters
+  panel). Clearing a tone clears
   it for *this* chat only — it's
   written as a per-chat override rather than an unset, which would fall
   straight back through to the **Settings → General** default and put the
@@ -1119,7 +1126,7 @@ and **Library sources**. Make and edit them in **Agents & Skills →
 Agents** (the robot in the sidebar); a switch at the top of that page flips
 to **Skills** (§9.5).
 
-- **Picking one.** **Agent** in the composer's **+** menu, `@` in
+- **Picking one.** The composer's agent picker, `@` in
   the message box, `/agent <name>`, or **Chat** on an agent's card (a new
   chat as that agent). On the welcome screen or a Space's page the pick
   waits for the chat the first message starts. A chat can switch agents
@@ -1282,7 +1289,9 @@ labels say it reasons, an Ollama model whose `capabilities` include
 (§6.2). Sent as `think` to Ollama and as `enable_thinking` to the built-in
 engine; ignored by OpenAI-compatible providers. Anthropic has no switch
 (§1.4). A chat that hasn't set its own follows the model's Model settings,
-else **Settings → Features → Thinking**.
+else **Settings → Features → Thinking**. A chat sets its own from the
+composer's **Think** (§2.2), the Parameters panel or
+`/thinking on|off`.
 
 ---
 

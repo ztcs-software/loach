@@ -7,9 +7,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { agentIcon, allAgents, type AgentView } from "@/lib/agents";
@@ -51,15 +48,18 @@ function AgentRow({ agent, active }: { agent: AgentView; active: boolean }) {
 }
 
 /**
- * The composer "+" menu's Agent entry: pick the agent this chat runs as —
+ * The composer toolbar's agent picker: pick the agent this chat runs as —
  * or, on the welcome screen and a Space's page, the one the next chat
  * starts as. Typing `@` in the composer offers the same list.
  */
-export function AgentSubmenu({
+export function AgentSelector({
   activeId,
+  fromSpace,
   onPick,
 }: {
   activeId: string | null;
+  /** The agent is the Space's default, not one picked for this chat. */
+  fromSpace: boolean;
   onPick: (agentId: string | null) => void;
 }) {
   const agents = useAllAgents();
@@ -67,18 +67,32 @@ export function AgentSubmenu({
   const saved = agents.filter((a) => !a.builtIn);
   const active = agents.find((a) => a.id === activeId) ?? null;
   const ActiveIcon = active ? agentIcon(active.icon) : Bot;
+  const label = active
+    ? `Agent: ${active.name}${fromSpace ? " (this Space's default)" : ""}`
+    : "Pick an agent";
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <ActiveIcon className="mr-2 h-4 w-4" />
-        <span className="flex-1">Agent</span>
-        {active && (
-          <span className="max-w-[120px] truncate text-xs text-foreground/50">{active.name}</span>
-        )}
-      </DropdownMenuSubTrigger>
-      {/* Kept clear of the title bar: on a short window the list is taller
-          than the room above the composer, so it scrolls in what's left. */}
-      <DropdownMenuSubContent
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={label}
+          title={label}
+          className={cn(
+            "h-7 max-w-[180px] gap-1 rounded-full px-2 text-xs hover:bg-foreground/10 hover:text-foreground [&_svg]:size-3.5",
+            // Bold while an agent is picked, plain with none — as Think is
+            // bold while it's on.
+            active ? "font-semibold text-foreground/90" : "font-normal text-foreground/65",
+          )}
+        >
+          <ActiveIcon strokeWidth={active ? 2.5 : 2} />
+          <span className="truncate">{active ? active.name : "Agent"}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      {/* Kept clear of the title bar: on a window too short even for the
+          capped list below, the whole menu scrolls in what's left. */}
+      <DropdownMenuContent
+        align="start"
         collisionPadding={{ top: 40 }}
         className="max-h-[min(60vh,var(--radix-dropdown-menu-content-available-height))] min-w-[260px]"
       >
@@ -87,35 +101,39 @@ export function AgentSubmenu({
           <div className="min-w-0 flex-1">No agent</div>
           {!activeId && <Check className="ml-2 h-3.5 w-3.5 shrink-0" />}
         </DropdownMenuItem>
-        {saved.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-foreground/45">
-              Your agents
-            </DropdownMenuLabel>
-            {saved.map((a) => (
-              <DropdownMenuItem key={a.id} onSelect={() => onPick(a.id)}>
-                <AgentRow agent={a} active={a.id === activeId} />
-              </DropdownMenuItem>
-            ))}
-          </>
-        )}
         <DropdownMenuSeparator />
-        <DropdownMenuLabel className="text-foreground/45">
-          Built-in
-        </DropdownMenuLabel>
-        {builtIn.map((a) => (
-          <DropdownMenuItem key={a.id} onSelect={() => onPick(a.id)}>
-            <AgentRow agent={a} active={a.id === activeId} />
-          </DropdownMenuItem>
-        ))}
+        {/* The agents scroll in a short list of their own, a few rows at a
+            time, between "No agent" and "Manage agents…", which stay put. */}
+        <div className="-mx-1 max-h-52 overflow-y-auto overflow-x-hidden px-1">
+          {saved.length > 0 && (
+            <>
+              <DropdownMenuLabel className="text-foreground/45">
+                Your agents
+              </DropdownMenuLabel>
+              {saved.map((a) => (
+                <DropdownMenuItem key={a.id} onSelect={() => onPick(a.id)}>
+                  <AgentRow agent={a} active={a.id === activeId} />
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuLabel className="text-foreground/45">
+            Built-in
+          </DropdownMenuLabel>
+          {builtIn.map((a) => (
+            <DropdownMenuItem key={a.id} onSelect={() => onPick(a.id)}>
+              <AgentRow agent={a} active={a.id === activeId} />
+            </DropdownMenuItem>
+          ))}
+        </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={goToAgents}>
           <Settings2 className="mr-2 h-4 w-4" />
           Manage agents…
         </DropdownMenuItem>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

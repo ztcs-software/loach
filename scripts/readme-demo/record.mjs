@@ -195,7 +195,8 @@ async function record() {
   const composer = page.locator("textarea[data-composer]");
   const newChat = page.locator("aside nav").getByRole("button", { name: "New chat", exact: true });
   const sendBtn = page.locator('button[title="Send"]');
-  const plusBtn = page.locator('button[aria-label="Add files, Library sources, a directory or an agent"]');
+  const plusBtn = page.locator('button[aria-label="Add files, Library sources or a directory"]');
+  const agentBtn = page.getByRole("button", { name: "Pick an agent", exact: true });
   const chip = (name) => page.getByRole("button", { name, exact: true });
   const streaming = () => !!document.querySelector('button[title="Stop generating"]');
 
@@ -283,11 +284,10 @@ async function record() {
   await rest();
   await holdUntilReplyEnds(4000);
 
-  // 5. An agent from the + menu, with a plan and a sub-agent
+  // 5. An agent from the composer's agent picker, with a plan and a sub-agent
   await startScene(4);
   await hold(700);
-  await click(plusBtn, { after: 400 });
-  await hover(page.getByRole("menuitem", { name: "Agent" }), 700);
+  await click(agentBtn, { after: 700 });
   await click(page.getByRole("menuitem", { name: /Researcher/ }), { hoverMs: 420 });
   await rest();
   await hold(700);

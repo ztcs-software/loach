@@ -248,7 +248,11 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
     const next = defaultsUnknown
       ? { ...overrides, ...touched, ...patch }
       : { ...params, ...patch };
-    setTouched((t) => ({ ...t, ...patch }));
+    // `think` isn't held here: the composer's Think toggle and `/thinking`
+    // save it too, and a copy held here would show (and save back) the
+    // panel's last flip over theirs. The override carries it as it is.
+    const { think: _think, ...held } = patch;
+    setTouched((t) => ({ ...t, ...held }));
     setSessionParams(session.id, next);
   };
 
