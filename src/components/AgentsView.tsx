@@ -72,6 +72,7 @@ import {
   SEARCH_CHATS_TOGGLE,
   SEARCH_SOURCES_TOGGLE,
   TOOL_TOGGLES,
+  WEB_SEARCH_TOGGLE,
 } from "@/components/settings/ToolToggles";
 import {
   AGENT_ICONS,
@@ -1904,6 +1905,7 @@ function ToolPicker({
       RUN_SCRIPT_TOGGLE,
       SEARCH_SOURCES_TOGGLE,
       SEARCH_CHATS_TOGGLE,
+      WEB_SEARCH_TOGGLE,
       PLAN_TOGGLE,
       ASK_USER_TOGGLE,
       DELEGATE_TOGGLE,

@@ -45,6 +45,8 @@ import {
   RUN_SCRIPT_TOGGLE,
   TOOL_TOGGLES,
   ToolToggleRow,
+  WEB_SEARCH_TOGGLE,
+  WebSearchKeyField,
 } from "@/components/settings/ToolToggles";
 import { DataPanel } from "@/components/settings/DataPanel";
 import { openExternal } from "@/lib/tauri";
@@ -183,6 +185,9 @@ export function SettingsDialog() {
                   Additional capabilities Loach can offer for the models.
                 </p>
 
+                <ToolToggleRow tool={WEB_SEARCH_TOGGLE}>
+                  <WebSearchKeyField />
+                </ToolToggleRow>
                 {TOOL_TOGGLES.map((tool) => (
                   <ToolToggleRow key={tool.key} tool={tool}>
                     {tool.key === "workspace_tool_enabled" && <InstructionsFallbackToggle />}

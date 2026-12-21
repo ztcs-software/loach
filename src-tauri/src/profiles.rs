@@ -274,7 +274,7 @@ impl Profiles {
 
     /// The ids of a listed profile's provider connections — whose API keys
     /// are under its keyring accounts — plus the legacy `openai` one, which
-    /// may hold a key without a row. Empty, with a warning, when its
+    /// may hold a key without a row, and web search's You.com one. Empty, with a warning, when its
     /// database can't be read.
     fn connection_ids(&self, id: &str) -> Vec<String> {
         let read = Database::open(&db_path(&self.data_dir, id)).and_then(|db| db.list_provider_connections());
@@ -289,6 +289,7 @@ impl Profiles {
         if !ids.iter().any(|c| c == legacy) {
             ids.push(legacy.to_string());
         }
+        ids.push(crate::tools::web_search::KEY_ID.to_string());
         ids
     }
 
@@ -402,8 +403,10 @@ mod tests {
         assert!(profiles.delete(&work.id).is_err(), "the open one");
         profiles.mark_active(DEFAULT_ID).unwrap();
 
-        // The seeded connection, and `openai`, which may hold a key without a row.
-        assert_eq!(profiles.delete(&work.id).unwrap(), ["ollama", "openai"]);
+        // The seeded connection, `openai`, which may hold a key without a row,
+        // and web search's You.com key.
+        let keys = vec!["ollama".to_string(), "openai".to_string(), crate::tools::web_search::KEY_ID.to_string()];
+        assert_eq!(profiles.delete(&work.id).unwrap(), keys);
         assert!(!profile_dir(dir.path(), &work.id).exists());
         assert!(profiles.db_path(&work.id).is_err());
         assert!(profile_dir(dir.path(), &play.id).exists());
@@ -411,7 +414,7 @@ mod tests {
         profiles.mark_active(&play.id).unwrap();
         assert_eq!(
             profiles.delete_all_but_default().unwrap(),
-            [(play.id.clone(), vec!["ollama".to_string(), "openai".to_string()])]
+            [(play.id.clone(), keys)]
         );
         assert_eq!(profiles.registry(), Registry::default());
         assert!(!profile_dir(dir.path(), &play.id).exists());

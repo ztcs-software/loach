@@ -729,6 +729,23 @@ export function providerClearKey(id: string): Promise<void> {
   return invoke("provider_clear_key", { id });
 }
 
+/** Whether Web search's You.com key is stored. A keyring read, like
+ *  `providersKeyStatus`. */
+export function webSearchKeyStatus(): Promise<boolean> {
+  if (!isTauri) return notInTauri(false);
+  return invoke("web_search_key_status");
+}
+
+export function webSearchSetKey(key: string): Promise<void> {
+  if (!isTauri) return Promise.reject(new Error("Keys can only be saved in the Loach app."));
+  return invoke("web_search_set_key", { key });
+}
+
+export function webSearchClearKey(): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("web_search_clear_key");
+}
+
 /** The models a saved connection serves, with its stored key. Rejects when
  *  it can't be reached (or is switched off). */
 export function providerModels(id: string): Promise<ModelInfo[]> {

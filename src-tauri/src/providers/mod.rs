@@ -218,8 +218,13 @@ pub(crate) async fn execute_tool_call(
             ctx.approvals
                 .granted(sid, &scope, &tool_def.server_id, tool_name)
         });
+    // `fetch_page` asks only about a link that hasn't appeared in the chat.
+    let chat = ctx.session_id.unwrap_or(ctx.stream_id);
     let approval_required = !already_granted
-        && crate::mcp::needs_approval(ctx.db, &tool_def.server_id, tool_name);
+        && (crate::mcp::needs_approval(ctx.db, &tool_def.server_id, tool_name)
+            || (builtin
+                && tool_name == crate::tools::web_search::FETCH_TOOL
+                && crate::tools::web_search::fetch_needs_approval(chat, args)));
     // Parked before the card is announced, so an answer can never arrive
     // ahead of the entry it resolves.
     let rx = approval_required.then(|| ctx.approvals.register(ctx.stream_id, call_id));
@@ -326,6 +331,10 @@ pub(crate) async fn execute_tool_call(
             Ok(crate::tools::search_sources::dispatch(ctx.app, ctx.session_id, args).await)
         } else if builtin && tool_name == crate::tools::search_chats::TOOL_NAME {
             Ok(crate::tools::search_chats::dispatch(ctx.app, ctx.session_id, args).await)
+        } else if builtin && tool_name == crate::tools::web_search::SEARCH_TOOL {
+            Ok(crate::tools::web_search::search(ctx.app, ctx.db, chat, args).await)
+        } else if builtin && tool_name == crate::tools::web_search::FETCH_TOOL {
+            Ok(crate::tools::web_search::fetch(ctx.db, chat, args).await)
         } else {
             crate::mcp::dispatch_tool_call(
                 ctx.db,

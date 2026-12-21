@@ -621,9 +621,9 @@ pub async fn read_workspace_instructions(
 }
 
 /// The tools Loach offers from its own process: the built-ins switched on
-/// (the workspace ones only with a folder), `run_script`, and the two that
-/// search what chat `session_id` can see. One list for the send and the
-/// context bar's count, so the two can't drift.
+/// (the workspace ones only with a folder), `run_script`, the two that
+/// search what chat `session_id` can see, and web search. One list for the
+/// send and the context bar's count, so the two can't drift.
 fn local_tool_defs(
     db: &crate::db::Database,
     has_workspace: bool,
@@ -647,6 +647,11 @@ fn local_tool_defs(
         if crate::tools::search_chats::enabled(db) {
             defs.push(crate::tools::search_chats::tool_def());
         }
+    }
+    // A search sends the query to a search provider: never in a private
+    // request, whose promise is that nothing leaves this machine.
+    if !private && crate::tools::web_search::enabled(db) {
+        defs.extend(crate::tools::web_search::tool_defs());
     }
     defs
 }
@@ -813,9 +818,10 @@ pub struct BuiltinToolInfo {
     pub setting_key: &'static str,
 }
 
-/// Every built-in tool, `run_script`, the two search tools, `update_plan`
-/// and `ask_user` included, in catalogue order. Not `delegate`: a tool list
-/// names the agents it may hand tasks to instead (`agent:<id>`).
+/// Every built-in tool, `run_script`, the two search tools, web search,
+/// `update_plan` and `ask_user` included, in catalogue order. Not
+/// `delegate`: a tool list names the agents it may hand tasks to instead
+/// (`agent:<id>`).
 #[tauri::command]
 pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
     crate::tools::builtin::names_and_settings()
@@ -823,6 +829,8 @@ pub fn agent_builtin_tools() -> Vec<BuiltinToolInfo> {
             (crate::tools::run_script::TOOL_NAME, crate::tools::run_script::SETTING_KEY),
             (crate::tools::search_sources::TOOL_NAME, crate::tools::search_sources::SETTING_KEY),
             (crate::tools::search_chats::TOOL_NAME, crate::tools::search_chats::SETTING_KEY),
+            (crate::tools::web_search::SEARCH_TOOL, crate::tools::web_search::SETTING_KEY),
+            (crate::tools::web_search::FETCH_TOOL, crate::tools::web_search::SETTING_KEY),
             (crate::tools::plan::TOOL_NAME, crate::tools::plan::SETTING_KEY),
             (crate::tools::ask_user::TOOL_NAME, crate::tools::ask_user::SETTING_KEY),
         ])
@@ -1352,6 +1360,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "delegate_enabled",
     "search_sources_enabled",
     "search_chats_enabled",
+    "web_search_enabled",
     "ask_user_enabled",
 ];
 
@@ -1622,6 +1631,36 @@ pub async fn provider_clear_key(state: State<'_, AppState>, id: String) -> Resul
         .map_err(err)?;
     state.indexer.wake();
     Ok(())
+}
+
+// ---------- web search ----------
+//
+// Settings → Tools → Web search's optional You.com key (`tools::web_search`),
+// in the keyring like a connection's.
+
+/// Whether a You.com key is saved. A keyring that can't be read counts as
+/// no key.
+#[tauri::command]
+pub async fn web_search_key_status() -> Result<bool, String> {
+    tokio::task::spawn_blocking(|| secrets::has_provider_key(crate::tools::web_search::KEY_ID))
+        .await
+        .map_err(|e| format!("web_search_key_status task panicked: {e}"))
+}
+
+#[tauri::command]
+pub async fn web_search_set_key(key: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || secrets::set_provider_key(crate::tools::web_search::KEY_ID, &key))
+        .await
+        .map_err(|e| format!("web_search_set_key task panicked: {e}"))?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn web_search_clear_key() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| secrets::clear_provider_key(crate::tools::web_search::KEY_ID))
+        .await
+        .map_err(|e| format!("web_search_clear_key task panicked: {e}"))?
+        .map_err(err)
 }
 
 /// The models a saved connection serves, with its stored key.
@@ -4095,6 +4134,12 @@ pub async fn chat_stream(
         // resolve against `request.tools`, so a tool dropped here can't be
         // called either. The skill tools were narrowed by `prepare_turn`.
         policy.retain(&mut request.tools);
+        // The links `fetch_page` may open without asking: those already in
+        // the chat (`tools::web_search`).
+        if request.tools.iter().any(crate::tools::web_search::is_fetch) {
+            let chat = request.session_id.as_deref().unwrap_or(&request.stream_id);
+            crate::tools::web_search::remember_request(chat, &request.messages);
+        }
         request.tools.extend(skill_tools);
         // The plan checklist and questions to the user, beside any other
         // tools (`tools::plan`, `tools::ask_user`).
@@ -5527,7 +5572,7 @@ pub async fn factory_reset(
         open_profile(&state, profiles::DEFAULT_ID).await?;
     }
     // The keys go too: every connection's (read before the wipe drops the
-    // rows), and the legacy account `openai` keeps.
+    // rows), the legacy account `openai` keeps, and web search's You.com one.
     let mut key_ids: Vec<String> = state
         .db
         .list_provider_connections()
@@ -5538,6 +5583,7 @@ pub async fn factory_reset(
     if !key_ids.iter().any(|id| id == registry::LEGACY_OPENAI_ID) {
         key_ids.push(registry::LEGACY_OPENAI_ID.to_string());
     }
+    key_ids.push(crate::tools::web_search::KEY_ID.to_string());
     // As in `wipe_user_data`: no chat stream writes into the reset database.
     state.streams.cancel_chats();
     // Blocking bulk DELETEs, as in `wipe_user_data`.
@@ -6373,6 +6419,15 @@ mod tests {
         );
         assert_eq!(names(local_tool_defs(&db, false, true, Some(&chat.id))), ["calculate"], "private");
         assert_eq!(names(local_tool_defs(&db, false, false, None)), ["calculate", "run_script"], "no chat");
+
+        // Web search sends the query out, so never in a private request.
+        db.set_setting(crate::tools::web_search::SETTING_KEY, "true").unwrap();
+        assert_eq!(
+            names(local_tool_defs(&db, false, false, None)),
+            ["calculate", "run_script", "web_search", "fetch_page"]
+        );
+        assert_eq!(names(local_tool_defs(&db, false, true, Some(&chat.id))), ["calculate"], "private");
+        db.set_setting(crate::tools::web_search::SETTING_KEY, "false").unwrap();
 
         let defs = local_tool_defs(&db, false, false, None);
         let size = tools_size(&defs);

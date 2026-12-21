@@ -41,6 +41,7 @@ pub mod search_sources;
 pub mod sort_tool;
 pub mod unit_convert;
 pub mod uuid_gen;
+pub mod web_search;
 
 /// Read an integer argument a model may have written in float shape.
 ///

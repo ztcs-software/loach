@@ -893,6 +893,10 @@ export interface Settings {
   /** Settings → Tools → Search chats: whether `search_chats` is offered,
    *  for the model to look through the user's other chats. Off by default. */
   search_chats_enabled: boolean;
+  /** Settings → Tools → Web search: whether `web_search` and `fetch_page`
+   *  are offered, never in Private Chat. Searches go to You.com, free
+   *  without a key (`src-tauri/src/tools/web_search.rs`). Off by default. */
+  web_search_enabled: boolean;
   /** Settings → Tools → Ask questions: whether `ask_user` is offered,
    *  beside other tools only, for the model to ask the user something
    *  partway through a reply. On by default. */
@@ -1004,6 +1008,7 @@ export const DEFAULT_SETTINGS: Settings = {
   delegate_enabled: true,
   search_sources_enabled: false,
   search_chats_enabled: false,
+  web_search_enabled: false,
   ask_user_enabled: true,
   ollama_keep_alive: "5m",
   default_num_ctx: 16384,

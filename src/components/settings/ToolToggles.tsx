@@ -4,12 +4,18 @@
 //! small component rather than as fourteen near-identical JSX blocks (which is
 //! what they were, at roughly 400 lines).
 
+import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/types";
-import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Ruler, Terminal } from "lucide-react";
+import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Ruler, Search, Terminal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { openExternal, webSearchClearKey, webSearchKeyStatus, webSearchSetKey } from "@/lib/tauri";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { useToastStore } from "@/stores/toastStore";
 
 /** Keys of `Settings` whose value is a boolean — the ones a Switch can drive. */
 type BooleanSettingKey = {
@@ -251,6 +257,115 @@ export const SEARCH_CHATS_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
     </>
   ),
 };
+
+/** Settings → Tools → Web search. Not in `TOOL_TOGGLES`, whose onboarding
+ *  presets are the in-process utilities: this one sends queries to You.com. */
+export const WEB_SEARCH_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
+  key: "web_search_enabled",
+  icon: Search,
+  title: "Web search",
+  blurb: "Let the model search the web and read pages",
+  description: (
+    <>
+      Lets the model search the web and read the pages it finds. Searches go
+      to You.com: free without an account, 100 a day. Loach reads the pages
+      itself. A link that isn't from a search or your messages asks first.
+      Never in Private chats.
+    </>
+  ),
+};
+
+const YOU_COM_KEY_URL = "https://you.com/platform";
+
+/** Sub-option of Web search: an optional You.com API key, which lifts the
+ *  free tier's daily limit. Left editable while Web search is off, so a key
+ *  can be in place before it's switched on. */
+export function WebSearchKeyField() {
+  const { confirm } = useConfirm();
+  const [keySet, setKeySet] = useState(false);
+  const [pendingKey, setPendingKey] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    webSearchKeyStatus()
+      .then((set) => {
+        if (live) setKeySet(set);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const failed = (title: string, e: unknown) =>
+    useToastStore.getState().push({ kind: "error", title, body: e instanceof Error ? e.message : String(e) });
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await webSearchSetKey(pendingKey);
+      setPendingKey("");
+      setKeySet(true);
+    } catch (e) {
+      failed("Couldn't save the API key", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clear = async () => {
+    const ok = await confirm({
+      title: "Remove the You.com key?",
+      body: "Loach can't show it again: you'll need to paste it in again to use it. Searches go back to the free tier.",
+      confirmLabel: "Remove key",
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await webSearchClearKey();
+      setKeySet(false);
+    } catch (e) {
+      failed("Couldn't remove the API key", e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 ml-5 border-l border-foreground/10 pl-3">
+      <Label htmlFor="web-search-key">You.com API key (optional)</Label>
+      <div className="mt-1.5 flex gap-2">
+        <Input
+          id="web-search-key"
+          type="password"
+          placeholder={keySet ? "•••••••• (stored)" : "Paste a key"}
+          value={pendingKey}
+          onChange={(e) => setPendingKey(e.target.value)}
+        />
+        <Button disabled={busy || !pendingKey.trim()} onClick={() => void save()}>
+          Save
+        </Button>
+        {keySet && (
+          <Button variant="outline" disabled={busy} onClick={() => void clear()}>
+            Clear
+          </Button>
+        )}
+      </div>
+      <p className="mt-1.5 text-xs text-foreground/50">
+        {keySet ? "Searches use your key. " : "Without a key, searches use the free tier. A key lifts the daily limit. "}
+        <button
+          type="button"
+          onClick={() => void openExternal(YOU_COM_KEY_URL)}
+          className="text-foreground/65 underline-offset-2 hover:text-foreground hover:underline"
+        >
+          Create an API key →
+        </button>
+      </p>
+    </div>
+  );
+}
 
 /** Settings → Tools → Plan checklist. Not in `TOOL_TOGGLES` either: it's on
  *  by default and only ever offered beside other tools, so onboarding's
