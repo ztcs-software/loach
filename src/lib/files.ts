@@ -198,7 +198,7 @@ export async function fitImageForModel(
 let pdfjsPromise: Promise<
   typeof import("pdfjs-dist/legacy/build/pdf.mjs")
 > | null = null;
-export async function getPdfjs() {
+async function getPdfjs() {
   if (!pdfjsPromise) {
     pdfjsPromise = (async () => {
       const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -215,16 +215,22 @@ export async function getPdfjs() {
   return pdfjsPromise;
 }
 
+/** Start opening a PDF, for its text or its preview. `data` is handed over
+ *  to pdf.js: pass bytes nothing else reads afterwards. */
+export async function openPdf(data: Uint8Array) {
+  const [pdfjs, { BundledCMaps }] = await Promise.all([getPdfjs(), import("./pdfCMaps")]);
+  return pdfjs.getDocument({ data, BinaryDataFactory: BundledCMaps });
+}
+
 interface ExtractionResult {
   text: string;
   truncated: boolean;
 }
 
 async function extractPdfText(buf: ArrayBuffer): Promise<ExtractionResult> {
-  const pdfjs = await getPdfjs();
   // `data` is cloned internally; pass a fresh Uint8Array to avoid
   // "ArrayBuffer detached" when the same buffer is reused.
-  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf) });
+  const loadingTask = await openPdf(new Uint8Array(buf));
   const pages: string[] = [];
   let totalPages = 0;
   let pagesExtracted = 0;

@@ -301,10 +301,17 @@ impl Table {
         for row in &mut records {
             row.resize(headers.len(), String::new());
         }
+        let mut unclear: Vec<String> = Vec::new();
         let marks = (0..headers.len())
-            .map(|c| decimal_mark(records.iter().map(|r| r[c].as_str()), if separator == b';' { ',' } else { '.' }))
+            .map(|c| {
+                let (mark, either) = decimal_mark(records.iter().map(|r| r[c].as_str()), if separator == b';' { ',' } else { '.' });
+                if let Some((cell, value)) = either.and_then(|cell| Some((cell, number(cell, mark)?))) {
+                    unclear.push(format!("`{cell}` in `{}` read as {}", headers[c], format_number(value)));
+                }
+                mark
+            })
             .collect();
-        let notes = if uneven > 0 {
+        let mut notes = if uneven > 0 {
             vec![format!(
                 "{} didn't have {} cells — an unquoted separator inside a cell, perhaps — so its values may be under the wrong columns.",
                 count(uneven, "row"),
@@ -313,6 +320,17 @@ impl Table {
         } else {
             Vec::new()
         };
+        if !unclear.is_empty() {
+            let more = unclear.len().saturating_sub(5);
+            unclear.truncate(5);
+            if more > 0 {
+                unclear.push(format!("and {} more", count(more, "column")));
+            }
+            notes.push(format!(
+                "nothing in the column tells a decimal mark from a thousands separator: {}.",
+                unclear.join(", ")
+            ));
+        }
         Ok((Self { headers, rows: records, marks, separator }, notes))
     }
 
@@ -584,26 +602,26 @@ fn separator_of(input: &str) -> u8 {
         .map_or(b',', |sep| sep as u8)
 }
 
-/// The decimal mark a column uses, from the first cell that gives it away:
-/// `1,5` and `1.234,5` can only be a comma, `1,234,567` only a point.
-/// `1,234` could be either, and says nothing.
-fn decimal_mark<'a>(cells: impl Iterator<Item = &'a str>, default: char) -> char {
-    for cell in cells {
-        let Some(at) = cell.rfind([',', '.']) else { continue };
-        let (mark, other) = if cell[at..].starts_with(',') { (',', '.') } else { ('.', ',') };
-        if cell.matches(mark).count() > 1 {
-            return other;
-        }
-        let after = cell[at + 1..].chars().take_while(char::is_ascii_digit).count();
-        if after != 3 || cell.contains(other) {
-            return mark;
+/// The decimal mark a column uses, from the first cell that is a number
+/// under only one of the two: `1,5`, `0,250` and `1.234,5` can only be a
+/// comma, `1,234,567` only a point. `1,234` could be either, and text says
+/// nothing. With only the `default` to go by, a cell that could be either.
+fn decimal_mark<'a>(cells: impl Iterator<Item = &'a str>, default: char) -> (char, Option<&'a str>) {
+    let mut either = None;
+    for cell in cells.filter(|c| c.contains([',', '.'])) {
+        match (number(cell, '.'), number(cell, ',')) {
+            (Some(_), None) => return ('.', None),
+            (None, Some(_)) => return (',', None),
+            (Some(_), Some(_)) => either = either.or(Some(cell)),
+            (None, None) => {}
         }
     }
-    default
+    (default, either)
 }
 
 /// `cell` as a number, with `mark` as its decimal mark: a currency or
-/// percent sign and thousands separators are allowed, anything else isn't.
+/// percent sign and thousands separators are allowed (but none after a
+/// leading `0`: `0.250` isn't 250), anything else isn't.
 fn number(cell: &str, mark: char) -> Option<f64> {
     let sign_free = |s: &str| s.trim().trim_matches(['$', '€', '£', '¥', '%']).trim().to_string();
     let mut body = sign_free(cell);
@@ -623,7 +641,7 @@ fn number(cell: &str, mark: char) -> Option<f64> {
     let (fraction, exponent) = fraction.split_once(['e', 'E']).unwrap_or((fraction, "0"));
     let mut plain = first.to_string();
     for group in groups {
-        if first.is_empty() || first.len() > 3 || group.len() != 3 || !digits(group) {
+        if first.is_empty() || first.starts_with('0') || first.len() > 3 || group.len() != 3 || !digits(group) {
             return None;
         }
         plain.push_str(group);
@@ -901,6 +919,24 @@ mod tests {
         assert_eq!(sum("n,x\n\"1,234\",a\n\"2,345,678\",b"), "2346912");
         assert_eq!(sum("n\tx\n1,234\ta\n0,5\tb"), "1.734");
         assert_eq!(sum("n\tx\n1 234 567 €\ta\n-€5\tb"), "1234562");
+        // Text says nothing about the marks, whatever is in it.
+        for text in ["n.a.", "...", "e.g. 5", "1.2.3", "12.03.2025"] {
+            assert_eq!(sum(&format!("n,x\n{text},a\n10.50,b\n20.25,c\n1.500,d")), "32.25", "{text}");
+        }
+        // No thousands follow a `0`, or four digits.
+        assert_eq!(sum("n;x\n0.250;a\n0.125;b"), "0.375");
+        assert_eq!(sum("n\tx\n0,250\ta\n-0,125\tb"), "0.125");
+        assert_eq!(sum("n;x\n1234.567;a\n12.345;b"), "1246.912");
+    }
+
+    #[test]
+    fn a_number_that_could_be_two_is_said_to_be() {
+        let sum = |input: &str| call(json!({"input": input, "aggregate": ["sum(kg)"]}));
+        assert!(sum("kg;x\n12;a\n1.234;b").contains("`1.234` in `kg` read as 1234"));
+        assert!(sum("kg\tx\n1.234\ta").contains("`1.234` in `kg` read as 1.234"));
+        for settled in ["kg;x\n1.234;a\n0.5;b", "kg;x\n12;a", "kg;x\nn.a.;a\n3;b"] {
+            assert!(!sum(settled).contains("read as"), "{settled:?}");
+        }
     }
 
     #[test]

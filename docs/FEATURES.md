@@ -384,6 +384,10 @@ Drop any file up to **20 MB** into the composer. Loach handles three flavours:
 - **Documents** — **PDF** (text-extracted via `pdfjs-dist`) and **DOCX**
   (extracted via `mammoth`).
 
+While a file is being read its chip says **Reading**, and the message can't
+be sent until that's done; ✕ goes on without the file. Switching chats
+meanwhile is fine: the file joins the draft it was added to.
+
 Each text or document attachment is capped at **200,000 chars** (a cut PDF
 also tells the model how many pages it got). The file chip flags
 truncation; the model is also told inline.
@@ -1620,9 +1624,11 @@ Chat (§2.8).
   the chat's folder (up to 20 MB; §9.4). Works out count,
   sum, mean, median, min, max, sample standard deviation, distinct values
   and percentiles; with nothing asked it summarises every column. Decimal
-  commas are recognised column by column. Values it can't read as numbers
-  are left out and counted in a note, and so are rows that don't fit the
-  header. It reads files only where the model also has `read_file`: with
+  commas are recognised column by column; when nothing in a column tells
+  whether `1.234` is a decimal or a thousand, a note says how it was read.
+  Values it can't read as numbers are left out and counted in a note, and
+  so are rows that don't fit the header. It reads files only where the
+  model also has `read_file`: with
   **Workspace files** on, a folder picked, and `read_file` on the agent's
   tool list if it has one. Files keep to the folder and are never changed.
   Excel workbooks have to be saved as CSV first. A table that's only in the

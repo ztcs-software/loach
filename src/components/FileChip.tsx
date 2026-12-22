@@ -1,10 +1,12 @@
-import { File, FileText, Image as ImageIcon } from "lucide-react";
+import { File, FileText, Image as ImageIcon, Loader2 } from "lucide-react";
 import { AttachmentActions } from "./AttachmentActions";
 import {
   ChipRemove,
   composerChipClass,
   composerChipIconClass,
 } from "./ComposerChip";
+import { skipFile, type PendingFile } from "@/lib/fileReads";
+import { cn } from "@/lib/utils";
 import type { Attachment } from "@/types";
 
 function AttachmentIcon({ kind }: { kind: Attachment["kind"] }) {
@@ -12,6 +14,18 @@ function AttachmentIcon({ kind }: { kind: Attachment["kind"] }) {
   if (kind === "image") return <ImageIcon className={cls} />;
   if (kind === "text") return <FileText className={cls} />;
   return <File className={cls} />;
+}
+
+/** A file still being read, where its chip will be. */
+export function ReadingChip({ file }: { file: PendingFile }) {
+  return (
+    <div className={composerChipClass("attachment")} title={`Reading ${file.name}`}>
+      <Loader2 className={cn(composerChipIconClass("attachment"), "animate-spin")} />
+      <span>Reading</span>
+      <span className="max-w-[140px] truncate">{file.name}</span>
+      <ChipRemove label={`Don't attach ${file.name}`} onClick={() => skipFile(file.id)} />
+    </div>
+  );
 }
 
 export function FileChip({

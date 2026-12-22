@@ -12,6 +12,7 @@ import {
   Square,
   TextCursorInput,
 } from "lucide-react";
+import { create } from "zustand";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -20,16 +21,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
-import { FileChip } from "./FileChip";
+import { FileChip, ReadingChip } from "./FileChip";
 import { useConfirm } from "./ConfirmDialog";
 import { CommandPalette } from "./CommandPalette";
 import { CommandResultPanel } from "./CommandResultPanel";
 import { ContextUsageBar } from "./ContextUsageBar";
 import { ModelDownloadBanner } from "./ModelDownloadBanner";
-import {
-  fileToAttachment,
-  FileTooLargeError,
-} from "@/lib/files";
+import { readFiles, skipFile, type FileReadResult, type PendingFile } from "@/lib/fileReads";
 import { isPreparingSend, useChatStore, warmModelForTyping } from "@/stores/chatStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useModelNumCtx, useModelsStore } from "@/stores/modelsStore";
@@ -102,6 +100,16 @@ interface ChatInputProps {
  *  one chat with the next chat's message. Kept out here, in memory only. */
 const drafts = new Map<string, { text: string; attachments: Attachment[] }>();
 
+/** The files being read for each draft, and what came of them until the
+ *  composer showing that draft takes it. Out here for the same reason: read
+ *  into component state, a file was lost when the user switched chats before
+ *  it was done. */
+const useDraftFiles = create<{
+  reading: Record<string, PendingFile[]>;
+  read: Record<string, FileReadResult[]>;
+}>(() => ({ reading: {}, read: {} }));
+const NO_FILES: PendingFile[] = [];
+
 /** The slash-command, `#` and `@` palettes' listbox ids (see the textarea's
  *  `aria-activedescendant`). One composer is mounted at a time. */
 const COMMAND_LIST_ID = "composer-commands";
@@ -137,6 +145,8 @@ useChatStore.subscribe((state, prev) => {
   for (const key of drafts.keys()) {
     if (key && !key.startsWith("space:") && !state.sessions.some((s) => s.id === key)) {
       drafts.delete(key);
+      useDraftFiles.getState().reading[key]?.forEach((f) => skipFile(f.id));
+      useDraftFiles.setState((s) => ({ read: { ...s.read, [key]: [] } }));
     }
   }
 });
@@ -327,6 +337,19 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     setAttachments(saved?.attachments ?? []);
   }, [draftKey]);
   const [error, setError] = useState<string | null>(null);
+  const reading = useDraftFiles((s) => s.reading[draftKey] ?? NO_FILES);
+  const read = useDraftFiles((s) => s.read[draftKey]);
+  // Take in the files read for this draft, now or while another was open.
+  // After the swap above, which sets the attachments these are added to.
+  useEffect(() => {
+    const results = useDraftFiles.getState().read[draftKey];
+    if (!results?.length) return;
+    useDraftFiles.setState((s) => ({ read: { ...s.read, [draftKey]: [] } }));
+    for (const { attachment, error } of results) {
+      if (attachment) setAttachments((a) => [...a, attachment]);
+      if (error) setError(error);
+    }
+  }, [read, draftKey]);
   const [dragging, setDragging] = useState(false);
   // Guards the menu item while the native dialog is up. The dialog is modal
   // to the window, so a second click can't realistically land — but the
@@ -684,14 +707,14 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       depth = Math.max(0, depth - 1);
       if (depth === 0) setDragging(false);
     };
-    const onDrop = async (e: DragEvent) => {
+    const onDrop = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
       depth = 0;
       setDragging(false);
       if (covered()) return;
       const files = e.dataTransfer?.files;
-      if (files && files.length) await ingest(Array.from(files));
+      if (files && files.length) ingest(Array.from(files));
     };
 
     window.addEventListener("dragenter", onDragEnter);
@@ -716,27 +739,22 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       window.removeEventListener("loach:open-file-picker", openPicker);
   }, []);
 
-  const ingest = async (files: File[]) => {
+  const ingest = (files: File[]) => {
     setError(null);
-    const next: Attachment[] = [];
-    for (const f of files) {
-      try {
-        next.push(await fileToAttachment(f));
-      } catch (e) {
-        if (e instanceof FileTooLargeError) {
-          setError(`${e.name} is larger than 20 MB.`);
-        } else {
-          // Name the file and surface the underlying reason. A bare "Failed
-          // to read file" hid genuine faults — most importantly a TypeError
-          // from pdfjs touching an API the webview lacks, which reads
-          // identically to a corrupt upload but needs a different fix.
-          logger.error("attachment read failed", f.name, e);
-          const reason = e instanceof Error ? e.message : String(e);
-          setError(`Couldn't read ${f.name}: ${reason}`);
-        }
-      }
-    }
-    if (next.length) setAttachments((a) => [...a, ...next]);
+    // The ref: the drop listener keeps the first render's `ingest`.
+    const key = draftKeyRef.current;
+    void readFiles(
+      files,
+      (started) =>
+        useDraftFiles.setState((s) => ({
+          reading: { ...s.reading, [key]: [...(s.reading[key] ?? []), ...started] },
+        })),
+      (id, result) =>
+        useDraftFiles.setState((s) => ({
+          reading: { ...s.reading, [key]: (s.reading[key] ?? []).filter((f) => f.id !== id) },
+          read: { ...s.read, [key]: [...(s.read[key] ?? []), result] },
+        })),
+    );
   };
 
   // Pick the agent (or none). Its instructions are layered into the system
@@ -813,9 +831,9 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     }
   };
 
-  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
-    await ingest(Array.from(e.target.files));
+    ingest(Array.from(e.target.files));
     e.target.value = "";
   };
 
@@ -835,7 +853,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // If we found ANY files we call `preventDefault()` so the textarea
   // doesn't also receive a stray "[object File]" / filename string. If the
   // clipboard only has text we let React's default behaviour handle it.
-  const onPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const dt = e.clipboardData;
     if (!dt) return;
 
@@ -868,7 +886,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
 
     if (picked.length > 0) {
       e.preventDefault();
-      await ingest(picked);
+      ingest(picked);
     }
     // No files? Let the default paste flow handle plain-text content.
   };
@@ -1157,6 +1175,9 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     // would drop it anyway. The send button is disabled while running or
     // queued too — this is belt-and-suspenders.
     if (busyHere) return;
+    // A file still being read would be left out: wait for it, or for its ×.
+    const files = useDraftFiles.getState();
+    if (files.reading[draftKey]?.length || files.read[draftKey]?.length) return;
 
     // Stop dictation before sending so the recogniser doesn't keep writing
     // into the now-empty textarea — and drop what it still delivers: `stop()`
@@ -1232,7 +1253,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
 
   const primaryDisabled =
     !streamingThisChat &&
-    ((!text.trim() && attachments.length === 0) || waitingHere);
+    ((!text.trim() && attachments.length === 0) || waitingHere || reading.length > 0);
 
   // Placeholder / disabled-title tracks the three states the user can be in:
   // busy-running, busy-waiting, or idle.
@@ -1244,6 +1265,8 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     placeholder = "This chat is waiting in the queue…";
     disabledTitle =
       "This chat already has a prompt waiting. Cancel it or wait for it to run before sending another.";
+  } else if (reading.length > 0) {
+    disabledTitle = "You can send once the files are read";
   } else if (!text.trim() && attachments.length === 0) {
     disabledTitle = "Type a message to send";
   }
@@ -1272,7 +1295,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             onDismiss={() => setCommandResult(null)}
           />
         )}
-        {(attachments.length > 0 || preloadedSkills.length > 0 || activeTone || hasChatSources || chatSkills.length > 0) && (
+        {(attachments.length > 0 || reading.length > 0 || preloadedSkills.length > 0 || activeTone || hasChatSources || chatSkills.length > 0) && (
           // Config chips first, then payload. The divider marks the lifetime
           // boundary — everything left of it survives the send, everything
           // right of it goes with the message. The agent has no chip: the
@@ -1292,13 +1315,16 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             ))}
             <ChatSourceChips sessionId={composerSessionId} spaceId={sourcesSpaceId} />
             {(preloadedSkills.length > 0 || activeTone || hasChatSources || chatSkills.length > 0) &&
-              attachments.length > 0 && <ChipDivider />}
+              (attachments.length > 0 || reading.length > 0) && <ChipDivider />}
             {attachments.map((a, i) => (
               <FileChip
                 key={`${a.name}-${i}`}
                 attachment={a}
                 onRemove={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
               />
+            ))}
+            {reading.map((f) => (
+              <ReadingChip key={f.id} file={f} />
             ))}
           </div>
         )}

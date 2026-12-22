@@ -29,9 +29,9 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ArenaParams } from "@/components/ArenaParams";
-import { FileChip } from "@/components/FileChip";
+import { FileChip, ReadingChip } from "@/components/FileChip";
 import { Markdown, StreamingMarkdown } from "@/components/Markdown";
-import { fileToAttachment, FileTooLargeError } from "@/lib/files";
+import { readFiles, type PendingFile } from "@/lib/fileReads";
 import { logger } from "@/lib/logger";
 import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
 import { cn } from "@/lib/utils";
@@ -540,6 +540,7 @@ function ArenaComposer() {
   const ready = useArenaStore((s) => !!s.sides.a.model && !!s.sides.b.model);
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [reading, setReading] = useState<PendingFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -551,27 +552,22 @@ function ArenaComposer() {
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
 
-  const ingest = async (files: File[]) => {
+  const ingest = (files: File[]) => {
     setError(null);
-    const next: Attachment[] = [];
-    for (const f of files) {
-      try {
-        next.push(await fileToAttachment(f));
-      } catch (e) {
-        if (e instanceof FileTooLargeError) {
-          setError(`${e.name} is larger than 20 MB.`);
-        } else {
-          logger.error("attachment read failed", f.name, e);
-          setError(`Couldn't read ${f.name}: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      }
-    }
-    if (next.length) setAttachments((a) => [...a, ...next]);
+    void readFiles(
+      files,
+      (started) => setReading((r) => [...r, ...started]),
+      (id, { attachment, error }) => {
+        setReading((r) => r.filter((f) => f.id !== id));
+        if (attachment) setAttachments((a) => [...a, attachment]);
+        if (error) setError(error);
+      },
+    );
   };
 
   const submit = async () => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || running || !ready) return;
+    if ((!trimmed && attachments.length === 0) || running || !ready || reading.length > 0) return;
     setError(null);
     setText("");
     const toSend = attachments;
@@ -583,7 +579,7 @@ function ArenaComposer() {
     }
   };
 
-  const disabled = running ? false : !ready || (!text.trim() && attachments.length === 0);
+  const disabled = running ? false : !ready || (!text.trim() && attachments.length === 0) || reading.length > 0;
   const placeholder = !ready
     ? "Pick a model on both sides to start…"
     : running
@@ -593,7 +589,7 @@ function ArenaComposer() {
   return (
     <div className="relative px-4 pb-5 pt-3">
       <div className="mx-auto w-full max-w-3xl">
-        {attachments.length > 0 && (
+        {(attachments.length > 0 || reading.length > 0) && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {attachments.map((a, i) => (
               <FileChip
@@ -601,6 +597,9 @@ function ArenaComposer() {
                 attachment={a}
                 onRemove={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
               />
+            ))}
+            {reading.map((f) => (
+              <ReadingChip key={f.id} file={f} />
             ))}
           </div>
         )}
@@ -622,7 +621,7 @@ function ArenaComposer() {
             multiple
             className="hidden"
             onChange={(e) => {
-              if (e.target.files) void ingest(Array.from(e.target.files));
+              if (e.target.files) ingest(Array.from(e.target.files));
               e.target.value = "";
             }}
           />

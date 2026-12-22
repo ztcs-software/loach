@@ -30,11 +30,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Slider } from "@/components/ui/slider";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { FileChip } from "./FileChip";
+import { FileChip, ReadingChip } from "./FileChip";
 import { ChipDivider, PersonaChip, ToneChip } from "./ComposerChip";
 import { Markdown, StreamingMarkdown } from "./Markdown";
-import { fileToAttachment, FileTooLargeError } from "@/lib/files";
-import { logger } from "@/lib/logger";
+import { readFiles, type PendingFile } from "@/lib/fileReads";
 import { providerModels } from "@/lib/tauri";
 import { kindOf, labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { settingsKey } from "@/lib/modelSettings";
@@ -1049,6 +1048,7 @@ function PrivateChatComposer() {
     effectiveToneId !== DEFAULT_TONE_ID ? getTone(effectiveToneId) : null;
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [reading, setReading] = useState<PendingFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1068,38 +1068,29 @@ function PrivateChatComposer() {
     textareaRef.current?.focus();
   }, []);
 
-  const ingest = async (files: File[]) => {
+  const ingest = (files: File[]) => {
     setError(null);
-    const next: Attachment[] = [];
-    for (const f of files) {
-      try {
-        next.push(await fileToAttachment(f));
-      } catch (e) {
-        if (e instanceof FileTooLargeError) {
-          setError(`${e.name} is larger than 20 MB.`);
-        } else {
-          // Named, with the reason, as the main composer has it: a bare
-          // "Failed to read file" read the same for a corrupt upload and a
-          // pdfjs fault that needs a different fix.
-          logger.error("attachment read failed", f.name, e);
-          const reason = e instanceof Error ? e.message : String(e);
-          setError(`Couldn't read ${f.name}: ${reason}`);
-        }
-      }
-    }
-    if (next.length) setAttachments((a) => [...a, ...next]);
+    void readFiles(
+      files,
+      (started) => setReading((r) => [...r, ...started]),
+      (id, { attachment, error }) => {
+        setReading((r) => r.filter((f) => f.id !== id));
+        if (attachment) setAttachments((a) => [...a, attachment]);
+        if (error) setError(error);
+      },
+    );
   };
 
-  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
-    await ingest(Array.from(e.target.files));
+    ingest(Array.from(e.target.files));
     e.target.value = "";
   };
 
   const submit = async () => {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
-    if (isStreaming) return;
+    if (isStreaming || reading.length > 0) return;
     // The Send button is disabled without a model, but Enter reaches here
     // too — and `send` throws before appending anything, so without this
     // guard the clear below would destroy the user's text and attachments
@@ -1125,7 +1116,7 @@ function PrivateChatComposer() {
   };
 
   const disabled =
-    (!isStreaming && !text.trim() && attachments.length === 0) || !model;
+    (!isStreaming && ((!text.trim() && attachments.length === 0) || reading.length > 0)) || !model;
 
   const placeholder = !model
     ? "Pick an Ollama model to start the conversation…"
@@ -1139,7 +1130,7 @@ function PrivateChatComposer() {
     // panel edge as it does in a normal chat.
     <div className="relative px-4 pb-5 pt-3">
       <div className="mx-auto w-full max-w-3xl">
-        {(attachments.length > 0 || activePersona || activeTone) && (
+        {(attachments.length > 0 || reading.length > 0 || activePersona || activeTone) && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {activePersona && (
               <PersonaChip persona={activePersona} onRemove={() => setPersona(null)} />
@@ -1151,7 +1142,7 @@ function PrivateChatComposer() {
                 onRemove={() => setTone(DEFAULT_TONE_ID)}
               />
             )}
-            {(activePersona || activeTone) && attachments.length > 0 && (
+            {(activePersona || activeTone) && (attachments.length > 0 || reading.length > 0) && (
               <ChipDivider />
             )}
             {attachments.map((a, i) => (
@@ -1162,6 +1153,9 @@ function PrivateChatComposer() {
                   setAttachments((arr) => arr.filter((_, j) => j !== i))
                 }
               />
+            ))}
+            {reading.map((f) => (
+              <ReadingChip key={f.id} file={f} />
             ))}
           </div>
         )}

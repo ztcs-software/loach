@@ -4,7 +4,7 @@ import { keepOpenOnTitleBar } from "@/components/ui/dialog";
 import { Download, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FilePreview } from "./FilePreview";
-import { getPdfjs, saveAttachment } from "@/lib/files";
+import { openPdf, saveAttachment } from "@/lib/files";
 import { useToastStore } from "@/stores/toastStore";
 import type { Attachment } from "@/types";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
@@ -65,8 +65,7 @@ function PdfPreviewBody({ open, onOpenChange, attachment }: PdfPreviewProps) {
     let loaded: PDFDocumentProxy | null = null;
     (async () => {
       try {
-        const pdfjs = await getPdfjs();
-        task = pdfjs.getDocument({ data: base64ToUint8(attachment.bytes!) });
+        task = await openPdf(base64ToUint8(attachment.bytes!));
         loaded = await task.promise;
         if (cancelled) {
           await loaded.cleanup();
