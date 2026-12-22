@@ -1597,7 +1597,11 @@ Chat (§2.8).
   letter counts once), bytes, words, lines, or substring hits.
 - **hash** — SHA-224/256/384/512 over UTF-8, hex, or base64 input.
 - **uuid** — generate v4 or v7 UUIDs (up to 100 per call).
-- **base64** — encode/decode with the standard or URL-safe alphabet.
+- **encode** — to and from base64 (standard or URL-safe), URL
+  percent-encoding (for one part of a URL, so `/` and `&` are escaped
+  too), HTML entities, hex, and Unicode code points, which also show
+  invisible characters in a text. It was **base64** up to 1.8; its switch
+  and the agents that use it carry over.
 - **json** — validate, pretty-print, or pull values out by JSON Pointer,
   keeping object keys in their original order.
 - **unit_convert** — convert between units across nine categories (length,
@@ -1606,6 +1610,21 @@ Chat (§2.8).
   character.
 - **sort** — sort lines (lexical, natural, or numeric; reverse / unique).
 - **ip** — CIDR membership checks and subnet info.
+- **regex** — find every match with its line, column and groups (the first
+  200 listed), replace with `$1` / `${name}`, or split. No look-around or
+  backreferences: the engine never backtracks, and the tool says so when a
+  pattern uses one.
+- **table** — filter, group, sort and total a table written in the chat:
+  CSV, TSV, `;` or `|` separated, or Markdown, up to 1 MB. Works out count,
+  sum, mean, median, min, max, sample standard deviation, distinct values
+  and percentiles; with nothing asked it summarises every column. Decimal
+  commas are recognised column by column. Values it can't read as numbers
+  are left out and counted in a note, and so are rows that don't fit the
+  header. The model has to write the table into the call, so a long one is
+  slow and better handled by a script (§9.6).
+- **random** — whole numbers in a range, dice (`2d6+3`), shuffles, picks
+  and passwords, from the system's secure generator. A password made this
+  way stays in the chat, and with a cloud provider it's sent there.
 - **pdf** — generate a downloadable PDF from a structured spec (headings,
   paragraphs, lists, tables of up to 16 columns, page breaks), up to 200
   pages. The result
@@ -2232,7 +2251,7 @@ still leaves the app in a consistent state.
    which before
    this screen existed were discover-by-accident in Settings. The
    utilities open on a **Recommended** preset — everything on except the
-   four only a developer asks for (hash, UUID, base64, IP/CIDR) and
+   five only a developer asks for (hash, UUID, encode, IP/CIDR, regex) and
    Workspace files, which switches itself on when a chat gets a folder
    (§9.4) — and **All OFF / Recommended / All ON** buttons flip the set at
    once.

@@ -8,13 +8,13 @@ import { cn } from "@/lib/utils";
 import { StepShell } from "./StepShell";
 
 /**
- * Tools step. Loach ships fourteen built-in tool switches (twenty-one tools
+ * Tools step. Loach ships seventeen built-in tool switches (twenty-four tools
  * the model can call — Workspace files alone is eight), and before this screen
  * existed every one of them was discover-by-accident — buried in Settings →
  * Tools with nothing in the product pointing there.
  *
  * The utility tools open pre-set to a recommended selection (everything on
- * except the niche developer four — hash, UUID, base64, IP/CIDR — and
+ * except the niche developer five — hash, UUID, encode, IP/CIDR, regex — and
  * Workspace files; see `RECOMMENDED_OFF`), switchable
  * per tool or via the All OFF / Recommended / All ON presets. Because the
  * screen now *shows* a selection, the write rules are:
@@ -41,7 +41,7 @@ const UTILITY_TOOLS = TOOL_TOGGLES.filter((t) => t.key !== "web_fetch_enabled");
 
 type UtilityKey = (typeof UTILITY_TOOLS)[number]["key"];
 
-/** Off in the recommended preset: the four whose outputs only a developer
+/** Off in the recommended preset: the five whose outputs only a developer
  *  asks for, plus the workspace file tools, which switch themselves on the
  *  moment a folder is picked for a chat and so have nothing to gain from
  *  being pre-armed here. Everything else earns its catalogue slot for
@@ -51,6 +51,7 @@ const RECOMMENDED_OFF = new Set<UtilityKey>([
   "uuid_tool_enabled",
   "base64_tool_enabled",
   "ip_tool_enabled",
+  "regex_tool_enabled",
   "workspace_tool_enabled",
 ]);
 

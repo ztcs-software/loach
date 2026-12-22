@@ -1,13 +1,13 @@
 //! Settings -> Tools: the catalogue of built-in tool switches.
 //!
-//! These fourteen rows are pure data, so they live as an array rendered by one
-//! small component rather than as fourteen near-identical JSX blocks (which is
+//! These seventeen rows are pure data, so they live as an array rendered by one
+//! small component rather than as seventeen near-identical JSX blocks (which is
 //! what they were, at roughly 400 lines).
 
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/types";
-import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Ruler, Search, Terminal } from "lucide-react";
+import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Dices, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Regex, Ruler, Search, Table2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,7 +25,7 @@ type BooleanSettingKey = {
 /** Every entry in Settings → Tools. These rows are pure data — an icon, a
  *  title, some copy, and the boolean setting they drive — so they're listed
  *  here and rendered by {@link ToolToggleRow} rather than repeated as
- *  fourteen near-identical JSX blocks. Order is the order shown. */
+ *  seventeen near-identical JSX blocks. Order is the order shown. */
 export const TOOL_TOGGLES: {
   key: BooleanSettingKey;
   icon: LucideIcon;
@@ -113,12 +113,12 @@ export const TOOL_TOGGLES: {
   {
     key: "base64_tool_enabled",
     icon: Binary,
-    title: "Base64",
-    blurb: "Encode and decode without garbling",
+    title: "Encode & decode",
+    blurb: "Base64, URL, HTML, hex and code points",
     description: (
       <>
-        Base64 encoding and decoding, standard or URL-safe, without the
-        padding mistakes models make by hand.
+        Base64, URL and HTML escapes, hex, and Unicode code points, both
+        ways. Also shows invisible characters hiding in a text.
       </>
     ),
   },
@@ -181,6 +181,42 @@ export const TOOL_TOGGLES: {
         Checks whether an address is in a range, like 10.0.5.7 in
         10.0.0.0/16, and works out subnet details such as the first and last
         usable address. IPv4 and IPv6.
+      </>
+    ),
+  },
+  {
+    key: "regex_tool_enabled",
+    icon: Regex,
+    title: "Regex",
+    blurb: "Test, extract, replace, split",
+    description: (
+      <>
+        Runs regular expressions: test a pattern, pull out matches, replace
+        or split. Models often misjudge what a pattern matches.
+      </>
+    ),
+  },
+  {
+    key: "table_tool_enabled",
+    icon: Table2,
+    title: "Tables",
+    blurb: "Filter, group and total CSV data",
+    description: (
+      <>
+        Filters, groups, sorts and totals tables in the chat (CSV, TSV or
+        Markdown), with averages, medians and percentiles.
+      </>
+    ),
+  },
+  {
+    key: "random_tool_enabled",
+    icon: Dices,
+    title: "Random",
+    blurb: "Numbers, dice, shuffles, picks, passwords",
+    description: (
+      <>
+        Truly random numbers, dice rolls, shuffles, picks and passwords.
+        Left to themselves, models keep choosing the same few.
       </>
     ),
   },

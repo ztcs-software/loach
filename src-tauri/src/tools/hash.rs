@@ -84,30 +84,11 @@ pub fn dispatch(args: &Value) -> McpCallResult {
 fn decode_input(input: &str, fmt: &str) -> Result<Vec<u8>, String> {
     match fmt {
         "utf8" => Ok(input.as_bytes().to_vec()),
-        "hex" => {
-            let cleaned: String = input.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-            // Reject anything but hex digits before the byte-index slicing
-            // below. `cleaned` is built by filtering `chars()`, so a retained
-            // multi-byte char (e.g. `中`) would otherwise make
-            // `&cleaned[i..i + 2]` slice mid-character and panic ("byte index
-            // N is not a char boundary"). And `from_str_radix` takes a sign:
-            // `+a+b` hashed as the bytes 0a 0b.
-            if !cleaned.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("hex input must contain only ASCII hex digits".to_string());
-            }
-            if !cleaned.len().is_multiple_of(2) {
-                return Err("hex input has an odd number of characters".to_string());
-            }
-            (0..cleaned.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&cleaned[i..i + 2], 16))
-                .collect::<Result<Vec<u8>, _>>()
-                .map_err(|e| format!("invalid hex input: {e}"))
-        }
-        // Read as leniently as the `base64` tool decodes — no padding needed,
+        "hex" => super::decode_hex(input),
+        // Read as leniently as the `encode` tool decodes — no padding needed,
         // line breaks ignored — in either alphabet: `-` and `_` only occur in
         // the URL-safe one.
-        "base64" => super::base64_tool::decode_lenient(input, input.contains(['-', '_']))
+        "base64" => super::encode_tool::decode_lenient(input, input.contains(['-', '_']))
             .map_err(|e| format!("invalid base64 input: {e}")),
         other => Err(format!("unknown input_format `{other}` — use utf8/hex/base64")),
     }
@@ -177,7 +158,7 @@ mod tests {
     /// The bytes fb ff: `+/8=` in the standard alphabet, `-_8=` in the
     /// URL-safe one. Every spelling the `base64` tool decodes hashes alike.
     #[test]
-    fn base64_input_decodes_like_the_base64_tool() {
+    fn base64_input_decodes_like_the_encode_tool() {
         let digest = |input: &str, format: &str| {
             let r = dispatch(&json!({"input": input, "input_format": format}));
             assert!(!r.is_error, "{input}: {}", r.content_text);

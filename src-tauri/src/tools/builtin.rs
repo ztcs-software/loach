@@ -99,11 +99,12 @@ const BUILTINS: &[Builtin] = &[
         dispatch: Dispatch::Pure(super::uuid_gen::dispatch),
     },
     Builtin {
+        // The tool's name up to 1.8, kept so nobody's switch resets.
         setting_key: "base64_tool_enabled",
-        name: super::base64_tool::TOOL_NAME,
-        description: super::base64_tool::tool_description,
-        input_schema: super::base64_tool::input_schema,
-        dispatch: Dispatch::Pure(super::base64_tool::dispatch),
+        name: super::encode_tool::TOOL_NAME,
+        description: super::encode_tool::tool_description,
+        input_schema: super::encode_tool::input_schema,
+        dispatch: Dispatch::Pure(super::encode_tool::dispatch),
     },
     Builtin {
         setting_key: "json_tool_enabled",
@@ -139,6 +140,27 @@ const BUILTINS: &[Builtin] = &[
         description: super::ip_tool::tool_description,
         input_schema: super::ip_tool::input_schema,
         dispatch: Dispatch::Pure(super::ip_tool::dispatch),
+    },
+    Builtin {
+        setting_key: "regex_tool_enabled",
+        name: super::regex_tool::TOOL_NAME,
+        description: super::regex_tool::tool_description,
+        input_schema: super::regex_tool::input_schema,
+        dispatch: Dispatch::Pure(super::regex_tool::dispatch),
+    },
+    Builtin {
+        setting_key: "table_tool_enabled",
+        name: super::table::TOOL_NAME,
+        description: super::table::tool_description,
+        input_schema: super::table::input_schema,
+        dispatch: Dispatch::Pure(super::table::dispatch),
+    },
+    Builtin {
+        setting_key: "random_tool_enabled",
+        name: super::random::TOOL_NAME,
+        description: super::random::tool_description,
+        input_schema: super::random::input_schema,
+        dispatch: Dispatch::Pure(super::random::dispatch),
     },
     Builtin {
         setting_key: "pdf_tool_enabled",

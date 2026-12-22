@@ -982,7 +982,8 @@ fn strip_all_tags(s: &str) -> String {
 /// the `&`) while keeping the scan per-`&` constant instead of linear.
 const MAX_ENTITY_LEN: usize = 32;
 
-fn decode_entities(s: &str) -> String {
+/// Also how the `encode` tool decodes HTML.
+pub(super) fn decode_entities(s: &str) -> String {
     // Handle the common named entities plus decimal & hex numeric references.
     // Unknown entities are left as-is.
     //

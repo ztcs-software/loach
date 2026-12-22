@@ -976,12 +976,16 @@ export interface Settings {
   count_tool_enabled: boolean;
   hash_tool_enabled: boolean;
   uuid_tool_enabled: boolean;
+  /** The `encode` tool, which was `base64` up to 1.8. */
   base64_tool_enabled: boolean;
   json_tool_enabled: boolean;
   unit_convert_tool_enabled: boolean;
   diff_text_tool_enabled: boolean;
   sort_tool_enabled: boolean;
   ip_tool_enabled: boolean;
+  regex_tool_enabled: boolean;
+  table_tool_enabled: boolean;
+  random_tool_enabled: boolean;
   /** Built-in `pdf` tool — `create` action generates PDFs from a
    *  structured spec (headings, paragraphs, lists, tables) and attaches
    *  them to the assistant message via the existing `PdfPreview`. v1 is
@@ -1133,6 +1137,9 @@ export const DEFAULT_SETTINGS: Settings = {
   diff_text_tool_enabled: false,
   sort_tool_enabled: false,
   ip_tool_enabled: false,
+  regex_tool_enabled: false,
+  table_tool_enabled: false,
+  random_tool_enabled: false,
   pdf_tool_enabled: false,
   workspace_tool_enabled: false,
   workspace_instructions_fallback: true,

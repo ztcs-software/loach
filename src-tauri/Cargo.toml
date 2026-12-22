@@ -100,6 +100,14 @@ ipnet = "2"
 # a reader sees, where `chars` counts scalar values. Already in the tree
 # through tao, so declaring it costs no new crate.
 unicode-segmentation = "1.13"
+# CSV reading and writing for the `table` tool: quoted fields, embedded line
+# breaks and all.
+csv = "1"
+# The `random` tool, passwords included: its thread-local generator is
+# cryptographically secure. Already in the tree through uuid.
+rand = "0.10"
+# URL encoding for the `encode` tool. Already in the tree through url.
+percent-encoding = "2"
 
 # PDF generation for the built-in `pdf` tool. printpdf builds documents
 # from a structured spec and subsets a bundled Liberation Sans TTF (see

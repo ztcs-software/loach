@@ -22,12 +22,12 @@
 //!   process, not an in-process call.
 
 pub mod ask_user;
-pub mod base64_tool;
 pub mod builtin;
 pub mod calculate;
 pub mod count;
 pub mod datetime;
 pub mod diff_text;
+pub mod encode_tool;
 pub mod fetch_url;
 pub mod fs;
 pub mod hash;
@@ -35,10 +35,13 @@ pub mod ip_tool;
 pub mod json_tool;
 pub mod pdf;
 pub mod plan;
+pub mod random;
+pub mod regex_tool;
 pub mod run_script;
 pub mod search_chats;
 pub mod search_sources;
 pub mod sort_tool;
+pub mod table;
 pub mod unit_convert;
 pub mod uuid_gen;
 pub mod web_search;
@@ -131,6 +134,28 @@ pub(crate) fn ok(text: impl Into<String>) -> crate::mcp::types::McpCallResult {
         is_error: false,
         ..Default::default()
     }
+}
+
+/// The bytes `input` spells in hex, whitespace ignored.
+pub(crate) fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
+    let cleaned: String = input.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    // Reject anything but hex digits before the byte-index slicing
+    // below. `cleaned` is built by filtering `chars()`, so a retained
+    // multi-byte char (e.g. `中`) would otherwise make
+    // `&cleaned[i..i + 2]` slice mid-character and panic ("byte index
+    // N is not a char boundary"). And `from_str_radix` takes a sign:
+    // `+a+b` hashed as the bytes 0a 0b.
+    if !cleaned.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("hex input must contain only ASCII hex digits".to_string());
+    }
+    if !cleaned.len().is_multiple_of(2) {
+        return Err("hex input has an odd number of characters".to_string());
+    }
+    (0..cleaned.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&cleaned[i..i + 2], 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|e| format!("invalid hex input: {e}"))
 }
 
 /// `bytes` as lowercase hex, into one buffer (it was a `format!` a byte).

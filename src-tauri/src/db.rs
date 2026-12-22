@@ -266,7 +266,11 @@ fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
         provider: r.get(4)?,
         model: r.get(5)?,
         params_json: r.get(6)?,
-        tools_json: r.get(7)?,
+        // The `encode` tool was `base64` up to 1.8. Read here, it covers the
+        // rows, backups and agent files of then alike.
+        tools_json: r
+            .get::<_, Option<String>>(7)?
+            .map(|json| json.replace("\"builtin:base64\"", "\"builtin:encode\"")),
         max_rounds: r.get(8)?,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
@@ -6325,6 +6329,34 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
             .unwrap();
         assert_eq!(violations, 0);
+    }
+
+    /// The `encode` tool was `base64` up to 1.8: an agent saved with it then
+    /// keeps the tool.
+    #[test]
+    fn an_agents_base64_tool_is_read_as_encode() {
+        let (db, _dir) = fresh_db();
+        let agent = db
+            .create_agent(&AgentFields {
+                name: "Old".into(),
+                icon: "bot".into(),
+                instructions: String::new(),
+                provider: None,
+                model: None,
+                params_json: None,
+                tools_json: Some(r#"["builtin:base64","mcp:srv:base64"]"#.into()),
+                max_rounds: 5,
+                description: String::new(),
+                delegatable: false,
+                tone_id: None,
+                starters_json: None,
+                memory: true,
+                skills_json: None,
+            })
+            .unwrap();
+        let want = Some(r#"["builtin:encode","mcp:srv:base64"]"#);
+        assert_eq!(db.get_agent(&agent.id).unwrap().unwrap().tools_json.as_deref(), want);
+        assert_eq!(db.list_agents().unwrap()[0].tools_json.as_deref(), want);
     }
 
     /// Agents come back with the chats and Spaces naming them; a name the
