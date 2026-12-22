@@ -388,7 +388,7 @@ pub(crate) async fn execute_tool_call(
                 &tool_def.server_id,
                 tool_name,
                 args,
-                ctx.workspace_root,
+                ctx.workspace_root.filter(|_| !crate::tools::table::kept_from_files(ctx.db, tool_def)),
             )
             .await
         }

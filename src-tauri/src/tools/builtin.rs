@@ -45,10 +45,12 @@ pub(crate) const SERVER_NAME: &str = "Loach";
 /// current chat is scoped to. Rather than thread an `Option<&Path>` through
 /// twelve tools that would ignore it, the registry carries the distinction
 /// and [`enabled_builtin_defs`] uses it to withhold `Workspace` tools from
-/// the catalogue entirely when the chat has no root.
+/// the catalogue entirely when the chat has no root. `table` works either
+/// way, and reads a file when it's given a root (`table::offer_files`).
 enum Dispatch {
     Pure(fn(&Value) -> McpCallResult),
     Workspace(fn(&Path, &Value) -> McpCallResult),
+    Either(fn(Option<&Path>, &Value) -> McpCallResult),
 }
 
 struct Builtin {
@@ -151,9 +153,9 @@ const BUILTINS: &[Builtin] = &[
     Builtin {
         setting_key: "table_tool_enabled",
         name: super::table::TOOL_NAME,
-        description: super::table::tool_description,
-        input_schema: super::table::input_schema,
-        dispatch: Dispatch::Pure(super::table::dispatch),
+        description: || super::table::tool_description(false),
+        input_schema: || super::table::input_schema(false),
+        dispatch: Dispatch::Either(super::table::dispatch),
     },
     Builtin {
         setting_key: "random_tool_enabled",
@@ -270,6 +272,7 @@ pub fn dispatch_builtin(
 ) -> Option<McpCallResult> {
     BUILTINS.iter().find(|b| b.name == name).map(|b| match b.dispatch {
         Dispatch::Pure(f) => f(arguments),
+        Dispatch::Either(f) => f(workspace_root, arguments),
         Dispatch::Workspace(f) => match workspace_root {
             Some(root) => f(root, arguments),
             None => McpCallResult {

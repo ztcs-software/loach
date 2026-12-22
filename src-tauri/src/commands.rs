@@ -725,6 +725,7 @@ pub async fn chat_tools_size(
     .map_err(|e| format!("tools size task panicked: {e}"))?;
     tools.extend(local_tool_defs(&state.db, has_workspace, false, Some(&session_id)));
     policy.retain(&mut tools);
+    crate::tools::table::offer_files(&mut tools);
     tools.extend(skills.tools);
     crate::tools::plan::offer(&state.db, &mut tools, |t| policy.allows(t));
     crate::tools::ask_user::offer(&state.db, &mut tools, |t| policy.allows(t));
@@ -4148,6 +4149,7 @@ pub async fn chat_stream(
         // resolve against `request.tools`, so a tool dropped here can't be
         // called either. The skill tools were narrowed by `prepare_turn`.
         policy.retain(&mut request.tools);
+        crate::tools::table::offer_files(&mut request.tools);
         // The links `fetch_page` may open without asking: those already in
         // the chat (`tools::web_search`).
         if request.tools.iter().any(crate::tools::web_search::is_fetch) {

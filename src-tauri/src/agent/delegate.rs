@@ -216,7 +216,7 @@ impl Delegation {
             return Err(format!("There's no agent named `{wanted}`. The agents: {}.", names.join(", ")));
         };
         let policy = Policy::of(&target.agent);
-        let tools: Vec<McpToolDef> = tools
+        let mut tools: Vec<McpToolDef> = tools
             .iter()
             .filter(|t| {
                 // Never its own delegation (one level) or the plan (it would
@@ -232,6 +232,8 @@ impl Delegation {
             })
             .cloned()
             .collect();
+        // Its own list decides whether `table` reads files, not the chat's.
+        crate::tools::table::offer_files(&mut tools);
         let files = tools.iter().any(|t| {
             t.server_id == BUILTIN_SERVER_ID
                 && crate::tools::builtin::workspace_tool_names().any(|n| n == t.name)
@@ -512,6 +514,22 @@ mod tests {
         assert_eq!(names, ["read_file"]);
         assert!(sub.system_prompt.starts_with("You explore for Reader."));
         assert!(sub.system_prompt.ends_with("WORKSPACE NOTE"), "it has a file tool");
+    }
+
+    /// `table` reads files in the chat; a sub-agent whose own list leaves
+    /// `read_file` out mustn't get at them through it.
+    #[test]
+    fn a_sub_agents_table_reads_files_only_if_it_may() {
+        let (db, _dir) = fresh_db();
+        agent(&db, "Counter", Some(r#"["builtin:table"]"#));
+        agent(&db, "Reader", Some(r#"["builtin:table","builtin:read_file"]"#));
+        let d = Delegation::new(db.list_agents().unwrap(), None, &Policy::default(), None, &GenerationParams::default(), &PromptTemplate::default()).unwrap();
+        let mut turn = vec![def(BUILTIN_SERVER_ID, "table"), def(BUILTIN_SERVER_ID, "read_file")];
+        crate::tools::table::offer_files(&mut turn);
+        for (name, reads) in [("Counter", false), ("Reader", true)] {
+            let (sub, _) = d.prepare(&json!({ "agent": name, "task": "x" }), &turn).unwrap();
+            assert_eq!(!sub.tools[0].input_schema["properties"]["path"].is_null(), reads, "{name}");
+        }
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! Built-in `table` tool — filter, group and total CSV-like text. Models
 //! lose count adding up a column by eye.
 //!
+//! The table comes in the call or, where the model also has `read_file`,
+//! from a file in the chat's folder ([`offer_files`]): writing a long one
+//! out again is slow, and a chance to miscopy it.
+//!
 //! What it can't read, it says: a cell that isn't a number is left out of a
 //! total and counted in a note, and so is a row with the wrong number of
 //! cells — a wrong total with nothing to show for it is what the model
@@ -8,25 +12,74 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
+use super::builtin::BUILTIN_SERVER_ID;
 use super::calculate::format_number;
 use super::{bool_arg, err, int_arg, ok};
 use serde_json::{json, Value};
 
-use crate::mcp::McpCallResult;
+use crate::db::Database;
+use crate::mcp::{McpCallResult, McpToolDef};
 
 pub const TOOL_NAME: &str = "table";
 
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
+const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+/// Kept under what the model is shown of any tool's result, so the rows a
+/// result says it shows are the ones the model gets.
+const MAX_OUTPUT_BYTES: usize = crate::providers::MAX_TOOL_RESULT_BYTES - 4 * 1024;
 /// Short rows are filled up to the header's width, so a wide header over
 /// many of them holds far more than the input did.
-const MAX_CELLS: usize = 1_000_000;
+const MAX_CELLS: usize = 3_000_000;
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 500;
 /// Values a text column's summary lists, the commonest first.
 const TOP_VALUES: usize = 5;
+const MAX_VALUE_CHARS: usize = 60;
+/// Conditions, groups or aggregates in one call; each goes over every row.
+const MAX_LIST: usize = 20;
 
-pub fn tool_description() -> &'static str {
+/// Give `table` its `path` argument in a list of `tools` that also has
+/// `read_file`, and only there: it reads the same files, so an agent or
+/// sub-agent kept from them mustn't reach them through this. Called once
+/// the list is final.
+pub fn offer_files(tools: &mut [McpToolDef]) {
+    let builtin = |t: &McpToolDef, name: &str| t.server_id == BUILTIN_SERVER_ID && t.name == name;
+    let files = tools.iter().any(|t| builtin(t, super::fs::READ_FILE));
+    if let Some(table) = tools.iter_mut().find(|t| builtin(t, TOOL_NAME)) {
+        table.description = Some(tool_description(files).to_string());
+        table.input_schema = input_schema(files);
+    }
+}
+
+/// Whether `def` is this tool without leave to read files: it wasn't
+/// offered `path`, or Workspace files was switched off since.
+pub fn kept_from_files(db: &Database, def: &McpToolDef) -> bool {
+    def.server_id == BUILTIN_SERVER_ID
+        && def.name == TOOL_NAME
+        && (def.input_schema["properties"]["path"].is_null() || super::builtin::switched_off(db, super::fs::READ_FILE))
+}
+
+/// `files`: with the `path` argument.
+pub fn tool_description(files: bool) -> &'static str {
+    if files {
+        "Filter, group, total or sort a table: a CSV-like file in the \
+         workspace (`path`) or one written in the call (`input`) — separated \
+         by commas, tabs, `;` or `|`, or a Markdown table — with a header row. \
+         Use this rather than adding up or counting rows yourself, and give \
+         `path` rather than reading a file first. With only the table it \
+         summarises every column, a good first look at a file. `where` \
+         conditions must all hold; `=` and `contains` ignore case, and dates \
+         compare correctly as YYYY-MM-DD. `aggregate` takes count, sum, mean, \
+         median, min, max, stdev (sample), distinct or a percentile like p90, \
+         for the whole table or for each `group_by`."
+    } else {
+        TEXT_ONLY
+    }
+}
+
+const TEXT_ONLY: &str =
     "Filter, group, total or sort a table given as text: CSV, TSV, `;` or \
      `|` separated, or a Markdown table, with a header row. Use this rather \
      than adding up or counting rows yourself. With only `input` it \
@@ -34,12 +87,11 @@ pub fn tool_description() -> &'static str {
      `contains` ignore case, and dates compare correctly as YYYY-MM-DD. \
      `aggregate` takes count, sum, mean, median, min, max, stdev (sample), \
      distinct or a percentile like p90, for the whole table or for each \
-     `group_by`."
-}
+     `group_by`.";
 
-pub fn input_schema() -> Value {
+pub fn input_schema(files: bool) -> Value {
     let list = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
-    json!({
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "input": { "type": "string", "description": "The table, header row first." },
@@ -52,22 +104,53 @@ pub fn input_schema() -> Value {
         },
         "required": ["input"],
         "additionalProperties": false
-    })
+    });
+    if files {
+        schema["properties"]["path"] =
+            json!({ "type": "string", "description": "A file relative to the workspace root, e.g. `data/sales.csv`. Instead of `input`." });
+        schema["required"] = json!([]);
+    }
+    schema
 }
 
-pub fn dispatch(args: &Value) -> McpCallResult {
-    match run(args) {
+/// `root`: the chat's folder, when the call may read files in it.
+pub fn dispatch(root: Option<&Path>, args: &Value) -> McpCallResult {
+    match run(root, args) {
         Ok(text) => ok(text),
         Err(e) => err(e),
     }
 }
 
-fn run(args: &Value) -> Result<String, String> {
-    let input = args.get("input").and_then(Value::as_str).ok_or("missing required `input` argument (string)")?;
-    if input.len() > MAX_INPUT_BYTES {
-        return Err(format!("input is {} bytes; max is {MAX_INPUT_BYTES}", input.len()));
-    }
-    let (mut table, mut notes) = Table::read(input)?;
+/// The text of the file at `path`, and a note on how it was read.
+fn read_file(root: Option<&Path>, path: &str) -> Result<(String, Option<String>), String> {
+    let root = root.ok_or("`table` can't read files here — give the table itself as `input`")?;
+    super::fs::read_table_file(root, path, MAX_FILE_BYTES).map_err(|e| {
+        let lower = path.trim().to_lowercase();
+        if [".xlsx", ".xls", ".ods", ".numbers"].iter().any(|end| lower.ends_with(end)) {
+            format!("{e}. A spreadsheet has to be saved as CSV first")
+        } else {
+            e
+        }
+    })
+}
+
+fn run(root: Option<&Path>, args: &Value) -> Result<String, String> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let (mut table, mut notes) = match (text("path"), text("input")) {
+        (Some(_), Some(_)) => return Err("give either `path` or `input`, not both".into()),
+        (Some(path), None) => {
+            let (input, note) = read_file(root, path)?;
+            let (table, mut notes) = Table::read(&input)?;
+            notes.extend(note);
+            (table, notes)
+        }
+        (None, Some(input)) if input.len() > MAX_INPUT_BYTES => {
+            return Err(format!("input is {} bytes; max is {MAX_INPUT_BYTES}", input.len()));
+        }
+        (None, Some(input)) => Table::read(input)?,
+        (None, None) if root.is_some() => return Err("give the table: a file's `path`, or its text as `input`".into()),
+        (None, None) => return Err("missing required `input` argument (string)".into()),
+    };
     let conditions = strings(args, "where")?;
     let groups = strings(args, "group_by")?;
     let mut aggregates = strings(args, "aggregate")?;
@@ -76,10 +159,18 @@ fn run(args: &Value) -> Result<String, String> {
     let limit = int_arg(args, "limit", DEFAULT_LIMIT)?.clamp(1, MAX_LIMIT) as usize;
 
     let total = table.rows.len();
-    for condition in &conditions {
-        let condition = Condition::parse(&table, condition)?;
-        let mark = table.marks[condition.column];
-        table.rows.retain(|row| condition.holds(&row[condition.column], mark));
+    for text in &conditions {
+        let condition = Condition::parse(&table, text)?;
+        let column = condition.column;
+        let mark = table.marks[column];
+        // A guessed value (`folding chair` for `Chair, folding`) finds
+        // nothing, which would pass for there being none: say what the
+        // column does hold.
+        if !table.rows.is_empty() && !table.rows.iter().any(|row| condition.holds(&row[column], mark)) {
+            let rest = if table.rows.len() < total { " among the rows the other conditions left" } else { "" };
+            notes.push(format!("nothing matched `{text}`{rest}. {}", table.describe(column)));
+        }
+        table.rows.retain(|row| condition.holds(&row[column], mark));
     }
     let matching = table.rows.len();
     let plain = groups.is_empty() && aggregates.is_empty();
@@ -106,11 +197,11 @@ fn run(args: &Value) -> Result<String, String> {
             if plain { e } else { format!("{e}. To sort the rows themselves, leave out `group_by` and `aggregate`") }
         })?;
     }
-    if table.rows.len() > limit {
-        head.push_str(&format!(", the first {limit} shown"));
-        table.rows.truncate(limit);
+    let (rows, shown) = table.csv(limit)?;
+    if shown < table.rows.len() {
+        head.push_str(&format!(", the first {shown} shown"));
     }
-    Ok(with_notes(format!("{head}:\n{}", table.csv()?), &notes))
+    Ok(with_notes(format!("{head}:\n{rows}"), &notes))
 }
 
 fn count(n: usize, word: &str) -> String {
@@ -136,6 +227,9 @@ fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
         },
         Some(_) => return Err(bad()),
     };
+    if list.len() > MAX_LIST {
+        return Err(format!("`{key}` has {} entries; max is {MAX_LIST}", list.len()));
+    }
     let texts = list.iter().map(|v| v.as_str().map(|s| s.trim().to_string()).ok_or_else(bad));
     Ok(texts.collect::<Result<Vec<_>, _>>()?.into_iter().filter(|s| !s.is_empty()).collect())
 }
@@ -239,38 +333,62 @@ impl Table {
         self.rows.iter().map(|r| r[column].as_str()).filter(|c| !c.is_empty()).collect()
     }
 
-    /// A line on each column: what it holds, and its figures or commonest
-    /// values.
+    /// What a column holds: its figures, or its commonest values.
+    fn describe(&self, column: usize) -> String {
+        let header = &self.headers[column];
+        let cells = self.cells(column);
+        let numbers: Vec<f64> = cells.iter().filter_map(|c| number(c, self.marks[column])).collect();
+        let empty = self.rows.len() - cells.len();
+        let empty = if empty > 0 { format!(", {empty} empty") } else { String::new() };
+        // Mostly numbers is a number column with a few odd cells.
+        if numbers.len() * 2 > cells.len() {
+            let odd = cells.len() - numbers.len();
+            let odd = if odd > 0 { format!(", {odd} not numbers") } else { String::new() };
+            let figures: Vec<String> = ["sum", "mean", "median", "min", "max", "stdev"]
+                .iter()
+                .map(|f| (f, figure(f, &numbers)))
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(f, v)| format!("{f} {v}"))
+                .collect();
+            return format!("{header}: {}{empty}{odd}; {}", count(numbers.len(), "number"), figures.join(", "));
+        }
+        let mut tally: HashMap<&str, usize> = HashMap::new();
+        for c in &cells {
+            *tally.entry(c).or_default() += 1;
+        }
+        let different = tally.len();
+        let mut top: Vec<(&str, usize)> = tally.into_iter().collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        // An id or a name on every row has no commonest value.
+        let all_once = top.first().is_none_or(|(_, n)| *n == 1);
+        let top: Vec<String> = top
+            .iter()
+            .take(TOP_VALUES)
+            .map(|(v, n)| if all_once { clipped(v) } else { format!("{} ({n})", clipped(v)) })
+            .collect();
+        let most = match different > TOP_VALUES {
+            true if all_once => "; for example: ",
+            true => "; most common: ",
+            false => ": ",
+        };
+        format!("{header}: text{empty}, {different} different{most}{}", top.join(", "))
+    }
+
+    /// A line on each column.
     fn summary(&self) -> String {
-        let lines = self.headers.iter().enumerate().map(|(i, header)| {
-            let cells = self.cells(i);
-            let numbers: Vec<f64> = cells.iter().filter_map(|c| number(c, self.marks[i])).collect();
-            let empty = self.rows.len() - cells.len();
-            let empty = if empty > 0 { format!(", {empty} empty") } else { String::new() };
-            // Mostly numbers is a number column with a few odd cells.
-            if numbers.len() * 2 > cells.len() {
-                let odd = cells.len() - numbers.len();
-                let odd = if odd > 0 { format!(", {odd} not numbers") } else { String::new() };
-                let figures: Vec<String> = ["sum", "mean", "median", "min", "max", "stdev"]
-                    .iter()
-                    .map(|f| (f, figure(f, &numbers)))
-                    .filter(|(_, v)| !v.is_empty())
-                    .map(|(f, v)| format!("{f} {v}"))
-                    .collect();
-                return format!("- {header}: {}{empty}{odd}; {}", count(numbers.len(), "number"), figures.join(", "));
+        let lines = (0..self.headers.len()).map(|column| format!("- {}", self.describe(column)));
+        let mut out = String::new();
+        for (i, line) in lines.enumerate() {
+            if out.len() + line.len() > MAX_OUTPUT_BYTES {
+                out.push_str(&format!("\n… and {} more columns", self.headers.len() - i));
+                break;
             }
-            let mut tally: HashMap<&str, usize> = HashMap::new();
-            for c in &cells {
-                *tally.entry(c).or_default() += 1;
+            if i > 0 {
+                out.push('\n');
             }
-            let different = tally.len();
-            let mut top: Vec<(&str, usize)> = tally.into_iter().collect();
-            top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-            let top: Vec<String> = top.iter().take(TOP_VALUES).map(|(v, n)| format!("{v} ({n})")).collect();
-            let most = if different > TOP_VALUES { "; most common: " } else { ": " };
-            format!("- {header}: text{empty}, {different} different{most}{}", top.join(", "))
-        });
-        lines.collect::<Vec<_>>().join("\n")
+            out.push_str(&line);
+        }
+        out
     }
 
     /// One row per combination of the `groups` columns, in the order they
@@ -376,14 +494,36 @@ impl Table {
         Ok(())
     }
 
-    fn csv(&self) -> Result<String, String> {
+    /// The header and up to `limit` rows, as many as fit
+    /// [`MAX_OUTPUT_BYTES`], and how many rows that was.
+    fn csv(&self, limit: usize) -> Result<(String, usize), String> {
         let mut out = csv::WriterBuilder::new().delimiter(self.separator).from_writer(Vec::new());
-        for record in std::iter::once(&self.headers).chain(&self.rows) {
+        let (mut written, mut fits) = (0, 0);
+        for record in std::iter::once(&self.headers).chain(self.rows.iter().take(limit)) {
             out.write_record(record).map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
+            if out.get_ref().len() > MAX_OUTPUT_BYTES {
+                break;
+            }
+            written += 1;
+            fits = out.get_ref().len();
         }
-        let bytes = out.into_inner().map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&bytes).trim_end().to_string())
+        if written == 0 || (written == 1 && !self.rows.is_empty()) {
+            return Err("the rows are too long to show — use `aggregate` to work out what you need from them".into());
+        }
+        let mut bytes = out.into_inner().map_err(|e| e.to_string())?;
+        bytes.truncate(fits);
+        Ok((String::from_utf8_lossy(&bytes).trim_end().to_string(), written - 1))
     }
+}
+
+/// A cell as a summary lists it: on one line, and not a whole paragraph.
+fn clipped(cell: &str) -> String {
+    let line = cell.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_VALUE_CHARS {
+        return line;
+    }
+    format!("{}…", line.chars().take(MAX_VALUE_CHARS).collect::<String>())
 }
 
 struct SortKey {
@@ -638,13 +778,13 @@ mod tests {
         Bergen,Chair,$30,\n";
 
     fn call(args: Value) -> String {
-        let r = dispatch(&args);
+        let r = dispatch(None, &args);
         assert!(!r.is_error, "{}", r.content_text);
         r.content_text
     }
 
     fn refused(args: Value) -> String {
-        let r = dispatch(&args);
+        let r = dispatch(None, &args);
         assert!(r.is_error, "{}", r.content_text);
         r.content_text
     }
@@ -657,7 +797,7 @@ mod tests {
              - City: text, 4 different: Kraków (2), Bergen (1), Oslo (1), oslo (1)\n\
              - Item: text, 3 different: Chair (2), Lamp (2), Desk, oak (1)\n\
              - Price: 4 numbers, 1 not numbers; sum 1260.5, mean 315.125, median 25, min 10.5, max 1200, stdev 589.970391206\n\
-             - Sold: text, 1 empty, 4 different: 2026-01-15 (1), 2026-02-10 (1), 2026-03-01 (1), 2026-04-02 (1)"
+             - Sold: text, 1 empty, 4 different: 2026-01-15, 2026-02-10, 2026-03-01, 2026-04-02"
         );
     }
 
@@ -674,6 +814,20 @@ mod tests {
         assert_eq!(rows(json!(["price != 20"])).len(), 4);
         assert_eq!(rows(json!("\"City\" = 'oslo'")), ["Lamp", "\"Desk"]);
         assert!(call(json!({"input": SALES, "where": ["price > 5000"]})).starts_with("0 of 5 rows match"));
+    }
+
+    /// Asked about folding chairs in a file that has `Chair, folding`,
+    /// gemma4 took "0 rows" to mean there were none.
+    #[test]
+    fn a_condition_nothing_matches_says_what_the_column_holds() {
+        let text = call(json!({"input": SALES, "where": ["item = oak desk"], "aggregate": ["sum(price)"]}));
+        assert!(
+            text.ends_with("Note: nothing matched `item = oak desk`. Item: text, 3 different: Chair (2), Lamp (2), Desk, oak (1)"),
+            "{text}"
+        );
+        let text = call(json!({"input": SALES, "where": ["city = oslo", "item = chair", "price > 1"]}));
+        assert!(text.contains("nothing matched `item = chair` among the rows the other conditions left. Item: text, 2 different"), "{text}");
+        assert_eq!(text.matches("nothing matched").count(), 1, "{text}");
     }
 
     #[test]
@@ -693,7 +847,8 @@ mod tests {
              Chair,2,30,30,2026-04-02\n\
              Note: 1 value in `Price` left out: not numbers."
         );
-        assert_eq!(call(json!({"input": SALES, "aggregate": ["count"], "where": ["price > 5000"]})), "0 of 5 rows match:\ncount\n0");
+        let none = call(json!({"input": SALES, "aggregate": ["count"], "where": ["price > 5000"]}));
+        assert!(none.starts_with("0 of 5 rows match:\ncount\n0\nNote: nothing matched"), "{none}");
         assert!(call(json!({"input": SALES, "group_by": "city"})).contains("Kraków,2"));
     }
 
@@ -791,6 +946,105 @@ mod tests {
         assert!(refused(grouped).contains("leave out `group_by`"));
         // A value may hold the word all the same.
         assert!(call(json!({"input": SALES, "where": ["item = Bed and breakfast"]})).starts_with("0 of 5"));
+    }
+
+    #[test]
+    fn a_long_result_is_cut_to_what_the_model_sees() {
+        let rows: String = (0..400).map(|i| format!("{i},{}\n", "x".repeat(200))).collect();
+        let text = call(json!({"input": format!("n,note\n{rows}"), "limit": 400}));
+        let shown: usize = text.split_once("the first ").unwrap().1.split_once(" shown").unwrap().0.parse().unwrap();
+        assert!(text.len() < crate::providers::MAX_TOOL_RESULT_BYTES && shown > 100, "{shown}");
+        assert_eq!(text.lines().count(), 2 + shown);
+
+        let huge = json!({"input": format!("n,note\n1,{}", "x".repeat(50_000)), "limit": 5});
+        assert!(refused(huge.clone()).contains("too long to show"));
+        let text = call(json!({"input": huge["input"]}));
+        assert!(text.ends_with(&format!("{}…", "x".repeat(MAX_VALUE_CHARS))), "{text}");
+
+        let wide: Vec<String> = (0..3_000).map(|i| format!("column number {i}")).collect();
+        let text = call(json!({"input": format!("{}\n{}", wide.join(","), "1,".repeat(2_999) + "1")}));
+        assert!(text.len() < crate::providers::MAX_TOOL_RESULT_BYTES && text.contains(" more columns"), "{}", text.len());
+
+        assert!(refused(json!({"input": SALES, "aggregate": vec!["count"; 21]})).contains("max is 20"));
+    }
+
+    fn folder() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("data")).unwrap();
+        std::fs::write(root.join("data/sales.csv"), SALES).unwrap();
+        (dir, root)
+    }
+
+    #[test]
+    fn a_file_in_the_folder_reads_like_the_text() {
+        let (_dir, root) = folder();
+        let read = |args: Value| dispatch(Some(&root), &args);
+        let from_file = read(json!({"path": "data/sales.csv", "aggregate": ["sum(price)"], "input": ""}));
+        assert!(!from_file.is_error, "{}", from_file.content_text);
+        assert_eq!(from_file.content_text, call(json!({"input": SALES, "aggregate": ["sum(price)"]})));
+        assert!(!read(json!({"input": SALES})).is_error, "text still works beside a folder");
+
+        for (args, why) in [
+            (json!({"path": "data/sales.csv", "input": "a\n1"}), "not both"),
+            (json!({}), "`path`"),
+            (json!({"path": "data"}), "directory"),
+            (json!({"path": "missing.csv"}), "not readable"),
+        ] {
+            let r = read(args);
+            assert!(r.is_error && r.content_text.contains(why), "{why}: {}", r.content_text);
+        }
+        std::fs::write(root.join("book.xlsx"), b"PK\x03\x04\x00\x00\x00\x00").unwrap();
+        assert!(read(json!({"path": "book.xlsx"})).content_text.contains("saved as CSV"));
+
+        // Excel's own CSV in Poland: Windows-1250, `;` and decimal commas.
+        let old = [&b"Miasto;Kwota\r\nKrak"[..], b"\xF3w;1234,50\r\n", b"\xA3\xF3d\x9F;0,50\r\n"].concat();
+        std::fs::write(root.join("pl.csv"), old).unwrap();
+        let text = read(json!({"path": "pl.csv", "aggregate": ["sum(kwota)"]})).content_text;
+        assert!(text.contains("\n1235\n") && text.contains("Note: the file was read as windows-125"), "{text}");
+    }
+
+    #[test]
+    fn files_outside_the_folder_stay_out_of_reach() {
+        let (dir, root) = folder();
+        std::fs::write(dir.path().join("secret.csv"), "a\n1").unwrap();
+        let inner = root.join("data");
+        for path in ["../secret.csv", "..\\secret.csv", &root.join("secret.csv").to_string_lossy()] {
+            let r = dispatch(Some(&inner), &json!({"path": path}));
+            assert!(r.is_error, "{path}: {}", r.content_text);
+        }
+        // And with no folder to read, or none this call may.
+        assert!(refused(json!({"path": "data/sales.csv"})).contains("can't read files here"));
+    }
+
+    /// `path` comes and goes with `read_file`, so neither an agent's tool
+    /// list nor a sub-agent's can be got round through this tool.
+    #[test]
+    fn it_reads_files_only_where_read_file_is_offered() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("loach.db")).unwrap();
+        db.migrate().unwrap();
+        db.set_setting("table_tool_enabled", "true").unwrap();
+        db.set_setting(super::super::fs::SETTING_KEY, "true").unwrap();
+        let table = |tools: &[McpToolDef]| tools.iter().find(|t| t.name == TOOL_NAME).unwrap().clone();
+
+        let mut tools = super::super::builtin::enabled_builtin_defs(&db, true);
+        assert!(kept_from_files(&db, &table(&tools)), "not until it's offered");
+        offer_files(&mut tools);
+        let offered = table(&tools);
+        assert!(!kept_from_files(&db, &offered));
+        assert!(offered.description.as_deref().unwrap().contains("`path`"));
+        assert!(!kept_from_files(&db, &tools[0]), "says nothing of other tools");
+
+        // A sub-agent's list, narrowed from this one.
+        tools.retain(|t| t.name != super::super::fs::READ_FILE);
+        offer_files(&mut tools);
+        assert!(kept_from_files(&db, &table(&tools)));
+        assert_eq!(table(&tools).input_schema, input_schema(false));
+
+        // Workspace files switched off while a reply runs.
+        db.set_setting(super::super::fs::SETTING_KEY, "false").unwrap();
+        assert!(kept_from_files(&db, &offered));
     }
 
     #[test]

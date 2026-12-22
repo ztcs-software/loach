@@ -203,8 +203,8 @@ export const TOOL_TOGGLES: {
     blurb: "Filter, group and total CSV data",
     description: (
       <>
-        Filters, groups, sorts and totals tables in the chat (CSV, TSV or
-        Markdown), with averages, medians and percentiles.
+        Filters, groups, sorts and totals CSV, TSV and Markdown tables, in
+        the chat or in a file in its folder, with medians and percentiles.
       </>
     ),
   },

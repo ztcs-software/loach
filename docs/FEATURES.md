@@ -1614,14 +1614,19 @@ Chat (§2.8).
   200 listed), replace with `$1` / `${name}`, or split. No look-around or
   backreferences: the engine never backtracks, and the tool says so when a
   pattern uses one.
-- **table** — filter, group, sort and total a table written in the chat:
-  CSV, TSV, `;` or `|` separated, or Markdown, up to 1 MB. Works out count,
+- **table** — filter, group, sort and total a table: CSV, TSV, `;` or `|`
+  separated, or Markdown, written in the chat (up to 1 MB) or in a file in
+  the chat's folder (up to 20 MB; §9.4). Works out count,
   sum, mean, median, min, max, sample standard deviation, distinct values
   and percentiles; with nothing asked it summarises every column. Decimal
   commas are recognised column by column. Values it can't read as numbers
   are left out and counted in a note, and so are rows that don't fit the
-  header. The model has to write the table into the call, so a long one is
-  slow and better handled by a script (§9.6).
+  header. It reads files only where the model also has `read_file`: with
+  **Workspace files** on, a folder picked, and `read_file` on the agent's
+  tool list if it has one. Files keep to the folder and are never changed.
+  Excel workbooks have to be saved as CSV first. A table that's only in the
+  chat is written out again into the call, so a long one is better kept in
+  a file.
 - **random** — whole numbers in a range, dice (`2d6+3`), shuffles, picks
   and passwords, from the system's secure generator. A password made this
   way stays in the chat, and with a cloud provider it's sent there.
@@ -1700,6 +1705,9 @@ that would actually change.
   A rename that only changes case (`readme.md` → `README.md`) works on
   Windows and macOS too.
 - **delete_file** — remove one file or one empty directory per call.
+
+With **Tables** on, `table` (§9.3) reads files here too, wherever the model
+has `read_file`.
 
 `find_files` and `search_files` go at most eight levels below the
 directory they start from. When a walk stops above deeper directories,

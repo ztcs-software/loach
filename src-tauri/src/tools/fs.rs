@@ -1639,48 +1639,65 @@ fn read_capped(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= cap).then_some(bytes))
 }
 
-pub fn dispatch_read_file(root: &Path, args: &Value) -> McpCallResult {
-    let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
-        return err("missing required `path` argument (string)");
-    };
-    let path = match resolve_read(root, rel) {
-        Ok(p) => p,
-        Err(e) => return err(e),
-    };
+/// The text file `rel`, decoded, and its size in bytes. `too_big` ends the
+/// refusal of one over `cap` bytes.
+fn read_text(root: &Path, rel: &str, cap: u64, too_big: &str) -> Result<(encoding::Decoded, usize), String> {
+    let path = resolve_read(root, rel)?;
     if path.is_dir() {
-        return err(format!(
+        return Err(format!(
             "`{}` is a directory — use list_directory for it",
             display_rel(rel)
         ));
     }
     if let Some(e) = not_a_regular_file(&path, rel) {
-        return err(e);
+        return Err(e);
     }
 
     // Size first, so a huge file is refused with a stat rather than after
     // being pulled into memory.
-    let too_big = |size: String| {
-        err(format!(
-            "`{}` is {size}; read_file handles files up to {}. Use search_files to \
-             find the lines you need.",
-            display_rel(rel),
-            human_size(MAX_READ_FILE_BYTES)
-        ))
-    };
+    let too_big = |size: String| format!("`{}` is {size}; {too_big}", display_rel(rel));
     let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    if len > MAX_READ_FILE_BYTES {
-        return too_big(human_size(len));
+    if len > cap {
+        return Err(too_big(human_size(len)));
     }
-    let bytes = match read_capped(&path, MAX_READ_FILE_BYTES) {
-        Ok(Some(b)) => b,
-        Ok(None) => return too_big(format!("over {}", human_size(MAX_READ_FILE_BYTES))),
-        Err(e) => return err(format!("couldn't read `{}`: {e}", display_rel(rel))),
-    };
-    let Some(decoded) = encoding::decode(&bytes, true) else {
-        return err(format!(
+    let bytes = read_capped(&path, cap)
+        .map_err(|e| format!("couldn't read `{}`: {e}", display_rel(rel)))?
+        .ok_or_else(|| too_big(format!("over {}", human_size(cap))))?;
+    let decoded = encoding::decode(&bytes, true).ok_or_else(|| {
+        format!(
             "`{}` looks like a binary file — this tool reads text only",
             display_rel(rel)
-        ));
+        )
+    })?;
+    Ok((decoded, bytes.len()))
+}
+
+/// The text of the file `rel`, of up to `cap` bytes, for the `table` tool,
+/// and a note when it had to be decoded from something other than UTF-8.
+pub(super) fn read_table_file(root: &Path, rel: &str, cap: u64) -> Result<(String, Option<String>), String> {
+    let (decoded, _) = read_text(root, rel, cap, &format!("table reads files up to {}.", human_size(cap)))?;
+    let name = decoded.encoding.name();
+    let note = if !decoded.lossless {
+        Some(format!("the file doesn't decode cleanly as {name}; characters that couldn't be read show as \u{FFFD}."))
+    } else if !decoded.encoding.is_utf8() {
+        Some(format!("the file was read as {name}."))
+    } else {
+        None
+    };
+    Ok((decoded.text, note))
+}
+
+pub fn dispatch_read_file(root: &Path, args: &Value) -> McpCallResult {
+    let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
+        return err("missing required `path` argument (string)");
+    };
+    let too_big = format!(
+        "read_file handles files up to {}. Use search_files to find the lines you need.",
+        human_size(MAX_READ_FILE_BYTES)
+    );
+    let (decoded, size) = match read_text(root, rel, MAX_READ_FILE_BYTES, &too_big) {
+        Ok(read) => read,
+        Err(e) => return err(e),
     };
     let text = &decoded.text;
     let note = encoding_note(rel.trim(), &decoded);
@@ -1695,7 +1712,7 @@ pub fn dispatch_read_file(root: &Path, args: &Value) -> McpCallResult {
     if total == 0 {
         // Say so explicitly: an empty result reads like a failed call. The
         // size is the file's, so a byte-order mark alone reads as 3 bytes.
-        return ok(format!("`{}` is empty ({} bytes).", display_rel(rel), bytes.len()));
+        return ok(format!("`{}` is empty ({size} bytes).", display_rel(rel)));
     }
     if start > total {
         return err(format!(
