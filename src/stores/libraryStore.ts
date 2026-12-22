@@ -134,6 +134,38 @@ function dropContent(id: string) {
  *  additions, and whichever landed last won. */
 const membershipWrites = new Map<string, Promise<void>>();
 
+/** Items on their way into the Library, and what a new one waits for while the
+ *  profile is being switched. */
+const savingItems = new Set<Promise<unknown>>();
+let itemsHeld: Promise<void> | null = null;
+
+async function createItem(args: Parameters<typeof libraryCreateItem>[0]): Promise<LibraryItemMeta> {
+  if (itemsHeld) await itemsHeld;
+  const saving = libraryCreateItem(args);
+  savingItems.add(saving);
+  try {
+    return await saving;
+  } finally {
+    savingItems.delete(saving);
+  }
+}
+
+/** Save nothing more to the Library, and wait for what is being saved: an
+ *  upload still going through its files when the profile changed put the rest
+ *  in the other profile's Library. The window's reload drops those; the
+ *  returned function lets them go on, for a switch that failed. */
+export async function holdLibraryItems(): Promise<() => void> {
+  let release = () => {};
+  itemsHeld = new Promise((resolve) => {
+    release = resolve;
+  });
+  await Promise.allSettled(savingItems);
+  return () => {
+    itemsHeld = null;
+    release();
+  };
+}
+
 /** Per-owner version of the cached link lists. Every change bumps it, so a
  *  list read before the change can't land after it and undo it. */
 const sourceVersions = new Map<string, number>();
@@ -312,7 +344,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   createText: async (title, content) => {
-    const item = await libraryCreateItem({
+    const item = await createItem({
       kind: "text",
       title,
       mime: "text/markdown",
@@ -335,7 +367,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     for (const f of files) {
       try {
         added.push(
-          await libraryCreateItem({
+          await createItem({
             kind: "file",
             title: f.name,
             mime: f.mime,
@@ -482,7 +514,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       return null;
     }
     try {
-      const item = await libraryCreateItem(args);
+      const item = await createItem(args);
       set((s) => ({ items: withNew(s.items, [item]) }));
       useToastStore.getState().push({
         kind: "info",

@@ -11,6 +11,7 @@ import {
 import { haltMemoryExtraction } from "@/lib/memory";
 import { DEFAULT_PROFILE_ID, keepUnlockedThroughReload, setActiveProfileId } from "@/lib/profiles";
 import { useChatStore } from "@/stores/chatStore";
+import { holdLibraryItems } from "@/stores/libraryStore";
 
 /**
  * Profiles: separate sets of everything Loach keeps — chats, Spaces,
@@ -65,14 +66,16 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
   switchTo: async (id) => {
     if (id === get().activeId) return;
     // As before a restore: nothing more of this profile's is written — no
-    // memory extraction, no queued send — into the database being swapped.
-    // The backend stops the chat streams itself.
+    // memory extraction, no queued send, no file of an upload — into the
+    // database being swapped. The backend stops the chat streams itself.
     const resumeMemory = haltMemoryExtraction();
     useChatStore.getState().setQueueHeld(true);
+    const resumeLibrary = await holdLibraryItems();
     try {
       await profileSwitch(id);
     } catch (e) {
       resumeMemory();
+      resumeLibrary();
       useChatStore.getState().setQueueHeld(false);
       throw e;
     }

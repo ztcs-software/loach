@@ -349,7 +349,8 @@ pub fn job_end(job: &Job) -> JobEnd {
 /// unlike its streamed pull, which a closed connection cancels), read back
 /// every [`POLL_EVERY`] for progress on `admin://{stream_id}`. With
 /// `source`, a Hugging Face model is registered first, under `user.<model>`
-/// (listed as `model`). `offline` is off for the length of it (an
+/// (listed as `model`); without one, a stopped download of it carries on
+/// under the name it has. `offline` is off for the length of it (an
 /// [`crate::engine::Online`] held). `cancel` stops it; `pause` pauses it,
 /// keeping what it fetched for a later pull of the same model to resume
 /// from. Ends with `done`, `paused`, `cancelled` or `error`, and both
@@ -388,15 +389,22 @@ pub async fn pull(
             return end(AdminEvent::Error { message });
         }
     }
+    // The Models page resumes a Hugging Face download by its listed name alone:
+    // pulled as that, it ran as a second job, and the first stayed paused with
+    // a Remove that deleted the finished model.
+    let named = match &source {
+        Some(_) => format!("{USER_PREFIX}{model}"),
+        None => match client.downloads().await {
+            Ok(jobs) => job_of(&jobs, &model).map_or(model.clone(), |j| job_model(j).to_string()),
+            Err(e) => return end(AdminEvent::Error { message: describe(&e) }),
+        },
+    };
     let online = match engine.go_online(&client).await {
         Ok(o) => o,
         Err(e) => return end(AdminEvent::Error { message: describe(&e) }),
     };
-    let id = match &source {
-        Some(_) => model_job_id(&format!("{USER_PREFIX}{model}")),
-        None => model_job_id(&model),
-    };
-    match client.start_pull(&model, source.as_ref()).await {
+    let id = model_job_id(&named);
+    match client.start_pull(if source.is_some() { &model } else { &named }, source.as_ref()).await {
         Ok(job) if job_end(&job) == JobEnd::Done => {
             online.release().await;
             return end(AdminEvent::Done);
@@ -567,7 +575,7 @@ pub async fn downloads(engine: &Arc<Engine>) -> Result<Vec<Download>, String> {
         .filter(|j| j.kind == "model" || j.id.starts_with("model:"))
         .filter(|j| job_end(j) != JobEnd::Done)
         .map(|j| Download {
-            model: listed_name(if j.model_name.is_empty() { j.id.trim_start_matches("model:") } else { &j.model_name }).to_string(),
+            model: listed_name(job_model(&j)).to_string(),
             status: j.status.clone(),
             running: j.running,
             total: j.total_download_size,
@@ -582,23 +590,39 @@ pub fn listed_name(model: &str) -> &str {
     model.strip_prefix(USER_PREFIX).unwrap_or(model)
 }
 
+/// The model `job` downloads, as the engine names it.
+fn job_model(job: &Job) -> &str {
+    if job.model_name.is_empty() {
+        job.id.trim_start_matches("model:")
+    } else {
+        &job.model_name
+    }
+}
+
+/// The job of `jobs` that downloads `model`, by the name the pickers list.
+fn job_of<'a>(jobs: &'a [Job], model: &str) -> Option<&'a Job> {
+    jobs.iter().find(|j| listed_name(job_model(j)) == model)
+}
+
 /// Remove a download that has stopped (paused, cancelled or failed): the
 /// engine forgets the job, and its partial files go (`/v1/delete` cleans an
 /// interrupted download up, and drops a Hugging Face model's registration).
 /// Refused while it's still running: Lemonade's advice is to delete only
-/// after its worker has stopped.
+/// after its worker has stopped. Refused too for a model that is all there,
+/// which `/v1/delete` would delete.
 pub async fn remove_download(engine: &Arc<Engine>, model: &str) -> Result<(), String> {
     let client = engine.client().await.ok_or_else(|| "The built-in engine isn't running.".to_string())?;
     let jobs = client.downloads().await.map_err(|e| describe(&e))?;
-    let job = jobs
-        .into_iter()
-        .find(|j| listed_name(if j.model_name.is_empty() { j.id.trim_start_matches("model:") } else { &j.model_name }) == model);
-    let named = match &job {
+    let job = job_of(&jobs, model);
+    let installed = client.models(false).await.map_err(|e| describe(&e))?.iter().any(|m| m.id == model && m.downloaded);
+    let named = match job {
         Some(j) if j.running => return Err("The download is still stopping. Try again in a moment.".into()),
-        Some(j) if job_end(j) == JobEnd::Done => return Err(format!("{model} has finished downloading; delete it from the list instead.")),
+        _ if installed || job.is_some_and(|j| job_end(j) == JobEnd::Done) => {
+            return Err(format!("{model} has finished downloading; delete it from the list instead."));
+        }
         Some(j) => {
             client.download_control(&j.id, "remove").await.map_err(|e| describe(&e))?;
-            if j.model_name.is_empty() { j.id.trim_start_matches("model:").to_string() } else { j.model_name.clone() }
+            job_model(j).to_string()
         }
         None => model.to_string(),
     };
@@ -844,6 +868,13 @@ mod tests {
         }
         assert_eq!(listed_name("user.Qwen3-8B-GGUF-Q4_K_M"), "Qwen3-8B-GGUF-Q4_K_M");
         assert_eq!(listed_name("Qwen3-0.6B-GGUF"), "Qwen3-0.6B-GGUF");
+        // A paused Hugging Face download is found by its listed name, and
+        // resumed under its own.
+        let job = |id: &str, model_name: &str| Job { id: id.into(), model_name: model_name.into(), ..Job::default() };
+        let jobs = [job("model:Qwen3-0.6B-GGUF", ""), job("model:user.My-GGUF-Q4", "user.My-GGUF-Q4")];
+        assert_eq!(job_of(&jobs, "My-GGUF-Q4").map(job_model), Some("user.My-GGUF-Q4"));
+        assert_eq!(job_of(&jobs, "Qwen3-0.6B-GGUF").map(job_model), Some("Qwen3-0.6B-GGUF"));
+        assert!(job_of(&jobs, "Other").is_none());
     }
 
     #[test]

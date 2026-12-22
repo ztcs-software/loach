@@ -1,6 +1,6 @@
 // The profile switch's frontend half: nothing more of the old profile is
 // written once the backend moves the database (memory extraction halted,
-// queued sends held), the window reloads only after a switch that took, and
+// queued sends and uploads held), the window reloads only after a switch that took, and
 // that reload comes back unlocked — the one app lock guards every profile —
 // while any other reload locks as usual. Plus the per-profile localStorage
 // keys, which keep Default's from before profiles.
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
-  return { ...actual, profileSwitch: vi.fn(), profilesList: vi.fn() };
+  return { ...actual, profileSwitch: vi.fn(), profilesList: vi.fn(), libraryCreateItem: vi.fn() };
 });
 vi.mock("@/lib/memory", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/memory")>();
@@ -36,9 +36,10 @@ vi.stubGlobal("sessionStorage", {
   removeItem: (k: string) => void mocks.session.delete(k),
 });
 
-import { profileSwitch, profilesList } from "@/lib/tauri";
+import { libraryCreateItem, profileSwitch, profilesList } from "@/lib/tauri";
 import { profileStorageKey } from "@/lib/profiles";
 import { useChatStore } from "./chatStore";
+import { useLibraryStore } from "./libraryStore";
 import { useProfileStore } from "./profileStore";
 
 const WORK = { id: "0b6c5d5e-8f4c-4f4e-9a57-6b0e2f6a3c11", name: "Work" };
@@ -84,6 +85,36 @@ describe("profileStore.switchTo", () => {
     await useProfileStore.getState().switchTo(DEFAULT.id);
     expect(profileSwitch).not.toHaveBeenCalled();
     expect(mocks.reload).not.toHaveBeenCalled();
+  });
+
+  // Files sent between the database moving and the reload went to the other
+  // profile's Library.
+  it("switches between two files of an upload, never during one", async () => {
+    let saved: (item: unknown) => void = () => {};
+    vi.mocked(libraryCreateItem).mockImplementation(
+      () => new Promise((resolve) => (saved = resolve as typeof saved)),
+    );
+    const file = (name: string) => ({ name, mime: "text/plain", media: "text" as const, content: name, size: 1, truncated: false, hash: name });
+    const upload = useLibraryStore.getState().addPrepared([file("a.txt"), file("b.txt")]);
+    await vi.waitFor(() => expect(libraryCreateItem).toHaveBeenCalledTimes(1));
+
+    let fail: (e: Error) => void = () => {};
+    vi.mocked(profileSwitch).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const switching = useProfileStore.getState().switchTo(WORK.id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(profileSwitch).not.toHaveBeenCalled();
+
+    saved({ id: "a", kind: "file", title: "a.txt" });
+    await vi.waitFor(() => expect(profileSwitch).toHaveBeenCalledOnce());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(libraryCreateItem).toHaveBeenCalledTimes(1);
+
+    // A switch that failed leaves this profile open: the rest is added.
+    fail(new Error("disk full"));
+    await expect(switching).rejects.toThrow("disk full");
+    await vi.waitFor(() => expect(libraryCreateItem).toHaveBeenCalledTimes(2));
+    saved({ id: "b", kind: "file", title: "b.txt" });
+    expect(await upload).toHaveLength(2);
   });
 });
 

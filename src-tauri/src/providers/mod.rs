@@ -407,7 +407,21 @@ pub(crate) async fn execute_tool_call(
         if ctx.cancel.notified().now_or_never().is_some() {
             return None;
         }
-        dispatch.await
+        // Its card said "New file".
+        let appeared = match (existing_bytes, ctx.workspace_root) {
+            (Some(None), Some(root)) => {
+                let (root, args) = (root.to_path_buf(), args.clone());
+                tokio::task::spawn_blocking(move || crate::tools::fs::created_meanwhile(&root, &args))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
+        match appeared {
+            Some(refused) => Ok(refused),
+            None => dispatch.await,
+        }
     } else {
         select! {
             biased;

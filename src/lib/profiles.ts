@@ -11,6 +11,10 @@ export function setActiveProfileId(id: string): void {
   activeId = id;
 }
 
+export function activeProfileId(): string {
+  return activeId;
+}
+
 /** localStorage key `base` for the open profile: `base` itself for Default,
  *  which keeps the keys from before profiles, `base:<id>` for the others. */
 export function profileStorageKey(base: string): string {

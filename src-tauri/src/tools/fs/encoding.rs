@@ -16,10 +16,12 @@
 //!   1. a byte-order mark — UTF-8, UTF-16LE or UTF-16BE, unambiguous;
 //!   2. a NUL byte and no BOM — binary, not text;
 //!   3. valid UTF-8 — UTF-8 (pure ASCII lands here too);
-//!   4. anything else — a legacy encoding, guessed by `chardetng`, the
+//!   4. UTF-8 but for a few damaged bytes ([`damaged_utf8`]) — UTF-8, to
+//!      read but not to edit;
+//!   5. anything else — a legacy encoding, guessed by `chardetng`, the
 //!      detector Firefox uses for unlabelled pages.
 //!
-//! Step 4 is a guess, and two things keep a wrong one from doing damage.
+//! Step 5 is a guess, and two things keep a wrong one from doing damage.
 //! A file is only offered for editing when encoding its decoded text again
 //! reproduces the original bytes exactly ([`Decoded::lossless`]), so the
 //! bytes an edit doesn't touch are always written back unchanged. And new
@@ -117,6 +119,7 @@ pub(super) fn detect(bytes: &[u8], complete: bool) -> Option<TextEncoding> {
         Ok(_) => Some(TextEncoding::Utf8 { bom: false }),
         // `error_len() == None`: the input ended mid-character.
         Err(e) if !complete && e.error_len().is_none() => Some(TextEncoding::Utf8 { bom: false }),
+        Err(_) if damaged_utf8(bytes) => Some(TextEncoding::Utf8 { bom: false }),
         Err(_) => {
             let mut detector = EncodingDetector::new(Iso2022JpDetection::Deny);
             detector.feed(bytes, complete);
@@ -125,6 +128,29 @@ pub(super) fn detect(bytes: &[u8], complete: bool) -> Option<TextEncoding> {
             ))
         }
     }
+}
+
+/// Whether `bytes`, which aren't valid UTF-8, are UTF-8 with some of it
+/// damaged rather than a legacy encoding: at least as many characters beyond
+/// ASCII decode as there are places that don't. Taken for a legacy encoding,
+/// which most bytes are valid in, one stray byte turned every `é` into `Ã©`
+/// and an edit stored its own text in the wrong encoding.
+///
+/// Legacy text decodes as UTF-8 only by accident, far less often than it
+/// fails to. The exception is Polish capitals in Windows-1250 (`SPÓŁKA`),
+/// whose pairs land in the two blocks left out here: phonetic and rare Latin
+/// letters, and rare Cyrillic ones.
+fn damaged_utf8(bytes: &[u8]) -> bool {
+    let (mut decoded, mut damaged) = (0usize, 0usize);
+    for chunk in bytes.utf8_chunks() {
+        decoded += chunk
+            .valid()
+            .chars()
+            .filter(|c| !c.is_ascii() && !matches!(c, '\u{180}'..='\u{36F}' | '\u{480}'..='\u{58F}'))
+            .count();
+        damaged += usize::from(!chunk.invalid().is_empty());
+    }
+    decoded > 0 && decoded >= damaged
 }
 
 /// Decode a file's bytes; `None` means binary. See [`detect`] for
@@ -305,6 +331,46 @@ mod tests {
         assert_eq!(detect(cut, false), Some(TextEncoding::Utf8 { bom: false }));
         // …but a complete file that ends that way is not valid UTF-8.
         assert!(matches!(detect(cut, true), Some(TextEncoding::Legacy(_))));
+    }
+
+    /// One bad byte made a UTF-8 file count as a cleanly editable
+    /// Windows-1252 one, which an edit then corrupted.
+    #[test]
+    fn utf8_with_a_damaged_byte_is_still_utf8_and_not_editable() {
+        for (text, bad) in [
+            ("déjà vu, café\n", &b"\xE9"[..]),
+            (POLISH, b"\x92"),
+            ("Привет, мир\n", b"\xFF"),
+            ("日本語のテキスト\n", b"\xE6\x97"),
+        ] {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.extend_from_slice(bad);
+            bytes.extend_from_slice(b" end\n");
+            let d = decode(&bytes, true).unwrap();
+            assert_eq!(d.encoding, TextEncoding::Utf8 { bom: false }, "{text}");
+            assert!(!d.lossless);
+            assert_eq!(d.text, format!("{text}\u{FFFD} end\n"));
+        }
+    }
+
+    /// Legacy text holds pairs that happen to be valid UTF-8 (`ÓŁ`, `Её`),
+    /// and must not be taken for damaged UTF-8 for it.
+    #[test]
+    fn legacy_text_with_accidental_utf8_is_not_taken_for_damaged_utf8() {
+        for (enc, text) in [
+            (WINDOWS_1250, "SPÓŁKA ŻÓŁTA"),
+            (WINDOWS_1250, "ŹRÓDŁO, RÓŻA, SZKÓŁ, GĘŚLĄ JAŹŃ"),
+            (WINDOWS_1250, "MĂŞINĂ, ÎŞI CĂŞTIGĂ. Maşina îşi câştigă oraşul"),
+            (encoding_rs::WINDOWS_1251, "Её сын Сёмка — «Ёлка» №5. Всё ещё здесь"),
+            (encoding_rs::WINDOWS_874, "ที่นี่คือข้อความภาษาไทยและความรักของเรา"),
+            (encoding_rs::GBK, "姓名：李雷 性别：男 年龄：十八 地址：上海市浦东新区"),
+            (encoding_rs::SHIFT_JIS, "これは日本語のテキストです。漢字とカタカナ"),
+            (encoding_rs::EUC_KR, "안녕하세요 세계, 이것은 한국어 텍스트입니다"),
+        ] {
+            let bytes = enc.encode(text).0;
+            assert!(std::str::from_utf8(&bytes).is_err());
+            assert!(!damaged_utf8(&bytes), "{text}");
+        }
     }
 
     #[test]

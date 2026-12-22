@@ -4704,6 +4704,13 @@ fn is_textual_content_type(ct: &str) -> bool {
         || (ct.contains("xml") && !ct.contains("openxmlformats"))
 }
 
+/// What adding or refreshing a link answers when the profile was switched
+/// while the page loaded: the page is dropped, not saved in the other
+/// profile's Library. `same_file_as` catches the request itself. Tauri also
+/// sends one that a reload cut off a second time, which arrives once the
+/// switch is done: that one is told by the profile it names.
+const LINK_LEFT_BEHIND: &str = "You switched to another profile before the page was saved.";
+
 fn link_mime(page: &FetchedPage) -> String {
     page.content_type.split(';').next().unwrap_or("").trim().to_string()
 }
@@ -4714,8 +4721,13 @@ fn link_mime(page: &FetchedPage) -> String {
 pub async fn library_add_link(
     state: State<'_, AppState>,
     url: String,
+    profile: String,
 ) -> Result<LibraryItemMeta, String> {
     let url = strip_url_credentials(url.trim());
+    let generation = state.db.generation();
+    if profile != profiles::active_id() {
+        return Err(LINK_LEFT_BEHIND.into());
+    }
     let page = fetch_for_library(&url).await?;
     let title = page
         .title
@@ -4727,6 +4739,9 @@ pub async fn library_add_link(
     let db = state.db.clone();
     let now = chrono::Utc::now().timestamp_millis();
     let meta = tokio::task::spawn_blocking(move || {
+        let Some(_same_file) = db.same_file_as(generation) else {
+            anyhow::bail!(LINK_LEFT_BEHIND);
+        };
         db.create_library_item(
             &NewLibraryItem {
                 kind: "link",
@@ -4754,7 +4769,12 @@ pub async fn library_add_link(
 pub async fn library_refresh_link(
     state: State<'_, AppState>,
     id: String,
+    profile: String,
 ) -> Result<LibraryItemMeta, String> {
+    let generation = state.db.generation();
+    if profile != profiles::active_id() {
+        return Err(LINK_LEFT_BEHIND.into());
+    }
     let item = state
         .db
         .get_library_items(std::slice::from_ref(&id))
@@ -4767,6 +4787,9 @@ pub async fn library_refresh_link(
     let db = state.db.clone();
     let now = chrono::Utc::now().timestamp_millis();
     let meta = tokio::task::spawn_blocking(move || {
+        let Some(_same_file) = db.same_file_as(generation) else {
+            anyhow::bail!(LINK_LEFT_BEHIND);
+        };
         db.replace_library_content(
             &id,
             None,

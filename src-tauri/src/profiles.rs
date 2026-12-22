@@ -9,7 +9,8 @@
 //! engine and its models, the skill folders.
 //!
 //! Which profiles exist, their names and the open one are in
-//! `profiles.json` next to `loach.db`. No file means Default alone.
+//! `profiles.json` next to `loach.db`. Without a readable one, they are found
+//! by their folders again, under made-up names ([`Registry::recovered`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -87,6 +88,30 @@ impl Registry {
             DEFAULT_ID.to_string()
         };
         Self { active, profiles }
+    }
+
+    /// The registry without a readable `profiles.json`: Default, open, and a
+    /// profile for each folder with a database, oldest first. Their names were
+    /// only in that file. Listing Default alone, as for an install from before
+    /// profiles, lost the others for good with the next change.
+    fn recovered(data_dir: &Path) -> Self {
+        let mut found: Vec<(Option<std::time::SystemTime>, String)> = std::fs::read_dir(data_dir.join("profiles"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let id = e.file_name().into_string().ok()?;
+                (is_profile_id(&id) && db_path(data_dir, &id).is_file())
+                    .then(|| (e.metadata().and_then(|m| m.created()).ok(), id))
+            })
+            .collect();
+        found.sort();
+        let mut registry = Self::default();
+        for (n, (_, id)) in (1..).zip(found) {
+            let name = if n == 1 { "Recovered profile".to_string() } else { format!("Recovered profile {n}") };
+            registry.profiles.push(Profile { id, name });
+        }
+        registry
     }
 }
 
@@ -168,8 +193,7 @@ pub struct Profiles {
 
 impl Profiles {
     /// Read `profiles.json` in `data_dir`. Missing — every install from
-    /// before profiles — it's Default alone; unreadable, the same, with a
-    /// warning: the other profiles' files stay where they are.
+    /// before profiles — or damaged, the profiles are those with a folder.
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join(REGISTRY_FILE);
         let registry = match std::fs::read_to_string(&path) {
@@ -177,12 +201,13 @@ impl Profiles {
                 .map(Registry::normalized)
                 .unwrap_or_else(|e| {
                     tracing::warn!("couldn't read {}, opening the Default profile: {e}", path.display());
-                    Registry::default()
+                    Registry::recovered(data_dir)
                 }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Registry::default(),
             Err(e) => {
-                tracing::warn!("couldn't read {}, opening the Default profile: {e}", path.display());
-                Registry::default()
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("couldn't read {}, opening the Default profile: {e}", path.display());
+                }
+                Registry::recovered(data_dir)
             }
         };
         *ACTIVE.write() = registry.active.clone();
@@ -411,12 +436,16 @@ impl Profiles {
         self.write(REGISTRY_FILE, registry)
     }
 
-    /// Write `file` in the data folder: to a file beside it, then over it, so
-    /// a crash mid-write leaves the old one.
+    /// Write `file` in the data folder: to a file beside it, on disk before
+    /// it goes over the old one, so a crash or a power cut leaves one or the
+    /// other whole.
     fn write(&self, file: &str, value: &impl Serialize) -> Result<()> {
+        use std::io::Write as _;
         let path = self.data_dir.join(file);
         let tmp = self.data_dir.join(format!("{file}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)
+        let json = serde_json::to_vec_pretty(value)?;
+        std::fs::File::create(&tmp)
+            .and_then(|mut f| f.write_all(&json).and_then(|()| f.sync_all()))
             .with_context(|| format!("write {}", tmp.display()))?;
         std::fs::rename(&tmp, &path).with_context(|| format!("replace {}", path.display()))?;
         Ok(())
@@ -440,6 +469,49 @@ mod tests {
         let profiles = Profiles::load(dir.path());
         assert_eq!(profiles.registry(), Registry::default());
         assert_eq!(profiles.active_db_path().unwrap(), dir.path().join("loach.db"));
+    }
+
+    /// A damaged or missing `profiles.json` listed Default alone, and the next
+    /// change made that permanent: the other profiles' files stayed on disk
+    /// with nothing to open them.
+    #[test]
+    fn profiles_are_found_by_their_folders_without_a_readable_registry() {
+        let dir = TempDir::new().unwrap();
+        let profiles = Profiles::load(dir.path());
+        let work = profiles.create("Work").unwrap();
+        let home = profiles.create("Home").unwrap();
+        profiles.mark_active(&work.id).unwrap();
+        // Neither a profile of Loach's nor one with anything in it.
+        std::fs::create_dir_all(dir.path().join("profiles/backup")).unwrap();
+        std::fs::create_dir_all(profile_dir(dir.path(), &uuid())).unwrap();
+
+        let path = dir.path().join(REGISTRY_FILE);
+        let whole = std::fs::read(&path).unwrap();
+        let ids = |r: &Registry| {
+            let mut ids: Vec<String> = r.profiles[1..].iter().map(|p| p.id.clone()).collect();
+            ids.sort();
+            ids
+        };
+        let mut both = vec![work.id.clone(), home.id.clone()];
+        both.sort();
+        for damaged in [Some(&whole[..whole.len() / 2]), Some(&b"\0\0\0\0"[..]), Some(&b""[..]), None] {
+            match damaged {
+                Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+                None => std::fs::remove_file(&path).unwrap(),
+            }
+            let found = Profiles::load(dir.path()).registry();
+            assert_eq!(found.active, DEFAULT_ID);
+            assert_eq!(ids(&found), both);
+            assert_eq!(found.profiles[1].name, "Recovered profile");
+            assert_eq!(found.profiles[2].name, "Recovered profile 2");
+        }
+
+        // They can be renamed and opened, and stay listed.
+        let profiles = Profiles::load(dir.path());
+        profiles.rename(&work.id, "Work").unwrap();
+        profiles.mark_active(&work.id).unwrap();
+        let read = Profiles::load(dir.path()).registry();
+        assert_eq!((read.active.as_str(), ids(&read)), (work.id.as_str(), both));
     }
 
     #[test]

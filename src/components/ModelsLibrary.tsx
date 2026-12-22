@@ -438,7 +438,7 @@ function BuiltinSection({ connection, host }: { connection: ProviderConnection; 
         hint="Runs on this computer, downloaded and managed by Loach"
       />
       <RunList runs={runs} />
-      <LeftoverDownloads provider={connection.id} tracked={new Set(runs.map(([, r]) => r.target))} />
+      <LeftoverDownloads provider={connection.id} tracked={new Set(runs.map(([, r]) => r.target))} installed={installed} />
 
       {models.length > 0 ? (
         <ModelGrid models={models} deletable />
@@ -471,8 +471,17 @@ function BuiltinSection({ connection, host }: { connection: ProviderConnection; 
  *  chip was dismissed, and ones a reload of the window lost (it keeps them
  *  while it runs; a restart of the engine forgets them, and their partial
  *  files stay for a later download to resume from). Stopped ones can be
- *  resumed or removed with their partial files. */
-function LeftoverDownloads({ provider, tracked }: { provider: ProviderId; tracked: Set<string> }) {
+ *  resumed or removed with their partial files, unless the model is
+ *  installed after all. */
+function LeftoverDownloads({
+  provider,
+  tracked,
+  installed,
+}: {
+  provider: ProviderId;
+  tracked: Set<string>;
+  installed: Set<string>;
+}) {
   const { confirm } = useConfirm();
   const pullModel = useModelsStore((s) => s.pullModel);
   const [jobs, setJobs] = useState<BuiltinDownload[]>([]);
@@ -502,7 +511,7 @@ function LeftoverDownloads({ provider, tracked }: { provider: ProviderId; tracke
     };
   }, [tick, trackedKey]);
 
-  const left = jobs.filter((j) => !tracked.has(j.model));
+  const left = jobs.filter((j) => !tracked.has(j.model) && (j.running || !installed.has(j.model)));
   if (left.length === 0 && !error) return null;
   return (
     <div className="mb-4 space-y-2">

@@ -1303,6 +1303,17 @@ Neither removes skill folders, which live on disk outside the database
 copies of canvas code **Open in VS Code** wrote to the `canvas` folder in
 Loach's cache directory.
 
+### My profiles are called "Recovered profile"
+
+**Problem.** Loach opens on Default, and your other profiles have lost
+their names.
+
+**Solution.** The file with the list of profiles, `profiles.json` in Loach's
+app-data folder, was missing or damaged, so Loach found the profiles by
+their own folders. Everything in them is still there, their saved API keys
+included; only the names were lost. Open each one to see which it is, and
+rename it from the profile menu.
+
 ---
 
 ## 12. Appearance and window

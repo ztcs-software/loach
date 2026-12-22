@@ -652,10 +652,12 @@ fn kept_encoding_note(enc: TextEncoding) -> String {
 ///
 /// An existing file's permissions carry over (an executable script stays
 /// executable), and a read-only one is refused, as an in-place write was.
-/// On Unix the new file is created with the old one's mode, so a `0600`
-/// `.env` is never readable by others while it's being written. On Windows
-/// it gets the old one's ACL before anything is written to it — see
-/// [`copy_dacl`].
+/// On Unix the new file is its owner's alone until it has the old one's
+/// owner, group and ACL ([`copy_access`]) and is written, so a `0600` `.env`
+/// is never readable by others; where this user can't hand those over, as for
+/// another user's file they may only write to, the old file is rewritten in
+/// place after all ([`write_in_place`]). On Windows it gets the old one's ACL
+/// before anything is written to it — see [`copy_dacl`].
 fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -694,13 +696,20 @@ fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
-        if let Some(m) = &existing {
-            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-            // The umask can only take bits away; `set_permissions` below
-            // restores the exact mode.
-            options.mode(m.permissions().mode());
+        if existing.is_some() {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            // `set_permissions` below gives it the exact mode.
+            options.mode(0o600);
         }
         let mut f = options.open(&tmp)?;
+        #[cfg(unix)]
+        if let Some(m) = &existing {
+            if copy_access(path, m, &f).is_err() {
+                drop(f);
+                fs::remove_file(&tmp)?;
+                return write_in_place(path, m, bytes);
+            }
+        }
         #[cfg(windows)]
         if existing.is_some() {
             copy_dacl(path, &tmp)?;
@@ -717,6 +726,96 @@ fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     written
+}
+
+/// Give the new file `tmp` the owner, group and ACL of `original`, where it
+/// is this user's, in their own group, with what the folder hands down: a web
+/// server that read the old one through its group couldn't read the new one,
+/// and a mode copied without its ACL let the whole group in. An error means
+/// this user can't hand them over.
+#[cfg(unix)]
+fn copy_access(original: &Path, existing: &fs::Metadata, tmp: &fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::{fchown, MetadataExt as _};
+    let made = tmp.metadata()?;
+    if (made.uid(), made.gid()) != (existing.uid(), existing.gid()) {
+        fchown(tmp, Some(existing.uid()), Some(existing.gid()))?;
+    }
+    copy_acl(&fs::File::open(original)?, tmp)
+}
+
+/// Linux keeps an ACL in the extended attributes under `system.`. A user's
+/// own attributes and the SELinux label go along where they can; the rest
+/// belong to the old contents (file capabilities, integrity hashes).
+#[cfg(target_os = "linux")]
+fn copy_acl(original: &fs::File, tmp: &fs::File) -> std::io::Result<()> {
+    use std::ffi::OsString;
+    use xattr::FileExt as _;
+    let names = |f: &fs::File| -> std::io::Result<Vec<OsString>> {
+        match f.list_xattr() {
+            Ok(list) => Ok(list.collect()),
+            // A filesystem without them.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EOPNOTSUPP | libc::ENOSYS)) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    };
+    let is_acl = |n: &OsString| n.as_encoded_bytes().starts_with(b"system.");
+    let wanted = names(original)?;
+    for name in names(tmp)?.iter().filter(|n| is_acl(n) && !wanted.contains(n)) {
+        tmp.remove_xattr(name)?;
+    }
+    for name in &wanted {
+        if !is_acl(name) && name != "security.selinux" && !name.as_encoded_bytes().starts_with(b"user.") {
+            continue;
+        }
+        let copied = original
+            .get_xattr(name)
+            .and_then(|value| value.map_or(Ok(()), |v| tmp.set_xattr(name, &v)));
+        if is_acl(name) {
+            copied?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn copy_acl(original: &fs::File, tmp: &fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    let copy = |what: libc::copyfile_flags_t| {
+        // SAFETY: both files are open for the length of the call, and a null
+        // state asks for none to be kept.
+        let r = unsafe { libc::fcopyfile(original.as_raw_fd(), tmp.as_raw_fd(), std::ptr::null_mut(), what) };
+        if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    };
+    // Finder tags and the like: not worth failing for.
+    let _ = copy(libc::COPYFILE_XATTR);
+    copy(libc::COPYFILE_ACL)
+}
+
+/// Rewrite `path` where it is, which keeps its owner and access rules. The
+/// old contents go back if it can't be finished (a full disk); a crash
+/// halfway still leaves part of a file, which is why [`replace_file`] does
+/// this only when a new file can't have those rules. Not a file with other
+/// names, whose contents would change too.
+#[cfg(unix)]
+fn write_in_place(path: &Path, existing: &fs::Metadata, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::MetadataExt as _;
+    if existing.nlink() > 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "its owner and access rules can't be carried over to a new copy, and it has other \
+             names on disk (hard links) whose contents would change if it were rewritten",
+        ));
+    }
+    let old = fs::read(path)?;
+    let put = |bytes: &[u8]| {
+        let mut f = fs::OpenOptions::new().write(true).truncate(true).open(path)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    };
+    put(bytes).inspect_err(|_| {
+        let _ = put(&old);
+    })
 }
 
 /// Give `tmp` the DACL `original` has — its explicit entries, and whether it
@@ -1092,6 +1191,19 @@ pub fn write_target_size(root: &Path, args: &Value) -> Option<Option<u64>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
         Err(_) => None,
     }
+}
+
+/// The refusal of a `write_file` call that was to create a file, once there is
+/// one by that name after all — saved by the user, say, while the card that
+/// called it new waited for an answer. `None` when there still isn't.
+pub fn created_meanwhile(root: &Path, args: &Value) -> Option<McpCallResult> {
+    write_target_size(root, args)??;
+    let rel = args.get("path")?.as_str()?;
+    Some(err(format!(
+        "`{}` didn't exist when this write was proposed and does now, so nothing was \
+         written. Read it before deciding whether to change it.",
+        display_rel(rel)
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -2699,6 +2811,44 @@ mod tests {
         assert_eq!(fs::metadata(&env).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
+    /// The same for a Linux ACL: `bob` may read the file and its group may
+    /// not. The mode alone reads `0640` (the ACL's mask), which gave the
+    /// group a file that kept it out, and bob nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn writes_keep_a_linux_acl() {
+        use std::os::unix::fs::PermissionsExt;
+        const ACL: &str = "system.posix_acl_access";
+        let (_d, root) = workspace();
+        let path = root.join("shared.txt");
+        fs::write(&path, "old\n").unwrap();
+        // Version 2, then tag, permissions and id: the owner, user 1234, the
+        // group, the mask and everyone else.
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in [
+            (0x01u16, 6u16, u32::MAX),
+            (0x02, 4, 1234),
+            (0x04, 0, u32::MAX),
+            (0x10, 4, u32::MAX),
+            (0x20, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(perm.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        if xattr::set(&path, ACL, &acl).is_err() {
+            return; // a filesystem without ACLs
+        }
+        xattr::set(&path, "user.note", b"kept").unwrap();
+
+        let w = dispatch_write_file(&root, &json!({ "path": "shared.txt", "content": "new\n" }));
+        assert!(!w.is_error, "{}", w.content_text);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        assert_eq!(xattr::get(&path, ACL).unwrap(), Some(acl));
+        assert_eq!(xattr::get(&path, "user.note").unwrap().as_deref(), Some(&b"kept"[..]));
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+    }
+
     /// The Windows side of the test above: a file's own ACL — inheritance cut
     /// down to one grant, or an extra grant beside what the folder hands
     /// down — comes through an edit and a write as it was, where the new file
@@ -3019,6 +3169,35 @@ mod tests {
         );
         assert_eq!(write_target_size(&root, &json!({ "path": "../outside.txt" })), None);
         assert_eq!(write_target_size(&root, &json!({})), None);
+    }
+
+    #[test]
+    fn a_new_file_that_appeared_meanwhile_is_refused() {
+        let (_d, root) = workspace();
+        let args = json!({ "path": "notes.md", "content": "the model's" });
+        assert!(created_meanwhile(&root, &args).is_none());
+        fs::write(root.join("notes.md"), "mine").unwrap();
+        let refused = created_meanwhile(&root, &args).unwrap();
+        assert!(refused.is_error);
+        assert!(refused.content_text.contains("notes.md"), "{}", refused.content_text);
+    }
+
+    /// A UTF-8 file with a damaged byte can be read and replaced whole, never
+    /// edited: the edit would write the damage back as something else.
+    #[test]
+    fn a_damaged_utf8_file_is_read_and_replaced_but_not_edited() {
+        let (_d, root) = workspace();
+        let path = root.join("menu.txt");
+        let damaged = ["café, żurek\n".as_bytes(), b"\xE9\n"].concat();
+        fs::write(&path, &damaged).unwrap();
+        let read = dispatch_read_file(&root, &json!({ "path": "menu.txt" }));
+        assert!(read.content_text.contains("café, żurek"), "{}", read.content_text);
+        let edit = json!({ "path": "menu.txt", "old_text": "żurek", "new_text": "żurek — 12 zł" });
+        assert!(dispatch_edit_file(&root, &edit).is_error);
+        assert_eq!(fs::read(&path).unwrap(), damaged);
+        let whole = json!({ "path": "menu.txt", "content": "café, żurek\né\n" });
+        assert!(!dispatch_write_file(&root, &whole).is_error);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "café, żurek\né\n");
     }
 
     // ---- reading -------------------------------------------------------

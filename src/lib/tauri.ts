@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { activeProfileId } from "@/lib/profiles";
 import type {
   AdminEvent,
   Agent,
@@ -1390,12 +1391,12 @@ export function libraryAddLink(url: string): Promise<LibraryItemMeta> {
         url,
       }),
     );
-  return invoke("library_add_link", { url });
+  return invoke("library_add_link", { url, profile: activeProfileId() });
 }
 
 export function libraryRefreshLink(id: string): Promise<LibraryItemMeta> {
   if (!isTauri) return Promise.reject(new Error("library_refresh_link requires the Tauri runtime"));
-  return invoke("library_refresh_link", { id });
+  return invoke("library_refresh_link", { id, profile: activeProfileId() });
 }
 
 export function libraryDeleteItems(ids: string[]): Promise<void> {

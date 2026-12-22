@@ -1081,7 +1081,7 @@ lists them. Open any model, on any connection, for its **Model settings**
 - **Built-in engine** (§1.1) — the installed models (with **New chat**,
   except embedding models), downloads with **Pause**, **Resume** and
   **Cancel**, a paused or interrupted download listed with **Resume** and
-  **Remove** (which deletes its partial files), **Recommended for this
+  **Remove** (which deletes its partial files, never an installed model), **Recommended for this
   machine** (a curated list over Lemonade's own catalog, with the fit badges
   of §15.1 and the top pick marked), and **Add from Hugging Face**: paste a
   GGUF repository or its link, pick one of its quantizations by size and fit,
@@ -1746,7 +1746,8 @@ stops early. Both searches also give up after looking at 50,000 entries.
 The four that change files ask you first, unless you've allowed that tool
 for the chat. The consent card shows the change itself rather than raw
 arguments: the contents of a write — saying whether it creates a new file
-or replaces an existing one, and how big that one is — a `-`/`+` diff for
+or replaces an existing one, and how big that one is; a new file isn't
+written if one by that name has appeared before you answer — a `-`/`+` diff for
 an edit, `from → to` for a move, and a red warning for a deletion. The
 path is shown in full. In a diff, runs of unchanged lines are folded down
 to three lines of context around each change, and when an edit adds or
@@ -1785,8 +1786,11 @@ Writes and edits replace the file rather than rewriting it in place. A
 file that is also hard-linked from elsewhere — a pnpm or uv package store,
 say — gets its own new copy, and the other links keep the old contents;
 a write that fails partway leaves the old file intact. Permissions carry
-over (a script stays executable; on Windows a file's own access rules are
-copied to the new copy), and a read-only file is refused.
+over: a script stays executable, a file's own access rules are copied to
+the new copy, and on Linux and macOS so are its owner and group. Where
+your account can't hand those over — another user's file you may only write
+to — the file is rewritten in place after all, or refused if it is also
+hard-linked from elsewhere. A read-only file is refused.
 
 The text encoding is preserved too. Files that aren't UTF-8 —
 Windows-1250 or another legacy code page, or UTF-16 with a byte-order mark
@@ -1796,7 +1800,8 @@ only the edited text changes. A legacy encoding is recognised from the
 file's contents, so it is a best guess, and `read_file` tells the model
 which one it used. A change the encoding can't store (an emoji in a
 Windows-1250 file) is refused rather than written as `?`, and a file that
-doesn't decode cleanly can be read but not edited.
+doesn't decode cleanly — a UTF-8 one with a damaged byte, say — can be read
+or replaced whole but not edited.
 
 The tools run inside Loach, but what they read becomes part of the
 conversation: with a cloud provider, those file contents are sent to it
