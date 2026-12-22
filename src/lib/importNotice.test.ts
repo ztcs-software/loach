@@ -21,9 +21,11 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
   library_items: 0,
   library_datasets: 0,
   agents: 0,
+  routines: 0,
   mcp_disabled: [],
   mcp_renamed: [],
   provider_urls_kept: [],
+  routines_disabled: [],
   ...fields,
 });
 
@@ -37,6 +39,12 @@ describe("importNoticeText", () => {
     expect(text).toMatch(/2 MCP servers were imported switched off \(files, github\)/);
     expect(text).toMatch(/Settings → MCP/);
     expect(importNoticeText(stats({ mcp_disabled: ["files"] }))).toMatch(/^1 MCP server was .* Turn it on/);
+  });
+
+  it("names the routines that came back off", () => {
+    const text = importNoticeText(stats({ routines_disabled: ["Morning briefing", "Backup check"] }))!;
+    expect(text).toMatch(/2 routines were imported switched off \(Morning briefing, Backup check\)/);
+    expect(text).toMatch(/Turn them on in Routines/);
   });
 
   it("mentions renames and the connections whose address was kept", () => {

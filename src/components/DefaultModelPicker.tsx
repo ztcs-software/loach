@@ -32,6 +32,7 @@ export function DefaultModelPicker({
   onChange,
   unpinnedLabel = DEFAULT_MODEL_LABEL,
   unpinnedHint = "from Settings",
+  allowUnpinned = true,
 }: {
   provider: ProviderId | null;
   model: string | null;
@@ -39,6 +40,9 @@ export function DefaultModelPicker({
   onChange: (provider: ProviderId | null, model: string | null) => void;
   unpinnedLabel?: string;
   unpinnedHint?: string;
+  /** Offer the unpinned choice. Off where a model is required (a routine):
+   *  `unpinnedLabel` then only says none is picked yet. */
+  allowUnpinned?: boolean;
 }) {
   const { groups, loading, refresh } = useProviderModels();
   // As the chat header's model button names it: the connection's name.
@@ -80,12 +84,17 @@ export function DefaultModelPicker({
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </DropdownMenuItem>
         </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onChange(null, null)}>
-          <Check className={cn("h-4 w-4 shrink-0", pinned && "opacity-0")} />
-          {unpinnedLabel}
-          <span className="ml-auto pl-3 text-xs text-foreground/45">{unpinnedHint}</span>
-        </DropdownMenuItem>
+        {/* Each connection's group brings its own separator. */}
+        {allowUnpinned && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onChange(null, null)}>
+              <Check className={cn("h-4 w-4 shrink-0", pinned && "opacity-0")} />
+              {unpinnedLabel}
+              <span className="ml-auto pl-3 text-xs text-foreground/45">{unpinnedHint}</span>
+            </DropdownMenuItem>
+          </>
+        )}
         {groups.map((g) => (
           <Fragment key={g.connection.id}>
             <DropdownMenuSeparator />

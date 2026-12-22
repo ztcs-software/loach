@@ -37,7 +37,7 @@ use crate::stream::{CutOff, StreamEvent, StreamRegistry, SubTextTo};
 pub(crate) use context::Budget;
 pub(crate) use delegate::Delegation;
 pub(crate) use history::replay;
-pub use policy::{check_fields, check_ref, screen_skills, Policy, MAX_ROUNDS_LIMIT};
+pub use policy::{check_fields, check_ref, screen_skills, Policy, BUILTIN_PREFIX, MAX_ROUNDS_LIMIT};
 
 /// A tool call the model asked for, in Loach's terms.
 pub(crate) struct ToolRequest {
@@ -470,6 +470,7 @@ async fn delegate<W: Wire>(
                 via: Some(&sub.name),
                 parent: Some(event_id),
                 skills: Some(&sub.skills),
+                unattended: r.tool_ctx.unattended,
             };
             let budget = Budget::new(sub.params.num_ctx, sub.params.max_tokens, tools_chars(&sub.tools));
             let sub_run = Run {
@@ -519,6 +520,7 @@ async fn delegate<W: Wire>(
             attachments: Vec::new(),
             denied: false,
             timed_out: false,
+            unattended: false,
         },
     );
     Some(cap_tool_text(&content, MAX_TOOL_RESULT_BYTES))
@@ -571,6 +573,7 @@ fn unknown_tool(r: &Run<'_>, event_id: &str, call: &ToolRequest) -> String {
             attachments: Vec::new(),
             denied: false,
             timed_out: false,
+            unattended: false,
         },
     );
     msg

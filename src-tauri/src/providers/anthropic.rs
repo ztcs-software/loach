@@ -639,6 +639,7 @@ pub async fn chat_stream(
         via: None,
         parent: None,
         skills: None,
+        unattended: req.unattended,
     };
     let tools_json = tools_json(&req.tools);
     let messages = build_messages(&req, tools_json.is_some());

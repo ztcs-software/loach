@@ -714,6 +714,29 @@ it in **Settings → MCP** and turn off **Ask before
 each tool call**; to re-enable prompts for tools you answered "Always
 allow" for, use **Ask again for all** in the same editor and save.
 
+### A routine didn't run
+
+**Problem.** A routine's time passed and nothing happened.
+
+**Solution.** Open **More → Routines** and check the card, then **Runs** in
+its menu, which says why a run was skipped or failed:
+
+- **Loach has to be running.** Closing the window quits it on Windows and
+  Linux. Turn on **Settings → General → Keep running when closed** to keep it
+  in the tray. A sleeping computer runs nothing. A missed run catches up once
+  Loach is back, unless **If Loach wasn't running** is set to **Skip it**.
+- **It's switched off or paused.** A routine from a backup usually comes back
+  switched off, and one set to run once switches itself off afterwards.
+  **Resume** at the top of the page ends a pause.
+- **Loach hasn't been unlocked** since it started. With an app lock set,
+  nothing runs before the first unlock.
+- **Another reply was being written.** The run waits for it.
+- **Its agent, Space or model is gone.** Pick another one under **Run as**.
+
+A run marked **Needs attention** did run, but the model asked for a tool that
+needs your approval, and the call was refused. Set **Tools that need
+approval** to **Wait for me** under **Behaviour** to answer it yourself.
+
 ### "Paused at this chat's limit of tool rounds"
 
 **Problem.** A reply ends with this note and a **Continue** button while
@@ -1254,7 +1277,9 @@ Markdown is not an import source; paste it into another chat with
 **Import context** instead.
 
 An "unsupported export schema" error means the backup was made by a newer
-Loach than the one restoring it: `'loach/v3'` by 1.8 or later, which an
+Loach than the one restoring it: `'loach/v4'` by 2.0 or later, which an
+older version can't restore with its connections and routines,
+`'loach/v3'` by 1.8 or later, which an
 older version can't restore with its agents, and `'loach/v2'` by 1.6 or
 later, which 1.5 and older can't restore with its Library. Update Loach
 first; newer versions still restore older backups.
@@ -1266,7 +1291,7 @@ first; newer versions still restore older backups.
 **Solution.** By design. **Remove my data** (under **Settings → Data →
 Erase & Reset**) removes chats (with the skills loaded in them), folders,
 Spaces (with their sources and memories), your Library, global memories,
-snippets, snippet variables, agents and MCP servers, but keeps app settings and
+snippets, snippet variables, agents, routines and MCP servers, but keeps app settings and
 your stored API key. To clear settings, the key and the app lock as well,
 use **Factory reset** instead.
 

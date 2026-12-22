@@ -359,6 +359,7 @@ pub async fn chat_stream(
         via: None,
         parent: None,
         skills: None,
+        unattended: req.unattended,
     };
 
     // Defense-in-depth SSRF guard. The shared HTTP client is intentionally

@@ -5,6 +5,7 @@ import type {
   Agent,
   AgentFields,
   AgentUsage,
+  ClaimedRoutineRun,
   ImportedAgent,
   BuiltinToolInfo,
   ChatLabel,
@@ -45,6 +46,10 @@ import type {
   RagDocRef,
   RagSearchResult,
   RetrievalMode,
+  Routine,
+  RoutineFinishStatus,
+  RoutineInput,
+  RoutineRun,
   Session,
   SkillCatalog,
   Snippet,
@@ -162,6 +167,7 @@ export function createSession(args: {
       retrieval_mode: null,
       image_scaling_json: null,
       agent_id: args.agent_id ?? null,
+      routine_id: null,
       created_at: now,
       updated_at: now,
     });
@@ -196,6 +202,7 @@ export function forkSession(args: {
       retrieval_mode: null,
       image_scaling_json: null,
       agent_id: null,
+      routine_id: null,
       created_at: now,
       updated_at: now,
     });
@@ -498,6 +505,103 @@ export function renameFolder(id: string, name: string): Promise<void> {
 export function deleteFolder(id: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
   return invoke("delete_folder", { id });
+}
+
+// ------------ routines ------------
+//
+// Saved prompts sent on a schedule while Loach runs. The backend keeps the
+// clock and the run history; the renderer polls `claimDueRoutines` and sends
+// each claimed run's prompt into the chat the backend made for it. See
+// `src-tauri/src/routines/mod.rs`.
+
+/** Every routine, oldest first, each with its newest run. */
+export function listRoutines(): Promise<Routine[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("routines_list");
+}
+
+/** Create a routine (no `id`) or update one. Rejects with a message to show
+ *  when the input can't be saved. */
+export function saveRoutine(input: RoutineInput): Promise<Routine> {
+  if (!isTauri) {
+    const now = Date.now();
+    return notInTauri<Routine>({
+      ...input,
+      id: input.id ?? mockId("mock-routine"),
+      workspace_root: null,
+      session_id: null,
+      folder_id: null,
+      next_run_at: null,
+      created_at: now,
+      updated_at: now,
+      last_run: null,
+    });
+  }
+  return invoke("routine_save", { input });
+}
+
+/** Delete a routine and its run history. Its chats stay as ordinary chats. */
+export function deleteRoutine(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("routine_delete", { id });
+}
+
+/** Switch a routine on or off. Resolves to it as saved, or null when it no
+ *  longer exists. */
+export function setRoutineEnabled(id: string, enabled: boolean): Promise<Routine | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("routine_set_enabled", { id, enabled });
+}
+
+/** Pick the folder a routine's run chats get, in the native picker. Resolves
+ *  to the stored path, or null when the user cancels. As with a chat's,
+ *  there's no "set this path" wrapper: see `pickSessionWorkspace`. */
+export function pickRoutineFolder(id: string): Promise<string | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("routine_pick_folder", { id });
+}
+
+/** Take a routine's folder away. */
+export function clearRoutineFolder(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("routine_clear_folder", { id });
+}
+
+/** A routine's runs, newest first (50 unless `limit` says otherwise). */
+export function listRoutineRuns(routineId: string, limit?: number): Promise<RoutineRun[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("routine_runs", { routineId, limit: limit ?? null });
+}
+
+/** The renderer's poll. Every call counts towards Loach watching the clock;
+ *  only one with `idle` (a reply could start now) claims what's due. */
+export function claimDueRoutines(idle: boolean): Promise<ClaimedRoutineRun[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("routines_claim_due", { idle });
+}
+
+/** Start a run of a routine now, whatever its schedule. */
+export function runRoutineNow(id: string): Promise<ClaimedRoutineRun> {
+  if (!isTauri) return Promise.reject(new Error("Routines run only in the Loach app."));
+  return invoke("routine_run_now", { id });
+}
+
+/** Record how a run ended. Resolves to the run, or null when it wasn't
+ *  running any more (a reload marked it interrupted). */
+export function finishRoutineRun(
+  runId: string,
+  status: RoutineFinishStatus,
+  detail?: string,
+): Promise<RoutineRun | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("routine_finish_run", { runId, status, detail: detail ?? null });
+}
+
+/** Mark runs an earlier window left running as interrupted. Called once at
+ *  startup; resolves to how many it marked. */
+export function reconcileRoutines(): Promise<number> {
+  if (!isTauri) return notInTauri(0);
+  return invoke("routines_reconcile");
 }
 
 // ------------ messages ------------
@@ -882,8 +986,8 @@ export function securityClear(args?: {
   return invoke("security_clear", { args: args ?? {} });
 }
 
-/** Subscribe to the window being closed on macOS, where that only hides it
- *  (`lib.rs`) — Loach stays in the Dock instead of quitting. */
+/** Subscribe to the window being closed where that only hides it (`lib.rs`):
+ *  always on macOS, elsewhere with `close_to_tray` on. */
 export async function onWindowCloseHidden(cb: () => void): Promise<UnlistenFn> {
   if (!isTauri) return (() => undefined) as UnlistenFn;
   return listen("window://close-hidden", () => cb());
@@ -894,6 +998,13 @@ export async function onWindowCloseHidden(cb: () => void): Promise<UnlistenFn> {
 export async function onWindowHiding(cb: () => void): Promise<UnlistenFn> {
   if (!isTauri) return (() => undefined) as UnlistenFn;
   return listen("window://hiding", () => cb());
+}
+
+/** A routine's notification was clicked, or Routines picked in the tray's
+ *  menu: show the run's chat, or the Routines page without one. */
+export async function onRoutinesOpen(cb: (sessionId: string | null) => void): Promise<UnlistenFn> {
+  if (!isTauri) return (() => undefined) as UnlistenFn;
+  return listen<string | null>("routines://open", (e) => cb(e.payload));
 }
 
 // ------------ host hardware ------------

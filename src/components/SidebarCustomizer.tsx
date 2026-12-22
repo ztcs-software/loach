@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Archive,
   Bot,
+  CalendarClock,
   Check,
   Cpu,
   GripVertical,
@@ -34,6 +35,7 @@ export const NAV_ITEMS: Record<NavId, { label: string; icon: LucideIcon; section
   models: { label: "Models", icon: Cpu, section: "models" },
   snippets: { label: "Snippets", icon: SquareTerminal, section: "snippets" },
   arena: { label: "Arena", icon: Swords, section: "arena" },
+  routines: { label: "Routines", icon: CalendarClock, section: "routines" },
   archive: { label: "Archive", icon: Archive },
 };
 

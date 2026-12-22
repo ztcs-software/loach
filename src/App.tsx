@@ -45,6 +45,9 @@ const ModelsLibrary = lazy(() =>
 const ArenaView = lazy(() =>
   import("@/components/ArenaView").then((m) => ({ default: m.ArenaView })),
 );
+const RoutinesView = lazy(() =>
+  import("@/components/RoutinesView").then((m) => ({ default: m.RoutinesView })),
+);
 import { LockScreen } from "@/components/LockScreen";
 const Onboarding = lazy(() =>
   import("@/components/Onboarding").then((m) => ({ default: m.Onboarding })),
@@ -70,6 +73,7 @@ function warmLazyChunks() {
   void import("@/components/ModelSettingsView");
   void import("@/components/ModelsLibrary");
   void import("@/components/ArenaView");
+  void import("@/components/RoutinesView");
   void import("@/components/Onboarding");
   void import("@/components/CodeCanvas");
 }
@@ -89,6 +93,7 @@ import { useMcpStore } from "@/stores/mcpStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { chatCancelAll, modelPreload, ollamaStart, onEngineStatus } from "@/lib/tauri";
 import { useEngineStore } from "@/stores/engineStore";
+import { showImportNotice } from "@/lib/importNotice";
 import { logger } from "@/lib/logger";
 import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
@@ -103,6 +108,7 @@ import { useSpaceStore } from "@/stores/spaceStore";
 import { useSecurityStore, lockUntilHydrated } from "@/stores/securityStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useAutoLock } from "@/lib/autoLock";
+import { useRoutineRunner } from "@/lib/useRoutineRunner";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { useProfileStore } from "@/stores/profileStore";
@@ -210,6 +216,17 @@ export default function App() {
   // until a lock is configured AND the user has opted into a trigger, so
   // it costs nothing for the installs that never set a lock up.
   useAutoLock();
+
+  // Routines: ask the backend for due runs and start them, once the chats
+  // and settings a send reads have loaded. Here, above the lock screen, so a
+  // lock re-engaged mid-session doesn't stop them.
+  useRoutineRunner(chatsHydrated && settingsHydrated);
+
+  // What an import just changed, from the page before its reload. Only once
+  // unlocked: every launch starts locked, and that clears the toasts.
+  useEffect(() => {
+    if (securityHydrated && unlocked) showImportNotice();
+  }, [securityHydrated, unlocked]);
 
   // Locking ends a Private Chat session the way closing it does. The
   // overlay unmounts behind the lock screen anyway; keeping its transcript
@@ -598,6 +615,12 @@ export default function App() {
             <ErrorBoundary key="arena" name="Arena">
               <Suspense fallback={<ViewLoading />}>
                 <ArenaView />
+              </Suspense>
+            </ErrorBoundary>
+          ) : sidebarTab === "routines" ? (
+            <ErrorBoundary key="routines" name="Routines">
+              <Suspense fallback={<ViewLoading />}>
+                <RoutinesView />
               </Suspense>
             </ErrorBoundary>
           ) : (

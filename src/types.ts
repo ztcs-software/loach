@@ -125,8 +125,128 @@ export interface Session {
    *  system prompt at send time; the backend reads its tool list and round
    *  limit from here every turn. See `src/lib/agents.ts`. */
   agent_id: string | null;
+  /** The routine whose run created this chat, or null for any other chat.
+   *  See `Routine`. */
+  routine_id: string | null;
   created_at: number;
   updated_at: number;
+}
+
+/** When a routine runs (`src-tauri/src/routines/schedule.rs`). Times are
+ *  the machine's local wall-clock time. */
+export type RoutineSchedule =
+  /** Only on Run now. */
+  | { kind: "manual" }
+  /** Once, at a local date and time: `"2026-12-24T09:00"`. */
+  | { kind: "once"; at: string }
+  /** At each time (`"08:00"`) on each ISO weekday (Monday 1 to Sunday 7;
+   *  empty means every day). */
+  | { kind: "times"; times: string[]; days: number[] }
+  /** Every `minutes` (15 to 1440), counted from when it was created. */
+  | { kind: "interval"; minutes: number };
+
+/** A chat per run, or one chat every run appends to. */
+export type RoutineOutput = "new_chat" | "same_chat";
+/** What a tool call that needs approval does in a run: skipped at once, or
+ *  waits for the user. */
+export type RoutineApprovals = "skip" | "wait";
+/** What a run missed while Loach wasn't running does: one catch-up run, or
+ *  nothing. */
+export type RoutineCatchUp = "once" | "skip";
+export type RoutineNotify = "always" | "problems" | "never";
+/** How a run can end, as the renderer reports it (`routine_finish_run`). */
+export type RoutineFinishStatus = "succeeded" | "needs_attention" | "failed" | "cancelled" | "timed_out";
+export type RoutineRunStatus = "running" | "skipped" | "interrupted" | RoutineFinishStatus;
+
+/** One run of a routine, or a scheduled time it skipped. */
+export interface RoutineRun {
+  id: string;
+  routine_id: string;
+  /** The run's chat; null for a skipped time. */
+  session_id: string | null;
+  trigger: "scheduled" | "catch_up" | "manual";
+  /** The time it was for (ms); null for a manual run. */
+  scheduled_for: number | null;
+  started_at: number;
+  finished_at: number | null;
+  status: RoutineRunStatus;
+  detail: string | null;
+}
+
+/** A saved prompt Loach sends on a schedule while it runs. See
+ *  `src-tauri/src/db/routines.rs`. */
+export interface Routine {
+  id: string;
+  name: string;
+  /** Icon key from the agent icon set (`src/lib/agents.ts`). */
+  icon: string;
+  /** Sent as the run's user message. `{{LAST_RUN}}` becomes the last
+   *  successful run's date and time; the date placeholders are filled as a
+   *  chat's. */
+  prompt: string;
+  provider: ProviderId;
+  model: string;
+  agent_id: string | null;
+  space_id: string | null;
+  /** The folder run chats get. Set only through the native picker
+   *  (`pickRoutineFolder`); null falls back to the agent's. */
+  workspace_root: string | null;
+  /** The run chat's Thinking switch; null for the model's default. */
+  think: boolean | null;
+  schedule: RoutineSchedule;
+  enabled: boolean;
+  output: RoutineOutput;
+  /** The `same_chat` chat. */
+  session_id: string | null;
+  /** The sidebar folder run chats are filed in. */
+  folder_id: string | null;
+  /** Run chats kept before older ones are archived; 0 keeps all. */
+  keep_runs: number;
+  approvals: RoutineApprovals;
+  catch_up: RoutineCatchUp;
+  notify: RoutineNotify;
+  time_limit_min: number;
+  /** When it next comes due (ms); null for none. */
+  next_run_at: number | null;
+  template_id: string | null;
+  created_at: number;
+  updated_at: number;
+  /** The newest run, if any. */
+  last_run: RoutineRun | null;
+}
+
+/** A routine as the editor saves it: no `id` creates one. */
+export interface RoutineInput {
+  id?: string;
+  name: string;
+  icon: string;
+  prompt: string;
+  provider: ProviderId;
+  model: string;
+  agent_id: string | null;
+  space_id: string | null;
+  think: boolean | null;
+  schedule: RoutineSchedule;
+  enabled: boolean;
+  output: RoutineOutput;
+  keep_runs: number;
+  approvals: RoutineApprovals;
+  catch_up: RoutineCatchUp;
+  notify: RoutineNotify;
+  time_limit_min: number;
+  template_id: string | null;
+}
+
+/** A run the renderer is to start: send `prompt` into `session`. */
+export interface ClaimedRoutineRun {
+  run: RoutineRun;
+  routine_name: string;
+  prompt: string;
+  /** The run's chat, created by the backend: new, or the routine's own. */
+  session: Session;
+  /** The sidebar folder `session` is filed in, possibly just created. */
+  folder: Folder;
+  time_limit_min: number;
 }
 
 /** A saved agent (Agents & Skills → Agents). Built-in agents aren't rows —
@@ -511,6 +631,9 @@ export interface ToolCallRecord {
   denied?: boolean;
   /** With `denied`: nobody answered the prompt before it timed out. */
   timed_out?: boolean;
+  /** With `denied`: refused unasked, as an unattended routine run that
+   *  skips approvals does with a call that needs one. */
+  unattended?: true;
   /** `write_file` only: size of the file the write replaces, or `null`
    *  when it creates one. Absent on records saved before it existed. */
   existing_bytes?: number | null;
@@ -658,6 +781,9 @@ export interface ChatRequest {
    *  first tool call. The backend refuses one naming an agent the chat
    *  couldn't delegate to anyway. */
   delegate_first?: UserDelegation;
+  /** The routine run this turn is: the backend reads the run's approval
+   *  rule by it. An id, never the rule itself. */
+  routine_run?: string;
 }
 
 /** A task the user hands a sub-agent: the agent by name, and the task. */
@@ -748,6 +874,8 @@ export type StreamEvent =
       denied?: boolean;
       /** With `denied`: the prompt timed out unanswered. */
       timed_out?: boolean;
+      /** With `denied`: an unattended routine run refused it unasked. */
+      unattended?: boolean;
     };
 
 export type ThemeChoice = "light" | "dark" | "system";
@@ -901,6 +1029,13 @@ export interface Settings {
    *  beside other tools only, for the model to ask the user something
    *  partway through a reply. On by default. */
   ask_user_enabled: boolean;
+  /** Routines → Pause all: no routine runs while it's on, and what came due
+   *  meanwhile follows each routine's catch-up rule once it's off. */
+  routines_paused: boolean;
+  /** Settings → General (not on macOS, which always does it): closing the
+   *  window keeps Loach running in the tray, so routines go on, instead of
+   *  quitting. Read by the backend on each close. Off by default. */
+  close_to_tray: boolean;
   /** How long Ollama keeps the resolved model resident in VRAM after each
    *  request (the `keep_alive` field). The default `"5m"` matches Ollama's
    *  own idle-unload timeout; longer values (or `"-1"` = until unloaded)
@@ -1010,6 +1145,8 @@ export const DEFAULT_SETTINGS: Settings = {
   search_chats_enabled: false,
   web_search_enabled: false,
   ask_user_enabled: true,
+  routines_paused: false,
+  close_to_tray: false,
   ollama_keep_alive: "5m",
   default_num_ctx: 16384,
   thinking_default: true,
@@ -1300,6 +1437,7 @@ export interface ImportStats {
   library_items: number;
   library_datasets: number;
   agents: number;
+  routines: number;
   /** MCP servers brought back switched off: stdio ones waiting for this
    *  install's consent, and hosts that couldn't be screened. */
   mcp_disabled: string[];
@@ -1308,6 +1446,8 @@ export interface ImportStats {
   /** Connections whose base URL the backup would have changed, kept as they
    *  are because an API key is stored for them. */
   provider_urls_kept: string[];
+  /** Routines brought back switched off, by name: they weren't on here. */
+  routines_disabled: string[];
 }
 
 /** Storage usage for the Settings → Data tile, from `storage_stats`.

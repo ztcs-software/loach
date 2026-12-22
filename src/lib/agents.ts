@@ -4,6 +4,7 @@ import {
   Bot,
   Brain,
   Bug,
+  CalendarClock,
   Code,
   FlaskConical,
   Globe,
@@ -11,7 +12,9 @@ import {
   Languages,
   Lightbulb,
   ListChecks,
+  Mail,
   Microscope,
+  Newspaper,
   Palette,
   PenLine,
   Rocket,
@@ -49,6 +52,9 @@ export const AGENT_ICONS: Record<string, LucideIcon> = {
   rocket: Rocket,
   scale: Scale,
   shield: Shield,
+  newspaper: Newspaper,
+  mail: Mail,
+  "calendar-clock": CalendarClock,
 };
 
 export const DEFAULT_AGENT_ICON = "bot";

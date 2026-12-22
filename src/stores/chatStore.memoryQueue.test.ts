@@ -114,6 +114,7 @@ function session(id: string, spaceId: string | null): Session {
     retrieval_mode: null,
     image_scaling_json: null,
     agent_id: null,
+    routine_id: null,
     created_at: 0,
     updated_at: 0,
   };

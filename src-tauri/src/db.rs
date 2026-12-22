@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod library;
+pub mod routines;
 
 /// Pragmas applied to BOTH the writer connection and every pooled reader.
 /// Skipped: `journal_mode = WAL` (persisted in the file header — only the
@@ -110,8 +111,41 @@ pub struct Session {
     /// list and round limit.
     #[serde(default)]
     pub agent_id: Option<String>,
+    /// The routine whose run created this chat, or null for any other chat.
+    /// Plain text like `agent_id`: `delete_routine` clears it. See
+    /// `crate::routines`.
+    #[serde(default)]
+    pub routine_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// The columns [`session_from_row`] reads, in its order.
+const SESSION_COLUMNS: &str = "id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json, agent_id, routine_id";
+
+/// A `sessions` row selected as [`SESSION_COLUMNS`].
+fn session_from_row(r: &rusqlite::Row) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        provider: r.get(2)?,
+        model: r.get(3)?,
+        system_prompt: r.get(4)?,
+        params_json: r.get(5)?,
+        space_id: r.get(6)?,
+        pinned_at: r.get(7)?,
+        archived_at: r.get(8)?,
+        forked_from_session_id: r.get(9)?,
+        label: r.get(10)?,
+        folder_id: r.get(11)?,
+        workspace_root: r.get(12)?,
+        retrieval_mode: r.get(15)?,
+        image_scaling_json: r.get(16)?,
+        agent_id: r.get(17)?,
+        routine_id: r.get(18)?,
+        created_at: r.get(13)?,
+        updated_at: r.get(14)?,
+    })
 }
 
 /// A saved agent: instructions, an icon, optionally a model and its
@@ -1754,6 +1788,58 @@ impl Database {
             "#,
         )?;
 
+        // Routines (2.0): saved prompts sent on a schedule (`routines`), and
+        // the history of their runs. `schedule_json` is a
+        // `routines::Schedule`; `next_run_at` is UTC ms, null for a manual
+        // routine, a finished one-off or a disabled routine. A run's chat is
+        // tagged with `sessions.routine_id`, plain text like `agent_id`.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS routines (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                icon TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                agent_id TEXT,
+                space_id TEXT,
+                workspace_root TEXT,
+                think INTEGER,
+                schedule_json TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                output TEXT NOT NULL DEFAULT 'new_chat',
+                session_id TEXT,
+                folder_id TEXT,
+                keep_runs INTEGER NOT NULL DEFAULT 20,
+                approvals TEXT NOT NULL DEFAULT 'skip',
+                catch_up TEXT NOT NULL DEFAULT 'once',
+                notify TEXT NOT NULL DEFAULT 'problems',
+                time_limit_min INTEGER NOT NULL DEFAULT 15,
+                next_run_at INTEGER,
+                template_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS routine_runs (
+                id TEXT PRIMARY KEY,
+                routine_id TEXT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
+                session_id TEXT,
+                trigger TEXT NOT NULL,
+                scheduled_for INTEGER,
+                started_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                status TEXT NOT NULL,
+                detail TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_routine_runs_routine
+                ON routine_runs(routine_id, started_at DESC);
+            "#,
+        )?;
+        if !has_column(&conn, "sessions", "routine_id")? {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN routine_id TEXT;")?;
+        }
+
         Ok(())
     }
 
@@ -1916,34 +2002,8 @@ impl Database {
 
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         self.with_read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json, agent_id
-                 FROM sessions ORDER BY updated_at DESC",
-            )?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok(Session {
-                        id: r.get(0)?,
-                        title: r.get(1)?,
-                        provider: r.get(2)?,
-                        model: r.get(3)?,
-                        system_prompt: r.get(4)?,
-                        params_json: r.get(5)?,
-                        space_id: r.get(6)?,
-                        pinned_at: r.get(7)?,
-                        archived_at: r.get(8)?,
-                        forked_from_session_id: r.get(9)?,
-                        label: r.get(10)?,
-                        folder_id: r.get(11)?,
-                        workspace_root: r.get(12)?,
-                        retrieval_mode: r.get(15)?,
-                        image_scaling_json: r.get(16)?,
-                        agent_id: r.get(17)?,
-                        created_at: r.get(13)?,
-                        updated_at: r.get(14)?,
-                    })
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = conn.prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions ORDER BY updated_at DESC"))?;
+            let rows = stmt.query_map([], session_from_row)?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
     }
@@ -1981,6 +2041,7 @@ impl Database {
             retrieval_mode: None,
             image_scaling_json: None,
             agent_id: None,
+            routine_id: None,
             created_at: now,
             updated_at: now,
         })
@@ -2145,6 +2206,9 @@ impl Database {
             image_scaling_json: source.image_scaling_json,
             // The branch carries on with the same agent, like the model.
             agent_id: source.agent_id,
+            // A branch is the user's own chat, not a routine's run; the
+            // INSERT above leaves the column out too.
+            routine_id: None,
             created_at: now,
             updated_at: now,
         })
@@ -2372,35 +2436,9 @@ impl Database {
 
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         self.with_read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT id, title, provider, model, system_prompt, params_json, space_id, pinned_at, archived_at, forked_from_session_id, label, folder_id, workspace_root, created_at, updated_at, retrieval_mode, image_scaling_json, agent_id
-                 FROM sessions WHERE id = ?1",
-            )?;
-            let mut rows = stmt.query(params![id])?;
-            if let Some(r) = rows.next()? {
-                Ok(Some(Session {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    provider: r.get(2)?,
-                    model: r.get(3)?,
-                    system_prompt: r.get(4)?,
-                    params_json: r.get(5)?,
-                    space_id: r.get(6)?,
-                    pinned_at: r.get(7)?,
-                    archived_at: r.get(8)?,
-                    forked_from_session_id: r.get(9)?,
-                    label: r.get(10)?,
-                    folder_id: r.get(11)?,
-                    workspace_root: r.get(12)?,
-                    retrieval_mode: r.get(15)?,
-                    image_scaling_json: r.get(16)?,
-                    agent_id: r.get(17)?,
-                    created_at: r.get(13)?,
-                    updated_at: r.get(14)?,
-                }))
-            } else {
-                Ok(None)
-            }
+            Ok(conn
+                .query_row(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"), params![id], session_from_row)
+                .optional()?)
         })
     }
 
@@ -4243,6 +4281,17 @@ impl Database {
                 // keyring.
                 provider_connections: self.list_provider_connections()?,
                 model_settings: self.list_model_settings()?,
+                // Folders scrubbed as an agent's is. The run history stays
+                // behind, the newest run each row carries included.
+                routines: self
+                    .list_routines()?
+                    .into_iter()
+                    .map(|mut r| {
+                        r.workspace_root = None;
+                        r.last_run = None;
+                        r
+                    })
+                    .collect(),
             },
         };
         serde_json::to_writer_pretty(out, &doc)?;
@@ -4291,6 +4340,8 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM routine_runs;
+            DELETE FROM routines;
             DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
@@ -4380,8 +4431,8 @@ impl Database {
                 "INSERT INTO sessions (id, title, provider, model, system_prompt, params_json,
                                        space_id, pinned_at, archived_at, forked_from_session_id,
                                        label, folder_id, created_at, updated_at, retrieval_mode,
-                                       image_scaling_json, agent_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                       image_scaling_json, agent_id, routine_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![
                     s.id,
                     s.title,
@@ -4400,6 +4451,7 @@ impl Database {
                     s.retrieval_mode.as_deref().filter(|m| is_retrieval_mode(m)),
                     s.image_scaling_json.as_deref().and_then(normalize_image_scaling),
                     s.agent_id,
+                    s.routine_id,
                 ],
             )?;
         }
@@ -4651,6 +4703,8 @@ impl Database {
         // importing machine may not even have.
         library::restore_library(&tx, d)?;
 
+        let routines = routines::restore_routines(&tx, &d.routines, Utc::now(), &chrono::Local)?;
+
         let dropped = clear_dangling_refs(&tx)?;
         if dropped > 0 {
             tracing::warn!(
@@ -4674,9 +4728,11 @@ impl Database {
             library_items: d.library_items.len(),
             library_datasets: d.library_datasets.len(),
             agents: d.agents.len(),
+            routines,
             mcp_disabled: Vec::new(),
             mcp_renamed: Vec::new(),
             provider_urls_kept: Vec::new(),
+            routines_disabled: Vec::new(),
         };
 
         tx.commit()?;
@@ -4737,6 +4793,8 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM routine_runs;
+            DELETE FROM routines;
             DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
@@ -4810,6 +4868,8 @@ impl Database {
         tx.execute_batch(
             r#"
             DELETE FROM rag_chunks;
+            DELETE FROM routine_runs;
+            DELETE FROM routines;
             DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
@@ -4864,6 +4924,8 @@ fn clear_dangling_refs(tx: &Connection) -> Result<usize> {
          UPDATE sessions SET agent_id = NULL
           WHERE agent_id IS NOT NULL AND agent_id NOT LIKE 'builtin:%'
             AND agent_id NOT IN (SELECT id FROM agents);
+         UPDATE sessions SET routine_id = NULL
+          WHERE routine_id IS NOT NULL AND routine_id NOT IN (SELECT id FROM routines);
          UPDATE spaces SET default_agent_id = NULL
           WHERE default_agent_id IS NOT NULL AND default_agent_id NOT LIKE 'builtin:%'
             AND default_agent_id NOT IN (SELECT id FROM agents);",
@@ -4890,8 +4952,9 @@ fn clear_dangling_refs(tx: &Connection) -> Result<usize> {
 /// agents, and is there for the same reason: a 1.7 build took a v2 export
 /// with agents in it, wiped everything and restored it without them. v4
 /// (2.0) moved the provider base URLs out of settings into
-/// `provider_connections`: a 1.8 build would restore a v4 export with its
-/// providers back at the defaults and every connection but two unknown.
+/// `provider_connections`, and added model settings and routines: a 1.8 build
+/// would restore a v4 export with its providers back at the defaults, every
+/// connection but two unknown and no routines.
 pub const SNAPSHOT_SCHEMA: &str = "loach/v4";
 
 /// Whether this build can restore an export tagged `schema`. Older exports
@@ -4989,6 +5052,7 @@ struct SnapshotDataOut {
     agent_library_sources: Vec<library::LibrarySource>,
     provider_connections: Vec<ProviderConnection>,
     model_settings: Vec<ModelSettings>,
+    routines: Vec<routines::Routine>,
 }
 
 const ALL_MESSAGES_SQL: &str = "SELECT id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at
@@ -5103,6 +5167,10 @@ pub struct SnapshotData {
     /// predate them (a 1.8 Modelfile customization stays in Ollama).
     #[serde(default)]
     pub model_settings: Vec<ModelSettings>,
+    /// Routines, without their folders or run history. Empty on exports that
+    /// predate them.
+    #[serde(default)]
+    pub routines: Vec<routines::Routine>,
 }
 
 /// Row-count breakdown returned after a successful import.
@@ -5123,6 +5191,7 @@ pub struct ImportStats {
     pub library_items: usize,
     pub library_datasets: usize,
     pub agents: usize,
+    pub routines: usize,
     /// MCP servers brought back switched off (stdio awaiting consent, hosts
     /// that couldn't be screened). Filled by `import_data_with_dialog`.
     pub mcp_disabled: Vec<String>,
@@ -5132,6 +5201,9 @@ pub struct ImportStats {
     /// they are because an API key is stored for them. Filled by
     /// `import_data_with_dialog`.
     pub provider_urls_kept: Vec<String>,
+    /// Routines brought back switched off, by name: this install didn't have
+    /// them on. Filled by `import_data_with_dialog`.
+    pub routines_disabled: Vec<String>,
 }
 
 /// How much text `search_messages` keeps around a hit, in characters: the

@@ -59,6 +59,7 @@ function session(id: string, updatedAt: number, archived = false): Session {
     retrieval_mode: null,
     image_scaling_json: null,
     agent_id: null,
+    routine_id: null,
     created_at: 0,
     updated_at: updatedAt,
   };

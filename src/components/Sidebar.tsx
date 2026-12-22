@@ -38,12 +38,12 @@ import { ChatLabelDot, ChatLabelSubmenu } from "@/components/ChatLabelMenu";
 import { ChatSpaceSubmenu } from "@/components/ChatSpaceMenu";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { goToSection } from "@/lib/navigation";
 import { NAV_ITEMS, SidebarCustomizer } from "@/components/SidebarCustomizer";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { findChatLabel } from "@/lib/labels";
 import { useChatStore } from "@/stores/chatStore";
-import { useLibraryStore } from "@/stores/libraryStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -73,7 +73,7 @@ import type { Folder, Session } from "@/types";
  *   │  ▢   │  Spaces
  *   │  ▥   │  Library
  *   │  ⌘   │  Models
- *   │  ⋯   │  More ▸ Snippets, Arena, Archive
+ *   │  ⋯   │  More ▸ Snippets, Arena, Routines, Archive
  *   │      │
  *   │  ⚙   │  Settings
  *   └──────┘
@@ -107,6 +107,10 @@ export function Sidebar() {
     else openSettingsTab("archive");
   };
   const count = (id: NavId) => (id === "archive" && archivedCount > 0 ? archivedCount : undefined);
+  // A routine's run finished in a chat not opened since: runs happen in the
+  // background, so the way to them says there's something to see.
+  const routineNews = useChatStore((s) => s.sessions.some((x) => !!x.routine_id && !x.archived_at && !!s.unread[x.id]));
+  const news = (id: NavId) => id === "routines" && routineNews;
   const more = moreEntries(layout);
 
   // z-10: above the chat card's `.shell-dim`, which darkens the background
@@ -129,6 +133,7 @@ export function Sidebar() {
             label={NAV_ITEMS[id].label}
             active={NAV_ITEMS[id].section === section}
             count={count(id)}
+            news={news(id)}
             onClick={() => open(id)}
           />
         ))}
@@ -139,6 +144,7 @@ export function Sidebar() {
                 icon={MoreHorizontal}
                 label="More"
                 active={more.some((id) => NAV_ITEMS[id].section === section)}
+                news={more.some(news)}
               />
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
@@ -149,6 +155,7 @@ export function Sidebar() {
                   <DropdownMenuItem key={id} onSelect={() => open(id)} className={MORE_TILE}>
                     <Icon className="h-5 w-5" />
                     <span className="leading-none">{label}</span>
+                    {news(id) && <NewsDot className="right-2 top-2" />}
                     {n !== undefined && (
                       <span className="absolute right-1.5 top-1.5 text-2xs leading-none tabular-nums text-foreground/45">
                         {n}
@@ -212,14 +219,13 @@ export function useSection(): SidebarTab {
   return space ? "spaces" : model ? "models" : tab;
 }
 
-/** Open a section on its own page: App prioritizes viewingSpaceId and
- *  viewingModel over sidebarTab, so those are cleared, and an open dataset
- *  too, so Library lands on its list the way Spaces lands on its grid. */
-function goToSection(tab: SidebarTab) {
-  useSpaceStore.getState().setViewingSpace(null);
-  useModelsStore.getState().setViewingModel(null);
-  useLibraryStore.getState().setViewingDataset(null);
-  useUIStore.getState().setSidebarTab(tab);
+/** The accent dot of an unread chat, on a rail entry or a More tile. */
+function NewsDot({ className }: { className: string }) {
+  return (
+    <span className={cn("absolute h-1.5 w-1.5 rounded-full bg-primary", className)}>
+      <span className="sr-only">(new results)</span>
+    </span>
+  );
 }
 
 /** A rail entry: the icon on a tile, filled while its section is open, and
@@ -230,9 +236,17 @@ function RailItem({
   label,
   active = false,
   count,
+  news = false,
   className,
   ...props
-}: React.ComponentProps<"button"> & { icon: LucideIcon; label: string; active?: boolean; count?: number }) {
+}: React.ComponentProps<"button"> & {
+  icon: LucideIcon;
+  label: string;
+  active?: boolean;
+  count?: number;
+  /** Something new behind it: the accent dot. */
+  news?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -256,6 +270,7 @@ function RailItem({
         <Icon className="h-[18px] w-[18px]" />
       </span>
       <span className="leading-none">{label}</span>
+      {news && <NewsDot className="right-3 top-0.5" />}
       {count !== undefined && (
         <span className="absolute right-1 top-0.5 text-2xs leading-none tabular-nums text-foreground/45">
           {count}

@@ -248,6 +248,13 @@ export const COMMANDS: readonly CommandSpec[] = [
 
   // ----- app surfaces -----
   {
+    name: "routine",
+    description: "Open Routines, start a new one, run one now, or pause them all",
+    usage: "[new|run <name>|pause|resume]",
+    subcommands: ["new", "run", "pause", "resume"],
+    group: "App",
+  },
+  {
     name: "settings",
     description: "Open Settings",
     usage: "[tab]",

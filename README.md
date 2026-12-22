@@ -42,6 +42,7 @@ On first launch Loach offers to set up its built-in engine and a model sized for
 - **Library** - keep texts, files and web links in one place and attach them to any chat or Space. Big sources are searched by keyword, or by meaning with an optional embedding model, and each reply shows which sources it used.
 - **Memory** - Loach notes lasting facts about you as you chat, with an Undo on every change and an editor that links each fact back to its chat. Each Space keeps its own memory; global memories, which go into every chat, are opt-in.
 - **Tools** - models can call built-in tools - calculate, unit convert, text diff, hash, JSON, PDF generation and more - over several rounds in one reply, keeping a plan checklist in view on longer tasks.
+- **Routines** - send a prompt on a schedule, such as a morning briefing, a web page to watch or a weekly TODO sweep, and find each run in its own chat. They run on your computer while Loach is open, in the tray included, catch up on a run they missed, and never approve a tool call for you.
 - **Work in folders** - add a folder to a chat and the model can read, search and edit its files, sandboxed to that folder and asking before every change. Running scripts is opt-in, since a script runs as you, with access to all your files.
 - **MCP and Agent Skills** - connect Model Context Protocol servers over Streamable HTTP or as local stdio processes, and approve each tool call before it runs. Opt-in [Agent Skills](https://agentskills.io) give the model instructions and scripts to load when a task fits.
 - **Code canvas** - open any code block in a wider, resizable view that updates live as the model streams. HTML renders as a live page in an offline sandbox.
@@ -219,7 +220,7 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 
 | What | Where |
 |---|---|
-| Chats, messages, folders, spaces (instructions, reference sources, memories), the Library (texts, files, links, datasets and their search index), global memories, agents, which skills each chat has loaded, snippets, snippet variables and saved fill-ins, provider connections, each model's settings, MCP servers (including their headers and environment variables), app settings | SQLite at `<app-data-dir>/loach.db`, unencrypted |
+| Chats, messages, folders, spaces (instructions, reference sources, memories), the Library (texts, files, links, datasets and their search index), global memories, agents, routines and their run history, which skills each chat has loaded, snippets, snippet variables and saved fill-ins, provider connections, each model's settings, MCP servers (including their headers and environment variables), app settings | SQLite at `<app-data-dir>/loach.db`, unencrypted |
 | API keys (one per connection) | OS credential manager (Windows Credential Manager / Linux Secret Service / macOS Keychain) |
 | The built-in engine, its llama.cpp build and its models | Loach's local app-data folder: `%LOCALAPPDATA%\dev.loach.app\` on Windows (not the roaming profile), the app data dir below on Linux and macOS; never exported |
 | App-lock hash + hint | OS credential manager - same store, separate entry |

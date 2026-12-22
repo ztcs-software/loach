@@ -72,6 +72,13 @@ const UNANSWERED_NOTE: &str =
      Don't retry it on your own; continue without its result, or ask the user \
      whether to try again.";
 
+/// What the model is told when an unattended routine run refuses a call that
+/// needs approval: nobody could be asked. It's to carry on, and say what it
+/// would have done, so the user sees it when they read the run.
+pub(crate) const UNATTENDED_NOTE: &str =
+    "This is an unattended routine run, so nobody could approve this action and it was not run. \
+     Don't try it again; carry on without it, and say in your answer what you would have done.";
+
 /// Everything the per-call helper needs from the provider loop, bundled so
 /// both providers pass one struct instead of six references.
 pub(crate) struct ToolCallCtx<'a> {
@@ -105,6 +112,11 @@ pub(crate) struct ToolCallCtx<'a> {
     /// tool calls reach only these, and record nothing in the chat. `None`
     /// for the reply's own, which reach the chat's.
     pub skills: Option<&'a [String]>,
+    /// An unattended routine run, and how a call that needs approval is
+    /// treated in it: refused at once rather than shown as a card nobody
+    /// will answer, or left waiting on the card with a system notification.
+    /// A sub-agent's calls inherit it.
+    pub unattended: Option<crate::routines::Unattended>,
 }
 
 impl ToolCallCtx<'_> {
@@ -225,6 +237,10 @@ pub(crate) async fn execute_tool_call(
             || (builtin
                 && tool_name == crate::tools::web_search::FETCH_TOOL
                 && crate::tools::web_search::fetch_needs_approval(chat, args)));
+    // An unattended routine run that skips approvals refuses the call at
+    // once: a card would wait on nobody.
+    let skipped = approval_required && ctx.unattended == Some(crate::routines::Unattended::Skip);
+    let approval_required = approval_required && !skipped;
     // Parked before the card is announced, so an answer can never arrive
     // ahead of the entry it resolves.
     let rx = approval_required.then(|| ctx.approvals.register(ctx.stream_id, call_id));
@@ -244,8 +260,38 @@ pub(crate) async fn execute_tool_call(
             parent: ctx.parent.map(str::to_owned),
         },
     );
+    if skipped {
+        let _ = ctx.app.emit(
+            ctx.channel,
+            StreamEvent::ToolResult {
+                id: call_id.to_string(),
+                content: UNATTENDED_NOTE.to_string(),
+                is_error: true,
+                attachments: Vec::new(),
+                denied: true,
+                timed_out: false,
+                unattended: true,
+            },
+        );
+        return Some(ToolOutcome {
+            for_model: UNATTENDED_NOTE.to_string(),
+            is_error: true,
+        });
+    }
 
     if let Some(rx) = rx {
+        // Nobody is looking at a routine's run: tell them it waits.
+        if ctx.unattended.is_some() {
+            let routine = ctx.session_id.and_then(|sid| ctx.db.get_session(sid).ok().flatten()).and_then(|s| s.routine_id);
+            if let Some(routine) = routine {
+                crate::routines::notify::announce(
+                    ctx.app,
+                    routine,
+                    ctx.session_id.map(str::to_owned),
+                    crate::routines::notify::News::Waiting,
+                );
+            }
+        }
         let waiting_since = std::time::Instant::now();
         let (decision, timed_out) = select! {
             biased;
@@ -277,6 +323,7 @@ pub(crate) async fn execute_tool_call(
                         attachments: Vec::new(),
                         denied: true,
                         timed_out,
+                        unattended: false,
                     },
                 );
                 return Some(ToolOutcome {
@@ -398,6 +445,7 @@ pub(crate) async fn execute_tool_call(
             attachments,
             denied: false,
             timed_out: false,
+            unattended: false,
         },
     );
     if mutates && ctx.cancel.notified().now_or_never().is_some() {
@@ -480,6 +528,7 @@ async fn ask_user(
             // Unanswered, it reads as an approval nobody answered.
             denied: timed_out,
             timed_out,
+            unattended: false,
         },
     );
     Some(ToolOutcome { for_model: content, is_error })
@@ -673,6 +722,20 @@ pub(crate) async fn refuse_link_local_host(base_url: &str) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A routine run is named by id; whether the turn is unattended is the
+    /// backend's to read from the run's row, never the renderer's to say.
+    #[test]
+    fn a_request_names_its_routine_run_but_cannot_declare_itself_unattended() {
+        let req: ChatRequest = serde_json::from_value(serde_json::json!({
+            "stream_id": "s", "provider": "ollama", "model": "m",
+            "params": {}, "messages": [],
+            "routine_run": "run-1", "unattended": "Skip", "skip_approvals": true,
+        }))
+        .unwrap();
+        assert_eq!(req.routine_run.as_deref(), Some("run-1"));
+        assert_eq!(req.unattended, None);
+    }
 
     /// B4-06: a Stop pressed during the host screen ends it there.
     #[tokio::test]
@@ -986,6 +1049,16 @@ pub struct ChatRequest {
     /// turn anyway — `chat_stream` refuses the request otherwise.
     #[serde(default)]
     pub delegate_first: Option<crate::agent::delegate::UserDelegation>,
+    /// The routine run this turn is (`crate::routines`), when it is one: an
+    /// id, not a capability. `chat_stream` reads the run's row for its
+    /// approval rule, and only for a run still running in this chat.
+    #[serde(default)]
+    pub routine_run: Option<String>,
+    /// Nobody is watching this turn, and how a tool call that needs approval
+    /// is treated then: set by `chat_stream` from the routine run's row,
+    /// never by the renderer.
+    #[serde(skip)]
+    pub unattended: Option<crate::routines::Unattended>,
 }
 
 /// Template values for a prompt the backend builds — a sub-agent's — from

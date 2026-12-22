@@ -1362,6 +1362,8 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "search_chats_enabled",
     "web_search_enabled",
     "ask_user_enabled",
+    "routines_paused",
+    "close_to_tray",
 ];
 
 /// Whether `key` is a setting the app is allowed to write. Built-in tool
@@ -3863,6 +3865,18 @@ pub async fn chat_stream(
         };
         request.base_url = endpoint.base_url.clone();
 
+        // A routine run nobody is watching: its approval rule, from the run's
+        // row by the id the renderer named, and only for a run still running
+        // in this very chat. Anything else is an ordinary turn, whose calls
+        // ask on a card as always.
+        request.unattended = match (request.routine_run.as_deref(), request.session_id.as_deref()) {
+            (Some(run), Some(sid)) if !request.private => db.routine_run_unattended(run, sid).unwrap_or_else(|e| {
+                tracing::warn!("couldn't read routine run {run}: {e:#}");
+                None
+            }),
+            _ => None,
+        };
+
         // What the chat's agent lets this turn use, and how many tool rounds
         // it gets. Read from the chat's row, like the workspace below: the
         // renderer names the chat, never the agent. Private Chat and
@@ -4144,7 +4158,10 @@ pub async fn chat_stream(
         // The plan checklist and questions to the user, beside any other
         // tools (`tools::plan`, `tools::ask_user`).
         crate::tools::plan::offer(&db, &mut request.tools, |t| policy.allows(t));
-        crate::tools::ask_user::offer(&db, &mut request.tools, |t| policy.allows(t));
+        // Not in a routine run: nobody is there to answer.
+        if request.unattended.is_none() {
+            crate::tools::ask_user::offer(&db, &mut request.tools, |t| policy.allows(t));
+        }
         // Sub-agents, beside other tools too (`agent::delegate`) — or on
         // their own, when the user asked for one (`/delegate`).
         let asked = request.delegate_first.is_some() && !request.private && !request.no_tools;
@@ -4247,6 +4264,160 @@ pub async fn chat_cancel_all(state: State<'_, AppState>) -> Result<(), String> {
         tracing::info!("stopped {stopped} chat stream(s) left running by a reloaded window");
     }
     Ok(())
+}
+
+// ---------- routines ----------
+//
+// Saved prompts sent on a schedule while Loach runs (`crate::routines`). The
+// renderer asks `routines_claim_due` every 30 s or so; what's due comes back
+// as runs to start, each with its chat already made (`db::routines`), and
+// the renderer reports how each one ended with `routine_finish_run`.
+
+#[tauri::command]
+pub async fn routines_list(state: State<'_, AppState>) -> Result<Vec<crate::db::routines::Routine>, String> {
+    state.db.list_routines().map_err(err)
+}
+
+/// Create a routine (no `id`) or update one. Its folder is set apart, by
+/// `routine_pick_folder`.
+#[tauri::command]
+pub async fn routine_save(
+    state: State<'_, AppState>,
+    input: crate::routines::RoutineInput,
+) -> Result<crate::db::routines::Routine, String> {
+    let input = input.screened()?;
+    validate_provider(&state.db, &input.provider)?;
+    crate::agent::check_ref(&state.db, input.agent_id.as_deref())?;
+    if let Some(space_id) = input.space_id.as_deref() {
+        if state.db.get_space(space_id).map_err(err)?.is_none() {
+            return Err("That Space no longer exists.".into());
+        }
+    }
+    state.db.save_routine(input, chrono::Utc::now(), &chrono::Local).map_err(err)
+}
+
+/// Delete a routine and its run history; its chats stay as ordinary chats.
+#[tauri::command]
+pub async fn routine_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_routine(&id).map_err(err)
+}
+
+/// Switch a routine on or off. Switched on, its next run is worked out from
+/// now, so no time that passed while it was off fires.
+#[tauri::command]
+pub async fn routine_set_enabled(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<Option<crate::db::routines::Routine>, String> {
+    state
+        .db
+        .set_routine_enabled(&id, enabled, chrono::Utc::now(), &chrono::Local)
+        .map_err(err)
+}
+
+/// Pick the folder a routine's run chats get, in the native picker, as for
+/// a chat's (`pick_session_workspace`): the renderer never names a path.
+/// Returns it, or `None` when the user cancels.
+#[tauri::command]
+pub async fn routine_pick_folder(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Option<String>, String> {
+    if state.db.get_routine(&id).map_err(err)?.is_none() {
+        return Err("That routine no longer exists.".into());
+    }
+    let Some(stored) = pick_project_folder(app).await? else {
+        return Ok(None);
+    };
+    if !state.db.set_routine_workspace_root(&id, Some(&stored)).map_err(err)? {
+        return Err("That routine no longer exists.".into());
+    }
+    Ok(Some(stored))
+}
+
+/// Take a routine's folder away. Run chats that already got it keep it.
+#[tauri::command]
+pub async fn routine_clear_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.set_routine_workspace_root(&id, None).map_err(err).map(|_| ())
+}
+
+/// A routine's runs, newest first: 50 unless `limit` says otherwise.
+#[tauri::command]
+pub async fn routine_runs(
+    state: State<'_, AppState>,
+    routine_id: String,
+    limit: Option<i64>,
+) -> Result<Vec<crate::db::routines::RoutineRun>, String> {
+    let limit = limit.unwrap_or(50).clamp(1, crate::routines::RUNS_KEPT);
+    state.db.routine_runs(&routine_id, limit).map_err(err)
+}
+
+/// The renderer's poll. Every call counts towards Loach having been
+/// watching (`routines::PollClock`); only one with `idle` set (the renderer
+/// could start a reply now) claims what's due. Nothing is claimed while
+/// Routines are paused, and a pause breaks the watch, so what came due
+/// during it follows each routine's catch-up rule.
+#[tauri::command]
+pub async fn routines_claim_due(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    idle: bool,
+) -> Result<Vec<crate::db::routines::ClaimedRun>, String> {
+    let now = chrono::Utc::now();
+    let paused = state.db.get_setting("routines_paused").map_err(err)?.as_deref() == Some("true");
+    let generation = state.db.generation();
+    let since = state.routine_clock.lock().poll(now, generation, paused);
+    if paused || !idle {
+        return Ok(Vec::new());
+    }
+    // Not across a profile switch: the streak was another file's.
+    let Some(_same_file) = state.db.same_file_as(generation) else {
+        return Ok(Vec::new());
+    };
+    let claim = state.db.claim_due_routines(now, since, &chrono::Local).map_err(err)?;
+    // These never reach the renderer, which reports how the others end.
+    for run in claim.failed {
+        announce_ended(&app, &run);
+    }
+    Ok(claim.runs)
+}
+
+/// Notify the user of how `run` ended, if its routine is set to.
+fn announce_ended(app: &AppHandle, run: &crate::db::routines::RoutineRun) {
+    let news = crate::routines::notify::News::Ended { status: run.status.clone(), detail: run.detail.clone() };
+    crate::routines::notify::announce(app, run.routine_id.clone(), run.session_id.clone(), news);
+}
+
+/// Start a run of a routine now, whatever its schedule.
+#[tauri::command]
+pub async fn routine_run_now(state: State<'_, AppState>, id: String) -> Result<crate::db::routines::ClaimedRun, String> {
+    state.db.run_routine_now(&id, chrono::Utc::now(), &chrono::Local).map_err(err)
+}
+
+/// Record how a run ended: `succeeded`, `needs_attention`, `failed`,
+/// `cancelled` or `timed_out`, and notify the user if the routine is set to.
+/// `None` when the run wasn't running any more.
+#[tauri::command]
+pub async fn routine_finish_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    run_id: String,
+    status: String,
+    detail: Option<String>,
+) -> Result<Option<crate::db::routines::RoutineRun>, String> {
+    let run = state
+        .db
+        .finish_routine_run(&run_id, &status, detail, chrono::Utc::now().timestamp_millis())
+        .map_err(err)?;
+    if let Some(run) = &run {
+        announce_ended(&app, run);
+    }
+    Ok(run)
+}
+
+/// Mark runs left `running` by an earlier window as interrupted. The
+/// renderer calls this once as it starts, beside `chat_cancel_all`.
+#[tauri::command]
+pub async fn routines_reconcile(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.reconcile_routine_runs(chrono::Utc::now().timestamp_millis()).map_err(err)
 }
 
 // ---------- library ----------
@@ -5332,6 +5503,9 @@ pub async fn import_data_with_dialog(
         );
     }
 
+    let installed_routines = state.db.list_routines().map_err(err)?;
+    let routines_disabled = switch_off_imported_routines(&mut snap.data.routines, &installed_routines);
+
     // Stage 3 — apply. Stop every chat stream first (the memory extractor's
     // included), or what they still write lands in the restored data.
     // `restore_snapshot` holds the single DB mutex for the duration of the
@@ -5352,6 +5526,7 @@ pub async fn import_data_with_dialog(
     stats.mcp_disabled = switched_off;
     stats.mcp_renamed = renamed;
     stats.provider_urls_kept = kept.urls_kept;
+    stats.routines_disabled = routines_disabled;
 
     // The restore rewrote the mcp_servers table — drop any cached catalogue
     // and retire every pooled session (stdio processes included).
@@ -5386,6 +5561,31 @@ fn screen_imported_settings(settings: &mut Vec<(String, String)>) -> usize {
         }
     });
     before - settings.len()
+}
+
+/// Switch off the imported routines this install doesn't already have switched
+/// on, word for word. A routine sends its prompt with nobody watching, so a
+/// shared or crafted backup could otherwise start one, and a backup moved to
+/// a second computer would run each of them twice. One that has a folder here
+/// goes off too: the backup never carries it, and its runs would go on
+/// without. Returns the names of those that were on, without the ones
+/// `restore_routines` will leave out.
+fn switch_off_imported_routines(
+    rows: &mut [crate::db::routines::Routine],
+    installed: &[crate::db::routines::Routine],
+) -> Vec<String> {
+    let mut switched_off = Vec::new();
+    for r in rows.iter_mut().filter(|r| r.enabled) {
+        let Ok(input) = crate::routines::RoutineInput::from(&*r).screened() else { continue };
+        let runs_here = installed
+            .iter()
+            .any(|i| i.workspace_root.is_none() && crate::routines::RoutineInput::from(i) == input);
+        if !runs_here {
+            r.enabled = false;
+            switched_off.push(input.name);
+        }
+    }
+    switched_off
 }
 
 /// Imported connections as `provider_save` would have stored them: a
@@ -6233,6 +6433,37 @@ mod tests {
         // Nothing to drop is reported as nothing.
         let mut plain = McpServer { id: "row-3".into(), allowed_tools_json: Some("[]".into()), ..installed.clone() };
         assert!(!drop_imported_mcp_consent(&mut plain, &[]));
+    }
+
+    #[test]
+    fn an_imported_routine_stays_on_only_if_this_install_has_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&dir.path().join("t.db")).unwrap();
+        db.migrate().unwrap();
+        let input = serde_json::from_value::<crate::routines::RoutineInput>(serde_json::json!({
+            "name": "Briefing", "icon": "calendar-clock", "prompt": "What's on today?",
+            "provider": "ollama", "model": "m", "schedule": { "kind": "times", "times": ["08:00"], "days": [] },
+            "enabled": true, "output": "new_chat", "keep_runs": 20, "approvals": "skip", "catch_up": "once",
+            "notify": "problems", "time_limit_min": 15,
+        }))
+        .unwrap();
+        let here = db.save_routine(input, chrono::Utc::now(), &chrono::Local).unwrap();
+        let import = |file: crate::db::routines::Routine, installed: &[crate::db::routines::Routine]| {
+            let mut rows = [file];
+            let off = switch_off_imported_routines(&mut rows, installed);
+            assert_eq!(off.is_empty(), rows[0].enabled);
+            (rows[0].enabled, off)
+        };
+        let mine = std::slice::from_ref(&here);
+        assert!(import(here.clone(), mine).0, "a backup of what runs here");
+
+        assert_eq!(import(here.clone(), &[]), (false, vec!["Briefing".to_string()]), "another computer's");
+        let edited = crate::db::routines::Routine { prompt: "Something else".into(), ..here.clone() };
+        assert!(!import(edited, mine).0, "same id, another prompt");
+        let off_here = crate::db::routines::Routine { enabled: false, ..here.clone() };
+        assert!(!import(here.clone(), &[off_here]).0, "switched off here since");
+        let foldered = crate::db::routines::Routine { workspace_root: Some("C:\\code".into()), ..here.clone() };
+        assert!(!import(here.clone(), &[foldered]).0, "its folder isn't in the backup");
     }
 
     /// Line separators render as line breaks in the dialog and tag

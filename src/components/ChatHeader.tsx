@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { logger } from "@/lib/logger";
+import { goToSection } from "@/lib/navigation";
 import {
   Archive,
   ArchiveRestore,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
@@ -50,6 +52,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { isPreparingSend, useChatStore } from "@/stores/chatStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useSpaceStore } from "@/stores/spaceStore";
+import { useRoutineStore } from "@/stores/routineStore";
 import { useUIStore } from "@/stores/uiStore";
 import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
 import { labelOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
@@ -229,6 +232,20 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
     } catch (e) {
       logger.warn("fork chat failed", e);
     }
+  };
+
+  // The routine a run's chat came from: its name once the list has loaded,
+  // which a chat opened before the Routines page needs asking for.
+  const routineId = session?.routine_id ?? null;
+  const routine = useRoutineStore((s) => (routineId ? s.routines.find((r) => r.id === routineId) ?? null : null));
+  useEffect(() => {
+    if (routineId && !useRoutineStore.getState().loaded) {
+      void useRoutineStore.getState().load().catch((e) => logger.warn("couldn't list the routines", e));
+    }
+  }, [routineId]);
+  const openRoutine = () => {
+    goToSection("routines");
+    if (routine) useRoutineStore.getState().openEditor({ routine, tab: "runs" });
   };
 
   const openSourceChat = () => {
@@ -421,6 +438,17 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
             <span className="max-w-[140px] truncate">
               Forked from {forkedFromTitle}
             </span>
+          </button>
+        )}
+        {routineId && (
+          <button
+            type="button"
+            onClick={openRoutine}
+            title={routine ? `A run of the routine "${routine.name}". Open its runs` : "A routine's run. Open Routines"}
+            className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2.5 py-0.5 text-xs font-medium text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+          >
+            <CalendarClock className="h-3 w-3" />
+            <span className="max-w-[140px] truncate">{routine?.name ?? "Routine"}</span>
           </button>
         )}
         {session ? (

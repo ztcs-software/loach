@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SectionTitle, useBufferedSetting } from "./shared";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { IS_MAC } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useState } from "react";
@@ -56,6 +58,28 @@ export function GeneralTab({ open }: { open: boolean }) {
                 </div>
 
                 <Separator />
+
+                {!IS_MAC && (
+                  <>
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <Label htmlFor="settings-close-to-tray">Keep running when closed</Label>
+                        <p className="mt-1 text-xs text-foreground/50">
+                          Closing the window hides Loach in the tray, so routines keep running. Quit it from the
+                          tray icon's menu; opening Loach again brings the window back.
+                        </p>
+                      </div>
+                      <Switch
+                        id="settings-close-to-tray"
+                        checked={settings.close_to_tray}
+                        onCheckedChange={(next) => void settings.update("close_to_tray", next)}
+                        className="shrink-0"
+                      />
+                    </div>
+
+                    <Separator />
+                  </>
+                )}
 
                 <div>
                   <Label htmlFor="settings-custom-instructions">

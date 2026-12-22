@@ -9,6 +9,7 @@ mod preload;
 mod profiles;
 mod providers;
 mod rag;
+mod routines;
 mod sandbox;
 mod secrets;
 mod security;
@@ -57,6 +58,9 @@ fn is_app_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
         _ => false,
     }
 }
+
+/// The tray icon's id.
+const TRAY_ID: &str = "loach-tray";
 
 /// Hide the main window for the tray — after telling the renderer, which
 /// locks first when "Lock when minimized" is on (`autoLock.ts`), and giving
@@ -148,6 +152,9 @@ pub struct AppState {
     pub engine: Arc<engine::Engine>,
     /// The profiles there are and the open one, whose file `db` is on.
     pub profiles: Arc<profiles::Profiles>,
+    /// Whether the renderer has been polling for due routines without a
+    /// break, which tells a late run from a missed one (`routines`).
+    pub routine_clock: parking_lot::Mutex<routines::PollClock>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -187,6 +194,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Keeps the window on the app's own pages (`is_app_url`). Consulted
         // on every main-frame navigation, the window's first load included,
@@ -414,6 +422,7 @@ pub fn run() {
                 pending_agent_folder: Default::default(),
                 engine,
                 profiles: Arc::new(profiles),
+                routine_clock: Default::default(),
             };
             app.manage(state);
 
@@ -433,8 +442,9 @@ pub fn run() {
             let tray = (|| -> tauri::Result<()> {
                 let show_i = MenuItem::with_id(app, "show", "Show Loach", true, None::<&str>)?;
                 let hide_i = MenuItem::with_id(app, "hide", "Hide to tray", true, None::<&str>)?;
+                let routines_i = MenuItem::with_id(app, "routines", "Routines", true, None::<&str>)?;
                 let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&show_i, &hide_i, &quit_i])?;
+                let menu = Menu::with_items(app, &[&show_i, &hide_i, &routines_i, &quit_i])?;
 
                 // macOS menu-bar icons render as template images — single-channel
                 // masks taken from the alpha channel — so they auto-invert in
@@ -444,7 +454,7 @@ pub fn run() {
                 // black on transparent. It is 36 px tall because tray-icon draws
                 // the image 18 pt tall, so it maps 2:1 onto a Retina menu bar.
                 let _tray = {
-                    let builder = TrayIconBuilder::with_id("loach-tray")
+                    let builder = TrayIconBuilder::with_id(TRAY_ID)
                         .menu(&menu)
                         .show_menu_on_left_click(false)
                         .tooltip("Loach");
@@ -475,6 +485,7 @@ pub fn run() {
                                 hide_main_window(&w);
                             }
                         }
+                        "routines" => routines::notify::open(app, None),
                         "quit" => {
                             app.exit(0);
                         }
@@ -510,7 +521,7 @@ pub fn run() {
             // stays in the Dock, like other Mac apps; the Dock icon (the
             // `Reopen` arm below) or the tray brings it back. ⌘Q and the
             // tray's Quit still quit — they end the app without a close
-            // request. Windows and Linux keep close-means-quit.
+            // request. Windows and Linux: see the arm after this one.
             #[cfg(target_os = "macos")]
             {
                 use tauri::Emitter;
@@ -544,6 +555,34 @@ pub fn run() {
                     });
                 }
             }
+
+            // Windows and Linux: closing quits, unless the user has chosen to
+            // keep Loach in the tray (`close_to_tray`), for its routines. Only
+            // with a tray icon to come back by: without one the window would
+            // be gone, with Loach still running behind it.
+            #[cfg(not(target_os = "macos"))]
+            if let Some(window) = app.get_webview_window("main") {
+                use tauri::Emitter;
+                let w = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        let app = w.app_handle();
+                        let keep = app.try_state::<AppState>().is_some_and(|state| {
+                            matches!(state.db.get_setting("close_to_tray"), Ok(Some(v)) if v == "true")
+                        });
+                        if !keep || app.tray_by_id(TRAY_ID).is_none() {
+                            return;
+                        }
+                        api.prevent_close();
+                        // Closing used to quit, and every launch meets the app
+                        // lock: as on macOS above, a close still locks.
+                        let _ = w.emit("window://close-hidden", ());
+                        hide_main_window(&w);
+                    }
+                });
+            }
+
+            routines::notify::init(app.handle());
 
             Ok(())
         })
@@ -659,6 +698,17 @@ pub fn run() {
             commands::claim_agent_workspace,
             commands::export_agent,
             commands::import_agent,
+            commands::routines_list,
+            commands::routine_save,
+            commands::routine_delete,
+            commands::routine_set_enabled,
+            commands::routine_pick_folder,
+            commands::routine_clear_folder,
+            commands::routine_runs,
+            commands::routines_claim_due,
+            commands::routine_run_now,
+            commands::routine_finish_run,
+            commands::routines_reconcile,
             commands::set_session_agent,
             commands::set_space_default_agent,
             commands::agent_builtin_tools,

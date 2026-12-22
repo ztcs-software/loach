@@ -11,6 +11,7 @@ import {
   deleteImportGroup,
   deleteMessage,
   deleteSession,
+  finishRoutineRun,
   forkSession,
   listFolders,
   renameFolder as persistFolderName,
@@ -108,6 +109,7 @@ import {
   type Attachment,
   type ChatLabel,
   type ChatMessageIn,
+  type ClaimedRoutineRun,
   type Folder,
   type GenerationParams,
   type Message,
@@ -117,6 +119,7 @@ import {
   type PromptTemplate,
   type ProviderId,
   type ProviderKind,
+  type RoutineFinishStatus,
   type Session,
   type SpaceContext,
   type ToolApprovalDecision,
@@ -132,6 +135,7 @@ import { useLibraryStore } from "./libraryStore";
 import { anthropicNumCtx, useModelsStore } from "./modelsStore";
 import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl, suggestedModelFor } from "./providersStore";
 import { useSkillStore } from "./skillStore";
+import { useRoutineStore } from "./routineStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
 import { withPlan } from "@/lib/plan";
@@ -195,6 +199,9 @@ interface QueueTask {
   memoryScope: MemoryScope;
   /** The chat's agent has memory off: the turn is never read for facts. */
   noMemory?: true;
+  /** The routine run this turn is (`runRoutine`): its prompt isn't read for
+   *  facts or a title, and how the reply ends is reported to the backend. */
+  routineRun?: string;
 }
 
 /** The memory scope of a turn sent from `session` (see `QueueTask`). */
@@ -361,6 +368,11 @@ interface ChatState {
     attachments: Attachment[],
     opts?: { delegateTo?: string },
   ) => Promise<void>;
+  /** Start a routine run the backend claimed: show its chat (made by the
+   *  backend) without opening it, and send the prompt into it through the
+   *  normal send path. How the reply ends is reported back
+   *  (`finishRoutineRun`), including a failure to start. */
+  runRoutine: (run: ClaimedRoutineRun) => Promise<void>;
   /** Drop the trailing assistant message in `sessionId` and re-stream a
    *  fresh reply from the same preceding user turn. No-op if the chat is
    *  already busy (running or queued), if the last message isn't an
@@ -424,6 +436,101 @@ let dispatching = false;
  *  scope for the same reason as `dispatching` — it's dispatch bookkeeping, not
  *  something the UI renders. Set via `setQueueHeld`. */
 let queueHeld = false;
+
+/** A routine run in flight, by its queue task's id (`runRoutine`). Registered
+ *  before the task is dispatched, so even a reply that ends at once is
+ *  reported; settled exactly once (`settleRoutineTask`). */
+interface RoutineTask {
+  runId: string;
+  sessionId: string;
+  timeLimitMin: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** The time limit stopped it: reported as `timed_out`. */
+  timedOut: boolean;
+  /** The provider error the reply ended on, for the run's detail. */
+  error?: string;
+}
+const routineTasks = new Map<string, RoutineTask>();
+
+const ROUTINE_CUT_OFF_DETAIL = "The reply was cut off before it finished.";
+const ROUTINE_DROPPED_DETAIL = "Stopped before the reply started.";
+const ROUTINE_NOT_STARTED_DETAIL = "The run couldn't start in its chat.";
+
+/** A routine run's detail when it skipped `count` calls that needed
+ *  approval. */
+function skippedForApprovalDetail(count: number): string {
+  return count === 1
+    ? "1 action needed approval and was skipped."
+    : `${count} actions needed approval and were skipped.`;
+}
+
+/** Track a routine run's task and arm its time limit: past it, the chat's
+ *  reply is stopped and the run reported as timed out. */
+function trackRoutineTask(
+  taskId: string,
+  sessionId: string,
+  run: { runId: string; timeLimitMin: number },
+  get: Getter,
+) {
+  const tracked: RoutineTask = { ...run, sessionId, timer: null, timedOut: false };
+  tracked.timer = setTimeout(() => {
+    tracked.timedOut = true;
+    // A running reply settles through `finishRunning`; a waiting one is only
+    // evicted, so settle it here (a no-op once settled).
+    void get()
+      .cancelForSession(sessionId)
+      .finally(() => settleRoutineTask(taskId, "cancelled"));
+  }, run.timeLimitMin * 60_000);
+  routineTasks.set(taskId, tracked);
+}
+
+/** Report how a routine run's task ended, once. A cancel the time limit
+ *  caused is reported as `timed_out`. */
+function settleRoutineTask(taskId: string, status: RoutineFinishStatus, detail?: string) {
+  const tracked = routineTasks.get(taskId);
+  if (!tracked) return;
+  routineTasks.delete(taskId);
+  if (tracked.timer) clearTimeout(tracked.timer);
+  const timedOut = tracked.timedOut && status === "cancelled";
+  const final = timedOut ? "timed_out" : status;
+  const text = timedOut ? `Stopped at the ${tracked.timeLimitMin}-minute time limit.` : (detail ?? tracked.error);
+  void finishRoutineRun(tracked.runId, final, text)
+    // The Routines page shows it now, not at the poller's next tick.
+    .then(() => useRoutineStore.getState().refresh())
+    .catch((e) => logger.warn("couldn't record how a routine run ended", e));
+}
+
+/** Settle routine runs whose task left without running or finishing —
+ *  evicted from the queue by a cancel, an archive or a delete, or cancelled
+ *  while its reply was being created. The routine poller calls this before
+ *  each claim. Not while a dispatch is under way: its task is then between
+ *  the queue and `runningTask`. */
+export function sweepRoutineTasks(): void {
+  if (dispatching) return;
+  const s = useChatStore.getState();
+  for (const [taskId, tracked] of routineTasks) {
+    const alive =
+      s.runningTask?.id === taskId ||
+      s.queue.some((t) => t.id === taskId) ||
+      sendingSessions.has(tracked.sessionId);
+    if (!alive) settleRoutineTask(taskId, "cancelled", ROUTINE_DROPPED_DETAIL);
+  }
+}
+
+/** Whether a reply could start right now without waiting: nothing running,
+ *  queued, being dispatched or prepared, no compaction, and the queue not
+ *  held. The routine poller claims runs only then. */
+export function chatRunnerIdle(): boolean {
+  const s = useChatStore.getState();
+  return (
+    !s.runningTask &&
+    s.queue.length === 0 &&
+    !queueHeld &&
+    !dispatching &&
+    sendingSessions.size === 0 &&
+    !s.compactingSessionId
+  );
+}
 
 /** Least time between two showings of a sub-agent's live text. */
 const LIVE_TEXT_INTERVAL_MS = 100;
@@ -1597,6 +1704,9 @@ function finishRunning(
     if (!running || !buf || !producedContent) return null;
     // The chat's agent has memory off.
     if (running.noMemory) return null;
+    // A routine's prompt says nothing new about the user, and its reply (a
+    // digest, a page's news) is no place to learn facts from.
+    if (running.routineRun) return null;
     if (!finishedId) return null;
     // Pull the user message that triggered this turn so the extractor sees
     // both halves of the exchange. `userMsgId` was captured when the task
@@ -1637,6 +1747,8 @@ function finishRunning(
   // the model, read from its first exchange — this one, on a first reply.
   const titleJob = ((): TitleJob | null => {
     if (reason !== "done" || !running || !buf || !producedContent || !finishedId) return null;
+    // A routine's chats are titled by the backend.
+    if (running.routineRun) return null;
     if (!useSettingsStore.getState().auto_title_enabled) return null;
     const title = get().sessions.find((s) => s.id === finishedId)?.title;
     const messages = get().messages[finishedId] ?? [];
@@ -1657,6 +1769,9 @@ function finishRunning(
       replyText,
     };
   })();
+
+  // Calls an unattended routine run refused unasked: the run needs a look.
+  const skippedForApproval = buf ? buf.toolCalls.filter((c) => c.unattended).length : 0;
 
   runningBuffers = null;
 
@@ -1699,6 +1814,14 @@ function finishRunning(
       ...(unreadPatch ? { unread: unreadPatch } : {}),
     };
   });
+  if (running?.routineRun) {
+    if ((reason === "done" || reason === "cut_off") && skippedForApproval > 0) {
+      settleRoutineTask(running.id, "needs_attention", skippedForApprovalDetail(skippedForApproval));
+    } else if (reason === "done") settleRoutineTask(running.id, "succeeded");
+    else if (reason === "cut_off") settleRoutineTask(running.id, "succeeded", ROUTINE_CUT_OFF_DETAIL);
+    else if (reason === "error") settleRoutineTask(running.id, "failed");
+    else settleRoutineTask(running.id, "cancelled");
+  }
   promoteQueueHead(get, set);
 
   // Fire-and-forget memory extraction. Runs after the queue head has been
@@ -1858,6 +1981,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     if (get().activeSessionId !== sessionId) {
       set((s) => ({ unread: { ...s.unread, [sessionId]: true } }));
     }
+    settleRoutineTask(task.id, "failed", e instanceof Error ? e.message : String(e));
     return false;
   }
   // Cancelled while the placeholder was written: out of the queue but not
@@ -1973,6 +2097,8 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
         params: task.request.params,
         prompt_template: task.request.prompt_template,
         ...(task.request.delegate_first ? { delegate_first: task.request.delegate_first } : {}),
+        // Unattended: the backend reads the run's approval rule by this id.
+        ...(task.routineRun ? { routine_run: task.routineRun } : {}),
         // Lets the backend find this chat's workspace directory. Only the
         // id travels — the path is read from the session row in Rust, so
         // nothing here can widen what the filesystem tools may touch.
@@ -2076,6 +2202,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             delete existing.live;
             if (ev.denied) existing.denied = true;
             if (ev.timed_out) existing.timed_out = true;
+            if (ev.unattended) existing.unattended = true;
             // The model loaded a skill: the backend recorded it against the
             // chat, so its chip appears now rather than on the next visit.
             // The catalogue too — the chips hide names it doesn't list as
@@ -2125,6 +2252,9 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           });
           buf.content += `\n\n_⚠ ${friendly}_`;
           pendingDirty.content = true;
+          // A routine run reports what went wrong (`settleRoutineTask`).
+          const routine = routineTasks.get(task.id);
+          if (routine) routine.error = friendly;
           // Sync-flush so the error tail is visible before teardown.
           flushPendingFrame(get, set);
           // Providers emit Error and then stop without a trailing Done, so
@@ -2246,12 +2376,232 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
         },
       };
     });
+    settleRoutineTask(task.id, "failed", friendly);
     // The .finally chain on `promoteQueueHead`'s caller will re-promote
     // once the dispatch lock is released — calling it from here would
     // queue a microtask while `dispatching` is still set and the nested
     // call would silently bail.
   }
   return true;
+}
+
+/** Send `rawContent` into chat `sessionId`: the turn saved, its request
+ *  built, and the reply started or queued behind the running one. Shared by
+ *  `sendUserMessage` (the open chat, or a new one) and `runRoutine` (a
+ *  routine's chat, which stays in the background). Throws a message for the
+ *  composer when the chat can't take a send (no model, a download, a
+ *  compaction); resolves to the queued task's id, or null when nothing was
+ *  queued (the chat busy or cancelled meanwhile, its history unreadable). */
+async function sendToSession(
+  get: Getter,
+  set: Setter,
+  sessionId: string,
+  rawContent: string,
+  attachments: Attachment[],
+  opts?: { delegateTo?: string; routineRun?: { runId: string; timeLimitMin: number } },
+): Promise<string | null> {
+  const session = get().sessions.find((s) => s.id === sessionId);
+  // Removed while the picked sources above were linked.
+  if (!session) throw new Error("This chat no longer exists. Start a new one.");
+  if (!session.model) {
+    throw new Error("No model selected. Pick one from the model dropdown.");
+  }
+  // A compaction here is a generation of its own on the same model.
+  if (get().compactingSessionId === sessionId) {
+    throw new Error("This chat is being compacted. Send once that finishes.");
+  }
+  // A model chosen during onboarding is routinely still downloading when the
+  // user sends their first message — the wizard pins it and lets them carry
+  // on. Ollama answers 404 for a tag it doesn't have yet, which
+  // `formatProviderError` renders as "endpoint or model not found. Check the
+  // model name and URL": wrong, unactionable, and the first thing the app
+  // would ever say to a new user. `getLivePullFor` decides when a pull
+  // genuinely makes the model unusable — see it for why the provider and the
+  // installed set both matter.
+  const pull = getLivePullFor(session.provider, session.model);
+  if (pull) {
+    const pct = pullPercent(pull);
+    throw new Error(
+      `${session.model} is still downloading${pct === null ? "" : ` (${pct}%)`}. It'll be ready shortly.`,
+    );
+  }
+  // Nor once that download failed, was cancelled or paused — same 404
+  // otherwise.
+  const failed = getFailedPullFor(session.provider, session.model);
+  if (failed?.finished === "paused") {
+    throw new Error(`${session.model} is paused partway through downloading. Resume the download to chat with it.`);
+  }
+  if (failed) {
+    throw new Error(
+      `${session.model} didn't finish downloading${failed.error ? ` (${failed.error})` : ""}. Retry the download, or pick another model.`,
+    );
+  }
+
+  // Lazy hydration: a session other than the one loaded at startup only
+  // fetches its transcript when opened. A send can race that load (the user
+  // hits Enter the instant they switch chats), so make sure the full history
+  // is resident before appending the user message below — otherwise the
+  // `?? []` fallbacks when building the request would start from an empty
+  // transcript and silently drop the conversation's context. A freshly
+  // created session is already seeded with `[]` in newSession, so this only
+  // fetches for existing chats opened-then-sent before their load settled.
+  if (!get().messages[sessionId]) {
+    try {
+      const msgs = await listMessages(sessionId);
+      // Same guard as `select`: if the select-triggered load resolved first,
+      // keep what it installed rather than racing it back to a stale list.
+      set((s) =>
+        s.messages[sessionId]
+          ? s
+          : { messages: { ...s.messages, [sessionId]: msgs } },
+      );
+    } catch (e) {
+      logger.error("failed to load chat history before send", e);
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't open chat",
+        body: e instanceof Error ? e.message : String(e),
+      });
+      return null;
+    }
+  }
+
+  // Hard cap: at most one in-flight task per chat. If this session is
+  // already the runner or already has a waiter, drop this submit. The UI
+  // disables the send button in this state too — belt-and-suspenders.
+  //
+  // `runningTask` / `queue` only start reflecting this send at step 3,
+  // several awaits away (web-fetch alone allows 15 s per URL), and the
+  // composer re-enables the moment it optimistically clears. So a second
+  // Enter inside that window passed BOTH this check and the composer's,
+  // and dispatched a duplicate task whose history snapshot was missing the
+  // first one's reply. `sendingSessions` closes the window by claiming the
+  // session synchronously, right here, and releasing it in the `finally`
+  // once the task is queued (or the send has failed).
+  const snap = get();
+  const alreadyBusy =
+    snap.runningTask?.sessionId === sessionId ||
+    snap.queue.some((t) => t.sessionId === sessionId) ||
+    sendingSessions.has(sessionId);
+  if (alreadyBusy) return null;
+  markPreparing(set, sessionId, true);
+  const cancels = cancelCount(sessionId);
+  try {
+
+    let inlinedContent = inlineTextAttachments(rawContent, attachments);
+    const attachmentsJson = JSON.stringify(
+      attachments.map((a) => ({
+        kind: a.kind,
+        name: a.name,
+        mime: a.mime,
+        data: a.data,
+        // The original file — a PDF's preview, Save of the file itself —
+        // and the mark that the model read only part of it. This list
+        // predates both fields, so a sent PDF lost its preview and pill.
+        // Transcript listings leave `bytes` out (`omit_attachment_contents`).
+        ...(a.bytes ? { bytes: a.bytes } : {}),
+        ...(a.truncated ? { truncated: true } : {}),
+      })),
+    );
+
+    // Optional web-fetch step: pull plain-text bodies for any http(s) URLs in
+    // the user's raw prompt and append them as fenced blocks so the model has
+    // the page content as prompt context. Silent on failure — a dead link
+    // should never block the send. Off by default; opt-in in Settings.
+    //
+    // `fetchOutcomes` survives the block so the chip persistence below can
+    // build a `ToolCallRecord[]` from it and attach the same call/result
+    // chip UX the calculator and MCP tools get. Without that, web fetch
+    // was the only "tool" that ran silently — no indication in the UI
+    // that the user's prompt had been augmented with page content.
+    let fetchOutcomes: FetchOutcome[] = [];
+    {
+      const s = useSettingsStore.getState();
+      if (s.web_fetch_enabled) {
+        const urls = extractUrls(rawContent);
+        if (urls.length > 0) {
+          try {
+            fetchOutcomes = await fetchAll(urls);
+            inlinedContent = inlineFetchedPages(inlinedContent, fetchOutcomes);
+          } catch (e) {
+            // fetchAll itself never throws, but be defensive — a thrown
+            // exception here would eat the whole submit, and we'd rather
+            // send the prompt without the fetched context than not at all.
+            logger.warn("web fetch step failed", e);
+          }
+        }
+      }
+    }
+    const fetchToolRecords =
+      fetchOutcomes.length > 0 ? buildFetchToolRecords(fetchOutcomes) : [];
+
+    // 1. Persist user message.
+    const userMsg = await appendMessage({
+      session_id: sessionId,
+      role: "user",
+      content: inlinedContent,
+      attachments_json: attachmentsJson,
+    });
+    set((s) => ({
+      messages: {
+        ...s.messages,
+        [sessionId]: [...(s.messages[sessionId] ?? []), userMsg],
+      },
+    }));
+
+    // Auto-title from first user message.
+    await maybeAutoTitle(get, (p) => set(p), sessionId, rawContent);
+
+    // 2. Build the ChatRequest snapshot NOW, even if this task is going to
+    //    wait. Snapshotting at submit time freezes the prompt/history the
+    //    model will see — later edits to other messages in the session
+    //    can't retroactively change a queued request.
+    const history = get().messages[sessionId] ?? [];
+    // Drop the just-inserted user message from the ambient history; we'll
+    // re-add it as the trailing chat message so `images` is attached.
+    const trimmed = history.filter((m) => m.id !== userMsg.id);
+    const { request, preToolCalls: sourceRecords, memory } = await buildTaskRequest(
+      session,
+      sessionId,
+      trimmed,
+      inlinedContent,
+      attachments,
+    );
+    if (opts?.delegateTo) request.delegate_first = { agent: opts.delegateTo, task: inlinedContent };
+    const preToolCalls = [...fetchToolRecords, ...sourceRecords];
+
+    const task: QueueTask = {
+      id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      sessionId,
+      userMsgId: userMsg.id,
+      request,
+      preToolCalls: preToolCalls.length > 0 ? preToolCalls : undefined,
+      memoryScope: memoryScopeOf(session),
+      ...(memory ? {} : { noMemory: true as const }),
+      ...(opts?.routineRun ? { routineRun: opts.routineRun.runId } : {}),
+    };
+
+    // 3. Dispatch. If nothing is running (or mid-start) globally, start
+    //    immediately. Otherwise park in the waiting queue and let the
+    //    runner pick us up when the current task ends — `tryDirectStart`
+    //    owns the dispatch-lock claim and the trailing re-promote nudge.
+    //    Not at all when the chat was cancelled meanwhile (archived,
+    //    deleted, cleared, stopped): the user message stays, as it does
+    //    for a cancelled waiter.
+      if (cancelCount(sessionId) !== cancels) return null;
+      if (opts?.routineRun) trackRoutineTask(task.id, sessionId, opts.routineRun, get);
+      // "failed" isn't thrown on: the user's turn is saved, and a failed
+      // send would put the draft back for a resend that duplicates it.
+      if ((await tryDirectStart(task, get, set)) === "busy") {
+        set((s) => ({ queue: [...s.queue, task] }));
+      }
+      return task.id;
+  } finally {
+    // Released only once the task is visible in `runningTask`/`queue` (or
+    // the send bailed), so there is never a gap where neither the
+    // reservation nor the queue accounts for this session.
+    markPreparing(set, sessionId, false);
+  }
 }
 
 /**
@@ -2284,6 +2634,10 @@ function resetForTests() {
   replyWrites = Promise.resolve();
   lastTypingWarm = null;
   resetAutoTitleForTests();
+  for (const tracked of routineTasks.values()) {
+    if (tracked.timer) clearTimeout(tracked.timer);
+  }
+  routineTasks.clear();
 }
 export const __testing = { startTask, resetForTests, buildTaskRequest, summaryTranscript };
 
@@ -2518,6 +2872,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // take seconds) has no rows yet — deleted, that send failed on its
       // missing chat.
       if (sendingSessions.has(s.id)) continue;
+      // Nor a routine's: its run may be about to send into it (`runRoutine`),
+      // and the startup pass clears one a failed run left empty.
+      if (s.routine_id) continue;
       const count = messages[s.id]?.length ?? counts[s.id] ?? 0;
       if (count === 0) emptyIds.push(s.id);
     }
@@ -3154,205 +3511,36 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       }
     }
-    const session = get().sessions.find((s) => s.id === sessionId);
-    // Removed while the picked sources above were linked.
-    if (!session) throw new Error("This chat no longer exists. Start a new one.");
-    if (!session.model) {
-      throw new Error("No model selected. Pick one from the model dropdown.");
-    }
-    // A compaction here is a generation of its own on the same model.
-    if (get().compactingSessionId === sessionId) {
-      throw new Error("This chat is being compacted. Send once that finishes.");
-    }
-    // A model chosen during onboarding is routinely still downloading when the
-    // user sends their first message — the wizard pins it and lets them carry
-    // on. Ollama answers 404 for a tag it doesn't have yet, which
-    // `formatProviderError` renders as "endpoint or model not found. Check the
-    // model name and URL": wrong, unactionable, and the first thing the app
-    // would ever say to a new user. `getLivePullFor` decides when a pull
-    // genuinely makes the model unusable — see it for why the provider and the
-    // installed set both matter.
-    const pull = getLivePullFor(session.provider, session.model);
-    if (pull) {
-      const pct = pullPercent(pull);
-      throw new Error(
-        `${session.model} is still downloading${pct === null ? "" : ` (${pct}%)`}. It'll be ready shortly.`,
-      );
-    }
-    // Nor once that download failed, was cancelled or paused — same 404
-    // otherwise.
-    const failed = getFailedPullFor(session.provider, session.model);
-    if (failed?.finished === "paused") {
-      throw new Error(`${session.model} is paused partway through downloading. Resume the download to chat with it.`);
-    }
-    if (failed) {
-      throw new Error(
-        `${session.model} didn't finish downloading${failed.error ? ` (${failed.error})` : ""}. Retry the download, or pick another model.`,
-      );
-    }
+    await sendToSession(get, set, sessionId, rawContent, attachments, opts);
+  },
 
-    // Lazy hydration: a session other than the one loaded at startup only
-    // fetches its transcript when opened. A send can race that load (the user
-    // hits Enter the instant they switch chats), so make sure the full history
-    // is resident before appending the user message below — otherwise the
-    // `?? []` fallbacks when building the request would start from an empty
-    // transcript and silently drop the conversation's context. A freshly
-    // created session is already seeded with `[]` in newSession, so this only
-    // fetches for existing chats opened-then-sent before their load settled.
-    if (!get().messages[sessionId!]) {
-      try {
-        const msgs = await listMessages(sessionId!);
-        // Same guard as `select`: if the select-triggered load resolved first,
-        // keep what it installed rather than racing it back to a stale list.
-        set((s) =>
-          s.messages[sessionId!]
-            ? s
-            : { messages: { ...s.messages, [sessionId!]: msgs } },
-        );
-      } catch (e) {
-        logger.error("failed to load chat history before send", e);
-        useToastStore.getState().push({
-          kind: "error",
-          title: "Couldn't open chat",
-          body: e instanceof Error ? e.message : String(e),
-        });
-        return;
-      }
-    }
-
-    // Hard cap: at most one in-flight task per chat. If this session is
-    // already the runner or already has a waiter, drop this submit. The UI
-    // disables the send button in this state too — belt-and-suspenders.
-    //
-    // `runningTask` / `queue` only start reflecting this send at step 3,
-    // several awaits away (web-fetch alone allows 15 s per URL), and the
-    // composer re-enables the moment it optimistically clears. So a second
-    // Enter inside that window passed BOTH this check and the composer's,
-    // and dispatched a duplicate task whose history snapshot was missing the
-    // first one's reply. `sendingSessions` closes the window by claiming the
-    // session synchronously, right here, and releasing it in the `finally`
-    // once the task is queued (or the send has failed).
-    const snap = get();
-    const alreadyBusy =
-      snap.runningTask?.sessionId === sessionId ||
-      snap.queue.some((t) => t.sessionId === sessionId) ||
-      sendingSessions.has(sessionId);
-    if (alreadyBusy) return;
-    markPreparing(set, sessionId, true);
-    const cancels = cancelCount(sessionId);
+  runRoutine: async (claimed) => {
+    const { run, session, folder } = claimed;
+    // As for any send: a title or memory pass gives the model up.
+    cancelChatTitles();
+    cancelMemoryExtraction();
+    // The backend made the chat, and maybe its folder: list them without
+    // opening the chat, as the user may be busy in another.
+    set((s) => ({
+      sessions: [session, ...s.sessions.filter((x) => x.id !== session.id)],
+      folders: s.folders.some((f) => f.id === folder.id) ? s.folders : [...s.folders, folder].sort(byFolderName),
+    }));
+    // The date placeholders a chat's instructions get; the backend has
+    // filled `{{LAST_RUN}}`.
+    const prompt = substituteTemporalVars(claimed.prompt, temporalVars());
+    let failure: string | null = null;
     try {
-
-      let inlinedContent = inlineTextAttachments(rawContent, attachments);
-      const attachmentsJson = JSON.stringify(
-        attachments.map((a) => ({
-          kind: a.kind,
-          name: a.name,
-          mime: a.mime,
-          data: a.data,
-          // The original file — a PDF's preview, Save of the file itself —
-          // and the mark that the model read only part of it. This list
-          // predates both fields, so a sent PDF lost its preview and pill.
-          // Transcript listings leave `bytes` out (`omit_attachment_contents`).
-          ...(a.bytes ? { bytes: a.bytes } : {}),
-          ...(a.truncated ? { truncated: true } : {}),
-        })),
-      );
-
-      // Optional web-fetch step: pull plain-text bodies for any http(s) URLs in
-      // the user's raw prompt and append them as fenced blocks so the model has
-      // the page content as prompt context. Silent on failure — a dead link
-      // should never block the send. Off by default; opt-in in Settings.
-      //
-      // `fetchOutcomes` survives the block so the chip persistence below can
-      // build a `ToolCallRecord[]` from it and attach the same call/result
-      // chip UX the calculator and MCP tools get. Without that, web fetch
-      // was the only "tool" that ran silently — no indication in the UI
-      // that the user's prompt had been augmented with page content.
-      let fetchOutcomes: FetchOutcome[] = [];
-      {
-        const s = useSettingsStore.getState();
-        if (s.web_fetch_enabled) {
-          const urls = extractUrls(rawContent);
-          if (urls.length > 0) {
-            try {
-              fetchOutcomes = await fetchAll(urls);
-              inlinedContent = inlineFetchedPages(inlinedContent, fetchOutcomes);
-            } catch (e) {
-              // fetchAll itself never throws, but be defensive — a thrown
-              // exception here would eat the whole submit, and we'd rather
-              // send the prompt without the fetched context than not at all.
-              logger.warn("web fetch step failed", e);
-            }
-          }
-        }
-      }
-      const fetchToolRecords =
-        fetchOutcomes.length > 0 ? buildFetchToolRecords(fetchOutcomes) : [];
-
-      // 1. Persist user message.
-      const userMsg = await appendMessage({
-        session_id: sessionId,
-        role: "user",
-        content: inlinedContent,
-        attachments_json: attachmentsJson,
+      const taskId = await sendToSession(get, set, session.id, prompt, [], {
+        routineRun: { runId: run.id, timeLimitMin: claimed.time_limit_min },
       });
-      set((s) => ({
-        messages: {
-          ...s.messages,
-          [sessionId!]: [...(s.messages[sessionId!] ?? []), userMsg],
-        },
-      }));
-
-      // Auto-title from first user message.
-      await maybeAutoTitle(get, (p) => set(p), sessionId, rawContent);
-
-      // 2. Build the ChatRequest snapshot NOW, even if this task is going to
-      //    wait. Snapshotting at submit time freezes the prompt/history the
-      //    model will see — later edits to other messages in the session
-      //    can't retroactively change a queued request.
-      const history = get().messages[sessionId] ?? [];
-      // Drop the just-inserted user message from the ambient history; we'll
-      // re-add it as the trailing chat message so `images` is attached.
-      const trimmed = history.filter((m) => m.id !== userMsg.id);
-      const { request, preToolCalls: sourceRecords, memory } = await buildTaskRequest(
-        session,
-        sessionId,
-        trimmed,
-        inlinedContent,
-        attachments,
-      );
-      if (opts?.delegateTo) request.delegate_first = { agent: opts.delegateTo, task: inlinedContent };
-      const preToolCalls = [...fetchToolRecords, ...sourceRecords];
-
-      const task: QueueTask = {
-        id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        sessionId,
-        userMsgId: userMsg.id,
-        request,
-        preToolCalls: preToolCalls.length > 0 ? preToolCalls : undefined,
-        memoryScope: memoryScopeOf(session),
-        ...(memory ? {} : { noMemory: true as const }),
-      };
-
-      // 3. Dispatch. If nothing is running (or mid-start) globally, start
-      //    immediately. Otherwise park in the waiting queue and let the
-      //    runner pick us up when the current task ends — `tryDirectStart`
-      //    owns the dispatch-lock claim and the trailing re-promote nudge.
-      //    Not at all when the chat was cancelled meanwhile (archived,
-      //    deleted, cleared, stopped): the user message stays, as it does
-      //    for a cancelled waiter.
-        if (cancelCount(sessionId) !== cancels) return;
-        // "failed" isn't thrown on: the user's turn is saved, and a failed
-        // send would put the draft back for a resend that duplicates it.
-        if ((await tryDirectStart(task, get, set)) === "busy") {
-          set((s) => ({ queue: [...s.queue, task] }));
-        }
-    } finally {
-      // Released only once the task is visible in `runningTask`/`queue` (or
-      // the send bailed), so there is never a gap where neither the
-      // reservation nor the queue accounts for this session.
-      markPreparing(set, sessionId, false);
+      // Started or queued: its task reports how it ends.
+      if (taskId) return;
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
     }
+    await finishRoutineRun(run.id, "failed", failure ?? ROUTINE_NOT_STARTED_DETAIL).catch((e) =>
+      logger.warn("couldn't record a routine run that didn't start", e),
+    );
   },
 
   continueReply: async (sessionId) => {

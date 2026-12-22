@@ -10,10 +10,13 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useSpaceStore } from "@/stores/spaceStore";
+import { useRoutineStore } from "@/stores/routineStore";
+import { findTemplate } from "@/lib/routineTemplates";
 import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { CHAT_LABELS } from "@/lib/labels";
 import { logger } from "@/lib/logger";
+import { goToSection } from "@/lib/navigation";
 import {
   agentSkills,
   agentToneOf,
@@ -253,6 +256,8 @@ async function run(
       return runCopy(rest);
     case "settings":
       return runSettings(rest);
+    case "routine":
+      return runRoutineCommand(rest);
     case "regenerate":
       return runRegenerate();
     case "stats":
@@ -1033,6 +1038,44 @@ async function runSettings(rest: string): Promise<CommandResult> {
   }
   useUIStore.getState().openSettingsTab(tab);
   return { kind: "noop" };
+}
+
+async function runRoutineCommand(rest: string): Promise<CommandResult> {
+  const [sub = "", ...more] = rest.trim().split(/\s+/);
+  const name = more.join(" ").trim();
+  const routines = useRoutineStore.getState();
+  switch (sub.toLowerCase()) {
+    case "":
+      goToSection("routines");
+      return { kind: "noop" };
+    case "new":
+      goToSection("routines");
+      routines.openEditor({ routine: null, template: findTemplate("blank") ?? undefined });
+      return { kind: "noop" };
+    case "pause":
+    case "resume":
+      await useSettingsStore.getState().update("routines_paused", sub.toLowerCase() === "pause");
+      return ok(sub.toLowerCase() === "pause" ? "Routines paused" : "Routines resumed");
+    case "run": {
+      if (!name) throw new Error("Usage: /routine run <name>");
+      if (!routines.loaded) await routines.load();
+      const all = useRoutineStore.getState().routines;
+      const lower = name.toLowerCase();
+      const exact = all.find((r) => r.name.toLowerCase() === lower);
+      const matches = exact ? [exact] : all.filter((r) => r.name.toLowerCase().includes(lower));
+      if (matches.length === 0) throw new Error(`No routine matches "${name}".`);
+      if (matches.length > 1) {
+        return listItems(
+          `Multiple routines match "${name}"`,
+          matches.map((r) => ({ label: r.name })),
+        );
+      }
+      await useRoutineStore.getState().runNow(matches[0]!.id);
+      return ok("Running routine", `${matches[0]!.name}, in a chat of its own`);
+    }
+    default:
+      throw new Error(`Unknown option "${sub}". Try /routine new, run <name>, pause or resume.`);
+  }
 }
 
 async function runRegenerate(): Promise<CommandResult> {

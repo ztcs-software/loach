@@ -203,6 +203,10 @@ pub enum StreamEvent {
         attachments: Vec<crate::mcp::Attachment>,
         denied: bool,
         timed_out: bool,
+        /// Refused unasked: an unattended routine run that skips approvals
+        /// (`routines::Unattended::Skip`). `denied` is set too.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unattended: bool,
     },
 }
 

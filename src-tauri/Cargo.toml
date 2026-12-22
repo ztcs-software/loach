@@ -23,6 +23,9 @@ tauri-plugin-shell = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
+# Sent from Rust only (`routines::notify`): the renderer has no permission
+# for it, so it needs no JS package and no capability entry.
+tauri-plugin-notification = "2"
 
 # Async runtime + HTTP
 tokio = { version = "1", features = ["full"] }

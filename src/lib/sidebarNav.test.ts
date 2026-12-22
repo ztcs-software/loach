@@ -21,9 +21,11 @@ describe("parseNavLayout", () => {
       order: ["models", "agents", "archive", "spaces", "library", "arena", "snippets"],
       more: ["agents", "library"],
     };
+    // Routines came later: a layout saved before it gets it at the end,
+    // under More, as the default has it.
     expect(parseNavLayout(JSON.stringify(layout))).toEqual({
-      order: layout.order,
-      more: ["agents", "library"],
+      order: [...layout.order, "routines"],
+      more: ["agents", "library", "routines"],
     });
   });
 
@@ -31,29 +33,29 @@ describe("parseNavLayout", () => {
     const parsed = parseNavLayout(
       JSON.stringify({ order: ["chats", "models", "models", 7, ...NAV_IDS], more: ["settings", "spaces"] }),
     );
-    expect(parsed.order).toEqual(["models", "agents", "spaces", "library", "snippets", "arena", "archive"]);
+    expect(parsed.order).toEqual(["models", "agents", "spaces", "library", "snippets", "arena", "routines", "archive"]);
     expect(parsed.more).toEqual(["spaces"]);
   });
 
   it("puts entries the stored layout doesn't name at the end, placed as the default has them", () => {
     const parsed = parseNavLayout(JSON.stringify({ order: ["library", "agents"], more: ["agents"] }));
-    expect(parsed.order).toEqual(["library", "agents", "spaces", "models", "snippets", "arena", "archive"]);
-    expect(parsed.more).toEqual(["agents", "snippets", "arena", "archive"]);
+    expect(parsed.order).toEqual(["library", "agents", "spaces", "models", "snippets", "arena", "routines", "archive"]);
+    expect(parsed.more).toEqual(["agents", "snippets", "arena", "routines", "archive"]);
   });
 });
 
 describe("layout edits", () => {
   it("splits the order into the rail and More", () => {
     expect(railEntries(DEFAULT_NAV_LAYOUT)).toEqual(["agents", "spaces", "library", "models"]);
-    expect(moreEntries(DEFAULT_NAV_LAYOUT)).toEqual(["snippets", "arena", "archive"]);
+    expect(moreEntries(DEFAULT_NAV_LAYOUT)).toEqual(["snippets", "arena", "routines", "archive"]);
   });
 
   it("moves an entry to an index, clamped to the list", () => {
     expect(moveNavEntry(DEFAULT_NAV_LAYOUT, "models", 0).order).toEqual([
-      "models", "agents", "spaces", "library", "snippets", "arena", "archive",
+      "models", "agents", "spaces", "library", "snippets", "arena", "routines", "archive",
     ]);
     expect(moveNavEntry(DEFAULT_NAV_LAYOUT, "agents", 2).order).toEqual([
-      "spaces", "library", "agents", "models", "snippets", "arena", "archive",
+      "spaces", "library", "agents", "models", "snippets", "arena", "routines", "archive",
     ]);
     expect(moveNavEntry(DEFAULT_NAV_LAYOUT, "agents", 99).order.at(-1)).toBe("agents");
   });
@@ -61,9 +63,9 @@ describe("layout edits", () => {
   it("moves an entry on and off the rail", () => {
     const off = setOnRail(DEFAULT_NAV_LAYOUT, "spaces", false);
     expect(railEntries(off)).toEqual(["agents", "library", "models"]);
-    expect(moreEntries(off)).toEqual(["spaces", "snippets", "arena", "archive"]);
+    expect(moreEntries(off)).toEqual(["spaces", "snippets", "arena", "routines", "archive"]);
     const on = setOnRail(off, "archive", true);
     expect(railEntries(on)).toEqual(["agents", "library", "models", "archive"]);
-    expect(moreEntries(setOnRail(DEFAULT_NAV_LAYOUT, "snippets", false))).toEqual(["snippets", "arena", "archive"]);
+    expect(moreEntries(setOnRail(DEFAULT_NAV_LAYOUT, "snippets", false))).toEqual(["snippets", "arena", "routines", "archive"]);
   });
 });

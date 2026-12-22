@@ -685,8 +685,9 @@ function EditorPage({ value, children }: { value: EditorTab; children: React.Rea
   );
 }
 
-/** A labelled control: the label, a line on what it does, then the control. */
-function EditorField({
+/** A labelled control: the label, a line on what it does, then the control.
+ *  Shared with the routine editor. */
+export function EditorField({
   label,
   htmlFor,
   hint,
@@ -707,7 +708,7 @@ function EditorField({
 }
 
 /** A setting with its control on the right: a switch, or a few choices. */
-function SettingRow({
+export function SettingRow({
   label,
   htmlFor,
   hint,
@@ -760,7 +761,7 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 }
 
 /** A row of two or three choices, one picked. */
-function Segmented<T extends string>({
+export function Segmented<T extends string>({
   label,
   value,
   options,
@@ -1325,7 +1326,7 @@ function BuiltInAgentView({
 }
 
 /** The agent's icon: a button beside its name that opens the choices. */
-function IconPicker({ value, onChange }: { value: string; onChange: (key: string) => void }) {
+export function IconPicker({ value, onChange }: { value: string; onChange: (key: string) => void }) {
   const Current = agentIcon(value);
   return (
     <DropdownMenu>

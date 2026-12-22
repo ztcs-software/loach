@@ -621,6 +621,8 @@ Commands are grouped the way `/help` lists them:
   act on that Space's memory; anywhere else they act on the global list.
   `/remember` needs that memory turned on — the Space's memory toggle, or
   Global memories.
+- **Routines** — `/routine` opens the page (§22); `/routine new`,
+  `/routine run <name>`, `/routine pause` and `/routine resume`.
 - **Tools & web** — `/tools` (list tools from enabled MCP servers),
   `/web-fetch on|off`, `/fetch <url>`, `/skill [name]` (list skills, or
   load one into the chat — §9.5), `/thinking on|off`.
@@ -2145,25 +2147,25 @@ Below it sit the actions:
   folder, Space, source, memory, Library item and dataset (and which chats
   and Spaces use them), snippet, snippet variable and saved fill-in, MCP
   server, agent (with its Library sources, and which chats and Spaces use
-  it), and setting, plus
+  it), routine (without its run history, §22.5), and setting, plus
   which skills each chat has loaded and which
   skills you've switched off in **Agents & Skills → Skills**. The skills
   themselves are folders on disk (§9.5) and aren't included.
   The Library's search index is left out; Loach rebuilds it after a restore.
   MCP headers and environment variables are scrubbed, and so are
   secrets passed as arguments and an HTTP server URL's credentials and
-  query values (§9.2); chats and agents leave out their workspace folder
+  query values (§9.2); chats, agents and routines leave out their folder
   (§9.4). The save dialog and the file write happen in Rust; the panel
-  confirms the path it saved to. Exports are tagged `loach/v3`: Loach 1.7
-  and older refuse them rather than restore them without agents (as 1.5
-  and older refuse a `loach/v2` one, which they'd restore without the
-  Library), while this version still restores `loach/v1` and `loach/v2`
-  backups.
+  confirms the path it saved to. Exports are tagged `loach/v4`: Loach 1.8
+  and older refuse them rather than restore them without routines and with
+  most connections missing (as 1.7 and older refuse a `loach/v3` one, which
+  they'd restore without agents), while this version still restores
+  `loach/v1` to `loach/v3` backups.
 - **Import data** — open a previously exported JSON. It **replaces**
   everything in the database — the Library and memories included; a backup
   from before the Library existed leaves it empty — shows a count
   of the chats, messages, Spaces, Library items and datasets, snippets,
-  variables, agents and MCP servers that came in, then reloads. The stored
+  variables, agents, routines and MCP servers that came in, then reloads. The stored
   OpenAI
   key is kept, and so is the current OpenAI base URL while a key is stored,
   so the key never goes to a server a backup names. Stdio MCP servers
@@ -2174,8 +2176,10 @@ Below it sit the actions:
   allow** answers are dropped too, unless this install already has that
   server pointed at the same program or address, so its tools ask again.
   A server name that breaks the naming rules is fixed up rather than
-  failing the import. Once it has reloaded, Loach lists the servers that
-  came back switched off or renamed. Chats get back the skills they
+  failing the import. A routine this computer doesn't already have on
+  arrives switched off (§22.5). Once it has reloaded, Loach lists the
+  servers and routines that came back switched off, and the servers it
+  renamed. Chats get back the skills they
   had loaded, and skills switched off in the backup stay off; the skill
   folders on disk are left as they are. Requires
   current app-lock credentials when a lock is configured.
@@ -2183,7 +2187,7 @@ Below it sit the actions:
 - **Erase & Reset → Remove my data** — drops chats, folders, Spaces (with
   their sources and memories), the whole Library (texts, files, links and
   datasets), global memories, snippets, snippet variables and saved
-  fill-ins, agents, MCP servers and the skills loaded in each chat, but keeps app
+  fill-ins, agents, routines, MCP servers and the skills loaded in each chat, but keeps app
   settings and the stored OpenAI key. Gated on the app-lock credentials,
   and on typing `YES`.
 - **Erase & Reset → Factory reset** — the same wipe + clear all settings +
@@ -2647,3 +2651,90 @@ built-in engine uses an NVIDIA GPU through CUDA, other GPUs through Vulkan
 (Metal on a Mac), or the CPU; onboarding and the
 Models page size their recommendations to the GPU's memory, else RAM.
 Ollama's own GPU requirements apply when running models there.
+
+---
+
+## 22. Routines
+
+A routine is a saved prompt that Loach sends on a schedule: a news briefing
+at 08:00 on weekdays, a check of a web page every six hours, a sweep of a
+project's TODO notes on Mondays. Open them from **More → Routines** in the
+sidebar, or with `/routine`.
+
+Routines run on this computer, while Loach is open. Loach doesn't wake a
+sleeping computer or start itself.
+
+### 22.1 Making one
+
+Press **New routine**, or start from one of the eight templates: **Morning
+briefing**, **Research tracker**, **Page watch**, **Project TODO sweep**,
+**Language practice**, **Weekly reflection**, **Inbox triage** and **Blank
+routine**. A template says what it needs (web search, a project folder, an
+MCP server), and a need that isn't set up links to its settings. The editor
+has four pages, and a fifth once the routine is saved:
+
+- **Prompt** — the name, the icon and what to send. `{{LAST_RUN}}` becomes
+  the date and time of the last successful run, and `{{CURRENT_DATE}}` and
+  `{{CURRENT_TIME}}` the run's own.
+- **Schedule** — at set times (up to twelve a day, on the days you pick),
+  every 15 minutes to 24 hours, once, or only by hand. Times are local, and
+  stay local when the clocks change or you travel.
+- **Run as** — the model, and optionally an agent (§7.1), a Space (§3),
+  Thinking and a project folder (§9.4).
+- **Behaviour** — a new chat for each run or one chat that every run adds
+  to, how many run chats to keep, what happens to tools that need approval,
+  when to notify you, and the time limit (15 minutes unless you change it).
+- **Runs** — what happened each time it ran, or didn't, with a link to the
+  run's chat.
+
+A card's menu has **Run now**, **Edit**, **Runs**, **Duplicate** and
+**Delete**, and its switch turns the routine off. **Pause all** holds every
+routine until you press **Resume**.
+
+### 22.2 What a run does
+
+- Each run is an ordinary chat that you can read and carry on. New ones are
+  filed in a sidebar folder named after the routine. Past the number you
+  keep (20 by default), older ones are archived, not deleted. Pinned chats
+  and those you replied in stay.
+- Runs share the queue with your own chats (§2.4). One that comes due while
+  a reply is being written waits for it.
+- **Tools that need approval** are skipped by default: the call is refused,
+  the model carries on without it, and the run is marked **Needs
+  attention**. Set to **Wait for me**, the usual approval card appears and
+  counts as refused after 10 minutes. No setting approves a call for you.
+  The model can't ask you questions during a run.
+- A run still going at its time limit is stopped and marked **Timed out**.
+- If the agent or Space a routine uses was deleted, its runs fail and say
+  so. Pick another one, or none, under **Run as**.
+
+### 22.3 Closed, asleep or locked
+
+- **Missed runs.** If Loach was closed, the computer asleep or routines
+  paused at the scheduled time, the routine runs once when Loach is back,
+  however many times it missed. It looks back a week at most. Set **If Loach
+  wasn't running** to **Skip it** to leave missed runs out.
+- **Closing the window** quits Loach on Windows and Linux, and routines stop.
+  **Settings → General → Keep running when closed** hides it in the tray
+  instead, and routines keep running. The Routines page offers this too. On
+  macOS closing the window only hides it.
+- **App lock** (§13). Nothing runs between launch and the first unlock.
+  If Loach locks later, routines keep running behind the lock screen.
+
+### 22.4 Notifications
+
+A system notification can tell you how a run ended: always, only on problems
+(the default) or never. It also tells you when a run is waiting for your
+approval, unless you chose never. With an app lock set, notifications name
+neither the routine nor what happened. Clicking one opens the run's chat on
+Linux; on Windows that works only while the banner is still on screen. The
+tray icon's **Routines** entry opens the page.
+
+### 22.5 Backups
+
+Exports carry routines but not their run history or project folders (§14).
+After an import, a routine stays switched on only if this computer already
+had the same one on, without a project folder. The rest come back switched
+off, and Loach lists them, so a backup from somewhere else can't start
+sending prompts by itself and two computers don't both run the same routine.
+Nothing that came due before the import runs.

@@ -1,0 +1,289 @@
+// A routine run in the chat store (`runRoutine`): the backend made its chat,
+// the store sends the prompt into it in the background, and how the reply
+// ends is reported back exactly once — done, cut off, failed, stopped, past
+// its time limit, or dropped from the queue before it started.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { ClaimedRoutineRun, Session } from "@/types";
+
+const mocks = vi.hoisted(() => ({
+  streams: [] as Array<{ request: { session_id?: string }; onEvent: (ev: unknown) => void }>,
+  finished: [] as Array<[string, string, string | undefined]>,
+  queueMemoryTurn: vi.fn(),
+  queueChatTitle: vi.fn(),
+}));
+
+vi.mock("@/lib/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/tauri")>();
+  return {
+    ...actual,
+    startChatStream: vi.fn((request: { stream_id: string; session_id?: string }, onEvent: (ev: unknown) => void) => {
+      mocks.streams.push({ request, onEvent });
+      return Promise.resolve({
+        streamId: request.stream_id,
+        stop: () => Promise.resolve(),
+        unlisten: () => undefined,
+      });
+    }),
+    finishRoutineRun: vi.fn((runId: string, status: string, detail?: string) => {
+      mocks.finished.push([runId, status, detail]);
+      return Promise.resolve(null);
+    }),
+  };
+});
+
+vi.mock("@/lib/memory", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/memory")>();
+  return { ...actual, queueMemoryTurn: mocks.queueMemoryTurn, extractMemories: () => Promise.resolve() };
+});
+
+vi.mock("@/lib/autoTitle", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/autoTitle")>();
+  return { ...actual, queueChatTitle: mocks.queueChatTitle, nameChats: () => Promise.resolve(true) };
+});
+
+vi.stubGlobal("window", {
+  setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
+  clearTimeout: (id: Parameters<typeof clearTimeout>[0]) => clearTimeout(id),
+});
+
+import { chatRunnerIdle, sweepRoutineTasks, useChatStore, __testing } from "./chatStore";
+import { useSettingsStore } from "./settingsStore";
+
+globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+  setTimeout(() => cb(0), 0) as unknown as number) as typeof requestAnimationFrame;
+globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as typeof cancelAnimationFrame;
+
+const get = () => useChatStore.getState();
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+function session(id: string, over: Partial<Session> = {}): Session {
+  return {
+    id,
+    title: "New chat",
+    provider: "ollama",
+    model: "test-model",
+    system_prompt: null,
+    params_json: null,
+    space_id: null,
+    pinned_at: null,
+    archived_at: null,
+    forked_from_session_id: null,
+    label: null,
+    folder_id: null,
+    workspace_root: null,
+    retrieval_mode: null,
+    image_scaling_json: null,
+    agent_id: null,
+    routine_id: null,
+    created_at: 0,
+    updated_at: 0,
+    ...over,
+  };
+}
+
+function claimed(over: Partial<Session> = {}): ClaimedRoutineRun {
+  return {
+    run: {
+      id: "run-1",
+      routine_id: "r1",
+      session_id: "sess-R",
+      trigger: "scheduled",
+      scheduled_for: 0,
+      started_at: 0,
+      finished_at: null,
+      status: "running",
+      detail: null,
+    },
+    routine_name: "Morning briefing",
+    prompt: "News for {{CURRENT_DATE}}, please.",
+    session: session("sess-R", {
+      title: "Morning briefing · Mon 21 Dec, 08:00",
+      routine_id: "r1",
+      folder_id: "f1",
+      ...over,
+    }),
+    folder: { id: "f1", name: "Morning briefing", created_at: 0, updated_at: 0 },
+    time_limit_min: 15,
+  };
+}
+
+/** The stream of the routine's chat. */
+function routineStream() {
+  const stream = mocks.streams.find((s) => s.request.session_id === "sess-R");
+  if (!stream) throw new Error("no stream for the routine's chat");
+  return stream;
+}
+
+beforeEach(() => {
+  mocks.streams.length = 0;
+  mocks.finished.length = 0;
+  mocks.queueMemoryTurn.mockClear();
+  mocks.queueChatTitle.mockClear();
+  __testing.resetForTests();
+  useSettingsStore.setState({
+    default_model_choice: "model:ollama:test-model",
+    web_fetch_enabled: false,
+    global_memory_enabled: true,
+    auto_title_enabled: true,
+  });
+  useChatStore.setState({
+    sessions: [session("sess-A")],
+    folders: [],
+    activeSessionId: "sess-A",
+    messages: { "sess-A": [] },
+    streamingByMessage: {},
+    activeStream: null,
+    isStreaming: false,
+    streamingSessionId: null,
+    runningTask: null,
+    queue: [],
+    unread: {},
+    compactingSessionId: null,
+  } as never);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("runRoutine", () => {
+  it("sends the prompt into the routine's chat without opening it", async () => {
+    await get().runRoutine(claimed());
+    expect(get().activeSessionId).toBe("sess-A");
+    expect(get().sessions[0].id).toBe("sess-R");
+    expect(get().folders.map((f) => f.id)).toEqual(["f1"]);
+    expect(get().runningTask).toMatchObject({ sessionId: "sess-R", routineRun: "run-1" });
+    const sent = get().messages["sess-R"].find((m) => m.role === "user")!;
+    expect(sent.content).toMatch(/^News for \d{4}-\d{2}-\d{2}, please\.$/);
+    expect(routineStream()).toBeTruthy();
+    expect(mocks.finished).toEqual([]);
+  });
+
+  it("reports a finished reply, marks its chat unread, and neither remembers nor titles it", async () => {
+    await get().runRoutine(claimed({ title: "New chat" }));
+    routineStream().onEvent({ kind: "token", delta: "Here's the news." });
+    routineStream().onEvent({ kind: "done" });
+    await tick();
+    expect(mocks.finished).toEqual([["run-1", "succeeded", undefined]]);
+    expect(get().unread).toEqual({ "sess-R": true });
+    expect(mocks.queueMemoryTurn).not.toHaveBeenCalled();
+    expect(mocks.queueChatTitle).not.toHaveBeenCalled();
+  });
+
+  it("leaves an ordinary chat's turn to memory and titling (the control)", async () => {
+    await get().sendUserMessage("I live in Lisbon", []);
+    mocks.streams[0].onEvent({ kind: "token", delta: "Noted." });
+    mocks.streams[0].onEvent({ kind: "done" });
+    await tick();
+    expect(mocks.queueMemoryTurn).toHaveBeenCalledTimes(1);
+    expect(mocks.queueChatTitle).toHaveBeenCalledTimes(1);
+    expect(mocks.finished).toEqual([]);
+    expect(mocks.streams[0].request).not.toHaveProperty("routine_run");
+  });
+
+  it("names its run on the request, and needs attention when a call was skipped for approval", async () => {
+    await get().runRoutine(claimed());
+    expect(routineStream().request).toMatchObject({ routine_run: "run-1" });
+    routineStream().onEvent({
+      kind: "tool_call",
+      id: "c1",
+      server_id: "__builtin__",
+      server_name: "Built-in",
+      tool: "run_script",
+      tool_name: "run_script",
+      arguments: { code: "print(2 + 2)" },
+      approval_required: false,
+    });
+    routineStream().onEvent({
+      kind: "tool_result",
+      id: "c1",
+      content: "This is an unattended routine run, so nobody could approve this action and it was not run.",
+      is_error: true,
+      denied: true,
+      timed_out: false,
+      unattended: true,
+    });
+    routineStream().onEvent({ kind: "token", delta: "I would have run the script." });
+    routineStream().onEvent({ kind: "done" });
+    await tick();
+    expect(mocks.finished).toEqual([["run-1", "needs_attention", "1 action needed approval and was skipped."]]);
+    const reply = get().messages["sess-R"].at(-1)!;
+    expect(JSON.parse(reply.tool_calls_json!)[0]).toMatchObject({ denied: true, unattended: true });
+  });
+
+  it("reports a failed reply with the provider's error", async () => {
+    await get().runRoutine(claimed());
+    routineStream().onEvent({ kind: "error", message: "model 'test-model' not found" });
+    await tick();
+    expect(mocks.finished).toHaveLength(1);
+    const [runId, status, detail] = mocks.finished[0];
+    expect([runId, status]).toEqual(["run-1", "failed"]);
+    expect(detail).toMatch(/not found/);
+  });
+
+  it("reports a cut-off reply as done, with a note", async () => {
+    await get().runRoutine(claimed());
+    routineStream().onEvent({ kind: "token", delta: "Partial" });
+    routineStream().onEvent({ kind: "done", cut_off: "max_tokens" });
+    await tick();
+    expect(mocks.finished).toEqual([["run-1", "succeeded", "The reply was cut off before it finished."]]);
+  });
+
+  it("reports a stopped run as cancelled, once", async () => {
+    await get().runRoutine(claimed());
+    await get().cancelForSession("sess-R");
+    sweepRoutineTasks();
+    expect(mocks.finished).toEqual([["run-1", "cancelled", undefined]]);
+  });
+
+  it("stops a run at its time limit and reports it timed out", async () => {
+    vi.useFakeTimers();
+    await get().runRoutine(claimed());
+    expect(get().runningTask?.sessionId).toBe("sess-R");
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(get().runningTask).toBeNull();
+    expect(mocks.finished).toEqual([["run-1", "timed_out", "Stopped at the 15-minute time limit."]]);
+  });
+
+  it("reports a run that can't send, and starts no reply", async () => {
+    await get().runRoutine(claimed({ model: "" }));
+    expect(mocks.streams).toHaveLength(0);
+    expect(mocks.finished).toEqual([["run-1", "failed", "No model selected. Pick one from the model dropdown."]]);
+  });
+
+  it("waits behind the user's reply, and a run dropped from the queue is settled by the sweep", async () => {
+    await get().sendUserMessage("hello", []);
+    expect(get().runningTask?.sessionId).toBe("sess-A");
+    await get().runRoutine(claimed());
+    expect(get().queue.map((t) => t.sessionId)).toEqual(["sess-R"]);
+    sweepRoutineTasks();
+    expect(mocks.finished).toEqual([]);
+    await get().cancelForSession("sess-R");
+    sweepRoutineTasks();
+    sweepRoutineTasks();
+    expect(mocks.finished).toEqual([["run-1", "cancelled", "Stopped before the reply started."]]);
+  });
+
+  it("isn't culled as an empty chat by New chat while its run gets going", async () => {
+    useChatStore.setState({ sessions: [claimed().session], messages: {} } as never);
+    await get().newSession();
+    expect(get().sessions.some((s) => s.id === "sess-R")).toBe(true);
+  });
+});
+
+describe("chatRunnerIdle", () => {
+  it("is idle only with nothing running, queued or held", async () => {
+    expect(chatRunnerIdle()).toBe(true);
+    get().setQueueHeld(true);
+    expect(chatRunnerIdle()).toBe(false);
+    get().setQueueHeld(false);
+    await get().sendUserMessage("hello", []);
+    expect(chatRunnerIdle()).toBe(false);
+    mocks.streams[0].onEvent({ kind: "done" });
+    await tick();
+    expect(chatRunnerIdle()).toBe(true);
+    useChatStore.setState({ compactingSessionId: "sess-A" } as never);
+    expect(chatRunnerIdle()).toBe(false);
+  });
+});

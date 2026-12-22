@@ -10,8 +10,8 @@
 //!     minutes.
 //!   - `lock_on_hide` — the window was minimized or otherwise hidden.
 //!
-//! The third is always on: closing the window on macOS, which hides Loach
-//! there instead of quitting it (`lib.rs`).
+//! The third is always on: closing the window where that hides Loach instead
+//! of quitting it (`lib.rs`) — on macOS, and elsewhere with `close_to_tray`.
 //!
 //! None of them asks the backend for anything: `lock()` flips a render gate,
 //! and the credentials were never in the renderer to begin with.
@@ -151,8 +151,9 @@ export function startAutoLock({
 }
 
 /**
- * The trigger that isn't opt-in: on macOS closing the window only hides it,
- * where it used to quit — and a relaunch always meets the lock. Locking on
+ * The trigger that isn't opt-in: closing the window that only hides it (macOS,
+ * or `close_to_tray`), where it used to quit — and a relaunch always meets
+ * the lock. Locking on
  * close keeps that. Armed only while there's something to re-lock — a
  * configured lock, currently unlocked. Split out of the hook, like
  * `startAutoLock`, so it can be tested without a renderer. Returns a

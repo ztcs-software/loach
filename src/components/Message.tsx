@@ -467,8 +467,11 @@ function ToolCallItem({
           </span>
         )}
         {(denied || interrupted) && (
-          <span className="ml-auto shrink-0 eyebrow text-foreground/45">
-            {denied ? (call.timed_out ? "No answer" : "Denied") : "Interrupted"}
+          <span
+            className="ml-auto shrink-0 eyebrow text-foreground/45"
+            title={call.unattended ? "A routine ran this reply unattended, so a call that needs approval wasn't run" : undefined}
+          >
+            {denied ? (call.unattended ? "Skipped" : call.timed_out ? "No answer" : "Denied") : "Interrupted"}
           </span>
         )}
       </button>
