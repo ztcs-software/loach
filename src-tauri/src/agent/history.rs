@@ -97,7 +97,7 @@ mod tests {
     }
 
     fn reply(calls: Vec<HistoryToolCall>) -> ChatMessageIn {
-        ChatMessageIn { role: "assistant".into(), content: "It's 4.".into(), images: Vec::new(), tool_calls: calls }
+        ChatMessageIn { role: "assistant".into(), content: "It's 4.".into(), images: Vec::new(), tool_calls: calls, thinking: None }
     }
 
     fn call(id: &str, result: &str) -> HistoryToolCall {
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn other_messages_pass_through() {
-        let user = ChatMessageIn { role: "user".into(), content: "hi".into(), images: Vec::new(), tool_calls: Vec::new() };
+        let user = ChatMessageIn { role: "user".into(), content: "hi".into(), images: Vec::new(), tool_calls: Vec::new(), thinking: None };
         let r = replay(&OpenAiLike, &user, true);
         assert!(r.turns.is_empty());
         assert_eq!(r.text, "hi");

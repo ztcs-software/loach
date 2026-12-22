@@ -407,7 +407,7 @@ pub(crate) fn build_pinned_client(url: &Url, addrs: &[SocketAddr]) -> Result<req
     let host = url
         .host_str()
         .ok_or_else(|| "URL has no host".to_string())?;
-    let mut builder = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .user_agent(concat!("Loach/", env!("CARGO_PKG_VERSION"), " (fetch_url)"))
         // Bound the TCP connect phase. The per-request `.timeout()` only
         // covers the response, so without this a SYN to a black-holed
@@ -424,17 +424,14 @@ pub(crate) fn build_pinned_client(url: &Url, addrs: &[SocketAddr]) -> Result<req
         .redirect(reqwest::redirect::Policy::none())
         // Connect directly, never through a proxy. reqwest otherwise picks
         // one up from HTTP(S)_PROXY / ALL_PROXY or the OS settings, and a
-        // proxy resolves the hostname itself — the `resolve()` pin below is
+        // proxy resolves the hostname itself — the DNS pin below is
         // never consulted, so a rebinding host could reach a private
         // address through it after passing our screen.
-        .no_proxy();
-
-    // `resolve()` plumbs a (host, addr) override into the internal resolver.
-    // We feed in every screened address so a multi-A-record host can still
-    // failover at the connection level.
-    for addr in addrs {
-        builder = builder.resolve(host, *addr);
-    }
+        .no_proxy()
+        // Every screened address in one call, so a host with several can
+        // fail over between them: a call per address (`resolve`) replaces
+        // the one before, and only the last was ever tried.
+        .resolve_to_addrs(host, addrs);
 
     builder
         .build()
@@ -1395,6 +1392,26 @@ mod tests {
             .await
             .expect_err("IPv6 loopback must be refused");
         assert!(err.contains("private/loopback"), "{err}");
+    }
+
+    /// Only the last address was kept, so a site whose last one was IPv6
+    /// failed on a network without it.
+    #[tokio::test]
+    async fn a_pinned_client_tries_every_address() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let _ = conn.read(&mut [0; 1024]).await;
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+        });
+        let url = Url::parse(&format!("http://pinned.invalid:{port}/")).unwrap();
+        // Nothing listens on the second.
+        let addrs = [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))];
+        let http = build_pinned_client(&url, &addrs).unwrap();
+        let resp = http.get(url).send().await.expect("the first address answers");
+        assert_eq!(resp.text().await.unwrap(), "ok");
     }
 
     /// A host DNS can't answer for is `Unresolvable`, NOT `Blocked`: nothing

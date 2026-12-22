@@ -1034,6 +1034,7 @@ function chatHistory(messages: Message[], userText: string, images: string[]): C
         content: m.role === "assistant" ? replayableReply(m.content) : m.content,
         images: [],
         ...(calls ? { tool_calls: calls } : {}),
+        ...(m.role === "assistant" && m.thinking ? { thinking: m.thinking } : {}),
       };
     })
     .filter((m) => m.role !== "assistant" || m.content !== "" || !!m.tool_calls);

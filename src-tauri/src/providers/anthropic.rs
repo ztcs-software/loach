@@ -1054,6 +1054,7 @@ mod tests {
                 arguments: json!({ "expr": "2+2" }),
                 result: "4".into(),
             }],
+            thinking: None,
         };
         let r = crate::agent::replay(&AnthropicShape, &m, true);
         assert_eq!(r.turns[0]["content"][0]["input"], json!({ "expr": "2+2" }));

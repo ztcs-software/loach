@@ -69,9 +69,10 @@ pub(crate) enum RoundEnd {
 pub(crate) struct Round {
     pub text: String,
     pub end: RoundEnd,
-    /// The assistant turn exactly as the model sent it, for a wire whose
-    /// later rounds must get it back unchanged (Anthropic's: thinking blocks
-    /// and their signatures). Goes into the history in place of
+    /// The assistant turn as the model sent it, for a wire whose later
+    /// rounds need more of it than [`Shape::assistant_turn`] writes
+    /// (Anthropic's: thinking blocks and their signatures; the
+    /// OpenAI-compatible one's: reasoning). Goes into the history in place of
     /// [`Shape::assistant_turn`]. `None` for the rest.
     pub raw: Option<Value>,
 }

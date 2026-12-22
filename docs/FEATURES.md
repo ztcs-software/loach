@@ -145,8 +145,11 @@ Studio** (`http://localhost:1234/v1`), **llama.cpp** (`llama-server`,
 - **Reasoning models** — OpenAI's o-series and GPT-5 refuse `max_tokens`
   and a non-default `temperature`. When a server turns a request down over
   either field, Loach resends it with `max_completion_tokens` in place of
-  `max_tokens`, or without the temperature. GPT-6.1 Terra and GPT-6 Luna
-  can't call tools through Chat Completions the way Loach uses it.
+  `max_tokens`, or without the temperature. DeepSeek's thinking models
+  refuse a chat with tools unless their earlier reasoning comes back with
+  it: Loach then resends it with the reasoning, which no other server gets.
+  GPT-6.1 Terra and GPT-6 Luna can't call tools through Chat Completions
+  the way Loach uses it.
 - **Google Gemini** goes through Google's OpenAI compatibility layer, which
   Google labels beta. Loach shows no thinking text for Gemini and offers no
   Thinking switch; the thought signatures Gemini 3 and later require are

@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => {
   interface FakeStream {
-    request: { messages: Array<{ role: string; content: string; tool_calls?: unknown[] }> };
+    request: { messages: Array<{ role: string; content: string; tool_calls?: unknown[]; thinking?: string }> };
     onEvent: (ev: unknown) => void;
     resolve: () => void;
   }
@@ -225,12 +225,13 @@ describe("the agent loop on the chat", () => {
     expect(again.delegate_first).toEqual({ agent: "Reader", task: "find the parser" });
   });
 
-  it("Continue sends the paused reply's tool calls back with it", async () => {
+  it("Continue sends the paused reply's tool calls and reasoning back with it", async () => {
     const paused = {
       id: "a1",
       session_id: "sess-A",
       role: "assistant",
       content: `So far: 4.\n\n${ROUNDS_NOTE}`,
+      thinking: "Add first.",
       tool_calls_json: JSON.stringify([
         { id: "call_0_0", server_id: "__builtin__", server_name: "Loach", tool: "calculate", arguments: { expr: "2+2" }, result: "4", is_error: false },
         { id: "p", server_id: "__builtin__", server_name: "Loach", tool: PAUSED_TOOL, arguments: {}, result: null, is_error: false },
@@ -251,6 +252,7 @@ describe("the agent loop on the chat", () => {
     const reply = sent.find((m) => m.role === "assistant")!;
     // The note Loach added for the user doesn't go back; the calls do.
     expect(reply.content).toBe("So far: 4.");
+    expect(reply.thinking).toBe("Add first.");
     expect(reply.tool_calls).toEqual([{ id: "h00000100", name: "calculate", arguments: { expr: "2+2" }, result: "4" }]);
   });
 });

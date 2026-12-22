@@ -955,6 +955,10 @@ pub struct ChatMessageIn {
     /// (`src/lib/toolReplay.ts`); `agent::history` sends them on.
     #[serde(default)]
     pub tool_calls: Vec<HistoryToolCall>,
+    /// On an earlier reply: its reasoning, for the OpenAI-compatible servers
+    /// that refuse a conversation without it (`openai::REASONING`).
+    #[serde(default)]
+    pub thinking: Option<String>,
 }
 
 /// A tool call an earlier reply made, as [`ChatMessageIn::tool_calls`]

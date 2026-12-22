@@ -731,6 +731,9 @@ export interface ChatMessageIn {
    *  the model remembers them on the next message. Picked and shortened by
    *  `lib/toolReplay.ts`. */
   tool_calls?: HistoryToolCall[];
+  /** On an earlier reply: its reasoning, which some OpenAI-compatible
+   *  servers (DeepSeek's) want back. The backend sends it only to those. */
+  thinking?: string;
 }
 
 /** A tool call an earlier reply made, sent back with it. Mirrors
