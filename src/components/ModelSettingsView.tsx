@@ -20,6 +20,11 @@ import { modelDetails } from "@/lib/tauri";
 import { cn, formatBytes } from "@/lib/utils";
 import type { GenerationParams, ModelDetails } from "@/types";
 
+/** Unsaved edits by `settingsKey`, for as long as the app runs. Back and New
+ *  chat ask before dropping them, but the sidebar, a shortcut, search and the
+ *  app lock leave this page too: the edits are there again on the way back. */
+const drafts = new Map<string, { prompt: string; params: Partial<GenerationParams> }>();
+
 /**
  * Model settings: one model's own system prompt and defaults, stored in Loach
  * (`model_settings`) for any kind of connection — the provider-neutral
@@ -51,10 +56,16 @@ export function ModelSettingsView() {
   const appNumCtx = useSettingsStore((s) => s.default_num_ctx);
   const thinkingDefault = useSettingsStore((s) => s.thinking_default);
 
+  // The form follows the stored row: on opening, unless edits were left here,
+  // and after a save.
+  const storedPrompt = row?.system_prompt ?? "";
+  const storedParams = useMemo(() => parseOverrides(row?.params_json ?? null), [row?.params_json]);
+  const draftKey = viewing ? settingsKey(viewing.provider, viewing.model) : "";
+  const [prompt, setPrompt] = useState(() => drafts.get(draftKey)?.prompt ?? storedPrompt);
+  const [params, setParams] = useState(() => drafts.get(draftKey)?.params ?? storedParams);
+
   const [details, setDetails] = useState<ModelDetails | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [params, setParams] = useState<Partial<GenerationParams>>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -63,14 +74,19 @@ export function ModelSettingsView() {
     void ensureModelSettings();
   }, [ensureModelSettings]);
 
-  // The form follows the stored row: on opening, and after a save.
-  const storedPrompt = row?.system_prompt ?? "";
-  const storedParams = useMemo(() => parseOverrides(row?.params_json ?? null), [row?.params_json]);
   useEffect(() => {
-    setPrompt(storedPrompt);
-    setParams(storedParams);
+    const draft = drafts.get(draftKey);
+    setPrompt(draft?.prompt ?? storedPrompt);
+    setParams(draft?.params ?? storedParams);
     setSaveError(null);
-  }, [storedPrompt, storedParams, viewing?.provider, viewing?.model]);
+  }, [storedPrompt, storedParams, draftKey]);
+
+  // Filed as they're made. After the effect above, which reads the last ones.
+  const dirty = prompt !== storedPrompt || !sameParams(params, storedParams);
+  useEffect(() => {
+    if (dirty) drafts.set(draftKey, { prompt, params });
+    else drafts.delete(draftKey);
+  }, [draftKey, dirty, prompt, params]);
 
   // What the provider says of the model: capabilities, its own defaults,
   // its window, a few facts. A reply for another model (the user moved on)
@@ -109,11 +125,30 @@ export function ModelSettingsView() {
   const { provider, model } = viewing;
   const local = !!kind && isLocalKind(kind);
   const shows = (f: ModelSettingsField) => hasField(kind, f);
-  const dirty = prompt !== storedPrompt || !sameParams(params, storedParams);
   const canThinkListed = details?.capabilities?.includes("thinking") ?? false;
   const isEmbedding = listed?.capabilities?.includes("embedding") ?? false;
 
-  const handleBack = () => {
+  /** Whether this page may close: nothing unsaved, or the user drops it. */
+  const mayLeave = async (): Promise<boolean> => {
+    if (saving) return false;
+    if (
+      dirty &&
+      !(await confirm({
+        title: "Discard unsaved changes?",
+        body: "Your edits to this model's settings haven't been saved.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      }))
+    ) {
+      return false;
+    }
+    drafts.delete(draftKey);
+    return true;
+  };
+
+  const handleBack = async () => {
+    if (!(await mayLeave())) return;
     setViewingModel(null);
     setSidebarTab("models");
   };
@@ -121,6 +156,8 @@ export function ModelSettingsView() {
   const handleSave = async () => {
     setSaving(true);
     setSaveError(null);
+    // The form follows the stored row once it's saved, not these edits.
+    drafts.delete(draftKey);
     try {
       // Only what this kind takes: a field it doesn't show (a restored
       // row's) doesn't linger.
@@ -128,6 +165,7 @@ export function ModelSettingsView() {
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1500);
     } catch (e) {
+      drafts.set(draftKey, { prompt, params });
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
@@ -145,6 +183,7 @@ export function ModelSettingsView() {
   };
 
   const handleNewChat = async () => {
+    if (!(await mayLeave())) return;
     setViewingSpace(null);
     setViewingModel(null);
     await newSession({ spaceId: null, provider, model });
@@ -162,7 +201,7 @@ export function ModelSettingsView() {
   return (
     <Page>
       <PageHeader
-        back={{ label: "Models", onClick: handleBack }}
+        back={{ label: "Models", onClick: () => void handleBack() }}
         icon={Cpu}
         title={model}
         meta={

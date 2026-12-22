@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Brain, ChevronRight, Dice5, Info, Layers, RotateCcw, X } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -24,6 +24,9 @@ import { setSessionImageScaling } from "@/lib/tauri";
 import { canonicalToneId, DEFAULT_TONE_ID, type Tone, TONES } from "@/lib/tones";
 import { cn } from "@/lib/utils";
 import { type GenerationParams, type ImageScaling, type Session } from "@/types";
+
+/** How long after the last keystroke typed instructions are saved. */
+const INSTRUCTIONS_SAVE_MS = 500;
 
 /** Save a chat's own image scaling, or `null` to inherit again. */
 async function saveImageScaling(sessionId: string, scaling: ImageScaling | null) {
@@ -125,7 +128,16 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // request won't use for any chat in a Space with pinned params, AND
   // `update()` below snapshots what's displayed into the per-chat override —
   // so one slider touch would quietly overwrite the Space's settings.
-  const initial = useMemo<GenerationParams>(
+  //
+  // Read live, with no copy of what this panel set: a slider's value is in the
+  // chat's overrides as soon as it moves (`setSessionParams`), and a copy went
+  // on showing it, and saving it back, after Expand context window, `/set` or
+  // an agent had changed it. Nor a snapshot from when the panel opened:
+  // `modelDefaults` is fetched fire-and-forget (cold on every app start), so
+  // that was often app defaults, and since `update()` persists the whole
+  // displayed set, one slider touch wrote e.g. num_ctx 8192 over the
+  // Modelfile's 32768 for the rest of the chat's life.
+  const params = useMemo<GenerationParams>(
     () =>
       layerParams({
         provider: session?.provider,
@@ -152,20 +164,6 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // (Ollama auto-detects).
   const inheritedNumGpu = spaceLayer.num_gpu ?? own.params.num_gpu ?? modelDefaults?.num_gpu;
 
-  // Only the keys the user has actually touched in this panel session are held
-  // locally; every other value is read live off `initial`. Holding a full
-  // merged snapshot instead froze whatever the layers happened to be at mount
-  // — and `modelDefaults` is fetched fire-and-forget (cold on every app start),
-  // so that snapshot was routinely taken before the Modelfile values existed.
-  // The sliders then showed app defaults while the source label below already
-  // read "using the Modelfile's", and since `update()` persists the whole
-  // displayed set, a single slider touch wrote e.g. num_ctx 8192 over the
-  // Modelfile's 32768 for the rest of the chat's life.
-  const [touched, setTouched] = useState<Partial<GenerationParams>>({});
-  const params = useMemo<GenerationParams>(
-    () => ({ ...initial, ...touched }),
-    [initial, touched],
-  );
   const [systemPrompt, setSystemPrompt] = useState(session?.system_prompt ?? "");
   // Persisted across sessions — most users settle on one mode and don't
   // want to reselect it every time the panel opens. Stored in localStorage
@@ -183,20 +181,35 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
     window.localStorage.setItem("parameterPanel.viewMode", viewMode);
   }, [viewMode]);
 
-  // Drop this panel's edits when it switches to a different chat. Only the
-  // session id matters: `params` recomputes from `initial` on its own, so
-  // there's no snapshot to refresh and no way for a layer change to revert an
-  // in-flight drag (the failure the older full-snapshot version had, where a
-  // re-seed triggered by persisting slider A reverted an in-flight slider B).
-  const seededFor = useRef<string | null>(null);
-  // What we last pushed into the textarea, so an external rewrite can be told
-  // apart from the user's own typing.
+  // The instructions field. What we last pushed into it or saved from it, so
+  // an external rewrite can be told apart from the user's own typing.
   const seededPrompt = useRef(session?.system_prompt ?? "");
+  // What's typed there and not saved yet, and for which chat. Saved shortly
+  // after the typing stops, and at once when the field, the panel or the chat
+  // is left: saved on blur alone, it was lost to Ctrl+N and unsent after
+  // Ctrl+Shift+P, since React drops the blur of a field it removes.
+  const unsaved = useRef<{ id: string; text: string } | null>(null);
+  const saveTimer = useRef<number | undefined>(undefined);
+  const saveInstructions = useCallback(() => {
+    window.clearTimeout(saveTimer.current);
+    const typed = unsaved.current;
+    if (!typed) return;
+    unsaved.current = null;
+    seededPrompt.current = typed.text;
+    void setSessionSystemPrompt(typed.id, typed.text);
+  }, [setSessionSystemPrompt]);
+  useEffect(() => {
+    if (!open) saveInstructions();
+  }, [open, saveInstructions]);
+  useEffect(() => saveInstructions, [saveInstructions]);
+
+  // Show the new chat's instructions when the panel switches chats.
+  const seededFor = useRef<string | null>(null);
   useEffect(() => {
     const id = session?.id ?? null;
     if (seededFor.current === id) return;
     seededFor.current = id;
-    setTouched({});
+    saveInstructions();
     seededPrompt.current = session?.system_prompt ?? "";
     setSystemPrompt(session?.system_prompt ?? "");
     // `session?.system_prompt` is read through the closure on purpose — this
@@ -208,12 +221,12 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // Adopt a system prompt rewritten from outside the panel — compaction stuffs
   // its auto-summary block in there. Without this the textarea kept its
   // pre-compaction copy and the next blur wrote that stale text straight back,
-  // deleting the summary. Skipped while the textarea is dirty: the user's
-  // unsaved edit wins, and their blur persists it.
+  // deleting the summary. Skipped while there's typing to save: the user's
+  // edit wins.
   useEffect(() => {
     const incoming = session?.system_prompt ?? "";
     if (incoming === seededPrompt.current) return;
-    if (systemPrompt !== seededPrompt.current) return;
+    if (unsaved.current) return;
     seededPrompt.current = incoming;
     setSystemPrompt(incoming);
   }, [session?.system_prompt, systemPrompt]);
@@ -238,22 +251,13 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
 
   const update = (patch: Partial<GenerationParams>) => {
     if (!session) return;
-    // Built from `params`, which is the LIVE layer stack plus this panel's
-    // edits — not a snapshot taken at mount. Touching any slider still
+    // Built from `params`, the LIVE layer stack. Touching any slider still
     // persists the whole effective set into the session's overrides, so a
     // later model swap doesn't silently shift values the user was looking at.
     // Not while the Modelfile's defaults are unknown, though: then the set
     // is app defaults standing in for them, and saving it wrote num_ctx 8192
-    // over a 32K model's window for good. Only what was touched goes then.
-    const next = defaultsUnknown
-      ? { ...overrides, ...touched, ...patch }
-      : { ...params, ...patch };
-    // `think` isn't held here: the composer's Think toggle and `/thinking`
-    // save it too, and a copy held here would show (and save back) the
-    // panel's last flip over theirs. The override carries it as it is.
-    const { think: _think, ...held } = patch;
-    setTouched((t) => ({ ...t, ...held }));
-    setSessionParams(session.id, next);
+    // over a 32K model's window for good. Only the chat's own go then.
+    setSessionParams(session.id, { ...(defaultsUnknown ? overrides : params), ...patch });
   };
 
   // The tone quick-pick just records the picked id. Its text is layered into
@@ -270,14 +274,11 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // defaults + model defaults + app defaults). For Ollama models the model
   // layer is the Modelfile values; for OpenAI it's just app defaults. The
   // space layer stays because clearing a per-chat override doesn't leave the
-  // Space — displaying it without would restate the same lie `initial` fixes.
+  // Space — displaying it without would restate the same lie `params` fixes.
   const resetParams = () => {
     if (!session) return;
-    // Just drop this panel's edits and the stored override — `initial`
-    // recomputes to exactly the layer stack below them, and `setSessionParams`
-    // updates the store optimistically, so the sliders land on the right
-    // values in the same render without re-deriving the merge by hand here.
-    setTouched({});
+    // `setSessionParams` updates the store optimistically, so the sliders land
+    // on the layers below in the same render.
     setSessionParams(session.id, null);
   };
 
@@ -616,15 +617,23 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 placeholder="Extra instructions for this chat — sit between the agent and the tone…"
                 className="mt-2 resize-none border-foreground/10 bg-foreground/[0.04] text-sm focus-visible:border-foreground/25"
                 value={systemPrompt}
-                onChange={(e) => setSystemPrompt(e.target.value)}
+                onChange={(e) => {
+                  setSystemPrompt(e.target.value);
+                  unsaved.current = { id: session.id, text: e.target.value };
+                  window.clearTimeout(saveTimer.current);
+                  saveTimer.current = window.setTimeout(saveInstructions, INSTRUCTIONS_SAVE_MS);
+                }}
+                onKeyDown={(e) => {
+                  // The start of a shortcut that may leave this chat. Saved
+                  // before New chat looks whether an empty one is set up.
+                  if (e.key === "Control" || e.key === "Meta") saveInstructions();
+                }}
                 onBlur={() => {
-                  if (!session) return;
-                  // The textarea is clean again once saved, so mark this as
-                  // the seeded value — otherwise the effect above would read
-                  // it as an unsaved edit forever and never adopt a later
-                  // external rewrite (e.g. compaction's summary block).
-                  seededPrompt.current = systemPrompt;
-                  setSessionSystemPrompt(session.id, systemPrompt);
+                  // A save that failed is tried again.
+                  if (systemPrompt !== (session.system_prompt ?? "")) {
+                    unsaved.current = { id: session.id, text: systemPrompt };
+                  }
+                  saveInstructions();
                 }}
               />
               <p className="mt-1.5 text-xs leading-relaxed text-foreground/50">
@@ -764,6 +773,9 @@ export function SliderRow({
   // the 60-120 it used to spray. `null` = not dragging; fall back to the
   // prop-derived position.
   const [drag, setDrag] = useState<number | null>(null);
+  // An arrow key commits before it reports the change, which left the drag
+  // set: the slider then sat there whatever the value became.
+  useEffect(() => setDrag(null), [value]);
 
   // Find the stop index closest to the current value so a pre-existing
   // legacy value (e.g. 6144 from before the stops migration) lands sensibly.

@@ -290,8 +290,9 @@ transcript of messages.
   deliberate full-message actions: **Copy message** on every bubble,
   **Save as Snippet** on user prompts, and **Regenerate** on the *last*
   assistant message (re-sends the preceding user turn and streams a fresh
-  answer in place of the previous reply, which goes once the new one starts —
-  a regenerate cancelled while it waits for another chat keeps it). **Share** (§2.12) is on every
+  answer in place of the previous reply. That one is deleted once the new
+  one has written something or used a tool; a regenerate that fails, or that
+  you stop, before then brings it back). **Share** (§2.12) is on every
   bubble; **Pin this response** (§2.11), **Fork from here** (§2.6) and
   **Save to Library** (§4) on assistant replies, and **Save attachment to
   Library** (**attachments** for several) on user prompts that carry
@@ -475,6 +476,11 @@ FIFO queue:
     under Pinned as well.
   - The folder's own menu offers **Rename** and **Delete folder**.
     Deleting never deletes chats — they move back to the main list.
+- **Empty chats don't pile up** — starting a new chat removes the empty ones
+  left behind, and so does starting Loach (it keeps the latest). One you set
+  up stays: with a name, a pin, a label, a folder, a workspace folder,
+  instructions, parameters, Library sources or skills of its own. So a chat
+  emptied with `/clear` stays too, until you delete it.
 - **Archived** — a quiet footer row with a count appears whenever archived
   chats exist and opens **Settings → Archive** (§2.7).
 
@@ -685,7 +691,9 @@ apply — the Space's, the chat's, or your Custom instructions (§16). The origi
 aren't deleted — they stay in the transcript for scrollback, marked with an
 **Earlier messages compacted** divider (click it to read the summary), but
 are dropped from what the model sees on the next
-turn so the freed context goes to new conversation. The popover button is
+turn so the freed context goes to new conversation. The summary has room for
+at least 4,096 tokens whatever the chat's Max Tokens; one that is cut off all
+the same is dropped, with a message, and nothing changes. The popover button is
 only enabled once a chat is large enough to benefit (at least six messages
 and a quarter of the window in use); `/compact` checks only the
 six-message minimum.
@@ -1110,7 +1118,9 @@ applies them at send time (§8):
   layers and threads are Ollama's); OpenAI-compatible connections, all but
   Thinking; Anthropic, the system prompt and Max Tokens.
 - **Save** / **Revert** in the header, **Delete** for a local model, **New
-  chat** on the model. Settings are stored in Loach, go into exports (§14),
+  chat** on the model. Going back or starting a chat with unsaved edits asks
+  before dropping them; leave the page any other way and they're still there,
+  unsaved, when you open the model again (until Loach closes). Settings are stored in Loach, go into exports (§14),
   and stay when a model is deleted, so a re-download brings them back.
   Private Chat (§2.8) applies them too, the system prompt included.
 
@@ -1265,8 +1275,8 @@ summary for every tone, so the default-tone picker doubles as a reference.
 Every chat has a slide-out **parameters panel** on the right. Two modes:
 
 - **Simple** — context length, Thinking toggle, tone, the
-  per-chat **Additional instructions** textarea, and **Images** (this
-  chat's image scaling — §2.3). The view stays terse on purpose so the
+  per-chat **Additional instructions** textarea (saved as you type), and
+  **Images** (this chat's image scaling — §2.3). The view stays terse on purpose so the
   common knobs are reachable without scrolling.
 - **Advanced** — adds **temperature**, top_p, top_k, min_p, max tokens,
   repeat_penalty, frequency and presence penalties, GPU layer count (Ollama

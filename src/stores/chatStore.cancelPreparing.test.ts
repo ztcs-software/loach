@@ -153,7 +153,7 @@ describe("cancelForSession on work not yet running or queued", () => {
     expect(get().messages["sess-A"].map((m) => m.content)).toContain("old answer");
   });
 
-  it("keeps a queued regenerate's reply when it's cancelled, and replaces it when it starts", async () => {
+  it("keeps a queued regenerate's reply when it's cancelled, and on screen until it starts", async () => {
     // Another chat is streaming, so the regenerate waits in the queue.
     useChatStore.setState({ runningTask: { id: "t-other", sessionId: "sess-B" } } as never);
     await get().regenerateLast("sess-A");
@@ -163,12 +163,12 @@ describe("cancelForSession on work not yet running or queued", () => {
     expect(mocks.deleted).not.toContain("a1");
     expect(get().messages["sess-A"].map((m) => m.id)).toEqual(["u1", "a1"]);
 
-    // Nothing running: it starts, and only then does the original go.
+    // Nothing running: it starts, and the original leaves the screen. When it
+    // is deleted: `chatStore.regenerateKeepsReply.test.ts`.
     useChatStore.setState({ runningTask: null } as never);
     await get().regenerateLast("sess-A");
     await tick();
     expect(mocks.connects).toBe(1);
-    expect(mocks.deleted).toContain("a1");
     expect(get().messages["sess-A"].map((m) => m.id)).toEqual(["u1", mocks.placeholder]);
   });
 

@@ -292,7 +292,9 @@ export default function App() {
     // keyring read can sit behind an OS prompt, and only the model listing
     // below needs it.
     const keyP = hydrateProviderKeys();
-    const chatsP = hydrateChats();
+    // After the settings: which empty chats it may remove depends on the
+    // Custom instructions.
+    const chatsP = settingsP.then(hydrateChats);
     const spacesP = hydrateSpaces();
     // The title bar's switcher, and the profile `restoreMemoryTurns` reads
     // its queue for.

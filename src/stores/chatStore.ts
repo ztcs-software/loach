@@ -21,6 +21,7 @@ import {
   readWorkspaceInstructions,
   clearSessionWorkspace,
   importMessages as tauriImportMessages,
+  libraryListSources,
   listMessages,
   listSessions,
   sessionMessageCounts,
@@ -36,6 +37,7 @@ import {
   toolQuestionRespond,
   updateMessage,
   updateSessionLabel,
+  sessionSkills,
   setSessionAgent as persistSessionAgent,
   updateSessionModel as persistSessionModel,
   updateSessionParams as persistSessionParams,
@@ -187,10 +189,11 @@ interface QueueTask {
    *  the pin silently discarded a curated mark they'd have to notice was
    *  gone before they could restore it. */
   carryPin?: boolean;
-  /** The reply a regenerate replaces. `startTask` deletes it only once the
-   *  new reply's row exists: deleted up front, a regenerate cancelled while
-   *  it waited behind another chat — or failing to start — lost the
-   *  original for good, pin and tool records with it. */
+  /** The reply a regenerate replaces. Off screen once the new reply starts,
+   *  deleted only once that one has something of its own (`dropReplaced`):
+   *  deleted sooner, a regenerate that was cancelled or failed — Ollama not
+   *  running, an expired key — lost the original for good, pin and tool
+   *  records with it. */
   replacesMessageId?: string;
   /** Where facts from this turn are remembered — the chat's Space, or
    *  global memory — as of the send. A chat can move to another Space while
@@ -560,6 +563,9 @@ let runningBuffers: {
    *  flush time so the chat UI renders them as file cards via the same
    *  path user-uploaded attachments use. */
   attachments: Attachment[];
+  /** The reply a regenerate replaces, until this one has text or a tool
+   *  call. One that ends without either puts it back (`finishRunning`). */
+  replaced: Message | null;
 } | null = null;
 
 /** rAF-batched render flush state for streaming events. Rather than calling
@@ -1126,8 +1132,8 @@ function summaryTranscript(messages: Message[]): string {
  * `exportCompactedContext`. Builds a transcript from `toSummarize`, folds in
  * any `priorSummary` so earlier rolled-up context survives, streams the
  * model, and resolves with the trimmed summary. Throws on stream error or an
- * empty summary so each caller can surface its own message. Does not touch
- * store state — callers own any persistence.
+ * empty or cut-off summary so each caller can surface its own message. Does
+ * not touch store state — callers own any persistence.
  */
 async function generateSummary(
   session: Session,
@@ -1157,6 +1163,9 @@ ${transcript}
   // timed out, or came back empty or cut short. As the memory extractor
   // does. Present only for a model that can think (`readSessionParams`).
   if ("think" in params) params.think = false;
+  // The chat's Max Tokens is for its replies: a low one cut the summary short.
+  const cap = Math.max(params.max_tokens ?? 0, DEFAULT_PARAMS.max_tokens ?? 0);
+  params.max_tokens = cap;
 
   let summary = "";
   let streamErr: string | null = null;
@@ -1198,6 +1207,18 @@ ${transcript}
             streamErr = ev.message;
             resolve();
           } else if (ev.kind === "done" || ev.kind === "cancelled") {
+            // Part of a summary isn't one: the turns it left out would be
+            // gone for the model.
+            if (ev.kind === "done" && ev.cut_off) {
+              streamErr =
+                ev.cut_off === "context"
+                  ? `The context window filled up before the summary was finished. ${
+                      isLocalProvider(session.provider)
+                        ? "Raise Context Length in Parameters and try again."
+                        : "Switch to a model with a larger one and try again."
+                    }`
+                  : `The summary was cut off at ${cap} tokens. Set Max Tokens above that in Parameters (Advanced view) and try again.`;
+            }
             resolve();
           }
         },
@@ -1577,8 +1598,33 @@ async function answerWaitingCall(
   }
 }
 
+/** The running regenerate has text or a tool call of its own: the reply it
+ *  replaces goes. Not awaited; a failed delete leaves that one to reappear on
+ *  reload beside the new reply. */
+function dropReplaced(sessionId: string) {
+  const buf = runningBuffers;
+  if (!buf?.replaced) return;
+  const { id } = buf.replaced;
+  buf.replaced = null;
+  void deleteMessage(id, sessionId).catch((e) =>
+    logger.warn("couldn't remove the reply a regenerate replaced", e),
+  );
+}
+
+/** Say why a regenerate ended with nothing to show; `finishRunning` puts the
+ *  earlier reply back. */
+function reportFailedRegenerate(get: Getter, sessionId: string, why: string) {
+  const title = get().sessions.find((s) => s.id === sessionId)?.title;
+  useToastStore.getState().push({
+    kind: "error",
+    title: "Couldn't regenerate — the earlier reply is kept",
+    body: `${title && get().activeSessionId !== sessionId ? `“${title}”: ` : ""}${why}`,
+  });
+}
+
 /** Called when a stream ends (done event, manual cancel, or error).
- *  Persists the partial assistant reply, tears down the active stream
+ *  Persists the partial assistant reply (or, for a regenerate that got
+ *  nothing, puts the reply it was replacing back), tears down the active stream
  *  handle, clears running state, and kicks the next waiting task.
  *
  *  `forTask` is the id of the task this teardown was issued for. Safe to
@@ -1614,7 +1660,17 @@ function finishRunning(
   const running = get().runningTask;
   const buf = runningBuffers;
   let settledToolsJson: string | null = null;
-  if (running && buf) {
+  const restored = buf?.replaced;
+  if (running && buf && restored) {
+    // After any interim save still under way, which would find no row.
+    const { sessionId } = running;
+    const placeholder = buf.assistantMsgId;
+    queueReplyWrite(() =>
+      deleteMessage(placeholder, sessionId).catch((e) =>
+        logger.warn("couldn't remove a failed regenerate's row", e),
+      ),
+    );
+  } else if (running && buf) {
     // A stream that ends (Stop, error) with a call still open leaves it
     // without a result forever: a consent prompt nobody can answer any
     // more, or a tool whose result will never be delivered (the listener
@@ -1791,7 +1847,12 @@ function finishRunning(
       delete streamingByMessage[finishedMsgId];
     }
     let messages = s.messages;
-    if (finishedId && finishedMsgId && (finishedMetricsJson || settledToolsJson)) {
+    if (finishedId && restored) {
+      messages = {
+        ...messages,
+        [finishedId]: (messages[finishedId] ?? []).map((m) => (m.id === finishedMsgId ? restored : m)),
+      };
+    } else if (finishedId && finishedMsgId && (finishedMetricsJson || settledToolsJson)) {
       messages = {
         ...messages,
         [finishedId]: (messages[finishedId] ?? []).map((m) =>
@@ -1994,22 +2055,19 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     );
     return true;
   }
-  // A regenerate's original goes now, its replacement's row written (see
-  // `QueueTask.replacesMessageId`). Not awaited, like the writes around it:
-  // a wait here would open another gap for a cancel to fall into. A failed
-  // delete leaves the original to reappear on reload beside the new reply.
-  const replaced = task.replacesMessageId;
+  // A regenerate's original leaves the screen now, its replacement's row
+  // written; the database keeps it for longer (see
+  // `QueueTask.replacesMessageId`).
+  const replaced =
+    (get().messages[sessionId] ?? []).find((m) => m.id === task.replacesMessageId) ?? null;
   if (replaced) {
-    void deleteMessage(replaced, sessionId).catch((e) =>
-      logger.warn("couldn't remove the reply a regenerate replaced", e),
-    );
     set((s) => {
       const sbm = { ...s.streamingByMessage };
-      delete sbm[replaced];
+      delete sbm[replaced.id];
       return {
         messages: {
           ...s.messages,
-          [sessionId]: (s.messages[sessionId] ?? []).filter((m) => m.id !== replaced),
+          [sessionId]: (s.messages[sessionId] ?? []).filter((m) => m.id !== replaced.id),
         },
         streamingByMessage: sbm,
       };
@@ -2083,6 +2141,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     toolCalls: [...preCalls],
     liveShownAt: -Infinity,
     attachments: [],
+    replaced,
   };
 
   const streamId = makeRequestId();
@@ -2123,6 +2182,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           saveReplySoFar(get, true);
         } else if (ev.kind === "token") {
           buf.content += ev.delta;
+          if (buf.replaced && buf.content.trim()) dropReplaced(sessionId);
           pendingDirty.content = true;
           scheduleFlush(get, set);
           saveReplySoFar(get, true);
@@ -2164,6 +2224,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           pendingDirty.metrics = true;
           scheduleFlush(get, set);
         } else if (ev.kind === "tool_call") {
+          dropReplaced(sessionId);
           buf.toolCalls.push({
             id: ev.id,
             server_id: ev.server_id,
@@ -2251,8 +2312,12 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             baseUrl: connectionOf(task.request.provider)?.base_url,
             raw: ev.message,
           });
-          buf.content += `\n\n_⚠ ${friendly}_`;
-          pendingDirty.content = true;
+          if (buf.replaced) {
+            reportFailedRegenerate(get, sessionId, friendly);
+          } else {
+            buf.content += `\n\n_⚠ ${friendly}_`;
+            pendingDirty.content = true;
+          }
           // A routine run reports what went wrong (`settleRoutineTask`).
           const routine = routineTasks.get(task.id);
           if (routine) routine.error = friendly;
@@ -2267,7 +2332,17 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
           // `finishRunning` skips the memory + unread side-effects.
           finishRunning(get, set, "cancelled", task.id);
         } else if (ev.kind === "done") {
-          if (ev.cut_off) {
+          if (buf.replaced) {
+            reportFailedRegenerate(
+              get,
+              sessionId,
+              ev.cut_off === "max_tokens"
+                ? "The model reached the Max Tokens limit before it answered."
+                : ev.cut_off === "context"
+                  ? "The context window filled up before the model answered."
+                  : "The model sent an empty reply.",
+            );
+          } else if (ev.cut_off) {
             // The limit, not the model, ended it: say so, persisted like an
             // error line, instead of passing it off as a finished reply.
             const note =
@@ -2336,6 +2411,11 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
       baseUrl: connectionOf(task.request.provider)?.base_url,
       raw: errorMsg,
     });
+    if (replaced) {
+      reportFailedRegenerate(get, sessionId, friendly);
+      finishRunning(get, set, "error", task.id);
+      return true;
+    }
     const errorContent = `_⚠ ${friendly}_`;
     const errorArgs = {
       id: assistantMsg.id,
@@ -2718,6 +2798,51 @@ export function resolveDefaultModelChoice(
   return { provider: recentProvider, model: recentModel };
 }
 
+/** The instructions each chat of this run was created with (`newSession`):
+ *  the global Custom instructions of that moment, which may change after. */
+const createdWithPrompt = new Map<string, string>();
+
+/** The empty chats in `sessions` with nothing of their own, which a new chat
+ *  or a restart may remove unasked. A chat emptied by `/clear`, or set up but
+ *  not written in yet, went with them: its name, pin, folder, instructions
+ *  and sources lost without a word. What a new chat starts with by itself
+ *  doesn't count: its model, Space and agent, the agent's parameters and
+ *  folder, the global Custom instructions. */
+async function untouched(sessions: Session[]): Promise<Session[]> {
+  const agents = sessions.some((s) => s.agent_id) ? await useAgentStore.getState().ensureLoaded() : [];
+  const isUntouched = async (s: Session): Promise<boolean> => {
+    // Named and set up by its routine; empty when the run failed.
+    if (s.routine_id) return true;
+    const agent = findAgent(s.agent_id, agents);
+    const prompt = s.system_prompt?.trim() ?? "";
+    const params = (json: string | null | undefined) => JSON.stringify(parseOverrides(json ?? null));
+    if (
+      (s.title.trim() !== "" && s.title !== "New chat") ||
+      s.pinned_at !== null ||
+      s.label ||
+      s.folder_id ||
+      (s.workspace_root && s.workspace_root !== agent?.workspace_root) ||
+      s.retrieval_mode ||
+      s.image_scaling_json ||
+      params(s.params_json) !== params(agent?.params_json) ||
+      (prompt !== "" &&
+        prompt !== useSettingsStore.getState().global_system_prompt.trim() &&
+        prompt !== createdWithPrompt.get(s.id)?.trim())
+    ) {
+      return false;
+    }
+    try {
+      const [sources, skills] = await Promise.all([libraryListSources("session", s.id), sessionSkills(s.id)]);
+      return sources.length === 0 && skills.length === 0;
+    } catch (e) {
+      logger.warn("couldn't tell whether an empty chat was set up", e);
+      return false;
+    }
+  };
+  const flags = await Promise.all(sessions.map(isUntouched));
+  return sessions.filter((_, i) => flags[i]);
+}
+
 export const useChatStore = create<ChatState>((set, get) => ({
   sessions: [],
   folders: [],
@@ -2748,7 +2873,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ]);
       set({ sessions, folders, loadError: null });
 
-      // Remove all empty sessions (no messages) on startup, keep at most one.
+      // Remove the empty sessions (no messages) with nothing of their own
+      // (`untouched`) on startup, keep at most one.
       // Archived sessions are left alone even if empty — the user explicitly
       // moved them to the archive and shouldn't have them silently culled.
       //
@@ -2761,8 +2887,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // `selectSession` below, every other session on first open or first send
       // (see the guard in `sendUserMessage`).
       const counts = await sessionMessageCounts();
-      const emptySessions: Session[] = sessions.filter(
-        (s) => !s.archived_at && (counts[s.id] ?? 0) === 0,
+      const emptySessions: Session[] = await untouched(
+        sessions.filter((s) => !s.archived_at && (counts[s.id] ?? 0) === 0),
       );
 
       // Delete all empty sessions except the first (most recent).
@@ -2857,28 +2983,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   newSession: async (opts) => {
-    // Remove all existing empty sessions (no messages) before creating a new
-    // one. Use per-session counts rather than N sequential transcript loads —
+    // Remove the existing empty sessions (no messages) with nothing of their
+    // own (`untouched`) before creating a new one.
+    // Use per-session counts rather than N sequential transcript loads —
     // under lazy hydration most sessions' messages aren't resident, so the old
     // `messages[s.id] ?? await listMessages(s.id)` would re-import the exact
     // cost hydrate was changed to avoid. In-memory length wins when present
     // (it reflects just-sent messages the counts query might predate), so
     // it's read after that query.
     const counts = await sessionMessageCounts();
-    const { sessions, messages } = get();
-    const emptyIds: string[] = [];
-    for (const s of sessions) {
-      if (s.archived_at) continue; // leave archived chats untouched
+    const isEmpty = (s: Session): boolean => {
+      if (s.archived_at) return false; // leave archived chats untouched
       // A chat whose first message is still being prepared (a web fetch can
       // take seconds) has no rows yet — deleted, that send failed on its
       // missing chat.
-      if (sendingSessions.has(s.id)) continue;
+      if (sendingSessions.has(s.id)) return false;
       // Nor a routine's: its run may be about to send into it (`runRoutine`),
       // and the startup pass clears one a failed run left empty.
-      if (s.routine_id) continue;
-      const count = messages[s.id]?.length ?? counts[s.id] ?? 0;
-      if (count === 0) emptyIds.push(s.id);
-    }
+      if (s.routine_id) return false;
+      return (get().messages[s.id]?.length ?? counts[s.id] ?? 0) === 0;
+    };
+    // Asked again after `untouched`, which reads from the database: a send
+    // may have begun in one meanwhile.
+    const emptyIds = (await untouched(get().sessions.filter(isEmpty))).filter(isEmpty).map((s) => s.id);
     for (const id of emptyIds) {
       await deleteSession(id);
     }
@@ -2954,6 +3081,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       space_id: spaceId,
       agent_id: agent?.id ?? null,
     });
+    createdWithPrompt.set(session.id, session.system_prompt ?? "");
     set((s) => ({
       sessions: [session, ...s.sessions],
       activeSessionId: session.id,
@@ -3362,7 +3490,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   setSessionSystemPrompt: async (id, prompt) => {
-    // Persist first (called on textarea blur, so once-per-action — the IPC
+    // Persist first (the panel calls this once typing pauses, so the IPC
     // round-trip is invisible to the user).
     try {
       await persistSessionSystemPrompt({ id, prompt });
@@ -3385,8 +3513,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const next = params === null ? null : JSON.stringify(params);
     const prev = get().sessions.find((x) => x.id === id)?.params_json ?? null;
     // Sliders fire many events during a drag, so update the UI optimistically
-    // and persist in the background. The Parameter panel keeps its own copy of
-    // what was dragged, so the rollback below doesn't yank a slider mid-drag.
+    // and persist in the background. The Parameter panel reads its values back
+    // from here.
     set((s) => ({
       sessions: s.sessions.map((x) =>
         x.id === id ? { ...x, params_json: next } : x,
@@ -3593,9 +3721,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const session = state.sessions.find((s) => s.id === sessionId);
       if (!session || !session.model) return;
 
-      // The reply stays until its replacement starts: `startTask` deletes it
-      // (`replacesMessageId`) once the new row exists, so a regenerate that
-      // is cancelled while it waits, or never starts, leaves it in place.
+      // The reply stays until its replacement has something to show
+      // (`replacesMessageId`), so a regenerate that is cancelled while it
+      // waits, or fails, leaves it in place.
       //
       // Re-read the original user turn's attachments so the new request
       // reaches the model with the same images as the original send — their
