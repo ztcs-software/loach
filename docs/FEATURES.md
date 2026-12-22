@@ -535,7 +535,8 @@ the list.
 ### 2.8 Private Chat
 
 A **dark-only, ephemeral chat surface** for conversations that should leave
-no trace. Open it from the ghost icon in the title bar.
+no trace. Open it from the ghost icon in the title bar (it does nothing
+while a dialog such as Settings is open).
 
 - **Nothing is persisted.** No session row, no message row, no metrics, no
   attachment store. The transcript lives entirely in memory and is wiped
@@ -1865,7 +1866,10 @@ elsewhere, `bash`, `node`, and `powershell` on Windows or `pwsh` (PowerShell
 login shell builds, as for local MCP servers (§9.2). On Windows `bash` is
 never WSL's launcher, which can't open a Windows path: Loach takes another
 `bash.exe` on `PATH`, or Git Bash next to the `git` on `PATH`. A `.ps1` runs
-with its execution policy bypassed. Only files inside an enabled skill's
+with its execution policy bypassed. A Python script whose first two lines
+name an unusual encoding (anything but UTF-8, ASCII, ISO 8859 or Windows
+125x) is refused: Python could read it differently from how the card shows
+it. Only files inside an enabled skill's
 folder can be run, the interpreter comes from the extension, and the
 arguments are passed as they are, with no shell in between. **Every run
 asks first**, showing the exact command, the folder it runs in and any

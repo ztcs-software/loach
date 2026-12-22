@@ -30,6 +30,14 @@ export function splitLines(text: string): string[] {
   return parts;
 }
 
+/** How many lines `text` takes on the card, where a lone `\r` starts one too
+ *  (`splitHidden`). Not `splitLines`' business: to `edit_file` a lone `\r`
+ *  isn't a line break, and a diff that took it for one would hide a change
+ *  from one to the other. */
+export function countLines(text: string): number {
+  return splitLines(text.replace(/\r(?!\n)/g, "\n")).length;
+}
+
 export function diffLines(oldText: string, newText: string): DiffLine[] {
   const a = splitLines(oldText);
   const b = splitLines(newText);
@@ -118,24 +126,29 @@ export function diffLines(oldText: string, newText: string): DiffLine[] {
  * valid in an identifier), variation selectors and the whole tag plane (both
  * can carry a hidden message in text that looks unchanged) — every control
  * character other than tab and line breaks, the line and paragraph
- * separators, and the interlinear annotation marks.
+ * separators, and the interlinear annotation marks. A `\r` without its `\n`
+ * counts: it draws as nothing, yet Python, Node and PowerShell end the line
+ * there, so code after a comment looked like more of the comment.
  */
 const HIDDEN_CHAR =
-  /((?![\t\n\r])[\p{Default_Ignorable_Code_Point}\p{Cc}\u2028\u2029\uFFF9-\uFFFB])/u;
+  /((?![\t\n]|\r\n)[\p{Default_Ignorable_Code_Point}\p{Cc}\u2028\u2029\uFFF9-\uFFFB])/u;
 
 /**
  * `text` split so every hidden character stands on its own, as a
  * `{ hidden: "U+202E" }` piece the approval card draws as a visible tag —
- * what the user approves must read the way it will be written.
+ * what the user approves must read the way it will be written. What follows
+ * a lone `\r` starts on a new line, as it does when it runs.
  */
 export function splitHidden(text: string): Array<string | { hidden: string }> {
   if (!HIDDEN_CHAR.test(text)) return [text];
   return text
     .split(HIDDEN_CHAR)
-    .map((piece, i) =>
+    .map((piece, i, all) =>
       i % 2 === 1
         ? { hidden: `U+${piece.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` }
-        : piece,
+        : all[i - 1] === "\r"
+          ? `\n${piece}`
+          : piece,
     )
     .filter((piece) => piece !== "");
 }

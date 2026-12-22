@@ -17,7 +17,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, FilePlus, FileWarning, Pencil, Terminal, Trash2 } from "lucide-react";
-import { diffLines, foldUnchanged, splitHidden, splitLines } from "@/lib/lineDiff";
+import { countLines, diffLines, foldUnchanged, splitHidden } from "@/lib/lineDiff";
 import { cn, formatBytes } from "@/lib/utils";
 import type { ScriptRunPreview } from "@/types";
 
@@ -257,7 +257,7 @@ function CodePreview({
   fileBytes?: number;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const lines = useMemo(() => splitLines(code).length, [code]);
+  const lines = useMemo(() => countLines(code), [code]);
   const clipped = !showAll && code.length > MAX_PREVIEW_CHARS;
   const partial = fileBytes !== undefined && fileBytes > MAX_SHOWN_FILE_BYTES;
   return (
@@ -345,7 +345,7 @@ function WritePreview({
   existingBytes?: number | null;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const lines = useMemo(() => splitLines(content).length, [content]);
+  const lines = useMemo(() => countLines(content), [content]);
   const bytes = useMemo(() => new TextEncoder().encode(content).length, [content]);
   const clipped = !showAll && content.length > MAX_PREVIEW_CHARS;
   const shown = clipped ? content.slice(0, MAX_PREVIEW_CHARS) : content;

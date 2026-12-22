@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffLines, foldUnchanged, splitHidden, splitLines, type DiffLine } from "./lineDiff";
+import { countLines, diffLines, foldUnchanged, splitHidden, splitLines, type DiffLine } from "./lineDiff";
 
 const render = (old: string, next: string) =>
   diffLines(old, next).map((l) => `${{ same: " ", add: "+", del: "-" }[l.kind]}${l.text}`);
@@ -171,6 +171,20 @@ describe("splitHidden", () => {
       const tag = `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
       expect(splitHidden(`a${String.fromCodePoint(cp)}b`)).toEqual(["a", { hidden: tag }, "b"]);
     }
+  });
+
+  // Drawn as nothing, a lone carriage return put code that runs at the end
+  // of the comment before it.
+  it("marks a lone carriage return and starts a new line after it", () => {
+    expect(splitHidden("# tidy up\rprint(1)\r\nx\r")).toEqual([
+      "# tidy up",
+      { hidden: "U+000D" },
+      "\nprint(1)\r\nx",
+      { hidden: "U+000D" },
+      "\n",
+    ]);
+    expect(countLines("# tidy up\rprint(1)\r\nx")).toBe(3);
+    expect(diffLines("a\rb", "a\nb").some((l) => l.kind !== "same")).toBe(true);
   });
 
   it("keeps an astral character that isn't hidden whole", () => {

@@ -32,6 +32,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
@@ -208,6 +210,10 @@ pub fn plan_file(root: &Path, rel: &str, args: &Value, cwd: &Path) -> Result<Pla
             ));
         }
     }
+    if program.starts_with("python") {
+        let bytes = std::fs::read(&script).map_err(|e| format!("Couldn't read `{rel}`: {e}"))?;
+        check_python_encoding(&String::from_utf8_lossy(&bytes))?;
+    }
     let (args, stdin) = inputs(args)?;
     Ok(Plan {
         program: program.to_string(),
@@ -235,6 +241,9 @@ pub fn plan_code(language: &str, code: &str, args: &Value, cwd: Option<&Path>) -
         return Err("`code` is limited to 1 MB".into());
     }
     let (program, lead) = interpreter(Path::new(name)).expect("every code file has an interpreter");
+    if program.starts_with("python") {
+        check_python_encoding(code)?;
+    }
     let (args, stdin) = inputs(args)?;
     Ok(Plan {
         program: program.to_string(),
@@ -244,6 +253,31 @@ pub fn plan_code(language: &str, code: &str, args: &Value, cwd: Option<&Path>) -
         cwd: cwd.map(|p| dunce::simplified(p).to_path_buf()),
         stdin,
     })
+}
+
+/// Python reads a script in the encoding a comment on its first two lines
+/// names (PEP 263), while the card shows it as UTF-8: under `utf_7` or
+/// `unicode_escape`, `+AAo-` or `\x0a` in a comment is a line break, and the
+/// rest of that comment runs. Only encodings that read ASCII as ASCII pass.
+fn check_python_encoding(code: &str) -> Result<(), String> {
+    static DECLARED: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"^[ \t\x0c]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)").expect("valid regex"));
+    static PLAIN: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"^(utf-?8(-.*)?|(us-?)?ascii|latin-?1|iso-?8859-\d+|(cp|windows-?)125\d)$").expect("valid regex")
+    });
+    // A lone `\r` ends a line for Python too.
+    for line in code.replace("\r\n", "\n").split(['\n', '\r']).take(2) {
+        let Some(name) = DECLARED.captures(line).map(|c| c[1].to_string()) else {
+            continue;
+        };
+        if !PLAIN.is_match(&name.to_ascii_lowercase().replace('_', "-")) {
+            return Err(format!(
+                "The script says it's in the `{name}` encoding, so Python could run something \
+                 other than what the approval card shows. Save it as UTF-8 and remove that line."
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A call's `args` and `stdin`, checked.
@@ -859,6 +893,29 @@ mod tests {
         assert!(err.contains("byte-order mark"), "{err}");
         assert!(run(b"\xEF\xBB\xBFWrite-Output 'Caf\xC3\x92'").is_ok());
         assert!(run(b"Write-Output 'Cafe'").is_ok());
+    }
+
+    /// `+AAo-` is a line break in UTF-7: the comment's second half would run.
+    #[test]
+    fn refuses_python_in_an_encoding_the_card_cant_show() {
+        let run = |code: &str| plan_code("python", code, &json!({}), None).map(|_| ());
+        let hidden = "# coding: utf_7\n# tidy up +AAo-print(1)\n";
+        assert!(run(hidden).unwrap_err().contains("`utf_7` encoding"));
+        for line in ["# coding: UTF-7", "\t#-*- coding=unicode_escape -*-", "#!/usr/bin/env python3\n# coding: gbk", "#\r# coding: utf-7"] {
+            assert!(run(&format!("{line}\nprint(1)")).is_err(), "{line:?}");
+        }
+        for line in [
+            "# -*- coding: utf-8 -*-", "# vim: set fileencoding=UTF8 :", "# coding: utf-8-unix", "# coding: us-ascii",
+            "# coding: latin-1", "# coding: iso-8859-15", "# coding: ISO8859-2", "# coding: cp1250",
+            "#\n#\n# coding: utf-7", "print('coding: utf-7')", "# coding matters",
+        ] {
+            assert!(run(&format!("{line}\nprint(1)")).is_ok(), "{line:?}");
+        }
+        let tmp = skill_with("x.py");
+        let dir = tmp.path().canonicalize().unwrap();
+        fs::write(dir.join("x.py"), hidden).unwrap();
+        assert!(plan(&dir, &json!({ "script": "x.py" }), None).unwrap_err().contains("`utf_7` encoding"));
+        assert!(plan_code("node", "// coding: utf-7\n# coding: utf-7", &json!({}), None).is_ok());
     }
 
     #[test]

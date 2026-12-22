@@ -120,6 +120,11 @@ export function TitleBar() {
   // intentionally agnostic of `chatStore`, so this orchestration lives at
   // the entry point.
   const openPrivateChat = () => {
+    // Not over an open dialog (Settings, a confirm): it keeps the focus, so
+    // what was typed as private went into the field behind the overlay —
+    // Custom instructions, saved and sent with every normal chat. The search
+    // palette doesn't keep it, so `modalDialogOpen` would refuse too much.
+    if (document.querySelector('[role$="dialog"][data-state="open"]')) return;
     const chat = useChatStore.getState();
     const streamingId = chat.streamingSessionId;
     if (streamingId) {

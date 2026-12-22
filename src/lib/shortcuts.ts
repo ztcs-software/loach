@@ -202,12 +202,13 @@ export function matches(spec: ShortcutSpec, e: KeyboardEvent): boolean {
 }
 
 /** Is a modal dialog open? Radix dialogs mark their content `role="dialog"`
- *  with `data-state="open"`; the hand-rolled overlays (the Ctrl/Cmd+K
- *  palette, Private Chat, onboarding) set `aria-modal`. The context-usage
- *  popover is a `role="dialog"` with neither, and doesn't block the app. */
+ *  (`"alertdialog"` for a confirm) with `data-state="open"`; the hand-rolled
+ *  overlays (the Ctrl/Cmd+K palette, Private Chat, onboarding) set
+ *  `aria-modal`. The context-usage popover is a `role="dialog"` with
+ *  neither, and doesn't block the app. */
 export function modalDialogOpen(): boolean {
   return !!document.querySelector(
-    '[role="dialog"][data-state="open"], [role="dialog"][aria-modal="true"]',
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="dialog"][aria-modal="true"]',
   );
 }
 

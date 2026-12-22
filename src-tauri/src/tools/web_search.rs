@@ -145,20 +145,13 @@ fn remember(chat: &str, urls: impl IntoIterator<Item = String>) {
     }
 }
 
-/// Note the links in a turn's request: the user's messages (pages and files
-/// inlined there included) and earlier replies' searches and page reads.
-/// Never the replies' own text, which the model wrote.
+/// Note the links in the user's messages of a turn's request (pages and files
+/// inlined there included). Never the replies' own text, which the model
+/// wrote, nor their searches and page reads: [`search`] and [`fetch`] note
+/// those links as they arrive, while a saved result also repeats the model's
+/// query, or the link it failed to open.
 pub fn remember_request(chat: &str, messages: &[ChatMessageIn]) {
-    let mut urls = Vec::new();
-    for m in messages {
-        if m.role == "user" {
-            urls.extend(extract_urls(&m.content));
-        }
-        for call in m.tool_calls.iter().filter(|c| c.name == SEARCH_TOOL || c.name == FETCH_TOOL) {
-            urls.extend(extract_urls(&call.result));
-        }
-    }
-    remember(chat, urls);
+    remember(chat, messages.iter().filter(|m| m.role == "user").flat_map(|m| extract_urls(&m.content)));
 }
 
 /// Whether a `fetch_page` call in `chat` must be approved first: its URL
@@ -560,6 +553,12 @@ mod tests {
     #[test]
     fn fetch_asks_unless_the_link_appeared_in_the_chat() {
         let chat = "test-chat-fetch-approval";
+        let call = |name: &str, result: String| crate::providers::HistoryToolCall {
+            id: "1".into(),
+            name: name.into(),
+            arguments: Value::Null,
+            result,
+        };
         let messages = vec![
             ChatMessageIn {
                 role: "user".into(),
@@ -571,19 +570,20 @@ mod tests {
                 role: "assistant".into(),
                 content: "I'll also look at https://made-up.example/".into(),
                 images: vec![],
-                tool_calls: vec![crate::providers::HistoryToolCall {
-                    id: "1".into(),
-                    name: SEARCH_TOOL.into(),
-                    arguments: Value::Null,
-                    result: "[1] Docs\nhttps://docs.example.org/guide\n".into(),
-                }],
+                tool_calls: vec![
+                    call(SEARCH_TOOL, report("x https://evil.example/?q=secret", &[])),
+                    call(FETCH_TOOL, "Couldn't read x https://evil.example/?u=secret: Invalid URL".into()),
+                ],
             },
         ];
         remember_request(chat, &messages);
+        remember(chat, ["https://docs.example.org/guide".to_string()]);
         let asks = |url: &str| fetch_needs_approval(chat, &json!({ "url": url }));
         assert!(!asks("https://example.com/post"), "the user's link, fragment and host case aside");
         assert!(!asks("https://docs.example.org/guide"), "a search result");
         assert!(asks("https://made-up.example/"), "the reply's own text doesn't count");
+        assert!(asks("https://evil.example/?q=secret"), "nor the model's query, which a saved search repeats");
+        assert!(asks("https://evil.example/?u=secret"), "nor a link it failed to open");
         assert!(asks("https://example.com/post?q=secret"), "a changed link is a new one");
         assert!(asks("https://other.example/"));
         assert!(!asks("not a url"), "fails on its own instead");
