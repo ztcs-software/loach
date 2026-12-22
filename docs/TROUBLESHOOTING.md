@@ -700,10 +700,11 @@ them) is imported under a fixed-up name rather than failing the import.
 happens.
 
 **Solution.** The model asked to run an MCP tool, to change a file in the
-chat's workspace folder, or to run a script, and Loach is waiting for you —
-answer **Allow once**, **Always allow** (**Allow … for this chat** for a
-file change), or **Deny** on the card. A script's card has only **Allow
-once** and **Deny**: every script run asks, and nothing turns that off. An
+chat's workspace folder, to run a script, or to open a web page whose link
+hasn't come up in the chat, and Loach is waiting for you — answer **Allow
+once**, **Always allow** (**Allow … for this chat** for a file change), or
+**Deny** on the card. A script's or web page's card has only **Allow once**
+and **Deny**: each one asks, and nothing turns that off. An
 **Allow … for this chat** lasts until you quit Loach, change the chat's
 folder, or switch **Workspace files** off. A prompt left unanswered for
 10 minutes isn't run — the call is marked *No answer* — and the Stop

@@ -44,6 +44,15 @@
 //!   (`--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`, the
 //!   `default_args` in wry 0.57's `src/webview2/mod.rs`), so they're repeated
 //!   ahead of it — re-check them after a wry upgrade.
+//! * **No resource hints.** `<link rel="preconnect">` reaches any server
+//!   whatever the CSP says, and `prerender` and `dns-prefetch` look its name
+//!   up. On Windows the same `additionalBrowserArgs` stop them for the whole
+//!   window, which has no other use for the network: `--host-resolver-rules`
+//!   leaves every host unknown but `localhost` (the dev server) and the
+//!   Microsoft domains WebView2's speech service is on, for voice dictation.
+//!   WebKit has no such switch, so the scripts-off page also drops every
+//!   `<link>` before it can act; with scripts on, a page on macOS or Linux
+//!   can still add one.
 //!
 //! Previews start with the page's scripts off: the same host page is also
 //! served as `preview-static.html` under [`STATIC_CSP`], which lets only the
@@ -224,5 +233,16 @@ mod tests {
         for hook in [".call(", "instanceof"] {
             assert!(!page.contains(hook), "the host page calls through the page-replaceable `{hook}`");
         }
+    }
+
+    /// The scripts-off page tells itself apart by its path: that drops the
+    /// `<link>`s the CSP can't stop, and has the app send no HTML to the
+    /// scripts-on page when the previewed one moves the frame there.
+    #[test]
+    fn the_host_page_knows_the_scripts_off_path() {
+        let page = std::str::from_utf8(PREVIEW_HOST).unwrap();
+        assert!(page.contains(r#"location.pathname !== "/preview-static.html""#));
+        assert!(page.contains(r#"querySelectorAll("link, noscript")"#));
+        assert!(page.contains(r#"{ type: "loach-preview:ready", scripts }"#));
     }
 }

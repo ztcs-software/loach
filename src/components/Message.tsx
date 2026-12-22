@@ -207,9 +207,10 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
     ? workspaceApproval(tool, call.arguments, call.existing_bytes, call.script_run)
     : null;
   const destructive = preview?.destructive === true;
-  // A script is asked about every time: a standing yes for the tool would
-  // cover any script with any arguments (see `execute_tool_call`).
-  const everyTime = builtin && (tool === "run_skill_script" || tool === "run_script");
+  // A script or an unfamiliar link is asked about every time: a standing yes
+  // for the tool would cover any script with any arguments, or any link a page
+  // got the model to make up (see `execute_tool_call`).
+  const everyTime = builtin && ["run_skill_script", "run_script", "fetch_page"].includes(tool);
   return (
     <div
       role="group"

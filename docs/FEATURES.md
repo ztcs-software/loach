@@ -234,10 +234,11 @@ transcript of messages.
   while running may still have finished (a workspace write that was under
   way completes on disk regardless).
   A call that needs your approval — an MCP tool (§9.2), a workspace change
-  (§9.4) or a script (§9.5, §9.6) — shows an **approval card** above the
-  block with **Allow once**, **Deny**, and a standing yes: **Always allow
-  <tool>** for an MCP tool, **Allow <tool> for this chat** for a workspace
-  tool, none for a script. The reply waits until you answer.
+  (§9.4), a script (§9.5, §9.6) or a web page whose link hasn't come up in
+  the chat — shows an **approval card** above the block with **Allow
+  once**, **Deny**, and a standing yes: **Always allow <tool>** for an MCP
+  tool, **Allow <tool> for this chat** for a workspace tool, none for a
+  script or a web page. The reply waits until you answer.
 - **Metrics chip** — every finished assistant turn shows the completion
   token count, wall-clock time, and tokens/sec. Ollama reports the count
   itself; OpenAI-compatible endpoints do so only when they send a `usage`
@@ -1755,13 +1756,15 @@ server's tool of the same name). It never covers a place git runs
 commands from the next time you use it, so changes there always ask:
 anything inside a `.git` directory (which also shows in no `git status`
 or diff), the hook folders `.husky` and `.githooks` and the one the
-repository names as `core.hooksPath`, a `.pre-commit-config.yaml`, a
+repository names as `core.hooksPath` (a repository inside the folder
+included), a `.pre-commit-config.yaml`, a
 lefthook config (`lefthook.yml` and its variants), and any folder laid out
 as a bare repository (`HEAD` beside `objects` and `refs`). Nor does it
 cover the files read in as instructions — the root's `LOACHFILE.md`, a
 `CLAUDE.md` or `AGENTS.md` anywhere in the folder, and anything in a
 skills folder (§9.5) — so the model can't rewrite its own instructions
-without a card. **Deny** tells the model to carry on
+without a card. Moving a folder that holds one of these places, or another
+into its place, asks too. **Deny** tells the model to carry on
 without it. Line endings are preserved: editing or overwriting a CRLF file
 keeps it CRLF.
 
@@ -2050,7 +2053,10 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
   work but last only until the page reloads; cookies aren't available, and
   `alert()` does nothing. Frames inside the page (`<iframe>`, `<object>`,
   `<embed>`) are removed as they're added, and WebRTC isn't available (on
-  Windows the engine itself also refuses it the UDP it would need).
+  Windows the engine itself also refuses it the UDP it would need). One gap
+  is left on macOS and Linux: with **Run scripts** on, a page's own code can
+  still open a connection to a server with a `<link rel="preconnect">`,
+  which tells that server your IP address.
 
 The canvas and the parameters sidebar share the right slot — the canvas
 wins when both would be open.
@@ -2583,7 +2589,8 @@ verification happens before the binary is replaced.
   through registered commands. The one place inline scripts run is the
   canvas's HTML preview (§11), and only inside its sandboxed frame, which
   has its own policy: nothing it loads comes from outside the page, and it
-  can't reach the network or Loach's commands.
+  can't reach the network (but for one gap with scripts on, on macOS and
+  Linux, §11) or Loach's commands.
 - **File I/O is backend-owned** — every save dialog, the Data import
   dialog, the workspace folder picker (§9.4), and the actual read / write
   happen in Rust. The renderer can't pick a path itself (it only learns

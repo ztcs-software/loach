@@ -837,12 +837,13 @@ fn copy_dacl(original: &Path, tmp: &Path) -> std::io::Result<()> {
 /// That's a `.git` directory (whose changes also show in no `git status`
 /// or diff), the hook folders `core.hooksPath` is pointed at by husky
 /// (`.husky`) and by convention (`.githooks`) — or by the repository's own
-/// config, whatever the folder is called ([`hooks_path`]) — a
+/// config, whatever the folder is called ([`hooks_paths`]) — a
 /// `.pre-commit-config.yaml` (a `repo: local` hook runs any command) or a
 /// lefthook config (the same, once `lefthook install` has run), and any
-/// folder laid out as a bare repository — see [`in_git_dir_layout`].
+/// folder laid out as a bare repository — see [`in_git_dir_layout`]. A
+/// folder that holds the configured hook folder counts too: moving another
+/// one into its place brings its own hooks.
 pub fn touches_git_dir(root: &Path, args: &Value) -> bool {
-    let hooks = hooks_path(root);
     ["path", "from", "to"]
         .iter()
         .filter_map(|key| args.get(*key)?.as_str())
@@ -851,9 +852,7 @@ pub fn touches_git_dir(root: &Path, args: &Value) -> bool {
                 || resolve_target(root, rel).ok().is_some_and(|p| {
                     p.strip_prefix(root).is_ok_and(runs_with_git)
                         || in_git_dir_layout(root, &p)
-                        || hooks
-                            .as_deref()
-                            .is_some_and(|h| dunce::simplified(&p).starts_with(dunce::simplified(h)))
+                        || hooks_paths(&p).iter().any(|h| overlaps(&p, h))
                 })
         })
 }
@@ -864,7 +863,8 @@ pub fn touches_git_dir(root: &Path, args: &Value) -> bool {
 /// root instructions file links to, a `CLAUDE.md`, `AGENTS.md` or one of
 /// [`OTHER_AGENT_FILES`] at any depth (what Claude Code and Codex load as
 /// project instructions, nested ones included), or anything under one of
-/// `skill_dirs` (a new skill there joins every chat's catalogue). Like
+/// `skill_dirs` (a new skill there joins every chat's catalogue), or a
+/// folder holding one of the last two, which a move could replace. Like
 /// [`touches_git_dir`], a standing "Allow … for this chat" never covers
 /// these: given for ordinary edits, it let the model rewrite its own
 /// instructions — for every later turn and every chat on the folder — with
@@ -896,8 +896,7 @@ pub fn touches_instructions(root: &Path, args: &Value, skill_dirs: &[PathBuf]) -
                         .as_deref()
                         .and_then(|r| p.strip_prefix(dunce::simplified(r)).ok())
                         .is_some_and(names_instructions)
-                        || link_targets.iter().any(|t| dunce::simplified(t) == p)
-                        || skill_dirs.iter().any(|d| within(p, dunce::simplified(d)))
+                        || link_targets.iter().chain(&skill_dirs).any(|t| overlaps(p, t))
                 })
         })
 }
@@ -934,6 +933,12 @@ fn within(path: &Path, dir: &Path) -> bool {
             same_name(&p.as_os_str().to_string_lossy(), &d.as_os_str().to_string_lossy())
         })
     })
+}
+
+/// Whether one of the two is the other or lies inside it ([`within`]).
+fn overlaps(a: &Path, b: &Path) -> bool {
+    let (a, b) = (dunce::simplified(a), dunce::simplified(b));
+    within(a, b) || within(b, a)
 }
 
 /// Whether `rel`, relative to the workspace root, names one of
@@ -986,15 +991,18 @@ fn is_lefthook_config(name: &str) -> bool {
     })
 }
 
-/// The folder the repository holding `root` names as `core.hooksPath`: git
-/// runs hooks from there instead of `.git/hooks`. Read from the nearest
-/// `.git/config` at or above `root` by a plain scan — `git` isn't needed —
-/// with the last setting winning and a relative one taken from that
-/// repository's top folder, as git does. (A `.git` *file*, a linked
-/// worktree's, isn't followed.)
-fn hooks_path(root: &Path) -> Option<PathBuf> {
-    let root = root.canonicalize().ok()?;
-    let top = root.ancestors().find(|dir| dir.join(".git").is_dir())?;
+/// The hook folders of every repository `target` lies in, a nested one as
+/// well as the one around it ([`hooks_path`]).
+fn hooks_paths(target: &Path) -> Vec<PathBuf> {
+    target.ancestors().filter(|dir| dir.join(".git").is_dir()).filter_map(hooks_path).collect()
+}
+
+/// The folder the repository whose top folder is `top` names as
+/// `core.hooksPath`: git runs hooks from there instead of `.git/hooks`. Read
+/// from its `.git/config` by a plain scan — `git` isn't needed — with the
+/// last setting winning and a relative one taken from `top`, as git does. (A
+/// `.git` *file*, a linked worktree's, isn't followed.)
+fn hooks_path(top: &Path) -> Option<PathBuf> {
     let config = fs::read_to_string(top.join(".git").join("config")).ok()?;
     let mut in_core = false;
     let mut value = None;
@@ -2746,6 +2754,11 @@ mod tests {
         assert!(hit(json!({ "path": "other/.AGENTS/Skills/x/SKILL.md" })));
         assert!(hit(json!({ "from": "notes.md", "to": "other/.agents/skills/x/run.py" })));
         assert!(!hit(json!({ "path": "other/.agents/notes.md" })));
+        // A folder moved to where the skills folder's parent belongs, or that
+        // parent moved away.
+        assert!(hit(json!({ "from": "x", "to": "other/.agents" })));
+        assert!(hit(json!({ "from": "home", "to": "old" })));
+        assert!(!hit(json!({ "from": "x", "to": "other/docs" })));
 
         assert!(hit(json!({ "path": "LOACHFILE.md" })));
         assert!(hit(json!({ "path": "./loachfile.MD" })));
@@ -2773,6 +2786,7 @@ mod tests {
         let hit = |args: Value| touches_instructions(&root, &args, &[]);
         assert!(hit(json!({ "path": "docs/guide.md" })));
         assert!(hit(json!({ "from": "docs/guide.md", "to": "docs/old.md" })));
+        assert!(hit(json!({ "from": "docs", "to": "old" })));
         assert!(!hit(json!({ "path": "docs/other.md" })));
     }
 
@@ -2883,6 +2897,12 @@ mod tests {
         assert!(touches_git_dir(&root, &hook));
         assert!(touches_git_dir(&root, &json!({ "from": "a.sh", "to": "tools/hooks/post-merge" })));
         assert!(!touches_git_dir(&root, &json!({ "path": "tools/build.sh" })));
+        // Not made yet, so spelled as the call spells it.
+        assert!(touches_git_dir(&root, &json!({ "path": "Tools/Hooks/pre-commit" })));
+        // Its parent moved away, and another folder moved into its place.
+        assert!(touches_git_dir(&root, &json!({ "from": "tools", "to": "old" })));
+        assert!(touches_git_dir(&root, &json!({ "from": "x", "to": "tools" })));
+        assert!(!touches_git_dir(&root, &json!({ "from": "x", "to": "docs" })));
 
         // Quoted, and the last setting wins.
         config("[core]\n\thooksPath = elsewhere\n[remote \"origin\"]\n\turl = x\n[CORE]\n\thookspath = \"scripts/git hooks\"\n");
@@ -2891,6 +2911,13 @@ mod tests {
 
         // A hooksPath outside [core] is no setting at all.
         config("[alias]\n\thooksPath = tools/hooks\n");
+        assert!(!touches_git_dir(&root, &hook));
+
+        // A repository inside the workspace has its own.
+        fs::create_dir_all(root.join("proj/.git")).unwrap();
+        fs::write(root.join("proj/.git/config"), "[core]\n\thooksPath = tools/hooks\n").unwrap();
+        assert!(touches_git_dir(&root, &json!({ "path": "proj/tools/hooks/pre-commit" })));
+        assert!(!touches_git_dir(&root, &json!({ "path": "proj/src/main.rs" })));
         assert!(!touches_git_dir(&root, &hook));
     }
 

@@ -13,7 +13,7 @@ import path from "node:path";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const conf = JSON.parse(
   readFileSync(path.join(root, "src-tauri", "tauri.conf.json"), "utf8"),
-) as { app: { security: { csp: string } } };
+) as { app: { security: { csp: string }; windows: { additionalBrowserArgs: string }[] } };
 
 const parsed = conf.app.security.csp
   .split(";")
@@ -65,6 +65,22 @@ describe("window CSP", () => {
     expect(directives.get("object-src")).toEqual(["'none'"]);
     expect(directives.get("base-uri")).toEqual(["'none'"]);
     expect(directives.get("form-action")).toEqual(["'none'"]);
+  });
+});
+
+// The CSP doesn't cover `<link rel="preconnect">` and its like, which reach any
+// server from the HTML preview. On Windows this flag does. The Microsoft
+// domains are for WebView2's speech service, which voice dictation uses.
+describe("WebView2 arguments", () => {
+  it("resolve no host but localhost and Microsoft's", () => {
+    const rules = conf.app.windows[0].additionalBrowserArgs.match(/--host-resolver-rules="([^"]*)"/)?.[1];
+    expect(rules?.split(", ")).toEqual([
+      "MAP * ~NOTFOUND",
+      "EXCLUDE localhost",
+      "EXCLUDE *.microsoft.com",
+      "EXCLUDE *.bing.com",
+      "EXCLUDE *.msedgeservices.com",
+    ]);
   });
 });
 

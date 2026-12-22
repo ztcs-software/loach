@@ -37,9 +37,11 @@
     const pin = (obj, name, value) =>
       Object.defineProperty(obj, name, { value, writable: false, configurable: false });
 
-    // The CSP stops every request the page could make except one: WebRTC,
-    // whose ICE traffic to a STUN server carries whatever the page puts in
-    // it. Take the constructors away, carried over like the storage above.
+    // The CSP stops every request the page could make except two. One is a
+    // resource hint, `<link rel="preconnect">` and the like (see `sandbox.rs`
+    // for what stops those). The other is WebRTC, whose ICE traffic to a STUN
+    // server carries whatever the page puts in it. Take the constructors
+    // away, carried over like the storage above.
     for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) {
       pin(window, name, undefined);
     }
@@ -191,6 +193,11 @@
       }, { capture: true });
     };
 
+    // The page the app framed, `preview.html` or the scripts-off one: with
+    // its scripts off, the HTML can still move the frame to the other (a
+    // `<meta http-equiv="refresh">`, a link), so "ready" says which this is.
+    const scripts = location.pathname !== "/preview-static.html";
+
     addEventListener("message", (e) => {
       const msg = e.data;
       if (e.source !== parent || msg?.type !== "loach-preview:render") return;
@@ -199,9 +206,22 @@
       // page's own scripts, so these run ahead of anything they add.
       report();
       watch(document);
-      document.write(String(msg.html));
+      if (scripts) {
+        document.write(String(msg.html));
+        document.close();
+        return;
+      }
+      // Parsed where nothing loads, so that no `<link>` is ever live: some
+      // connect to a server, or look its name up, whatever the CSP says, and
+      // none can load anything here. The nodes themselves move over, since
+      // writing them out to be parsed again could turn up a link that this
+      // parse saw as text. `<noscript>` shows nothing here either way.
+      const page = new DOMParser().parseFromString(String(msg.html), "text/html");
+      for (const el of page.querySelectorAll("link, noscript")) el.remove();
+      document.write(page.compatMode === "CSS1Compat" ? "<!doctype html>" : "");
       document.close();
+      document.replaceChild(document.adoptNode(page.documentElement), document.documentElement);
     });
-    parent.postMessage({ type: "loach-preview:ready" }, "*");
+    parent.postMessage({ type: "loach-preview:ready", scripts }, "*");
   })();
 </script>

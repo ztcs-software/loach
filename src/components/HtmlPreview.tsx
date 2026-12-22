@@ -25,7 +25,8 @@ function isFrameMessage(data: unknown, type: string): boolean {
  * the same HTML back.
  *
  * With `scripts` off the host page is served under a CSP that runs only its
- * own script, so the page renders as markup and styles alone.
+ * own script, so the page renders as markup and styles alone. Such a page can
+ * still send the frame to the scripts-on host page, which gets no HTML.
  */
 export function HtmlPreview({ html, scripts }: { html: string; scripts: boolean }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -52,14 +53,14 @@ export function HtmlPreview({ html, scripts }: { html: string; scripts: boolean 
         if (ua ? ua.isActive : document.activeElement === frameRef.current) noteActivity();
         return;
       }
-      if (e.data?.type !== "loach-preview:ready") return;
+      if (e.data?.type !== "loach-preview:ready" || e.data.scripts !== scripts) return;
       // The frame's origin is opaque, so "*" is the only target that reaches
       // it; `frame-src` means only our own host page can be loaded there.
       frame.postMessage({ type: "loach-preview:render", html }, "*");
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [html]);
+  }, [html, scripts]);
 
   if (!src) {
     return (

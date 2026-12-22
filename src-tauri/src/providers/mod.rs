@@ -191,12 +191,13 @@ pub(crate) async fn execute_tool_call(
         _ => (None, false),
     };
     // A script's card shows the command Loach will actually run, and where,
-    // worked out by the same code that will run it. Scripts are asked about
-    // every time: a standing yes for either tool would cover any script with
-    // any arguments.
-    let every_time = builtin
+    // worked out by the same code that will run it.
+    let is_script = builtin
         && matches!(tool_name, crate::skills::RUN_SKILL_SCRIPT | crate::tools::run_script::TOOL_NAME);
-    let script_run = if every_time {
+    // Asked about every time: a standing yes would cover any script with any
+    // arguments, or any link a page got the model to make up.
+    let every_time = is_script || (builtin && tool_name == crate::tools::web_search::FETCH_TOOL);
+    let script_run = if is_script {
         let (app, root, args) = (ctx.app.clone(), ctx.workspace_root.map(|p| p.to_path_buf()), args.clone());
         let (tool, sid) = (tool_name.to_string(), ctx.session_id.map(str::to_owned));
         let scope = ctx.skills.map(<[String]>::to_vec);
@@ -335,8 +336,8 @@ pub(crate) async fn execute_tool_call(
                 // Built-ins have no server row to hang an allow-list on, so
                 // the grant is remembered in memory against this chat and
                 // folder. It covers the rest of the conversation and dies
-                // with the app. Never for a script (`every_time`): the card
-                // offers no such answer.
+                // with the app. Never for a script or a link (`every_time`):
+                // the card offers no such answer.
                 if let Some(sid) = ctx.session_id.filter(|_| !every_time) {
                     ctx.approvals.grant(sid, &scope, &tool_def.server_id, tool_name);
                 }
