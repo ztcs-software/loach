@@ -5,7 +5,7 @@
 //! crashes, and the Linux gate (D9).
 
 use std::collections::VecDeque;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -176,6 +176,17 @@ fn add_watchdog(cmd: &mut tokio::process::Command) -> std::io::Result<(std::os::
     Ok((read, Watchdog { _write: write }))
 }
 
+/// Whether the environment variable `name` would change how the engine runs:
+/// Lemonade reads `LEMONADE_*` (defaults, backend source, allowed origins,
+/// keys), and the `llama-server` it starts gets its environment and reads
+/// `LLAMA_*` (`LLAMA_ARG_HOST` puts it on the network, `LLAMA_API_KEY` makes
+/// it refuse Lemonade). One set for the user's own server must not reach
+/// Loach's.
+fn sets_up_a_server(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_uppercase();
+    name.starts_with("LEMONADE_") || name.starts_with("LLAMA_")
+}
+
 pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawned> {
     let mut cmd = tokio::process::Command::new(lemond);
     cmd.args(args(dirs, port))
@@ -184,13 +195,8 @@ pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawn
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // Lemonade reads `LEMONADE_*` from the environment (defaults, backend
-    // source, allowed origins, keys): one set for the user's own Lemonade
-    // must not reach Loach's.
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().to_ascii_uppercase().starts_with("LEMONADE_") {
-            cmd.env_remove(name);
-        }
+    for (name, _) in std::env::vars_os().filter(|(name, _)| sets_up_a_server(name)) {
+        cmd.env_remove(name);
     }
     cmd.env("LEMONADE_API_KEY", &keys.api).env("LEMONADE_ADMIN_API_KEY", &keys.admin);
     #[cfg(windows)]
@@ -408,6 +414,16 @@ pub async fn test_start(lemond: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variables_for_the_users_own_server_stay_out_of_the_engine() {
+        for name in ["LEMONADE_API_KEY", "LLAMA_ARG_HOST", "LLAMA_API_KEY", "llama_arg_port"] {
+            assert!(sets_up_a_server(OsStr::new(name)), "{name}");
+        }
+        for name in ["PATH", "HOME", "OLLAMA_HOST", "CUDA_VISIBLE_DEVICES"] {
+            assert!(!sets_up_a_server(OsStr::new(name)), "{name}");
+        }
+    }
 
     /// A stand-in for `lemond`: waits for its watchdog descriptor (the last
     /// argument, as `add_watchdog` appends it) to close, then says so.

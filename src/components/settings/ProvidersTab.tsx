@@ -41,7 +41,7 @@ import {
   providerTest,
 } from "@/lib/tauri";
 import { useModelsStore } from "@/stores/modelsStore";
-import { suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
+import { sameServer, suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { ANTHROPIC_ID, type ProviderConnection, type ProviderId, type ProviderKind } from "@/types";
@@ -655,6 +655,15 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
   const refreshModels = () => void useModelsStore.getState().refresh();
 
   const persist = async (fields: { name: string; base_url: string; enabled: boolean }) => {
+    if (keySet && !sameServer(c.base_url, fields.base_url)) {
+      const ok = await confirm({
+        title: "Remove the stored API key?",
+        body: `It was saved for ${c.base_url}. This address is another server, so saving it removes the key rather than send it there. You'll need to paste in a key for the new server.`,
+        confirmLabel: "Save and remove key",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       const saved = await save({ id: c.id, ...fields });

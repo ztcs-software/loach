@@ -57,8 +57,9 @@ install, and no separate app to keep running.
   model on Hugging Face can be added by its repository. Downloads can be
   paused, resumed and cancelled.
 - **Running** — the engine accepts connections only from this computer, on
-  a port chosen at each start, with keys that change every launch. It
-  starts when a chat needs it, unloads models after **Settings → Features →
+  a port chosen at each start, with keys that change every launch.
+  `LEMONADE_*` and `LLAMA_*` environment variables, set for a server of your
+  own, don't reach it. It starts when a chat needs it, unloads models after **Settings → Features →
   Keep models loaded**, and switching between it and Ollama unloads the
   other side's models so they don't compete for graphics memory. Nothing is
   loaded into memory while the app lock (§13) is unanswered.
@@ -126,7 +127,9 @@ Studio** (`http://localhost:1234/v1`), **llama.cpp** (`llama-server`,
   `127.0.0.1`, `::1`) — an `http://` server elsewhere on the network gets no
   key, so one that requires it answers 401. Under the key field, a hosted
   preset links to where its keys are created; a local one, to its docs on
-  keys.
+  keys. A key stays with the server it was saved for: moving a connection to
+  another server (another scheme, host or port) removes it, after asking,
+  while another path on the same server keeps it.
 - **Catalog listing** — fetched with the connection's key, or without one
   for a server that takes none (local servers don't); a hosted preset
   (OpenAI, Gemini, OpenRouter) on its own URL is asked only once it has a
@@ -2130,10 +2133,10 @@ reset it.
 
 ### 13.3 Re-authentication for destructive actions
 
-Changing or removing the lock and the destructive Data commands (import,
-wipe, factory reset) require the user's *current* credentials even though
-the app is unlocked, so a compromised renderer cannot silently disable the
-gate or trigger a wipe.
+Changing or removing the lock, deleting a profile and the destructive Data
+commands (import, wipe, factory reset) require the user's *current*
+credentials even though the app is unlocked, so a compromised renderer
+cannot silently disable the gate or trigger a wipe.
 
 ### 13.4 Auto-lock
 
@@ -2151,6 +2154,9 @@ that appears in **Settings → Security** once a lock is configured:
 - **Lock when minimized** — locks as soon as the window is minimized or
   otherwise hidden. Keyed on visibility, not focus, so a native save / open
   dialog (export, import, attaching a file) doesn't lock you out mid-task.
+
+Both apply to every profile, as the lock itself does, and restoring a backup
+leaves them as they are.
 
 **`Cmd/Ctrl + Shift + L`** (or `/lock`) locks immediately from anywhere in
 the app, whether or not either trigger is on. On macOS, closing the window
@@ -2199,9 +2205,9 @@ Below it sit the actions:
   themselves are folders on disk (§9.5) and aren't included.
   The Library's search index is left out; Loach rebuilds it after a restore.
   MCP headers and environment variables are scrubbed, and so are
-  secrets passed as arguments and an HTTP server URL's credentials and
-  query values (§9.2); chats, agents and routines leave out their folder
-  (§9.4). The save dialog and the file write happen in Rust; the panel
+  secrets passed as arguments and the credentials and query values in an
+  HTTP server's or a provider connection's URL (§9.2); chats, agents and
+  routines leave out their folder (§9.4). The save dialog and the file write happen in Rust; the panel
   confirms the path it saved to. Exports are tagged `loach/v4`: Loach 1.8
   and older refuse them rather than restore them without routines and with
   most connections missing (as 1.7 and older refuse a `loach/v3` one, which
@@ -2218,14 +2224,16 @@ Below it sit the actions:
   arrive disabled (§9.2), and so do HTTP servers whose address can't be
   looked up during the import or is link-local — re-save one to check it
   again — and any server whose URL or arguments had a credential replaced
-  by `REDACTED` in the export. A server's auto-approve and **Always
+  by `REDACTED` in the export. A provider connection whose URL had one gets
+  it back where this install has the same connection at the same address, and
+  arrives switched off otherwise. A server's auto-approve and **Always
   allow** answers are dropped too, unless this install already has that
   server pointed at the same program or address, so its tools ask again.
   A server name that breaks the naming rules is fixed up rather than
   failing the import. A routine this computer doesn't already have on
   arrives switched off (§22.5). Once it has reloaded, Loach lists the
-  servers and routines that came back switched off, and the servers it
-  renamed. Chats get back the skills they
+  servers, connections and routines that came back switched off, and the
+  servers it renamed. Chats get back the skills they
   had loaded, and skills switched off in the backup stay off; the skill
   folders on disk are left as they are. Requires
   current app-lock credentials when a lock is configured.
@@ -2239,7 +2247,10 @@ Below it sit the actions:
 - **Erase & Reset → Factory reset** — the same wipe + clear all settings +
   remove the OpenAI key and the app lock from the credential store.
   Same `YES` confirmation. Loach then reloads straight into onboarding.
-  Irreversible.
+  Irreversible. If something couldn't be removed — a key or the lock because
+  the credential store didn't answer, a profile because another program has
+  its files open — Loach lists it before reloading, and such a profile stays
+  in the profile menu.
 
 Neither erase touches the skill folders (§9.5): imported skills stay in
 Loach's skills folder — delete them from **Agents & Skills → Skills → Open
@@ -2536,8 +2547,9 @@ verification happens before the binary is replaced.
   temporary folder for the run (§9.6); layout preferences and references
   to memory turns waiting for
   extraction (§3.3), kept in the web view's local storage; and the
-  app lock's non-secret marker and failed-attempt count — `app_lock.json`
-  and `app_lock_attempts.json` next to the database, §13). Foreign
+  app lock's non-secret marker, failed-attempt count and auto-lock settings —
+  `app_lock.json`, `app_lock_attempts.json` and `auto_lock.json` next to the
+  database, §13). Foreign
   keys are enforced in normal use; restoring a backup checks message roles,
   MCP servers and setting keys (a chat naming an unknown provider is kept,
   and asks for a model on its next send), but skips foreign-key checks so

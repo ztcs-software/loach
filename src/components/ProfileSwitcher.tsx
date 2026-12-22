@@ -1,5 +1,14 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronDown, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,11 +17,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { DEFAULT_PROFILE_ID } from "@/lib/profiles";
 import type { Profile } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useProfileStore } from "@/stores/profileStore";
+import { useSecurityStore } from "@/stores/securityStore";
 import { useToastStore } from "@/stores/toastStore";
 
 function failed(title: string, e: unknown) {
@@ -30,7 +42,8 @@ function failed(title: string, e: unknown) {
 export function ProfileSwitcher({ disabled }: { disabled: boolean }) {
   const profiles = useProfileStore((s) => s.profiles);
   const activeId = useProfileStore((s) => s.activeId);
-  const { confirm, prompt } = useConfirm();
+  const { prompt } = useConfirm();
+  const [deleting, setDeleting] = useState<Profile | null>(null);
   const active = profiles.find((p) => p.id === activeId) ?? profiles[0];
   // A row's rename or delete button, clicked: the row's own select (which
   // closes the menu) runs it in place of opening the profile.
@@ -74,86 +87,173 @@ export function ProfileSwitcher({ disabled }: { disabled: boolean }) {
     }
   };
 
-  const remove = async (profile: Profile) => {
-    const ok = await confirm({
-      title: `Delete “${profile.name}”?`,
-      body: "Its chats, Spaces, snippets, Library, agents, memories, providers, API keys and settings are deleted for good.",
-      confirmLabel: "Delete profile",
-      destructive: true,
-    });
-    if (!ok) return;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          disabled={disabled}
+          aria-label={`Profile: ${active.name}`}
+          title="Switch profile"
+          className="inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md px-2 text-foreground/55 transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground"
+        >
+          <UserRound className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 truncate text-xs">{active.name}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel>Profiles</DropdownMenuLabel>
+          {profiles.map((p) => {
+            const isActive = p.id === activeId;
+            const deletable = p.id !== DEFAULT_PROFILE_ID && !isActive;
+            const act = (action: () => void) => {
+              rowAction.current = action;
+            };
+            return (
+              <DropdownMenuItem
+                key={p.id}
+                className="group pr-1"
+                aria-keyshortcuts={deletable ? "F2 Delete" : "F2"}
+                onSelect={() => {
+                  const action = rowAction.current;
+                  rowAction.current = null;
+                  if (action) action();
+                  else void open(p.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "F2") act(() => void rename(p));
+                  else if (e.key === "Delete" && deletable) act(() => setDeleting(p));
+                  else return;
+                  e.preventDefault();
+                  e.currentTarget.click();
+                }}
+              >
+                <Check className={cn("h-3.5 w-3.5 shrink-0", !isActive && "invisible")} />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-data-[highlighted]:opacity-100">
+                  <RowButton label={`Rename “${p.name}” (F2)`} onClick={() => act(() => void rename(p))}>
+                    <Pencil className="h-3 w-3" />
+                  </RowButton>
+                  {deletable && (
+                    <RowButton
+                      label={`Delete “${p.name}” (Delete)`}
+                      onClick={() => act(() => setDeleting(p))}
+                      className="hover:text-destructive"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </RowButton>
+                  )}
+                </span>
+              </DropdownMenuItem>
+            );
+          })}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => void add()}>
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            Add profile
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {deleting && <DeleteProfileDialog profile={deleting} onClose={() => setDeleting(null)} />}
+    </>
+  );
+}
+
+/** Confirms deleting `profile`. With an app lock set up it asks for the
+ *  current credentials too, which the backend checks, as before an erase. */
+function DeleteProfileDialog({ profile, onClose }: { profile: Profile; onClose: () => void }) {
+  const { configured, method, pin_length } = useSecurityStore((s) => s.status);
+  const usesPin = configured && (method === "pin" || method === "both");
+  const usesPassword = configured && (method === "password" || method === "both");
+  const pinLength = pin_length ?? 4;
+  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const credsOk = (!usesPin || pin.length === pinLength) && (!usesPassword || password.length > 0);
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
     try {
-      await useProfileStore.getState().remove(profile.id);
+      await useProfileStore.getState().remove(
+        profile.id,
+        configured ? { pin: usesPin ? pin : undefined, password: usesPassword ? password : undefined } : undefined,
+      );
+      onClose();
     } catch (e) {
-      failed("Couldn't delete the profile", e);
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
     }
   };
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        disabled={disabled}
-        aria-label={`Profile: ${active.name}`}
-        title="Switch profile"
-        className="inline-flex h-7 max-w-[11rem] items-center gap-1.5 rounded-md px-2 text-foreground/55 transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground"
-      >
-        <UserRound className="h-3.5 w-3.5 shrink-0" />
-        <span className="min-w-0 truncate text-xs">{active.name}</span>
-        <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel>Profiles</DropdownMenuLabel>
-        {profiles.map((p) => {
-          const isActive = p.id === activeId;
-          const deletable = p.id !== DEFAULT_PROFILE_ID && !isActive;
-          const act = (action: () => void) => {
-            rowAction.current = action;
-          };
-          return (
-            <DropdownMenuItem
-              key={p.id}
-              className="group pr-1"
-              aria-keyshortcuts={deletable ? "F2 Delete" : "F2"}
-              onSelect={() => {
-                const action = rowAction.current;
-                rowAction.current = null;
-                if (action) action();
-                else void open(p.id);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "F2") act(() => void rename(p));
-                else if (e.key === "Delete" && deletable) act(() => void remove(p));
-                else return;
-                e.preventDefault();
-                e.currentTarget.click();
-              }}
-            >
-              <Check className={cn("h-3.5 w-3.5 shrink-0", !isActive && "invisible")} />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-data-[highlighted]:opacity-100">
-                <RowButton label={`Rename “${p.name}” (F2)`} onClick={() => act(() => void rename(p))}>
-                  <Pencil className="h-3 w-3" />
-                </RowButton>
-                {deletable && (
-                  <RowButton
-                    label={`Delete “${p.name}” (Delete)`}
-                    onClick={() => act(() => void remove(p))}
-                    className="hover:text-destructive"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </RowButton>
-                )}
-              </span>
-            </DropdownMenuItem>
-          );
-        })}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void add()}>
-          <Plus className="h-3.5 w-3.5 shrink-0" />
-          Add profile
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent className="max-w-md" role="alertdialog">
+        <DialogHeader>
+          <DialogTitle>Delete “{profile.name}”?</DialogTitle>
+          <DialogDescription className="text-foreground/70">
+            Its chats, Spaces, snippets, Library, agents, memories, providers, API keys and settings are deleted for
+            good.
+          </DialogDescription>
+        </DialogHeader>
+        {usesPin && (
+          <div>
+            <Label htmlFor="delete-profile-pin">Current PIN</Label>
+            <Input
+              id="delete-profile-pin"
+              className="mt-1.5"
+              type="password"
+              inputMode="numeric"
+              autoComplete="current-password"
+              autoFocus
+              maxLength={pinLength}
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, pinLength))}
+              placeholder={"•".repeat(pinLength)}
+              disabled={busy}
+            />
+          </div>
+        )}
+        {usesPassword && (
+          <div>
+            <Label htmlFor="delete-profile-password">Current password</Label>
+            <Input
+              id="delete-profile-password"
+              className="mt-1.5"
+              type="password"
+              autoComplete="current-password"
+              autoFocus={!usesPin}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              disabled={busy}
+            />
+          </div>
+        )}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
+          >
+            {error}
+          </div>
+        )}
+        <DialogFooter className="mt-2">
+          {/* On Cancel first without a lock, as every destructive confirm is. */}
+          <Button variant="ghost" onClick={onClose} disabled={busy} autoFocus={!configured}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={() => void remove()} disabled={busy || !credsOk}>
+            {busy ? "Deleting…" : "Delete profile"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

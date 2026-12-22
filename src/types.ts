@@ -1079,7 +1079,9 @@ export interface Settings {
   auto_check_updates: boolean;
   /** How long the app may sit idle before a configured app lock re-engages.
    *  Ignored when no lock is set up — there'd be nothing to unlock with.
-   *  Activity is any pointer / key / wheel / touch event on the window. */
+   *  Activity is any pointer / key / wheel / touch event on the window.
+   *  This and `lock_on_hide` are shared by every profile, as the lock is
+   *  (`SHARED_SETTINGS` in `profiles.rs`), and a restore leaves them. */
   lock_idle_timeout: LockIdleTimeout;
   /** When true, a configured app lock re-engages as soon as the window is
    *  minimized or otherwise hidden. Keyed on `document.visibilityState`
@@ -1456,6 +1458,9 @@ export interface ImportStats {
   /** Connections whose base URL the backup would have changed, kept as they
    *  are because an API key is stored for them. */
   provider_urls_kept: string[];
+  /** Connections brought back switched off: the export left a password or
+   *  other values out of their URL, and this install doesn't have them. */
+  connections_disabled: string[];
   /** Routines brought back switched off, by name: they weren't on here. */
   routines_disabled: string[];
 }

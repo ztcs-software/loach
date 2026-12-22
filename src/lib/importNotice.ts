@@ -1,6 +1,6 @@
 // What an import changed on its way in, said to the user after the reload
-// that follows it: MCP servers and routines brought back switched off,
-// servers renamed, and connection URLs kept over the backup's. Without this it reached only
+// that follows it: MCP servers, connections and routines brought back
+// switched off, servers renamed, and connection URLs kept over the backup's. Without this it reached only
 // the backend's log, and a success line said "Imported 3 MCP servers" while
 // all three came back off.
 
@@ -26,6 +26,12 @@ export function importNoticeText(stats: ImportStats): string | null {
   if (kept.length > 0) {
     lines.push(
       `The server address of ${kept.join(", ")} was kept: an API key is stored for ${kept.length === 1 ? "it" : "them"}.`,
+    );
+  }
+  const unfilled = stats.connections_disabled;
+  if (unfilled.length > 0) {
+    lines.push(
+      `${unfilled.join(", ")} came back switched off: the backup leaves out the password and other private parts of ${unfilled.length === 1 ? "its" : "their"} address. Fill ${unfilled.length === 1 ? "it" : "them"} in where it says REDACTED in Settings → Providers, then switch ${unfilled.length === 1 ? "it" : "them"} on.`,
     );
   }
   const routines = stats.routines_disabled;

@@ -5,6 +5,7 @@ import {
   profileRename,
   profileSwitch,
   profilesList,
+  type DestructiveAuth,
   type Profile,
 } from "@/lib/tauri";
 import { haltMemoryExtraction } from "@/lib/memory";
@@ -27,8 +28,9 @@ interface ProfileState {
    *  empty or too long) for the caller to show. */
   create: (name: string) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
-  /** Delete a profile other than Default and the open one, with its data. */
-  remove: (id: string) => Promise<void>;
+  /** Delete a profile other than Default and the open one, with its data.
+   *  `auth`: the app lock's credentials, when one is configured. */
+  remove: (id: string, auth?: DestructiveAuth) => Promise<void>;
   /** Open profile `id`. On success the window reloads. */
   switchTo: (id: string) => Promise<void>;
 }
@@ -55,8 +57,8 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     set((s) => ({ profiles: s.profiles.map((p) => (p.id === id ? { ...p, name: trimmed } : p)) }));
   },
 
-  remove: async (id) => {
-    await profileDelete(id);
+  remove: async (id, auth) => {
+    await profileDelete(id, auth);
     set((s) => ({ profiles: s.profiles.filter((p) => p.id !== id) }));
   },
 

@@ -481,12 +481,21 @@ function EraseDialog({
   const [error, setError] = useState<string | null>(null);
   const [pin, setPin] = useState("");
   const [password, setPassword] = useState("");
+  /** What a factory reset couldn't remove, to be read before the reload. */
+  const [left, setLeft] = useState<string[]>([]);
 
   const usesPin =
     lockConfigured && (lockMethod === "pin" || lockMethod === "both");
   const usesPassword =
     lockConfigured && (lockMethod === "password" || lockMethod === "both");
   const requiredPinLen = (pinLength ?? 4) as 4 | 6 | 8;
+
+  // The list waits for a click, but the stores hold what was erased until
+  // the reload: should the app lock take the dialog away, reload then.
+  useEffect(() => {
+    if (left.length === 0) return;
+    return () => window.location.reload();
+  }, [left]);
 
   // Reset the form whenever the dialog is opened — never carry state across
   // mount/unmount cycles for a destructive action.
@@ -524,11 +533,15 @@ function EraseDialog({
         await wipeUserData(auth);
         onDone("All chats, Spaces, Library items, memories, snippets, agents, routines, and MCP servers deleted. Reloading…");
       } else {
-        await factoryReset(auth);
+        const notRemoved = await factoryReset(auth);
         // This device's own state too — per-model Thinking defaults, layout,
         // the queued memory turns — so the reset is the fresh start it says.
         for (const key of Object.keys(localStorage)) {
           if (key.startsWith("loach") || key === "parameterPanel.viewMode") localStorage.removeItem(key);
+        }
+        if (notRemoved.length > 0) {
+          setLeft(notRemoved);
+          return;
         }
         onDone("Loach has been reset to factory defaults. Reloading…");
       }
@@ -539,6 +552,36 @@ function EraseDialog({
       setBusy(false);
     }
   };
+
+  if (left.length > 0) {
+    return (
+      <Dialog open>
+        <DialogContent className="max-w-lg gap-5" role="alertdialog" hideClose>
+          <div>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-destructive" />
+              Reset, but not everything is gone
+            </DialogTitle>
+            <DialogDescription className="mt-1.5">
+              Your data and settings were erased. Loach couldn't remove:
+            </DialogDescription>
+          </div>
+          <ul className="max-h-60 list-disc space-y-1.5 overflow-y-auto pl-5 text-[13px] text-foreground/80">
+            {left.map((what) => (
+              <li key={what} className="break-words">
+                {what}
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end">
+            <Button autoFocus onClick={() => window.location.reload()}>
+              Reload Loach
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={busy ? undefined : onOpenChange}>

@@ -5,11 +5,13 @@
 //! profiles, so an update lands on it with nothing to migrate; the others
 //! are `profiles/<id>/loach.db`. Each keeps its own API keys too (`secrets`
 //! puts the keyring accounts of the others under their id). Shared by all:
-//! the app lock, the built-in engine and its models, the skill folders.
+//! the app lock and when it locks by itself (`SHARED_SETTINGS`), the built-in
+//! engine and its models, the skill folders.
 //!
 //! Which profiles exist, their names and the open one are in
 //! `profiles.json` next to `loach.db`. No file means Default alone.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -22,7 +24,22 @@ use crate::db::Database;
 pub const DEFAULT_ID: &str = "default";
 const DEFAULT_NAME: &str = "Default";
 const REGISTRY_FILE: &str = "profiles.json";
+const SHARED_FILE: &str = "auto_lock.json";
 pub const MAX_NAME_CHARS: usize = 40;
+
+/// The settings every profile shares, each with its values strictest first
+/// and the default last. One app lock guards all profiles, so when it locks
+/// by itself is one choice too: kept in each database, a new profile opened
+/// with auto-lock off, and a restore changed it. They are in
+/// `auto_lock.json` next to `profiles.json` instead.
+const SHARED_SETTINGS: [(&str, &[&str]); 2] = [
+    ("lock_idle_timeout", &["1m", "5m", "15m", "30m", "off"]),
+    ("lock_on_hide", &["true", "false"]),
+];
+
+pub fn is_shared_setting(key: &str) -> bool {
+    SHARED_SETTINGS.iter().any(|(k, _)| *k == key)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Profile {
@@ -115,10 +132,38 @@ fn clean_name<'a>(name: &str, others: impl IntoIterator<Item = &'a str>) -> Resu
     Ok(name.to_string())
 }
 
+/// The first column of `sql`'s rows in the database file at `path`. A plain
+/// connection, closed on return: on Windows a file still open can't be
+/// deleted, and `Database`'s reader pool closes its own a moment later.
+fn read_column(path: &Path, sql: &str) -> Result<Vec<String>> {
+    use rusqlite::OpenFlags;
+    let conn = rusqlite::Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(std::time::Duration::from_secs(2))?;
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
+}
+
+/// A deleted profile, whose API keys are the caller's to clear.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Deleted {
+    pub id: String,
+    pub name: String,
+    /// The connection ids its keys are under.
+    pub key_ids: Vec<String>,
+    /// Its database couldn't be read, so there may be keys under other ids.
+    pub ids_missing: bool,
+}
+
 /// The profiles there are, as `AppState` holds them.
 pub struct Profiles {
     data_dir: PathBuf,
     registry: Mutex<Registry>,
+    /// `SHARED_SETTINGS`' values, once `load_shared_settings` has run.
+    shared: Mutex<BTreeMap<String, String>>,
 }
 
 impl Profiles {
@@ -141,7 +186,67 @@ impl Profiles {
             }
         };
         *ACTIVE.write() = registry.active.clone();
-        Self { data_dir: data_dir.to_path_buf(), registry: Mutex::new(registry) }
+        Self { data_dir: data_dir.to_path_buf(), registry: Mutex::new(registry), shared: Mutex::default() }
+    }
+
+    /// Read the settings every profile shares, at startup. Without a file (an
+    /// install from before them, or a damaged one), each is the strictest any
+    /// profile's database has.
+    pub fn load_shared_settings(&self) {
+        let path = self.data_dir.join(SHARED_FILE);
+        let read = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok());
+        if let Some(values) = read {
+            *self.shared.lock() = values;
+            return;
+        }
+        let paths: Vec<PathBuf> =
+            self.registry.lock().profiles.iter().map(|p| db_path(&self.data_dir, &p.id)).collect();
+        let mut values = BTreeMap::new();
+        for (key, strictest_first) in SHARED_SETTINGS {
+            let saved: Vec<String> = paths
+                .iter()
+                .flat_map(|p| {
+                    read_column(p, &format!("SELECT value FROM settings WHERE key = '{key}'")).unwrap_or_else(|e| {
+                        tracing::warn!("couldn't read `{key}` from {}: {e:#}", p.display());
+                        Vec::new()
+                    })
+                })
+                .collect();
+            if let Some(value) = strictest_first.iter().find(|v| saved.iter().any(|s| s == *v)) {
+                values.insert(key.to_string(), value.to_string());
+            }
+        }
+        if let Err(e) = self.write(SHARED_FILE, &values) {
+            tracing::warn!("couldn't save the auto-lock settings: {e:#}");
+        }
+        *self.shared.lock() = values;
+    }
+
+    /// The shared settings that have been set, by key; the rest are at their
+    /// default.
+    pub fn shared_settings(&self) -> BTreeMap<String, String> {
+        self.shared.lock().clone()
+    }
+
+    pub fn set_shared_setting(&self, key: &str, value: &str) -> Result<()> {
+        if !SHARED_SETTINGS.iter().any(|(k, values)| *k == key && values.contains(&value)) {
+            bail!("`{value}` isn't a value of `{key}`.");
+        }
+        let mut shared = self.shared.lock();
+        let mut next = shared.clone();
+        next.insert(key.to_string(), value.to_string());
+        self.write(SHARED_FILE, &next)?;
+        *shared = next;
+        Ok(())
+    }
+
+    /// Put the shared settings back to their defaults (a factory reset).
+    pub fn reset_shared_settings(&self) -> Result<()> {
+        let mut shared = self.shared.lock();
+        shared.clear();
+        self.write(SHARED_FILE, &*shared)
     }
 
     pub fn registry(&self) -> Registry {
@@ -228,10 +333,11 @@ impl Profiles {
         Ok(())
     }
 
-    /// Delete profile `id`: its entry and its folder. Not Default, and not
-    /// the open one. Returns its connections' ids, read first, whose API
-    /// keys are the caller's to clear.
-    pub fn delete(&self, id: &str) -> Result<Vec<String>> {
+    /// Delete profile `id`: its folder, then its entry, so one whose files
+    /// can't be removed stays listed to try again. Not Default, and not the
+    /// open one. Its API keys are the caller's to clear; `None` when there's
+    /// no such profile.
+    pub fn delete(&self, id: &str) -> Result<Option<Deleted>> {
         let mut registry = self.registry.lock();
         if id == DEFAULT_ID {
             bail!("The Default profile can't be deleted.");
@@ -239,75 +345,78 @@ impl Profiles {
         if registry.active == id {
             bail!("Switch to another profile before deleting this one.");
         }
-        if !registry.profiles.iter().any(|p| p.id == id) {
-            return Ok(Vec::new());
-        }
-        let keys = self.connection_ids(id);
+        let Some(profile) = registry.profiles.iter().find(|p| p.id == id).cloned() else {
+            return Ok(None);
+        };
+        let deleted = self.remove(&profile)?;
         let mut next = registry.clone();
         next.profiles.retain(|p| p.id != id);
         self.save(&next)?;
         *registry = next;
-        self.remove_files(id);
-        Ok(keys)
+        Ok(Some(deleted))
     }
 
     /// Delete every profile but Default, and open Default (a factory reset,
-    /// once the database is on it). Returns the ids of those deleted, each
-    /// with its connections' ids, whose API keys are the caller's to clear.
-    pub fn delete_all_but_default(&self) -> Result<Vec<(String, Vec<String>)>> {
+    /// once the database is on it). Returns those deleted, whose API keys are
+    /// the caller's to clear, and what's still there, as the user is told it:
+    /// a profile whose files can't be removed stays listed.
+    pub fn delete_all_but_default(&self) -> (Vec<Deleted>, Vec<String>) {
         let mut registry = self.registry.lock();
-        let gone: Vec<(String, Vec<String>)> = registry
-            .profiles
-            .iter()
-            .filter(|p| p.id != DEFAULT_ID)
-            .map(|p| (p.id.clone(), self.connection_ids(&p.id)))
-            .collect();
-        let next = Registry::default();
+        let (mut gone, mut left) = (Vec::new(), Vec::new());
+        let mut next = Registry::default();
+        for profile in registry.profiles.iter().filter(|p| p.id != DEFAULT_ID) {
+            match self.remove(profile) {
+                Ok(deleted) => gone.push(deleted),
+                Err(e) => {
+                    left.push(format!("The profile “{}”, still in the profile menu. {e:#}", profile.name));
+                    next.profiles.push(profile.clone());
+                }
+            }
+        }
         *ACTIVE.write() = DEFAULT_ID.to_string();
-        self.save(&next)?;
+        if let Err(e) = self.save(&next) {
+            left.push(format!("The list of profiles: {e:#}"));
+        }
         *registry = next;
-        for (id, _) in &gone {
-            self.remove_files(id);
-        }
-        Ok(gone)
+        (gone, left)
     }
 
-    /// The ids of a listed profile's provider connections — whose API keys
-    /// are under its keyring accounts — plus the legacy `openai` one, which
-    /// may hold a key without a row, and web search's You.com one. Empty, with a warning, when its
-    /// database can't be read.
-    fn connection_ids(&self, id: &str) -> Vec<String> {
-        let read = Database::open(&db_path(&self.data_dir, id)).and_then(|db| db.list_provider_connections());
-        let mut ids: Vec<String> = match read {
-            Ok(conns) => conns.into_iter().map(|c| c.id).collect(),
-            Err(e) => {
-                tracing::warn!("couldn't list a profile's connections: {e:#}");
-                return Vec::new();
-            }
-        };
+    /// Remove a profile's files, once the ids its API keys are under are read:
+    /// its provider connections', the legacy `openai` one, which may hold a
+    /// key without a row, and web search's You.com one.
+    fn remove(&self, profile: &Profile) -> Result<Deleted> {
+        let read = read_column(&db_path(&self.data_dir, &profile.id), "SELECT id FROM provider_connections");
+        if let Err(e) = &read {
+            tracing::warn!("couldn't list a profile's connections: {e:#}");
+        }
+        let ids_missing = read.is_err();
+        let mut key_ids = read.unwrap_or_default();
         let legacy = crate::providers::registry::LEGACY_OPENAI_ID;
-        if !ids.iter().any(|c| c == legacy) {
-            ids.push(legacy.to_string());
+        if !key_ids.iter().any(|c| c == legacy) {
+            key_ids.push(legacy.to_string());
         }
-        ids.push(crate::tools::web_search::KEY_ID.to_string());
-        ids
-    }
+        key_ids.push(crate::tools::web_search::KEY_ID.to_string());
 
-    fn remove_files(&self, id: &str) {
-        let dir = profile_dir(&self.data_dir, id);
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!("couldn't remove {}: {e}", dir.display());
+        let dir = profile_dir(&self.data_dir, &profile.id);
+        match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                bail!("Couldn't delete the files in {}: {e}", dir.display());
             }
+            _ => {}
         }
+        Ok(Deleted { id: profile.id.clone(), name: profile.name.clone(), key_ids, ids_missing })
     }
 
-    /// Write the registry: to a file beside it, then over it, so a crash
-    /// mid-write leaves the old one.
     fn save(&self, registry: &Registry) -> Result<()> {
-        let path = self.data_dir.join(REGISTRY_FILE);
-        let tmp = self.data_dir.join(format!("{REGISTRY_FILE}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(registry)?)
+        self.write(REGISTRY_FILE, registry)
+    }
+
+    /// Write `file` in the data folder: to a file beside it, then over it, so
+    /// a crash mid-write leaves the old one.
+    fn write(&self, file: &str, value: &impl Serialize) -> Result<()> {
+        let path = self.data_dir.join(file);
+        let tmp = self.data_dir.join(format!("{file}.tmp"));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)
             .with_context(|| format!("write {}", tmp.display()))?;
         std::fs::rename(&tmp, &path).with_context(|| format!("replace {}", path.display()))?;
         Ok(())
@@ -405,18 +514,82 @@ mod tests {
 
         // The seeded connection, `openai`, which may hold a key without a row,
         // and web search's You.com key.
-        let keys = vec!["ollama".to_string(), "openai".to_string(), crate::tools::web_search::KEY_ID.to_string()];
-        assert_eq!(profiles.delete(&work.id).unwrap(), keys);
+        let deleted = |p: &Profile| Deleted {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            key_ids: vec!["ollama".into(), "openai".into(), crate::tools::web_search::KEY_ID.into()],
+            ids_missing: false,
+        };
+        assert_eq!(profiles.delete(&work.id).unwrap(), Some(deleted(&work)));
         assert!(!profile_dir(dir.path(), &work.id).exists());
         assert!(profiles.db_path(&work.id).is_err());
         assert!(profile_dir(dir.path(), &play.id).exists());
 
         profiles.mark_active(&play.id).unwrap();
-        assert_eq!(
-            profiles.delete_all_but_default().unwrap(),
-            [(play.id.clone(), keys)]
-        );
+        assert_eq!(profiles.delete_all_but_default(), (vec![deleted(&play)], vec![]));
         assert_eq!(profiles.registry(), Registry::default());
         assert!(!profile_dir(dir.path(), &play.id).exists());
+    }
+
+    /// A profile whose folder can't be deleted used to vanish from the list
+    /// with its chats still on disk, where nothing could delete them later.
+    #[test]
+    fn a_profile_whose_files_stay_is_still_listed() {
+        let dir = TempDir::new().unwrap();
+        let profiles = Profiles::load(dir.path());
+        let work = profiles.create("Work").unwrap();
+        // A file where its folder was: `remove_dir_all` refuses it everywhere.
+        let folder = profile_dir(dir.path(), &work.id);
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "").unwrap();
+
+        assert!(profiles.delete(&work.id).is_err());
+        let (gone, left) = profiles.delete_all_but_default();
+        assert!(gone.is_empty());
+        assert!(left.len() == 1 && left[0].contains("“Work”"), "{left:?}");
+        assert_eq!(Profiles::load(dir.path()).registry().profiles[1], work);
+
+        // Out of the way, it goes — and says its connections weren't read.
+        std::fs::remove_file(&folder).unwrap();
+        let (gone, left) = profiles.delete_all_but_default();
+        assert!(gone[0].ids_missing && left.is_empty());
+        assert_eq!(profiles.registry(), Registry::default());
+    }
+
+    /// When the app locks by itself is one choice for every profile: the
+    /// strictest of what each had saved, then whatever is set, through a new
+    /// profile and a restart.
+    #[test]
+    fn auto_lock_is_shared_starting_from_the_strictest() {
+        let dir = TempDir::new().unwrap();
+        let profiles = Profiles::load(dir.path());
+        let default_db = Database::open(&profiles.active_db_path().unwrap()).unwrap();
+        default_db.migrate().unwrap();
+        default_db.set_setting("lock_idle_timeout", "15m").unwrap();
+        default_db.set_setting("lock_on_hide", "false").unwrap();
+        for (name, idle, hide) in [("Work", "5m", "true"), ("Play", "off", "false"), ("Odd", "2 days", "?")] {
+            let p = profiles.create(name).unwrap();
+            let db = Database::open(&profiles.db_path(&p.id).unwrap()).unwrap();
+            db.set_setting("lock_idle_timeout", idle).unwrap();
+            db.set_setting("lock_on_hide", hide).unwrap();
+        }
+        let values = |p: &Profiles| {
+            let s = p.shared_settings();
+            (s.get("lock_idle_timeout").cloned(), s.get("lock_on_hide").cloned())
+        };
+        profiles.load_shared_settings();
+        assert_eq!(values(&profiles), (Some("5m".into()), Some("true".into())));
+
+        profiles.set_shared_setting("lock_idle_timeout", "off").unwrap();
+        assert!(profiles.set_shared_setting("lock_idle_timeout", "2 days").is_err());
+        assert!(profiles.set_shared_setting("theme", "dark").is_err());
+        let again = Profiles::load(dir.path());
+        again.load_shared_settings();
+        assert_eq!(values(&again), (Some("off".into()), Some("true".into())), "the file, not the databases");
+
+        again.reset_shared_settings().unwrap();
+        let again = Profiles::load(dir.path());
+        again.load_shared_settings();
+        assert_eq!(values(&again), (None, None));
     }
 }

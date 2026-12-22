@@ -116,7 +116,9 @@ Gemini, OpenRouter, …) but every request fails with 401.
    When the server rejects the request for that reason, the error says so
    ("API key withheld because the base URL is http:// to another
    machine") rather than "API key invalid or expired".
-5. A backup holds no API keys, so after a restore each connection needs
+5. Moving a connection to another server removes its key, so the old
+   server's key never goes to the new one: paste in the new server's. A
+   backup holds no API keys either, so after a restore each connection needs
    its key entered again. A connection with no key says so ("Loach has no
    API key for this connection") rather than "API key invalid or expired".
 
@@ -1102,8 +1104,8 @@ successful credential check (or when the lock is changed or removed).
 a destructive command prompts for the current credentials.
 
 **Solution.** This is intentional. Re-authentication is required for
-changing or removing the lock, importing data, wiping user data, and
-factory resetting, so that a compromised UI process can't quietly disable
+changing or removing the lock, deleting a profile, importing data, wiping
+user data, and factory resetting, so that a compromised UI process can't quietly disable
 the gate.
 
 ### Loach keeps locking itself

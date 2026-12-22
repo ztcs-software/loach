@@ -106,6 +106,17 @@ describe("changing connections", () => {
     expect(useProvidersStore.getState().connections.map((c) => c.id)).toEqual(["ollama", "openai", "gemini", "lm-studio"]);
   });
 
+  it("forgets the key of a connection moved to another server, and only then", async () => {
+    const save = (id: string, base_url: string) => {
+      mocks.providerSave.mockResolvedValueOnce(conn(id, { base_url }));
+      return useProvidersStore.getState().save({ id, name: id, base_url, enabled: true });
+    };
+    await save("openai", "http://openai.lan/api/v2");
+    expect(useProvidersStore.getState().keySet).toEqual({ openai: true, gemini: true });
+    await save("openai", "http://openai.lan:8080/api/v2");
+    expect(useProvidersStore.getState().keySet).toEqual({ openai: false, gemini: true });
+  });
+
   it("leaves the list as it was when a save is refused", async () => {
     mocks.providerSave.mockRejectedValueOnce(new Error("Enter a full base URL"));
     await expect(

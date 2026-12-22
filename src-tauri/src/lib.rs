@@ -274,6 +274,7 @@ pub fn run() {
                     e,
                 );
             }
+            profiles.load_shared_settings();
 
             // Notes on the builder config:
             //   - We DON'T call `.http2_prior_knowledge()`. HTTP/2 negotiates

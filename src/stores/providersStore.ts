@@ -70,6 +70,11 @@ export const useProvidersStore = create<ProvidersState>((set, get) => ({
 
   save: async (input) => {
     const saved = await providerSave(input);
+    const before = get().connections.find((c) => c.id === saved.id);
+    // The backend removes the key of a connection moved to another server.
+    if (before && !sameServer(before.base_url, saved.base_url)) {
+      set({ keySet: { ...get().keySet, [saved.id]: false } });
+    }
     const rest = get().connections.filter((c) => c.id !== saved.id);
     // In place when it was there; a new one goes last, as the backend orders it.
     const at = get().connections.findIndex((c) => c.id === saved.id);
@@ -93,6 +98,18 @@ export const useProvidersStore = create<ProvidersState>((set, get) => ({
     set({ keySet: { ...get().keySet, [id]: false } });
   },
 }));
+
+/** Whether two base URLs reach the same server: scheme, host and port. A
+ *  connection's key stays with its server, so saving another server's URL
+ *  removes it (`same_server` in `commands.rs` asks the same). */
+export function sameServer(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
 
 /** The connection `id` names, if it exists. */
 export function connectionOf(id: ProviderId | null | undefined): ProviderConnection | undefined {

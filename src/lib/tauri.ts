@@ -900,10 +900,11 @@ export function profileRename(id: string, name: string): Promise<void> {
   return invoke("profile_rename", { id, name });
 }
 
-/** Delete a profile — not Default, not the open one — with all its data. */
-export function profileDelete(id: string): Promise<void> {
+/** Delete a profile — not Default, not the open one — with all its data.
+ *  Gated on the app-lock credentials when a lock is configured. */
+export function profileDelete(id: string, auth?: DestructiveAuth): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
-  return invoke("profile_delete", { id });
+  return invoke("profile_delete", { id, auth });
 }
 
 /** Open a profile. The window must reload after: every store still holds
@@ -2054,10 +2055,11 @@ export function wipeUserData(auth?: DestructiveAuth): Promise<void> {
 
 /** Factory reset — wipe_user_data + drop all settings + clear the OS
  *  credential-store OpenAI key. Irreversible. Gated on the app-lock
- *  credentials when a lock is configured. */
-export function factoryReset(auth?: DestructiveAuth): Promise<void> {
-  if (!isTauri) return notInTauri(undefined);
-  return invoke<void>("factory_reset", { auth });
+ *  credentials when a lock is configured. Resolves to what couldn't be
+ *  removed, one line each. */
+export function factoryReset(auth?: DestructiveAuth): Promise<string[]> {
+  if (!isTauri) return notInTauri<string[]>([]);
+  return invoke<string[]>("factory_reset", { auth });
 }
 
 // ------------ updater ------------

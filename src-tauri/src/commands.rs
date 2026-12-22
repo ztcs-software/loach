@@ -1306,7 +1306,10 @@ pub async fn mark_messages_compacted(
 #[tauri::command]
 pub async fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
     let rows = state.db.all_settings().map_err(err)?;
-    Ok(rows.into_iter().collect())
+    let mut settings: HashMap<String, String> =
+        rows.into_iter().filter(|(k, _)| !profiles::is_shared_setting(k)).collect();
+    settings.extend(state.profiles.shared_settings());
+    Ok(settings)
 }
 
 /// Settings keys the renderer is allowed to write. Mirrors the
@@ -1388,6 +1391,9 @@ pub async fn set_setting(
         return Err(format!(
             "setting `{key}` is not on the writable allowlist"
         ));
+    }
+    if profiles::is_shared_setting(&key) {
+        return state.profiles.set_shared_setting(&key, &value).map_err(err);
     }
     state.db.set_setting(&key, &value).map_err(err)?;
     // Switching the workspace tools off ends every "allow … for this chat"
@@ -1483,9 +1489,19 @@ fn check_provider_fields(name: &str, base_url: &str) -> Result<(String, String),
     }
 }
 
+/// Whether two base URLs reach the same server: scheme, host and port.
+/// `sameServer` in `providersStore.ts` asks the same.
+fn same_server(a: &str, b: &str) -> bool {
+    match (reqwest::Url::parse(a.trim()), reqwest::Url::parse(b.trim())) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => a == b,
+    }
+}
+
 /// Add or save a connection. A new one is OpenAI-compatible, with an id from
 /// its preset or name (`registry::new_id`), or the one Anthropic connection
-/// (Ollama and the built-in engine add their own).
+/// (Ollama and the built-in engine add their own). One moved to another
+/// server loses its key.
 #[tauri::command]
 pub async fn provider_save(
     state: State<'_, AppState>,
@@ -1510,6 +1526,18 @@ pub async fn provider_save(
     };
     let saved = match input.id.as_deref() {
         Some(id) => {
+            // The key belongs to the server it was saved for: kept, it would
+            // go to the new one on the next model listing.
+            let before = state.db.get_provider_connection(id).map_err(err)?.ok_or("That connection no longer exists.")?;
+            if ProviderKind::parse(&before.kind).is_some_and(ProviderKind::takes_key)
+                && !same_server(&before.base_url, &base_url)
+            {
+                let key_id = id.to_string();
+                tokio::task::spawn_blocking(move || secrets::clear_provider_key(&key_id))
+                    .await
+                    .map_err(|e| format!("provider_save task panicked: {e}"))?
+                    .map_err(|e| format!("Couldn't remove the old server's API key from the keyring: {e}"))?;
+            }
             state.db.update_provider_connection(id, &name, &base_url, input.enabled).map_err(|_| {
                 "That connection no longer exists.".to_string()
             })?;
@@ -1783,20 +1811,37 @@ pub async fn profile_rename(state: State<'_, AppState>, id: String, name: String
 
 /// Delete profile `id` — not Default, not the open one — with its data and
 /// its API keys.
+///
+/// Gated on the app-lock credentials when a lock is configured.
 #[tauri::command]
-pub async fn profile_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub async fn profile_delete(
+    state: State<'_, AppState>,
+    id: String,
+    auth: Option<DestructiveAuthArgs>,
+) -> Result<(), String> {
+    check_destructive_auth(auth).await?;
     let profiles = state.profiles.clone();
     tokio::task::spawn_blocking(move || {
-        for conn in profiles.delete(&id)? {
-            if let Err(e) = secrets::clear_profile_key(&id, &conn) {
-                tracing::warn!("couldn't clear the API key of `{conn}` in a deleted profile: {e:?}");
-            }
+        if let Some(gone) = profiles.delete(&id)? {
+            clear_profile_keys(&gone);
         }
         anyhow::Ok(())
     })
     .await
     .map_err(err)?
     .map_err(err)
+}
+
+/// Clear a deleted profile's API keys. Returns why some may be left, if so.
+fn clear_profile_keys(gone: &profiles::Deleted) -> Option<String> {
+    let mut why = gone.ids_missing.then(|| "its list of providers couldn't be read".to_string());
+    for id in &gone.key_ids {
+        if let Err(e) = secrets::clear_profile_key(&gone.id, id) {
+            tracing::warn!("couldn't clear the API key of `{id}` in a deleted profile: {e:?}");
+            why = Some(e.to_string());
+        }
+    }
+    why
 }
 
 /// Open profile `id`, the one the next launch opens too.
@@ -5394,7 +5439,8 @@ pub async fn import_data_with_dialog(
             registry::legacy_connections(setting, chrono::Utc::now().timestamp_millis());
     }
     let installed_connections = state.db.list_provider_connections().map_err(err)?;
-    let imported = screen_imported_connections(std::mem::take(&mut snap.data.provider_connections));
+    let mut imported = screen_imported_connections(std::mem::take(&mut snap.data.provider_connections));
+    fill_in_redacted_urls(&mut imported, &installed_connections);
     // Which ids may have a key: every id either side names, of a kind that
     // takes one. A failed keyring read counts as a key.
     let candidates: Vec<String> = installed_connections
@@ -5413,6 +5459,7 @@ pub async fn import_data_with_dialog(
     .map_err(|e| format!("import key check task panicked: {e}"))?;
     let kept = keep_keyed_connection_urls(imported, &installed_connections, &keyed);
     let mut connections = kept.connections;
+    let connections_disabled = switch_off_redacted_connections(&mut connections);
     // A key under an id this install has no connection for (a removal whose
     // key couldn't be cleared) belongs to no server it knows: cleared, so it
     // can't go to the backup's. Where clearing fails, that connection is
@@ -5501,7 +5548,7 @@ pub async fn import_data_with_dialog(
     let dropped = screen_imported_settings(&mut snap.data.settings);
     if dropped > 0 {
         tracing::warn!(
-            "import: dropped {dropped} setting(s) not on the writable allowlist"
+            "import: dropped {dropped} setting(s) a backup can't set"
         );
     }
 
@@ -5528,6 +5575,7 @@ pub async fn import_data_with_dialog(
     stats.mcp_disabled = switched_off;
     stats.mcp_renamed = renamed;
     stats.provider_urls_kept = kept.urls_kept;
+    stats.connections_disabled = connections_disabled;
     stats.routines_disabled = routines_disabled;
 
     // The restore rewrote the mcp_servers table — drop any cached catalogue
@@ -5546,7 +5594,8 @@ pub async fn import_data_with_dialog(
 /// list of skills switched off in Settings → Skills. That one isn't on the
 /// allowlist (only the skill switches write it), but dropping it would
 /// switch every one of those skills back on; its names are screened
-/// instead. Returns how many rows were dropped.
+/// instead. When the app locks by itself isn't the backup's to change, no
+/// more than the lock is. Returns how many rows were dropped.
 fn screen_imported_settings(settings: &mut Vec<(String, String)>) -> usize {
     let before = settings.len();
     settings.retain_mut(|(k, v)| {
@@ -5559,7 +5608,7 @@ fn screen_imported_settings(settings: &mut Vec<(String, String)>) -> usize {
                 None => false,
             }
         } else {
-            is_writable_setting_key(k)
+            is_writable_setting_key(k) && !profiles::is_shared_setting(k)
         }
     });
     before - settings.len()
@@ -5619,6 +5668,34 @@ fn screen_imported_connections(rows: Vec<crate::db::ProviderConnection>) -> Vec<
             Some(c)
         })
         .collect()
+}
+
+/// Give each imported connection back what its export left out of the URL (a
+/// password, the values after `?`), where this install has it: the same
+/// connection, at the same address but for those.
+fn fill_in_redacted_urls(
+    imported: &mut [crate::db::ProviderConnection],
+    installed: &[crate::db::ProviderConnection],
+) {
+    for c in imported {
+        if let Some(here) = installed
+            .iter()
+            .find(|i| i.id == c.id && crate::db::redact_http_url(&i.base_url) == c.base_url)
+        {
+            c.base_url = here.base_url.clone();
+        }
+    }
+}
+
+/// Switch off the connections whose URL still has the export's placeholder:
+/// on, they would send it as the password. Returns their names.
+fn switch_off_redacted_connections(rows: &mut [crate::db::ProviderConnection]) -> Vec<String> {
+    let mut switched_off = Vec::new();
+    for c in rows.iter_mut().filter(|c| c.enabled && c.base_url.contains(crate::db::REDACTED)) {
+        c.enabled = false;
+        switched_off.push(c.name.clone());
+    }
+    switched_off
 }
 
 /// What `keep_keyed_connection_urls` decided.
@@ -5762,11 +5839,15 @@ pub async fn wipe_user_data(
 /// path — by this point the user has already authenticated against the
 /// lock once via `require_unlocked`, so the keyring purge that follows
 /// doesn't need a second check.
+///
+/// Returns what couldn't be removed, as the user is told it: a keyring that
+/// doesn't answer or a file held open shouldn't undo the database wipe, but
+/// the keys, chats or lock left behind aren't a fresh install either.
 #[tauri::command]
 pub async fn factory_reset(
     state: State<'_, AppState>,
     auth: Option<DestructiveAuthArgs>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     check_destructive_auth(auth).await?;
     // Every profile goes, and the app comes back on Default: opened first, so
     // what follows resets Default's data and keys.
@@ -5775,17 +5856,19 @@ pub async fn factory_reset(
     }
     // The keys go too: every connection's (read before the wipe drops the
     // rows), the legacy account `openai` keeps, and web search's You.com one.
-    let mut key_ids: Vec<String> = state
+    // Each with the name the user knows it by.
+    let mut keys: Vec<(String, String)> = state
         .db
         .list_provider_connections()
         .map_err(err)?
         .into_iter()
-        .map(|c| c.id)
+        .filter(|c| ProviderKind::parse(&c.kind).is_none_or(ProviderKind::takes_key))
+        .map(|c| (c.id, c.name))
         .collect();
-    if !key_ids.iter().any(|id| id == registry::LEGACY_OPENAI_ID) {
-        key_ids.push(registry::LEGACY_OPENAI_ID.to_string());
+    if !keys.iter().any(|(id, _)| id == registry::LEGACY_OPENAI_ID) {
+        keys.push((registry::LEGACY_OPENAI_ID.to_string(), "OpenAI".to_string()));
     }
-    key_ids.push(crate::tools::web_search::KEY_ID.to_string());
+    keys.push((crate::tools::web_search::KEY_ID.to_string(), "You.com (web search)".to_string()));
     // As in `wipe_user_data`: no chat stream writes into the reset database.
     state.streams.cancel_chats();
     // Blocking bulk DELETEs, as in `wipe_user_data`.
@@ -5804,36 +5887,51 @@ pub async fn factory_reset(
     crate::mcp::drop_all_sessions();
     state.approvals.revoke_all();
     state.indexer.wake();
-    // Best-effort: a connection without a key is the NoEntry branch inside
-    // `clear_provider_key`, ignored. A hard failure here (keyring daemon
-    // dead, etc.) shouldn't undo the DB wipe. All are blocking keyring
-    // calls, so they go to the blocking pool too.
+    // A connection without a key is the NoEntry branch inside
+    // `clear_provider_key`, ignored. All are blocking keyring calls, so they
+    // go to the blocking pool too.
     let profiles = state.profiles.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        for id in &key_ids {
-            if let Err(e) = secrets::clear_provider_key(id) {
-                tracing::warn!("clearing the API key of `{id}` during factory_reset failed: {e:?}");
-            }
-        }
+    tokio::task::spawn_blocking(move || {
+        let failed: Vec<(String, String)> = keys
+            .into_iter()
+            .filter_map(|(id, name)| Some((name, secrets::clear_provider_key(&id).err()?.to_string())))
+            .collect();
+        let mut left: Vec<String> = keys_left(&failed).into_iter().collect();
         // The other profiles, their files and keys.
-        match profiles.delete_all_but_default() {
-            Ok(gone) => {
-                for (profile, conns) in gone {
-                    for conn in &conns {
-                        if let Err(e) = secrets::clear_profile_key(&profile, conn) {
-                            tracing::warn!("clearing the API key of `{conn}` in a profile during factory_reset failed: {e:?}");
-                        }
-                    }
-                }
+        let (gone, still_there) = profiles.delete_all_but_default();
+        left.extend(still_there);
+        for profile in &gone {
+            if let Some(why) = clear_profile_keys(profile) {
+                left.push(format!(
+                    "Any API keys of the deleted profile “{}”, in this computer's credential store: {why}",
+                    profile.name
+                ));
             }
-            Err(e) => tracing::warn!("deleting the profiles during factory_reset failed: {e:#}"),
         }
         if let Err(e) = security::clear() {
-            tracing::warn!("security::clear during factory_reset failed: {e:?}");
+            // Without a lock there's nothing to be left, keyring or not.
+            if !matches!(security::status(), Ok(s) if !s.configured) {
+                left.push(format!("The app lock, which Loach still asks for: {e}"));
+            }
         }
+        if let Err(e) = profiles.reset_shared_settings() {
+            left.push(format!("The auto-lock settings: {e:#}"));
+        }
+        for what in &left {
+            tracing::warn!("factory_reset left behind: {what}");
+        }
+        left
     })
-    .await;
-    Ok(())
+    .await
+    .map_err(err)
+}
+
+/// The API keys a factory reset couldn't clear, by connection name with why,
+/// in one line: the keyring usually fails for all of them alike.
+fn keys_left(failed: &[(String, String)]) -> Option<String> {
+    let (_, why) = failed.first()?;
+    let names: Vec<&str> = failed.iter().map(|(name, _)| name.as_str()).collect();
+    Some(format!("Any API keys in this computer's credential store for {}: {why}", names.join(", ")))
 }
 
 // ---------- open in external editor ----------
@@ -6143,6 +6241,39 @@ mod tests {
         assert_eq!(url_of(&kept.connections, "ollama"), Some("http://gpu.lan:11434"));
     }
 
+    /// A backup carries `REDACTED` where a connection's URL held a password.
+    /// Restored where it was made, the address is whole again; elsewhere the
+    /// connection waits, off, for it to be entered.
+    #[test]
+    fn a_redacted_connection_url_is_filled_in_here_or_switched_off() {
+        let installed = vec![
+            conn("ollama", "ollama", "https://me:pw@gpu.lan:11434"),
+            conn("azure", "openai", "https://x.example/v1?api-version=1"),
+        ];
+        let mut imported = vec![
+            conn("ollama", "ollama", "https://REDACTED@gpu.lan:11434"),
+            conn("azure", "openai", "https://other.example/v1?api-version=REDACTED"),
+            conn("lmstudio", "openai", "http://localhost:1234/v1"),
+        ];
+        fill_in_redacted_urls(&mut imported, &installed);
+        let mut off = conn("vllm", "openai", "https://REDACTED@vllm.lan/v1");
+        off.enabled = false;
+        imported.push(off);
+        assert_eq!(switch_off_redacted_connections(&mut imported), ["azure name"]);
+        assert_eq!(url_of(&imported, "ollama"), Some("https://me:pw@gpu.lan:11434"));
+        let on: Vec<&str> = imported.iter().filter(|c| c.enabled).map(|c| c.id.as_str()).collect();
+        assert_eq!(on, ["ollama", "lmstudio"]);
+    }
+
+    /// The reset names each key it couldn't clear, once.
+    #[test]
+    fn keys_left_by_a_reset_are_named() {
+        assert_eq!(keys_left(&[]), None);
+        let failed = [("OpenAI", "no keyring"), ("Work server", "no keyring")].map(|(n, e)| (n.into(), e.into()));
+        let line = keys_left(&failed).unwrap();
+        assert!(line.contains("OpenAI, Work server: no keyring"), "{line}");
+    }
+
     #[test]
     fn imported_connections_are_screened_like_saved_ones() {
         let mut long = conn("long", "openai", "https://x");
@@ -6174,6 +6305,18 @@ mod tests {
     }
 
     #[test]
+    fn a_key_stays_with_its_server_whatever_the_path() {
+        let same = same_server;
+        assert!(same("https://api.example.com", "https://API.example.com:443/v1/"));
+        assert!(same("http://localhost:1234/v1", " http://localhost:1234/api?x=1 "));
+        assert!(same("https://me:pw@api.example.com/v1", "https://api.example.com/v1"));
+        assert!(!same("https://api.example.com/v1", "https://api.example.com.evil.test/v1"));
+        assert!(!same("https://api.example.com/v1", "http://api.example.com/v1"));
+        assert!(!same("http://localhost:1234/v1", "http://localhost:8080/v1"));
+        assert!(!same("https://api.example.com/v1", "https://api.example.com@evil.test/v1"));
+    }
+
+    #[test]
     fn a_saved_connection_needs_a_name_and_an_http_url() {
         assert_eq!(
             check_provider_fields("  LM   Studio ", " http://localhost:1234/v1 ").unwrap(),
@@ -6197,8 +6340,9 @@ mod tests {
             row("theme", "dark"),
             row(&key, r#"["web-search","pdf","Bad Name","pdf"]"#),
             row("planted_key", "x"),
+            row("lock_idle_timeout", "off"),
         ];
-        assert_eq!(screen_imported_settings(&mut s), 1);
+        assert_eq!(screen_imported_settings(&mut s), 2);
         assert_eq!(s, [row("theme", "dark"), row(&key, r#"["pdf","web-search"]"#)]);
 
         // Not a list of names: dropped like an unknown key.

@@ -258,6 +258,7 @@ function AutoLockCard() {
         <h3 className="text-sm font-medium text-foreground/90">Auto-lock</h3>
         <p className="mt-1 text-xs leading-relaxed text-foreground/60">
           Without a trigger below, unlocking once lasts until you quit Loach.
+          Like the lock itself, these apply to every profile.
         </p>
       </div>
 

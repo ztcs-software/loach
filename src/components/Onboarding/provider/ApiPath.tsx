@@ -15,7 +15,7 @@ import { rankChatModels } from "@/lib/modelChoice";
 import { type ProviderPreset } from "@/lib/providerPresets";
 import { openExternal, providerTest } from "@/lib/tauri";
 import { useModelsStore } from "@/stores/modelsStore";
-import { connectionOf, useProvidersStore } from "@/stores/providersStore";
+import { connectionOf, sameServer, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { ANTHROPIC_ID, type ModelInfo, type ProviderConnection, type ProviderId } from "@/types";
 import { OnboardingDefaultPicker } from "./shared";
@@ -194,8 +194,8 @@ export function KeyPath({
     const typed = key.trim();
     const target = url.trim();
     try {
-      // The stored key goes along only while the URL is still the saved one
-      // (the backend never sends it elsewhere).
+      // The stored key goes along only while the URL is still the saved one,
+      // and saving another server's removes it.
       const list = await providerTest({ id: connection?.id, kind: "openai", base_url: target, api_key: typed || undefined });
       const store = useProvidersStore.getState();
       const saved =
@@ -257,6 +257,11 @@ export function KeyPath({
           {preset.id === "custom" && (
             <p className="mt-1 text-xs text-foreground/50">
               vLLM, LM Studio, llama.cpp's server, LiteLLM, OpenRouter, or any OpenAI-compatible proxy.
+            </p>
+          )}
+          {connection && keyStored && !key.trim() && !sameServer(connection.base_url, url.trim()) && (
+            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+              Your stored API key was saved for another server. Saving this address removes it.
             </p>
           )}
         </div>

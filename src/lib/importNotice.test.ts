@@ -25,6 +25,7 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
   mcp_disabled: [],
   mcp_renamed: [],
   provider_urls_kept: [],
+  connections_disabled: [],
   routines_disabled: [],
   ...fields,
 });
@@ -45,6 +46,11 @@ describe("importNoticeText", () => {
     const text = importNoticeText(stats({ routines_disabled: ["Morning briefing", "Backup check"] }))!;
     expect(text).toMatch(/2 routines were imported switched off \(Morning briefing, Backup check\)/);
     expect(text).toMatch(/Turn them on in Routines/);
+  });
+
+  it("names the connections whose address has to be filled in", () => {
+    const text = importNoticeText(stats({ connections_disabled: ["Ollama"] }))!;
+    expect(text).toMatch(/^Ollama came back switched off: .* its address\. Fill it in .*REDACTED.* Settings → Providers/);
   });
 
   it("mentions renames and the connections whose address was kept", () => {

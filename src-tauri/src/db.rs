@@ -4282,8 +4282,15 @@ impl Database {
                     .collect(),
                 agent_library_sources: self.all_library_sources(library::SourceOwner::Agent)?,
                 // API keys aren't in the rows; they stay in this machine's
-                // keyring.
-                provider_connections: self.list_provider_connections()?,
+                // keyring. A URL can hold a password, as an MCP server's can.
+                provider_connections: self
+                    .list_provider_connections()?
+                    .into_iter()
+                    .map(|mut c| {
+                        c.base_url = redact_http_url(&c.base_url);
+                        c
+                    })
+                    .collect(),
                 model_settings: self.list_model_settings()?,
                 // Folders scrubbed as an agent's is. The run history stays
                 // behind, the newest run each row carries included.
@@ -4736,6 +4743,7 @@ impl Database {
             mcp_disabled: Vec::new(),
             mcp_renamed: Vec::new(),
             provider_urls_kept: Vec::new(),
+            connections_disabled: Vec::new(),
             routines_disabled: Vec::new(),
         };
 
@@ -5205,6 +5213,10 @@ pub struct ImportStats {
     /// they are because an API key is stored for them. Filled by
     /// `import_data_with_dialog`.
     pub provider_urls_kept: Vec<String>,
+    /// Connections brought back switched off: the export left a password or
+    /// other values out of their URL, and this install doesn't have them.
+    /// Filled by `import_data_with_dialog`.
+    pub connections_disabled: Vec<String>,
     /// Routines brought back switched off, by name: this install didn't have
     /// them on. Filled by `import_data_with_dialog`.
     pub routines_disabled: Vec<String>,
@@ -5468,12 +5480,13 @@ fn redact_url_credentials(text: &str) -> String {
     out
 }
 
-/// An HTTP server's `url` as it goes into an export: the whole userinfo
-/// (`user:pass@`, or a bare token as in `https://ghp_x@github.com`) and the
-/// value of every query parameter are replaced with [`REDACTED`]. Scheme,
-/// host, path and parameter names stay, so the row still names its endpoint
-/// and passes `validate_mcp_input` on the way back in.
-fn redact_http_url(url: &str) -> String {
+/// The `url` of an HTTP MCP server or a provider connection as it goes into
+/// an export: the whole userinfo (`user:pass@`, or a bare token as in
+/// `https://ghp_x@github.com`) and the value of every query parameter are
+/// replaced with [`REDACTED`]. Scheme, host, path and parameter names stay,
+/// so the row still names its endpoint and passes `validate_mcp_input` on the
+/// way back in.
+pub(crate) fn redact_http_url(url: &str) -> String {
     let mut out = String::with_capacity(url.len());
     let mut rest = url;
     if let Some(at) = rest.find("://") {
@@ -5956,7 +5969,9 @@ mod tests {
         let mut row = mcp_draft("gh", "http");
         row.url = "https://ghp_abc@api.example.com/mcp?token=t0k".into();
         db.upsert_mcp_server(&row).expect("insert");
+        db.update_provider_connection("ollama", "Ollama", "https://me:hunter2@gpu.lan", true).expect("save");
         let snap = db.snapshot().expect("snapshot");
+        assert!(snap.data.provider_connections.iter().any(|c| c.base_url == "https://REDACTED@gpu.lan"));
         assert_eq!(
             snap.data.mcp_servers[0].url,
             "https://REDACTED@api.example.com/mcp?token=REDACTED"

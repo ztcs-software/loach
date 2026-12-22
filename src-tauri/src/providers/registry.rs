@@ -5,7 +5,8 @@
 //! agent files store as their "provider". The two ids 1.8.0 knew, `ollama`
 //! and `openai`, are seeded as rows on upgrade, so every stored reference
 //! keeps resolving. The backend resolves the endpoint and key from the id:
-//! the renderer never sends a base URL with a chat, so it can't pair a
+//! the renderer never sends a base URL with a chat, and a connection saved
+//! with another server's loses its key (`provider_save`), so it can't pair a
 //! stored key with a server of its choosing.
 
 use serde::{Deserialize, Serialize};
