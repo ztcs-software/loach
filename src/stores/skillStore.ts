@@ -22,13 +22,19 @@ interface SkillState {
   setActive: (sessionId: string, name: string, active: boolean) => Promise<void>;
 }
 
+/** The latest load of the catalogue, and of each chat's skills. Only it
+ *  lands: after two quick switches the older list could come back last. */
+let catalogSeq = 0;
+const sessionSeq: Record<string, number> = {};
+
 export const useSkillStore = create<SkillState>((set, get) => ({
   catalog: null,
   bySession: {},
 
   loadCatalog: async () => {
+    const seq = ++catalogSeq;
     const catalog = await listSkills();
-    set({ catalog });
+    if (seq === catalogSeq) set({ catalog });
     return catalog;
   },
 
@@ -40,8 +46,9 @@ export const useSkillStore = create<SkillState>((set, get) => ({
   },
 
   loadSession: async (sessionId) => {
+    const seq = (sessionSeq[sessionId] = (sessionSeq[sessionId] ?? 0) + 1);
     const names = await sessionSkills(sessionId);
-    set((s) => ({ bySession: { ...s.bySession, [sessionId]: names } }));
+    if (seq === sessionSeq[sessionId]) set((s) => ({ bySession: { ...s.bySession, [sessionId]: names } }));
     return names;
   },
 

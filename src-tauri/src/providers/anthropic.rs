@@ -662,11 +662,11 @@ fn read_message(mut message: BetaMessage) -> Read {
     Read { text, calls, stop, output_tokens, raw }
 }
 
-/// What the chat is told when Claude declined.
-fn refusal_notice(explanation: Option<&str>) -> String {
+/// What's said when Claude declined to continue `what`.
+fn refusal_notice(what: &str, explanation: Option<&str>) -> String {
     match explanation.map(str::trim).filter(|e| !e.is_empty()) {
-        Some(why) => format!("Claude declined to continue this reply: {why}"),
-        None => "Claude declined to continue this reply.".to_string(),
+        Some(why) => format!("Claude declined to continue {what}: {why}"),
+        None => format!("Claude declined to continue {what}."),
     }
 }
 
@@ -834,8 +834,8 @@ impl crate::agent::Wire for AnthropicWire<'_> {
             Stop::MaxTokens => crate::agent::RoundEnd::Done(Some(CutOff::MaxTokens)),
             Stop::ContextWindow => crate::agent::RoundEnd::Done(Some(CutOff::Context)),
             Stop::Refusal(why) => {
-                let _ = self.app.emit(&self.channel, StreamEvent::Notice { text: refusal_notice(why.as_deref()) });
-                crate::agent::RoundEnd::Done(None)
+                let what = if self.text_to.is_some() { "this task" } else { "this reply" };
+                crate::agent::RoundEnd::Refused(refusal_notice(what, why.as_deref()))
             }
             Stop::Tools | Stop::Done => crate::agent::RoundEnd::Done(None),
         };
@@ -1232,8 +1232,8 @@ mod tests {
         assert!(seen.is_empty());
         let read = read_message(message.expect("message"));
         assert_eq!(read.stop, Stop::Refusal(Some("Not this one.".into())));
-        assert_eq!(refusal_notice(Some("Not this one.")), "Claude declined to continue this reply: Not this one.");
-        assert_eq!(refusal_notice(None), "Claude declined to continue this reply.");
+        assert_eq!(refusal_notice("this reply", Some("Not this one.")), "Claude declined to continue this reply: Not this one.");
+        assert_eq!(refusal_notice("this task", None), "Claude declined to continue this task.");
     }
 
     #[tokio::test]

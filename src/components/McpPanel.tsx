@@ -451,6 +451,8 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
           variant="ghost"
           size="icon"
           onClick={onCancel}
+          // As it ends, a save closes the editor that's open by then.
+          disabled={busy === "save"}
           aria-label="Back"
           className="h-8 w-8 rounded-full text-foreground/70 hover:bg-foreground/10 hover:text-foreground"
         >

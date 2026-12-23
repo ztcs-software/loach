@@ -197,6 +197,7 @@ pub(crate) async fn execute_tool_call(
     // Asked about every time: a standing yes would cover any script with any
     // arguments, or any link a page got the model to make up.
     let every_time = is_script || (builtin && tool_name == crate::tools::web_search::FETCH_TOOL);
+    // One that can't run at all has no card: it fails at once, with why.
     let script_run = if is_script {
         let (app, root, args) = (ctx.app.clone(), ctx.workspace_root.map(|p| p.to_path_buf()), args.clone());
         let (tool, sid) = (tool_name.to_string(), ctx.session_id.map(str::to_owned));
@@ -211,10 +212,15 @@ pub(crate) async fn execute_tool_call(
         select! {
             biased;
             _ = ctx.cancel.notified() => return None,
-            r = probe => r.ok().flatten(),
+            r = probe => Some(r.unwrap_or_else(|e| Err(format!("`{tool_name}` failed before it started: {e}")))),
         }
     } else {
         None
+    };
+    let (script_run, cant_run) = match script_run {
+        Some(Ok(preview)) => (Some(preview), None),
+        Some(Err(why)) => (None, Some(why)),
+        None => (None, None),
     };
     // A standing "Always allow" from earlier in this chat satisfies the
     // gate without re-prompting. Only built-ins are ever recorded in the
@@ -233,7 +239,8 @@ pub(crate) async fn execute_tool_call(
         });
     // `fetch_page` asks only about a link that hasn't appeared in the chat.
     let chat = ctx.session_id.unwrap_or(ctx.stream_id);
-    let approval_required = !already_granted
+    let approval_required = cant_run.is_none()
+        && !already_granted
         && (crate::mcp::needs_approval(ctx.db, &tool_def.server_id, tool_name)
             || (builtin
                 && tool_name == crate::tools::web_search::FETCH_TOOL
@@ -256,11 +263,26 @@ pub(crate) async fn execute_tool_call(
             arguments: args.clone(),
             approval_required,
             existing_bytes,
-            script_run: script_run.map(Box::new),
+            script_run: script_run.clone().map(Box::new),
             via: ctx.via.map(str::to_owned),
             parent: ctx.parent.map(str::to_owned),
         },
     );
+    if let Some(why) = cant_run {
+        let _ = ctx.app.emit(
+            ctx.channel,
+            StreamEvent::ToolResult {
+                id: call_id.to_string(),
+                content: why.clone(),
+                is_error: true,
+                attachments: Vec::new(),
+                denied: false,
+                timed_out: false,
+                unattended: false,
+            },
+        );
+        return Some(ToolOutcome { for_model: why, is_error: true });
+    }
     if skipped {
         let _ = ctx.app.emit(
             ctx.channel,
@@ -370,9 +392,9 @@ pub(crate) async fn execute_tool_call(
     // it kills the process.
     let dispatch = async {
         if builtin && crate::skills::is_skill_tool(tool_name) {
-            Ok(crate::skills::dispatch(ctx.app, ctx.session_id, ctx.workspace_root, ctx.skills, tool_name, args).await)
+            Ok(crate::skills::dispatch(ctx.app, ctx.session_id, ctx.workspace_root, ctx.skills, tool_name, args, script_run.as_ref()).await)
         } else if builtin && tool_name == crate::tools::run_script::TOOL_NAME {
-            Ok(crate::tools::run_script::dispatch(ctx.db, ctx.workspace_root, args).await)
+            Ok(crate::tools::run_script::dispatch(ctx.db, ctx.workspace_root, args, script_run.as_ref()).await)
         } else if builtin && tool_name == crate::tools::plan::TOOL_NAME {
             Ok(crate::tools::plan::dispatch(args))
         } else if builtin && tool_name == crate::tools::search_sources::TOOL_NAME {
@@ -591,7 +613,7 @@ const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(5);
 /// an empty list, an empty name. Some compat servers send
 /// `"tool_calls": null` on every frame; failing those frames dropped every
 /// token of the reply.
-pub(super) fn null_as_empty<'de, D, T>(d: D) -> std::result::Result<T, D::Error>
+pub(crate) fn null_as_empty<'de, D, T>(d: D) -> std::result::Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + Default,

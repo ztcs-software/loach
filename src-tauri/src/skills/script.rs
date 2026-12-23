@@ -36,6 +36,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 
 use crate::mcp::McpCallResult;
@@ -116,6 +117,9 @@ pub struct Preview {
     pub file_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_bytes: Option<u64>,
+    /// Of the whole file, for [`Plan::unless_changed`].
+    #[serde(skip)]
+    file_sha256: Option<[u8; 32]>,
 }
 
 /// How much of a script file its card shows. It's kept with the chat.
@@ -342,12 +346,12 @@ impl Plan {
             command.push(' ');
             command.push_str(&shown(a));
         }
-        let (file_text, file_bytes) = match &self.script {
+        let (file_text, file_bytes, file_sha256) = match &self.script {
             Script::File(path) => match read_shown(path) {
-                Some((text, bytes)) => (Some(text), Some(bytes)),
-                None => (None, None),
+                Some((text, bytes, sha256)) => (Some(text), Some(bytes), Some(sha256)),
+                None => (None, None, None),
             },
-            Script::Code { .. } => (None, None),
+            Script::Code { .. } => (None, None, None),
         };
         Preview {
             command,
@@ -355,18 +359,30 @@ impl Plan {
             stdin_chars: self.stdin.as_ref().map(|s| s.chars().count()),
             file_text,
             file_bytes,
+            file_sha256,
         }
+    }
+
+    /// This run, planned again once `approved` was: refused when a card for
+    /// it would no longer read the same. A script file can be changed while
+    /// its card waits — an editor, `git pull`, a sync client — and ran as it
+    /// was by then, unseen.
+    pub fn unless_changed(self, approved: &Preview) -> Result<Self, String> {
+        if self.preview() == *approved {
+            return Ok(self);
+        }
+        Err("The script changed after the user approved it, so it wasn't run. Call the tool again to \
+             show the user what it is now."
+            .into())
     }
 }
 
-/// The start of a script file as text, and the file's size in bytes.
-fn read_shown(path: &Path) -> Option<(String, u64)> {
-    use std::io::Read as _;
-    let file = std::fs::File::open(path).ok()?;
-    let bytes = file.metadata().ok()?.len();
-    let mut buf = Vec::new();
-    file.take(MAX_SHOWN_FILE_BYTES).read_to_end(&mut buf).ok()?;
-    Some((String::from_utf8_lossy(&buf).into_owned(), bytes))
+/// The start of a script file as text, the file's size in bytes, and the
+/// whole file's hash.
+fn read_shown(path: &Path) -> Option<(String, u64, [u8; 32])> {
+    let bytes = std::fs::read(path).ok()?;
+    let shown = &bytes[..bytes.len().min(MAX_SHOWN_FILE_BYTES as usize)];
+    Some((String::from_utf8_lossy(shown).into_owned(), bytes.len() as u64, Sha256::digest(&bytes).into()))
 }
 
 /// Windows PowerShell writes to a pipe in the console's OEM code page, so
@@ -876,6 +892,23 @@ mod tests {
         let plan = super::plan(&dir, &json!({ "script": "scripts/run.sh", "stdin": "xyz" }), Some(&ws_dir)).unwrap();
         assert_eq!(plan.cwd.as_deref(), Some(dunce::simplified(&ws_dir)));
         assert_eq!(plan.preview().stdin_chars, Some(3));
+    }
+
+    /// A file changed while its card waited ran as it was by then, past the
+    /// part the card shows included.
+    #[test]
+    fn a_script_changed_since_its_card_isnt_run() {
+        let tmp = skill_with("run.sh");
+        let dir = tmp.path().canonicalize().unwrap();
+        let again = || plan(&dir, &json!({ "script": "run.sh" }), None).unwrap();
+        let long = "#".repeat(MAX_SHOWN_FILE_BYTES as usize);
+        fs::write(dir.join("run.sh"), format!("{long}\necho hi")).unwrap();
+        let approved = again().preview();
+        assert_eq!(approved.file_bytes, Some(MAX_SHOWN_FILE_BYTES + 8));
+        assert!(again().unless_changed(&approved).is_ok());
+        fs::write(dir.join("run.sh"), format!("{long}\necho no")).unwrap();
+        assert_eq!(again().preview().file_text, approved.file_text);
+        assert!(again().unless_changed(&approved).unwrap_err().contains("changed after"));
     }
 
     /// Windows PowerShell would read a mark-less `.ps1` in the ANSI code

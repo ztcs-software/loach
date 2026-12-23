@@ -151,8 +151,11 @@ fn shortened(text: &str) -> Option<String> {
 }
 
 /// Shorten, then drop, the oldest tool results until the messages fit
-/// `budget`. Two passes, oldest first, each stopping the moment they fit:
-/// first older results keep only their start, then they go altogether.
+/// `budget`. Two passes, oldest first: first older results keep only their
+/// start, then — when that wasn't enough — they go altogether. Each goes on
+/// to 80% of the budget: stopping the moment they fit, the next round's
+/// results went over again, and every round changed an early message, so a
+/// local server read the conversation again from there.
 ///
 /// Never the results of the round that just ran — the tool messages after
 /// the last other one, which the model is about to read: dropping them had
@@ -164,12 +167,16 @@ pub(crate) fn fit(messages: &mut [Value], budget: Budget) {
     if total <= budget.tokens {
         return;
     }
+    let mark = budget.tokens / 5 * 4;
     let current_round = messages.iter().rposition(|m| !is_tool(m)).map_or(0, |i| i + 1);
     for pass in [shortened as fn(&str) -> Option<String>, |text: &str| {
         (text.chars().count() > DROPPED.len()).then(|| DROPPED.to_string())
     }] {
+        if total <= budget.tokens {
+            return;
+        }
         for m in messages[..current_round].iter_mut().filter(|m| is_tool(m)) {
-            if total <= budget.tokens {
+            if total <= mark {
                 return;
             }
             let Some(replacement) = tool_text(m).and_then(pass) else {
@@ -278,15 +285,32 @@ mod tests {
             tool(&big),
             json!({ "role": "user", "content": "now" }),
         ];
-        // Room for one whole result and a little more.
-        fit(&mut msgs, Budget { tokens: 11_000 });
-        assert!(total(&msgs) <= 11_000, "{}", total(&msgs));
+        // Room for one whole result and a little more, at 80%.
+        fit(&mut msgs, Budget { tokens: 14_000 });
+        assert!(total(&msgs) <= 11_200, "{}", total(&msgs));
         assert!(msgs[1]["content"].as_str().unwrap().len() < 2000, "the oldest went first");
         assert_eq!(msgs[5]["content"].as_str().unwrap().len(), 40_000, "the newest stayed whole");
         // Only tool results change.
         assert_eq!(msgs[0]["content"], "go");
         assert_eq!(msgs[2]["content"], "next");
         assert_eq!(msgs[6]["content"], "now");
+    }
+
+    /// It stopped the moment the messages fit, so each round's result went
+    /// over again and another early one was rewritten.
+    #[test]
+    fn trimming_leaves_room_for_the_next_rounds() {
+        let mut msgs = vec![json!({ "role": "user", "content": "go" })];
+        let mut changed = 0;
+        for _ in 0..12 {
+            msgs.push(json!({ "role": "assistant", "content": "next" }));
+            msgs.push(tool(&"z".repeat(8000)));
+            let before = msgs.clone();
+            fit(&mut msgs, Budget { tokens: 20_000 });
+            assert!(total(&msgs) <= 20_000);
+            changed += usize::from(msgs != before);
+        }
+        assert_eq!(changed, 1);
     }
 
     #[test]

@@ -47,6 +47,21 @@ export function relativeTime(ts: number): string {
   return `${Math.floor(days / 365)}y ago`;
 }
 
+/** Arrow keys for a `role="radiogroup"` of buttons: they pick the next or
+ *  previous one, as in a native group. Only the picked one takes Tab
+ *  (`tabIndex`). */
+export function radioGroupKeys(e: React.KeyboardEvent<HTMLElement>) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  const radios = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const at = radios.indexOf(e.target as HTMLElement);
+  if (at < 0) return;
+  e.preventDefault();
+  const next = radios[(at + step + radios.length) % radios.length];
+  next.focus();
+  next.click();
+}
+
 /** For a list whose highlight follows both the mouse and the arrow keys: did
  *  the mouse itself move? The browser also reports a resting one when rows
  *  scroll or appear under it, which took the highlight from the keyboard. */

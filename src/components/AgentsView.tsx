@@ -99,7 +99,7 @@ import {
   discardAgentWorkspace,
   pickAgentWorkspace,
 } from "@/lib/tauri";
-import { cn } from "@/lib/utils";
+import { cn, radioGroupKeys } from "@/lib/utils";
 import { LibraryPicker, type LibrarySelection } from "@/components/library/LibraryPicker";
 import { DatasetIcon, ItemIcon } from "@/components/library/libraryUi";
 import { useAgentStore } from "@/stores/agentStore";
@@ -791,13 +791,14 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-foreground/10 p-0.5">
+    <div role="radiogroup" aria-label={label} onKeyDown={radioGroupKeys} className="inline-flex rounded-lg border border-foreground/10 p-0.5">
       {options.map(([v, text]) => (
         <button
           key={v}
           type="button"
           role="radio"
           aria-checked={value === v}
+          tabIndex={value === v ? 0 : -1}
           onClick={() => onChange(v)}
           className={cn(
             "rounded-md px-2.5 py-1 text-xs transition-colors",
@@ -1865,6 +1866,10 @@ function ToolPicker({
   const [mcp, setMcp] = useState<McpToolsOverview | null>(null);
   const [skills, setSkills] = useState<SkillCatalog | null>(null);
   const restricted = value !== null;
+  // Kept while **All tools** is picked: an arrow key there and back mustn't
+  // clear them.
+  const picks = useRef<string[]>([]);
+  if (value) picks.current = value;
 
   useEffect(() => {
     if (!restricted) return;
@@ -1950,7 +1955,7 @@ function ToolPicker({
 
   return (
     <div>
-      <div role="radiogroup" aria-label="Tools" className="grid grid-cols-2 gap-3">
+      <div role="radiogroup" aria-label="Tools" onKeyDown={radioGroupKeys} className="grid grid-cols-2 gap-3">
         {modes.map((m) => {
           const on = m.all !== restricted;
           return (
@@ -1959,7 +1964,8 @@ function ToolPicker({
               type="button"
               role="radio"
               aria-checked={on}
-              onClick={() => onChange(m.all ? null : (value ?? []))}
+              tabIndex={on ? 0 : -1}
+              onClick={() => onChange(m.all ? null : picks.current)}
               className={cn(
                 "flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on

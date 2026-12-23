@@ -139,20 +139,29 @@ pub fn plan(workspace_root: Option<&Path>, args: &Value) -> Result<script::Plan,
     }
 }
 
-/// What a call would run, for its approval card, or `None` when it can't
-/// run — it then fails without one.
-pub fn preview(workspace_root: Option<&Path>, args: &Value) -> Option<script::Preview> {
-    plan(workspace_root, args).ok().map(|p| p.preview())
+/// What a call would run, for its approval card, or why it can't run — it
+/// then fails without one.
+pub fn preview(workspace_root: Option<&Path>, args: &Value) -> Result<script::Preview, String> {
+    plan(workspace_root, args).map(|p| p.preview())
 }
 
-/// Run one call. The caller races it against Stop: dropping it mid-run
-/// kills the script and removes the code's temporary folder.
-pub async fn dispatch(db: &Database, workspace_root: Option<&Path>, args: &Value) -> McpCallResult {
+/// Run one call, as its card showed it (`approved`). The caller races it
+/// against Stop: dropping it mid-run kills the script and removes the code's
+/// temporary folder.
+pub async fn dispatch(
+    db: &Database,
+    workspace_root: Option<&Path>,
+    args: &Value,
+    approved: Option<&script::Preview>,
+) -> McpCallResult {
     if !enabled(db) {
         return failed("Running scripts is switched off in Loach's settings.".into());
     }
+    let Some(approved) = approved.cloned() else {
+        return failed("The user hasn't approved this run.".into());
+    };
     let (root, args) = (workspace_root.map(Path::to_path_buf), args.clone());
-    match tokio::task::spawn_blocking(move || plan(root.as_deref(), &args)).await {
+    match tokio::task::spawn_blocking(move || plan(root.as_deref(), &args)?.unless_changed(&approved)).await {
         Ok(Ok(plan)) => script::run(plan).await,
         Ok(Err(e)) => failed(e),
         Err(e) => failed(format!("`{TOOL_NAME}` failed before it started: {e}")),

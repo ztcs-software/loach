@@ -219,9 +219,25 @@ pub struct ToolsCacheState {
 
 impl ToolsCacheState {
     /// Keep a probe's catalogue, unless the config changed while it ran.
-    fn keep(&mut self, generation: u64, tools: Vec<McpToolDef>, errors: Vec<ServerError>) {
+    fn keep(&mut self, generation: u64, mut tools: Vec<McpToolDef>, mut errors: Vec<ServerError>) {
         if self.generation == generation {
             let stale = errors.iter().any(|e| e.error == SLOT_BUSY);
+            // A busy server keeps the tools it had: without them, a re-probe
+            // during a long call took them from the next message.
+            if let Some(old) = self.entry.as_ref().filter(|_| stale) {
+                errors.retain(|e| {
+                    let listed = tools.len();
+                    if e.error == SLOT_BUSY {
+                        tools.extend(old.tools.iter().filter(|t| t.server_id == e.server_id).cloned());
+                    }
+                    tools.len() == listed
+                });
+                // In the order they were in, which a server's cached prompt
+                // depends on.
+                tools.sort_by_key(|t| {
+                    old.tools.iter().position(|o| o.server_id == t.server_id).unwrap_or(usize::MAX)
+                });
+            }
             self.entry = Some(CachedTools { cached_at: Instant::now(), tools, errors, stale });
         }
     }
@@ -1320,6 +1336,32 @@ mod tests {
         assert!(state.entry.as_ref().unwrap().stale);
         state.keep(0, Vec::new(), vec![failed("gh", "connection refused")]);
         assert!(!state.entry.as_ref().unwrap().stale);
+    }
+
+    /// Re-listing tools during a long call dropped the busy server's from
+    /// the next message, with a notice that it was busy.
+    #[test]
+    fn a_busy_server_keeps_the_tools_it_had() {
+        let tool = |server: &str, name: &str| McpToolDef {
+            server_id: server.into(),
+            server_name: server.into(),
+            name: name.into(),
+            qualified_name: format!("{server}__{name}"),
+            description: None,
+            input_schema: serde_json::json!({}),
+        };
+        let gh = failed("gh", SLOT_BUSY);
+        let mut state = ToolsCacheState::default();
+        state.keep(0, vec![tool(&gh.server_id, "a"), tool(&gh.server_id, "b"), tool("fs", "old")], vec![]);
+        state.keep(0, vec![tool("fs", "new")], vec![gh.clone(), failed("down", "connection refused")]);
+        let entry = state.entry.as_ref().unwrap();
+        assert_eq!(entry.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["a", "b", "new"]);
+        assert_eq!(entry.errors, [failed("down", "connection refused")]);
+        assert!(entry.stale);
+        // One that had none is still said to be busy.
+        state.entry = None;
+        state.keep(0, vec![tool("fs", "new")], vec![gh.clone()]);
+        assert_eq!(state.entry.as_ref().unwrap().errors, [gh]);
     }
 
     /// An expired catalogue is still the answer while a background probe

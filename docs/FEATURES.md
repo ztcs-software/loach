@@ -1387,7 +1387,9 @@ every tool result so far. Before one goes out, Loach estimates its size in
 tokens against the model's context length — less room for the reply (Max
 Tokens, at most half the window) and the tool definitions — and when it
 doesn't fit, shortens the oldest tool results to their first 1,500
-characters, then drops them, until it does. It never touches what you or
+characters, then drops them, until it takes at most about 80% of that —
+so the next rounds fit too, and a local model doesn't read the
+conversation again on each. It never touches what you or
 the model wrote, nor the results the model is about to read. An
 OpenAI-compatible model is measured against the context length set for
 the chat (32k unless you set one), since those servers don't report
@@ -1439,7 +1441,8 @@ context — which helps small local models most. Limits:
   the reply to answer with, and it gets at most its own agent's round
   limit of them. When they run out, the sub-agent's answer says it was cut
   short; with too few left for it to use a tool and then answer, the model
-  is told so instead. After a `/delegate` that left the reply only that last
+  is told so instead. When Claude declines the task, the card shows it as
+  failed, with the reason. After a `/delegate` that left the reply only that last
   round, the reply pauses as above, with **Continue**.
 - It runs on the chat's model and context length, whatever its agent
   names: switching mid-reply would have Ollama reload the model, slow on a
@@ -1946,7 +1949,9 @@ it. Only files inside an enabled skill's
 folder can be run, the interpreter comes from the extension, and the
 arguments are passed as they are, with no shell in between. **Every run
 asks first**, showing the exact command, the folder it runs in and any
-input; there is no "allow for this chat" for scripts. A script runs as you,
+input; there is no "allow for this chat" for scripts. A script file changed
+while its card waits isn't run, and one that can't run (a missing file, say)
+fails without asking. A script runs as you,
 with your access to every file on the computer — not just the chat's
 folder — so allow runs only from skills you trust. It runs in the chat's
 workspace folder if it has one and **Workspace files** is on (§9.4),

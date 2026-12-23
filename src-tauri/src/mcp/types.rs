@@ -193,11 +193,13 @@ pub struct McpCallResult {
 
 #[derive(Debug, Deserialize)]
 pub struct CallToolResult {
-    #[serde(default)]
+    // An explicit `null` for either is an empty one: some servers write out
+    // every field.
+    #[serde(default, deserialize_with = "crate::providers::null_as_empty")]
     pub content: Vec<CallToolContent>,
     #[serde(default, rename = "structuredContent")]
     pub structured_content: Option<Value>,
-    #[serde(default, rename = "isError")]
+    #[serde(default, rename = "isError", deserialize_with = "crate::providers::null_as_empty")]
     pub is_error: bool,
 }
 

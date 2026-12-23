@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use crate::db::McpServer;
 use crate::sse::{find_frame_end, frame_lines};
 
-use super::stdio::{classify, server_request_reply, Incoming};
+use super::stdio::{classify, server_request_reply, Incoming, UnreadableReply};
 use super::types::{
     Attachment, CallToolContent, CallToolResult, InitializeResult, JsonRpcError, JsonRpcResponse,
     ListToolsResult, McpCallResult, McpTestResult, McpTool, McpToolRaw, MAX_TOOL_CALL_TIME,
@@ -577,10 +577,10 @@ pub(super) fn unwrap_response<T: serde::de::DeserializeOwned>(resp: JsonRpcRespo
     if let Some(err) = resp.error {
         return Err(RpcError(err).into());
     }
-    let result = resp
-        .result
-        .ok_or_else(|| anyhow!("response missing both result and error"))?;
-    serde_json::from_value(result).context("could not decode result payload")
+    // The server did answer: untagged, either of these stopped it.
+    let unreadable = |why: String| anyhow::Error::new(UnreadableReply).context(why);
+    let result = resp.result.ok_or_else(|| unreadable("response missing both result and error".into()))?;
+    serde_json::from_value(result).map_err(|e| unreadable(format!("could not decode result payload: {e}")))
 }
 
 fn format_rpc_error(err: &JsonRpcError) -> String {
@@ -841,6 +841,11 @@ enum SseFrame {
 /// that wasn't a notification used to be taken for the reply, so a `ping`
 /// the server sent ahead of it failed the call.
 fn sse_frame(data: &str, id: Option<i64>) -> SseFrame {
+    // Sent ahead of the reply, so a client that loses the stream has an
+    // event id to resume from (MCP 2025-11-25).
+    if data.trim().is_empty() {
+        return SseFrame::Skip;
+    }
     let Ok(msg) = serde_json::from_str::<Value>(data) else {
         return SseFrame::Reply;
     };
@@ -1292,6 +1297,22 @@ mod tests {
         assert!(!is_pre_execution(&anyhow!("timed out").context("POST to MCP server failed")));
     }
 
+    /// `"content": null` failed a call that had run, and a result Loach
+    /// couldn't decode stopped a healthy stdio server.
+    #[test]
+    fn a_result_with_nulls_is_read_and_an_unreadable_one_is_marked() {
+        let response = |result: Value| {
+            serde_json::from_value(json!({ "jsonrpc": "2.0", "id": 1, "result": result })).unwrap()
+        };
+        let nulls = json!({ "content": null, "isError": null, "structuredContent": { "n": 1 } });
+        let read: CallToolResult = unwrap_response(response(nulls)).unwrap();
+        assert!(read.content.is_empty() && !read.is_error && read.structured_content.is_some());
+        for result in [json!({ "content": "text" }), Value::Null] {
+            let e = unwrap_response::<CallToolResult>(response(result)).unwrap_err();
+            assert!(super::super::stdio::is_unreadable_reply(&e), "{e:#}");
+        }
+    }
+
     #[test]
     fn sse_frames_are_sorted_by_what_they_are_to_the_request() {
         let reply = r#"{"jsonrpc":"2.0","id":7,"result":{}}"#;
@@ -1315,6 +1336,7 @@ mod tests {
             sse_frame(r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#, Some(7)),
             SseFrame::Skip
         );
+        assert_eq!(sse_frame("", Some(7)), SseFrame::Skip, "an empty event ahead of the reply");
         // Unreadable, or an error without an id: the caller reports it.
         assert_eq!(sse_frame("not json", Some(7)), SseFrame::Reply);
         assert_eq!(

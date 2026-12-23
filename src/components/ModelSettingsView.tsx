@@ -18,7 +18,7 @@ import { defaultNumCtx, parseModelParameters } from "@/lib/modelParams";
 import { hasField, paramsForKind, settingsKey, type ModelSettingsField } from "@/lib/modelSettings";
 import { modelDetails } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
-import { cn } from "@/lib/utils";
+import { cn, radioGroupKeys } from "@/lib/utils";
 import type { GenerationParams, ModelDetails } from "@/types";
 
 /** Unsaved edits by `settingsKey`, for as long as the app runs. Back and New
@@ -356,13 +356,14 @@ function ThinkingSection({
         <Brain className="h-4 w-4 text-foreground/60" />
         Thinking
       </div>
-      <div role="radiogroup" aria-label="Thinking default for this model" className="inline-flex rounded-lg border border-foreground/10 bg-foreground/[0.03] p-0.5">
+      <div role="radiogroup" aria-label="Thinking default for this model" onKeyDown={radioGroupKeys} className="inline-flex rounded-lg border border-foreground/10 bg-foreground/[0.03] p-0.5">
         {options.map((o) => (
           <button
             key={o.label}
             type="button"
             role="radio"
             aria-checked={value === o.v}
+            tabIndex={value === o.v ? 0 : -1}
             onClick={() => onChange(o.v)}
             className={cn(
               "rounded-md px-3 py-1 text-xs font-medium transition-colors",

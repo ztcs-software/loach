@@ -895,7 +895,8 @@ fn find_skill<'a>(catalog: &'a Catalog, args: &Value, key: &str) -> Result<&'a S
 
 /// Run one skill tool call. The caller races it against Stop: dropping it
 /// mid-script kills the script (`kill_on_drop`). `scope`: a sub-agent's
-/// skills ([`Task::scope`]), or `None` for the reply's own.
+/// skills ([`Task::scope`]), or `None` for the reply's own. `approved`: what
+/// a script's card showed.
 pub async fn dispatch(
     app: &tauri::AppHandle,
     session_id: Option<&str>,
@@ -903,6 +904,7 @@ pub async fn dispatch(
     scope: Option<&[String]>,
     name: &str,
     args: &Value,
+    approved: Option<&script::Preview>,
 ) -> McpCallResult {
     use tauri::Manager as _;
     let Some(state) = app.try_state::<crate::AppState>() else {
@@ -912,8 +914,12 @@ pub async fn dispatch(
     let (session_id, root) = (session_id.map(str::to_owned), workspace_root.map(Path::to_path_buf));
     let (scope, name, args) = (scope.map(<[String]>::to_vec), name.to_string(), args.clone());
     if name == RUN_SKILL_SCRIPT {
+        let Some(approved) = approved.cloned() else {
+            return err("The user hasn't approved this run.");
+        };
         let plan = tokio::task::spawn_blocking(move || {
-            plan_script(&roots, &db, session_id.as_deref(), root.as_deref(), scope.as_deref(), &args)
+            plan_script(&roots, &db, session_id.as_deref(), root.as_deref(), scope.as_deref(), &args)?
+                .unless_changed(&approved)
         })
         .await;
         return match plan {
@@ -1022,19 +1028,17 @@ fn plan_script(
 }
 
 /// The command a `run_skill_script` call would run, for its approval card,
-/// or `None` when the call can't run — it then fails without one.
+/// or why the call can't run — it then fails without one.
 pub fn script_preview(
     app: &tauri::AppHandle,
     session_id: Option<&str>,
     workspace_root: Option<&Path>,
     scope: Option<&[String]>,
     args: &Value,
-) -> Option<script::Preview> {
+) -> Result<script::Preview, String> {
     use tauri::Manager as _;
-    let state = app.try_state::<crate::AppState>()?;
-    plan_script(&state.skill_roots, &state.db, session_id, workspace_root, scope, args)
-        .ok()
-        .map(|p| p.preview())
+    let state = app.try_state::<crate::AppState>().ok_or("Skills aren't available right now.")?;
+    plan_script(&state.skill_roots, &state.db, session_id, workspace_root, scope, args).map(|p| p.preview())
 }
 
 /// Copy a skill folder the user picked into Loach's skills folder, under

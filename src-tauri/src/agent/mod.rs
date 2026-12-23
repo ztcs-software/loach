@@ -62,6 +62,8 @@ pub(crate) struct ToolRequest {
 pub(crate) enum RoundEnd {
     /// The model answered. `Some` when a length limit cut it off.
     Done(Option<CutOff>),
+    /// The provider's safety checks declined to go on; what to say about it.
+    Refused(String),
     /// The model asked for these tools.
     Tools(Vec<ToolRequest>),
 }
@@ -181,6 +183,8 @@ pub(crate) struct Run<'a> {
 enum Outcome {
     /// The model answered — or paused at the round limit (`cut_off`).
     Answered { text: String, cut_off: Option<CutOff> },
+    /// Declined (`why`), after saying `text`.
+    Refused { text: String, why: String },
     /// Stop. `told`: the reply's own wire has already sent `Cancelled` and
     /// finished the stream; otherwise the caller does.
     Stopped { told: bool },
@@ -249,18 +253,23 @@ pub(crate) async fn run<W: Wire>(wire: &mut W, mut messages: Vec<Value>, r: Run<
     } else {
         Outcome::Stopped { told: false }
     };
-    match outcome {
-        Outcome::Answered { cut_off, .. } => {
-            wire.emit_metrics(r.app, r.channel, start, r.tool_ctx.approval_wait());
-            let _ = r.app.emit(r.channel, StreamEvent::Done { cut_off, tools: !r.tools.is_empty() });
-            r.registry.finish_own(r.stream_id, r.cancel);
+    let cut_off = match outcome {
+        Outcome::Answered { cut_off, .. } => cut_off,
+        Outcome::Refused { why, .. } => {
+            let _ = r.app.emit(r.channel, StreamEvent::Notice { text: why });
+            None
         }
-        Outcome::Stopped { told: true } => {}
-        Outcome::Stopped { told: false } => {
-            let _ = r.app.emit(r.channel, StreamEvent::Cancelled);
-            r.registry.finish_own(r.stream_id, r.cancel);
+        Outcome::Stopped { told } => {
+            if !told {
+                let _ = r.app.emit(r.channel, StreamEvent::Cancelled);
+                r.registry.finish_own(r.stream_id, r.cancel);
+            }
+            return Ok(());
         }
-    }
+    };
+    wire.emit_metrics(r.app, r.channel, start, r.tool_ctx.approval_wait());
+    let _ = r.app.emit(r.channel, StreamEvent::Done { cut_off, tools: !r.tools.is_empty() });
+    r.registry.finish_own(r.stream_id, r.cancel);
     Ok(())
 }
 
@@ -312,6 +321,7 @@ fn drive<'a, W: Wire>(
                     let cut_off = cut_off.or(paused_at(turn - first, span, has_tools).then_some(CutOff::Rounds));
                     return Ok(Outcome::Answered { text: round.text, cut_off });
                 }
+                RoundEnd::Refused(why) => return Ok(Outcome::Refused { text: round.text, why }),
                 // Asked for tools on the last round anyway (a server that
                 // ignores `tool_choice`): nothing would read their results,
                 // so they don't run.
@@ -511,6 +521,11 @@ async fn delegate<W: Wire>(
                 .fetch_add(ctx.approval_wait_ms.load(Ordering::Relaxed), Ordering::Relaxed);
             match outcome {
                 Ok(Outcome::Answered { text, cut_off }) => (answer(&sub.name, text, cut_off), false),
+                // Failed, with the reason: as an answer without one, the
+                // model could only hand the same task over again.
+                Ok(Outcome::Refused { text, why }) => {
+                    (format!("{}\n\n(The {} agent stopped: {why})", text.trim(), sub.name).trim().to_string(), true)
+                }
                 Ok(Outcome::Stopped { .. }) => return None,
                 Err(e) => (format!("The {} agent failed: {e:#}", sub.name), true),
             }
