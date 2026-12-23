@@ -37,15 +37,8 @@ import { ProvidersTab } from "@/components/settings/ProvidersTab";
 import { SectionTitle } from "@/components/settings/shared";
 import {
   InstructionsFallbackToggle,
-  ASK_USER_TOGGLE,
-  DELEGATE_TOGGLE,
-  PLAN_TOGGLE,
-  SEARCH_CHATS_TOGGLE,
-  SEARCH_SOURCES_TOGGLE,
-  RUN_SCRIPT_TOGGLE,
-  TOOL_TOGGLES,
+  TOOL_GROUPS,
   ToolToggleRow,
-  WEB_SEARCH_TOGGLE,
   WebSearchKeyField,
 } from "@/components/settings/ToolToggles";
 import { DataPanel } from "@/components/settings/DataPanel";
@@ -164,7 +157,9 @@ export function SettingsDialog() {
 
           {/* ─────────── Right column: scrolling content ─────────── */}
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
+            {/* Keyed by tab, so each one opens at its top rather than where
+                the last was scrolled to. */}
+            <div key={settingsTab} className="flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
               {/* pr-14 keeps the scrolling content clear of the dialog's absolute close X */}
 
               <TabsContent value="providers" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">
@@ -185,20 +180,18 @@ export function SettingsDialog() {
                   Additional capabilities Loach can offer for the models.
                 </p>
 
-                <ToolToggleRow tool={WEB_SEARCH_TOGGLE}>
-                  <WebSearchKeyField />
-                </ToolToggleRow>
-                {TOOL_TOGGLES.map((tool) => (
-                  <ToolToggleRow key={tool.key} tool={tool}>
-                    {tool.key === "workspace_tool_enabled" && <InstructionsFallbackToggle />}
-                  </ToolToggleRow>
+                {TOOL_GROUPS.map(({ title, tools }, i) => (
+                  <section key={title} aria-label={title} className="space-y-6">
+                    {i > 0 && <Separator />}
+                    <h4 className="text-sm font-semibold text-foreground">{title}</h4>
+                    {tools.map((tool) => (
+                      <ToolToggleRow key={tool.key} tool={tool}>
+                        {tool.key === "web_search_enabled" && <WebSearchKeyField />}
+                        {tool.key === "workspace_tool_enabled" && <InstructionsFallbackToggle />}
+                      </ToolToggleRow>
+                    ))}
+                  </section>
                 ))}
-                <ToolToggleRow tool={RUN_SCRIPT_TOGGLE} />
-                <ToolToggleRow tool={SEARCH_SOURCES_TOGGLE} />
-                <ToolToggleRow tool={SEARCH_CHATS_TOGGLE} />
-                <ToolToggleRow tool={PLAN_TOGGLE} />
-                <ToolToggleRow tool={ASK_USER_TOGGLE} />
-                <ToolToggleRow tool={DELEGATE_TOGGLE} />
               </TabsContent>
 
               <TabsContent value="library" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">

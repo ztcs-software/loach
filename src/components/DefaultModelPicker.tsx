@@ -33,6 +33,7 @@ export function DefaultModelPicker({
   unpinnedLabel = DEFAULT_MODEL_LABEL,
   unpinnedHint = "from Settings",
   allowUnpinned = true,
+  id,
 }: {
   provider: ProviderId | null;
   model: string | null;
@@ -43,6 +44,8 @@ export function DefaultModelPicker({
   /** Offer the unpinned choice. Off where a model is required (a routine):
    *  `unpinnedLabel` then only says none is picked yet. */
   allowUnpinned?: boolean;
+  /** The button's id. */
+  id?: string;
 }) {
   const { groups, loading, refresh } = useProviderModels();
   // As the chat header's model button names it: the connection's name.
@@ -54,6 +57,7 @@ export function DefaultModelPicker({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          id={id}
           variant="outline"
           className="h-11 w-full justify-between gap-2 rounded-xl border-foreground/10 bg-foreground/[0.03] px-4 text-left font-normal hover:bg-foreground/[0.06]"
         >

@@ -97,7 +97,7 @@ impl PollClock {
 }
 
 /// A routine as the editor saves it. The folder is set apart, through the
-/// native picker only (`routine_pick_folder`).
+/// native picker only (`routine_pick_folder`, `routine_claim_folder`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RoutineInput {
     #[serde(default)]

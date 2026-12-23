@@ -124,7 +124,13 @@ export function Sidebar() {
       }}
       className="relative z-10 flex h-full w-[72px] shrink-0 flex-col items-center pb-2"
     >
-      <nav aria-label="Sections" className="flex flex-col items-center gap-1.5 pt-2">
+      {/* Scrolls when the window is too short for its entries, so Settings
+          under it always stays in reach. Its last 32px fade out, over
+          padding unless there's more below. */}
+      <nav
+        aria-label="Sections"
+        className="flex min-h-0 w-full flex-col items-center gap-1.5 overflow-y-auto pb-8 pt-2 scroll-pb-8 [mask-image:linear-gradient(to_bottom,black_calc(100%-32px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <RailItem icon={MessagesSquare} label="Chats" active={section === "chats"} onClick={() => goToSection("chats")} />
         {railEntries(layout).map((id) => (
           <RailItem

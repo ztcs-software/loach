@@ -152,7 +152,8 @@ pub struct AppState {
     pub indexer: Arc<rag::indexer::Indexer>,
     /// The folders Agent Skills are read from (see `skills`).
     pub skill_roots: skills::Roots,
-    /// A folder picked for an agent not saved yet, until it's created.
+    /// A folder picked for an agent or routine not saved yet, until it's
+    /// created.
     pub pending_agent_folder: commands::PendingAgentFolder,
     /// The built-in engine's supervisor (`engine`). Starts nothing by
     /// itself: a command does.
@@ -719,6 +720,7 @@ pub fn run() {
             commands::routine_delete,
             commands::routine_set_enabled,
             commands::routine_pick_folder,
+            commands::routine_claim_folder,
             commands::routine_clear_folder,
             commands::routine_runs,
             commands::routines_claim_due,

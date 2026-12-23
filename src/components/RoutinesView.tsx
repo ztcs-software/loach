@@ -169,7 +169,6 @@ const OUTPUT_LABELS = { new_chat: "New chat each run", same_chat: "One chat" } a
 
 function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; paused: boolean }) {
   const { confirm } = useConfirm();
-  const [menuOpen, setMenuOpen] = useState(false);
   const openEditor = useRoutineStore((s) => s.openEditor);
   const sessions = useChatStore((s) => s.sessions);
   const Icon = agentIcon(routine.icon);
@@ -229,40 +228,8 @@ function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; 
           <Icon className="h-[18px] w-[18px]" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="line-clamp-1 text-md font-semibold text-foreground/90">{routine.name}</h3>
+          <h3 className="line-clamp-2 break-words text-md font-semibold text-foreground/90">{routine.name}</h3>
         </div>
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Routine actions"
-              className={cn(
-                "relative -m-1 rounded-md p-1 text-foreground/45 transition-opacity hover:bg-foreground/10 hover:text-foreground",
-                menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-              )}
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => void runNow()}>
-              <Play className="h-4 w-4" /> Run now
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openEditor({ routine })}>
-              <Pencil className="h-4 w-4" /> Edit
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openEditor({ routine, tab: "runs" })}>
-              <History className="h-4 w-4" /> Runs
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openEditor({ routine: null, copyOf: routine })}>
-              <Copy className="h-4 w-4" /> Duplicate
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void remove()} className="text-destructive focus:text-destructive">
-              <Trash2 className="h-4 w-4" /> Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
         <Switch
           checked={routine.enabled}
           onCheckedChange={setEnabled}
@@ -288,8 +255,8 @@ function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; 
 
       <div className="flex-1" />
 
-      <footer className="mt-4 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 whitespace-nowrap text-2xs text-foreground/60">
+      <footer className="mt-4 flex items-end gap-2 border-t border-foreground/[0.06] pt-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 whitespace-nowrap text-2xs text-foreground/60">
           <span className="inline-flex max-w-[16ch] items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2 py-0.5" title={`${routine.provider} · ${routine.model}`}>
             <Cpu className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{routine.model}</span>
@@ -305,6 +272,37 @@ function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; 
             </span>
           )}
         </div>
+        {/* Down here rather than beside the switch, where it took the room
+            the name needs. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Routine actions"
+              className="relative -m-1 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void runNow()}>
+              <Play className="h-4 w-4" /> Run now
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openEditor({ routine })}>
+              <Pencil className="h-4 w-4" /> Edit
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openEditor({ routine, tab: "runs" })}>
+              <History className="h-4 w-4" /> Runs
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openEditor({ routine: null, copyOf: routine })}>
+              <Copy className="h-4 w-4" /> Duplicate
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void remove()} className="text-destructive focus:text-destructive">
+              <Trash2 className="h-4 w-4" /> Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </footer>
     </article>
   );
@@ -347,7 +345,7 @@ function TemplateCard({ template }: { template: RoutineTemplate }) {
               className={cn(
                 "relative rounded-full px-2 py-0.5",
                 off
-                  ? "bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
+                  ? "bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-400"
                   : "bg-foreground/[0.06] text-foreground/55",
               )}
             >

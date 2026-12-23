@@ -29,20 +29,36 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { DefaultModelPicker } from "@/components/DefaultModelPicker";
-import { EditorField, IconPicker, Segmented, SettingRow } from "@/components/AgentsView";
+import {
+  EditorField,
+  FieldError,
+  IconPicker,
+  invalid,
+  Segmented,
+  SettingRow,
+  type SaveError,
+} from "@/components/AgentsView";
 import { RunStatus } from "@/components/RoutineRunStatus";
 import { SectionTitle } from "@/components/settings/shared";
 import { agentIcon, allAgents, findAgent } from "@/lib/agents";
 import { openRoutineChat } from "@/lib/navigation";
 import { fillTemplate, missingFields, type RoutineTemplate } from "@/lib/routineTemplates";
 import { runTimeText, scheduleText } from "@/lib/routines";
-import { clearRoutineFolder, listRoutineRuns, pickRoutineFolder } from "@/lib/tauri";
+import {
+  claimRoutineFolder,
+  clearRoutineFolder,
+  discardAgentWorkspace,
+  listRoutineRuns,
+  pickAgentWorkspace,
+  pickRoutineFolder,
+} from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useAgentStore } from "@/stores/agentStore";
 import { resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { type RoutineEditorTab, useRoutineStore } from "@/stores/routineStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
+import { useToastStore } from "@/stores/toastStore";
 import type {
   ProviderId,
   Routine,
@@ -178,13 +194,18 @@ export function RoutineEditor() {
   const [tab, setTab] = useState<RoutineEditorTab>("prompt");
   const [d, setD] = useState<Draft>(() => draftOf(null, undefined));
   const [folder, setFolder] = useState<string | null>(null);
+  // A new routine's folder, held by the app under this token until Create
+  // claims it. A saved one's is set as soon as it's picked.
+  const [folderToken, setFolderToken] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<{ message: string; tab: RoutineEditorTab | null } | null>(null);
+  const [error, setError] = useState<(SaveError & { tab: RoutineEditorTab | null }) | null>(null);
   const baseline = useRef("");
   const nameId = useId();
   const promptId = useId();
   const keepId = useId();
   const limitId = useId();
+  const modelId = useId();
+  const timesId = useId();
   const everyId = useId();
   const onceId = useId();
 
@@ -199,11 +220,18 @@ export function RoutineEditor() {
     setD(seeded);
     baseline.current = JSON.stringify(seeded);
     setFolder(target.routine?.workspace_root ?? null);
+    setFolderToken(null);
     setTab(target.tab ?? "prompt");
     setError(null);
+    // A folder picked here and not saved is no longer held for anyone.
+    return () => void discardAgentWorkspace().catch(() => {});
   }, [target]);
 
-  const dirty = !!target && (JSON.stringify(d) !== baseline.current || (!editing && !!target.copyOf));
+  // Save's message goes once something is edited.
+  useEffect(() => setError(null), [d]);
+
+  const dirty =
+    !!target && (JSON.stringify(d) !== baseline.current || !!folderToken || (!editing && !!target.copyOf));
   const usedFields = !editing && !target?.copyOf ? (template?.fields ?? []) : [];
 
   const requestClose = async (): Promise<boolean> => {
@@ -225,16 +253,22 @@ export function RoutineEditor() {
   };
 
   // A problem names its page, and the field to put the caret in.
-  const inputOf = (): RoutineInput | { message: string; tab: RoutineEditorTab; field?: string } => {
+  const inputOf = (): RoutineInput | { message: string; tab: RoutineEditorTab; field: string } => {
     const name = d.name.trim();
     if (!name) return { message: "Give the routine a name.", tab: "prompt", field: nameId };
     const missing = missingFields(usedFields, d.fields);
-    if (missing.length > 0) return { message: `Fill in ${missing.join(" and ")}.`, tab: "prompt" };
+    if (missing.length > 0) {
+      const first = usedFields.find((f) => f.label === missing[0])!;
+      return { message: `Fill in ${missing.join(" and ")}.`, tab: "prompt", field: `${promptId}-${first.key}` };
+    }
     const prompt = fillTemplate(d.prompt, usedFields, d.fields).trim();
     if (!prompt) return { message: "Write the prompt the routine sends.", tab: "prompt", field: promptId };
-    if (!d.provider || !d.model) return { message: "Pick the model the routine runs with.", tab: "run" };
+    if (!d.provider || !d.model) return { message: "Pick the model the routine runs with.", tab: "run", field: modelId };
     const schedule = scheduleOf(d);
-    if (typeof schedule === "string") return { message: schedule, tab: "schedule" };
+    if (typeof schedule === "string") {
+      const field = d.kind === "once" ? onceId : d.kind === "interval" ? everyId : timesId;
+      return { message: schedule, tab: "schedule", field };
+    }
     const keep = Number(d.keepRuns);
     if (!Number.isInteger(keep) || keep < 0 || keep > 500) {
       return { message: "Keep from 0 (all) to 500 run chats.", tab: "behaviour", field: keepId };
@@ -269,14 +303,26 @@ export function RoutineEditor() {
     const input = inputOf();
     if ("message" in input) {
       setTab(input.tab);
-      setError({ message: input.message, tab: input.tab });
-      if (input.field) window.setTimeout(() => document.getElementById(input.field!)?.focus(), 0);
+      setError(input);
+      window.setTimeout(() => document.getElementById(input.field)?.focus(), 0);
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await save(input);
+      const saved = await save(input);
+      if (folderToken) {
+        try {
+          await claimRoutineFolder(saved.id, folderToken);
+          await useRoutineStore.getState().refresh();
+        } catch (e) {
+          useToastStore.getState().push({
+            kind: "error",
+            title: "The routine was saved, but not its folder",
+            body: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
       close();
     } catch (e) {
       setError({ message: e instanceof Error ? e.message : String(e), tab: null });
@@ -297,8 +343,15 @@ export function RoutineEditor() {
   };
 
   const pickFolder = async () => {
-    if (!editing) return;
     try {
+      if (!editing) {
+        const held = await pickAgentWorkspace(null);
+        if (held) {
+          setFolder(held.path);
+          setFolderToken(held.token);
+        }
+        return;
+      }
       const picked = await pickRoutineFolder(editing.id);
       if (picked) void showFolder(editing.id, picked);
     } catch (e) {
@@ -307,7 +360,11 @@ export function RoutineEditor() {
   };
 
   const removeFolder = async () => {
-    if (!editing) return;
+    if (!editing) {
+      setFolder(null);
+      setFolderToken(null);
+      return;
+    }
     try {
       await clearRoutineFolder(editing.id);
       void showFolder(editing.id, null);
@@ -330,7 +387,7 @@ export function RoutineEditor() {
           value={tab}
           onValueChange={(v) => setTab(v as RoutineEditorTab)}
           orientation="vertical"
-          className="flex h-[640px] max-h-[85vh]"
+          className="flex h-[640px] max-h-[85vh] min-w-0"
         >
           <div className="flex w-56 shrink-0 flex-col border-r border-foreground/[0.06] p-3">
             <div className="flex items-center gap-3 px-2 pb-5 pt-1.5">
@@ -369,7 +426,8 @@ export function RoutineEditor() {
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
+            {/* Keyed by page, so each one opens at its top. */}
+            <div key={tab} className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
               <EditorPage value="prompt">
                 <EditorField label="Icon and Name" htmlFor={nameId}>
                   <div className="flex items-center gap-2">
@@ -381,8 +439,10 @@ export function RoutineEditor() {
                       placeholder="e.g. Morning briefing"
                       maxLength={80}
                       autoFocus
+                      {...invalid(error, nameId)}
                     />
                   </div>
+                  <FieldError error={error} id={nameId} />
                 </EditorField>
                 {usedFields.map((f) => (
                   <EditorField key={f.key} label={f.label} htmlFor={`${promptId}-${f.key}`}>
@@ -391,7 +451,9 @@ export function RoutineEditor() {
                       value={d.fields[f.key] ?? ""}
                       onChange={(e) => set("fields", { ...d.fields, [f.key]: e.target.value })}
                       placeholder={f.placeholder}
+                      {...invalid(error, `${promptId}-${f.key}`)}
                     />
+                    <FieldError error={error} id={`${promptId}-${f.key}`} />
                   </EditorField>
                 ))}
                 <EditorField
@@ -409,7 +471,9 @@ export function RoutineEditor() {
                     onChange={(e) => set("prompt", e.target.value)}
                     placeholder="e.g. Search the news from the last day on my topics and give me five bullets with links."
                     className="min-h-[240px] resize-y leading-relaxed"
+                    {...invalid(error, promptId)}
                   />
+                  <FieldError error={error} id={promptId} />
                 </EditorField>
               </EditorPage>
 
@@ -432,11 +496,13 @@ export function RoutineEditor() {
                         {d.times.map((t, i) => (
                           <div key={i} className="flex items-center gap-1">
                             <Input
+                              id={i === 0 ? timesId : undefined}
                               type="time"
                               aria-label={`Time ${i + 1}`}
                               value={t}
                               onChange={(e) => set("times", d.times.map((x, j) => (j === i ? e.target.value : x)))}
                               className="w-32"
+                              {...(i === 0 && invalid(error, timesId))}
                             />
                             {d.times.length > 1 && (
                               <button
@@ -457,6 +523,7 @@ export function RoutineEditor() {
                           </Button>
                         )}
                       </div>
+                      <FieldError error={error} id={timesId} />
                     </EditorField>
                     <EditorField label="Days" hint="None picked means every day.">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -502,6 +569,7 @@ export function RoutineEditor() {
                         value={d.every}
                         onChange={(e) => set("every", e.target.value)}
                         className="w-28"
+                        {...invalid(error, everyId)}
                       />
                       <Segmented<"minutes" | "hours">
                         label="Unit"
@@ -513,6 +581,7 @@ export function RoutineEditor() {
                         onChange={(v) => set("everyUnit", v)}
                       />
                     </div>
+                    <FieldError error={error} id={everyId} />
                   </EditorField>
                 )}
                 {d.kind === "once" && (
@@ -523,7 +592,9 @@ export function RoutineEditor() {
                       value={d.onceAt}
                       onChange={(e) => set("onceAt", e.target.value)}
                       className="w-60"
+                      {...invalid(error, onceId)}
                     />
+                    <FieldError error={error} id={onceId} />
                   </EditorField>
                 )}
                 {d.kind === "manual" && (
@@ -564,7 +635,9 @@ export function RoutineEditor() {
                     onChange={(p, m) => setD((prev) => ({ ...prev, provider: p, model: m }))}
                     unpinnedLabel="Pick a model"
                     allowUnpinned={false}
+                    id={modelId}
                   />
+                  <FieldError error={error} id={modelId} />
                 </EditorField>
                 <EditorField label="Agent" hint="Its instructions, tools and round limit apply to each run.">
                   <DropdownMenu>
@@ -632,11 +705,7 @@ export function RoutineEditor() {
                 <Separator />
                 <EditorField
                   label="Project folder"
-                  hint={
-                    editing
-                      ? "The folder its file tools work in. Saved as soon as you pick it. Without one, an agent's own folder is used."
-                      : "Save the routine first, then pick the folder its file tools work in."
-                  }
+                  hint={`The folder its file tools work in.${editing ? " Saved as soon as you pick it." : ""} Without one, an agent's own folder is used.`}
                 >
                   <div className="flex items-center gap-2">
                     <span className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2 text-[13px]">
@@ -645,7 +714,7 @@ export function RoutineEditor() {
                         {folder ?? "None"}
                       </span>
                     </span>
-                    <Button variant="outline" onClick={() => void pickFolder()} disabled={!editing}>
+                    <Button variant="outline" onClick={() => void pickFolder()}>
                       {folder ? "Change…" : "Pick…"}
                     </Button>
                     {folder && (
@@ -686,7 +755,9 @@ export function RoutineEditor() {
                       value={d.keepRuns}
                       onChange={(e) => set("keepRuns", e.target.value)}
                       className="w-28"
+                      {...invalid(error, keepId)}
                     />
+                    <FieldError error={error} id={keepId} />
                   </EditorField>
                 )}
                 <Separator />
@@ -726,9 +797,11 @@ export function RoutineEditor() {
                       value={d.timeLimit}
                       onChange={(e) => set("timeLimit", e.target.value)}
                       className="w-28"
+                      {...invalid(error, limitId)}
                     />
                     <span className="text-xs text-foreground/50">minutes</span>
                   </div>
+                  <FieldError error={error} id={limitId} />
                 </EditorField>
               </EditorPage>
 

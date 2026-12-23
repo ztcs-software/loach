@@ -390,15 +390,17 @@ pub async fn clear_agent_workspace(state: State<'_, AppState>, agent_id: String)
 /// chat's, the path only ever comes from the dialog: the renderer gets it
 /// back to show, but hands back the token alone. One at a time, as there's
 /// one agent editor; a later pick replaces it, and an editor that closes
-/// without saving drops it (`discard_agent_workspace`).
+/// without saving drops it (`discard_agent_workspace`). A new routine's
+/// editor holds its folder here too, until `routine_claim_folder`: only one
+/// of the two is ever open.
 #[derive(Default)]
 pub struct PendingAgentFolder(parking_lot::Mutex<Option<PendingFolder>>);
 
 struct PendingFolder {
     token: String,
     path: String,
-    /// The saved agent whose editor picked it. `None` for a new agent's,
-    /// which has no id until Save creates it.
+    /// The saved agent whose editor picked it. `None` for a new agent's or
+    /// routine's, which has no id until Save creates it.
     agent_id: Option<String>,
 }
 
@@ -4330,7 +4332,7 @@ pub async fn routines_list(state: State<'_, AppState>) -> Result<Vec<crate::db::
 }
 
 /// Create a routine (no `id`) or update one. Its folder is set apart, by
-/// `routine_pick_folder`.
+/// `routine_pick_folder` or, for a new one, `routine_claim_folder`.
 #[tauri::command]
 pub async fn routine_save(
     state: State<'_, AppState>,
@@ -4379,13 +4381,30 @@ pub async fn routine_pick_folder(app: AppHandle, state: State<'_, AppState>, id:
     let Some(stored) = pick_project_folder(app).await? else {
         return Ok(None);
     };
-    let Some(routine) = state.db.set_routine_workspace_root(&id, Some(&stored)).map_err(err)? else {
+    give_routine_folder(&state, &id, &stored)?;
+    Ok(Some(stored))
+}
+
+/// Give a new routine, on Create, the folder picked in its editor before it
+/// existed: held like a new agent's (`pick_agent_workspace` for no agent),
+/// so the renderer hands back its token, never a path.
+#[tauri::command]
+pub async fn routine_claim_folder(state: State<'_, AppState>, id: String, token: String) -> Result<(), String> {
+    let path = state
+        .pending_agent_folder
+        .take(&token, &id)
+        .ok_or("The folder you chose is no longer held. Pick it again in the routine's editor.")?;
+    give_routine_folder(&state, &id, &path)
+}
+
+fn give_routine_folder(state: &AppState, id: &str, path: &str) -> Result<(), String> {
+    let Some(routine) = state.db.set_routine_workspace_root(id, Some(path)).map_err(err)? else {
         return Err("That routine no longer exists.".into());
     };
     if let Some(chat) = routine.same_chat() {
         state.approvals.revoke_session(chat);
     }
-    Ok(Some(stored))
+    Ok(())
 }
 
 /// Take a routine's folder away, and its "Same chat" chat's with it. Chats of

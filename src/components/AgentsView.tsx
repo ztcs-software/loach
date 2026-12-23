@@ -707,6 +707,28 @@ export function EditorField({
   );
 }
 
+/** What stopped an editor's Save, and the field when it's one field's
+ *  fault. Shared with the routine editor, as the two below are. */
+export interface SaveError {
+  message: string;
+  field?: string;
+}
+
+/** Save's message, under the field it's about. */
+export function FieldError({ error, id }: { error: SaveError | null; id: string }) {
+  if (error?.field !== id) return null;
+  return (
+    <p id={`${id}-error`} className="mt-1.5 text-xs text-destructive">
+      {error.message}
+    </p>
+  );
+}
+
+/** The field's side of its `FieldError`: marked wrong, and described by it. */
+export function invalid(error: SaveError | null, id: string) {
+  return error?.field === id ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
+}
+
 /** A setting with its control on the right: a switch, or a few choices. */
 export function SettingRow({
   label,
@@ -828,7 +850,7 @@ function AgentEditorDialog() {
   const [sourcesDraft, setSourcesDraft] = useState<SourceDraft[] | null>(null);
   const [saving, setSaving] = useState(false);
   // What stopped Save, and the page it's on (null: not one field's fault).
-  const [error, setError] = useState<{ message: string; tab: EditorTab | null } | null>(null);
+  const [error, setError] = useState<(SaveError & { tab: EditorTab | null }) | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const nameId = useId();
@@ -906,6 +928,9 @@ function AgentEditorDialog() {
       void discardAgentWorkspace().catch(() => {});
     };
   }, [editor]);
+
+  // Save's message goes once the fields it checks are edited.
+  useEffect(() => setError(null), [name, rounds, params]);
 
   // A problem names its page, and the field to put the caret in.
   const fields = (): AgentFields | { message: string; tab: EditorTab; field: string } => {
@@ -1015,7 +1040,7 @@ function AgentEditorDialog() {
       // The page with the problem, which may not be the one showing, and
       // the field on it, which may be out of sight.
       setTab(f.tab);
-      setError({ message: f.message, tab: f.tab });
+      setError(f);
       window.setTimeout(() => document.getElementById(f.field)?.focus(), 0);
       return;
     }
@@ -1058,7 +1083,7 @@ function AgentEditorDialog() {
             value={tab}
             onValueChange={(v) => setTab(v as EditorTab)}
             orientation="vertical"
-            className="flex h-[640px] max-h-[85vh]"
+            className="flex h-[640px] max-h-[85vh] min-w-0"
           >
             {/* The agent as it will look, and the pages. */}
             <div className="flex w-56 shrink-0 flex-col border-r border-foreground/[0.06] p-3">
@@ -1098,8 +1123,9 @@ function AgentEditorDialog() {
             </div>
 
             <div className="flex min-w-0 flex-1 flex-col">
-              {/* pr-14 keeps the pages clear of the dialog's ✕. */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
+              {/* pr-14 keeps the pages clear of the dialog's ✕. Keyed by
+                  page, so each one opens at its top. */}
+              <div key={tab} className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-6 pr-14 [scrollbar-gutter:stable]">
                 <EditorPage value="general">
                   {editor?.notes && editor.notes.length > 0 && (
                     <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] px-4 py-3 text-[13px] text-foreground/70">
@@ -1122,8 +1148,10 @@ function AgentEditorDialog() {
                         maxLength={80}
                         autoFocus
                         ref={nameRef}
+                        {...invalid(error, nameId)}
                       />
                     </div>
+                    <FieldError error={error} id={nameId} />
                   </EditorField>
                   <EditorField
                     label="Description"
@@ -1178,7 +1206,7 @@ function AgentEditorDialog() {
                     </p>
                   </div>
                   <Separator />
-                  <ParamsEditor idPrefix={paramsId} value={params} onChange={setParams} />
+                  <ParamsEditor idPrefix={paramsId} value={params} onChange={setParams} error={error} />
                 </EditorPage>
 
                 <EditorPage value="tools">
@@ -1200,9 +1228,11 @@ function AgentEditorDialog() {
                         value={rounds}
                         onChange={(e) => setRounds(e.target.value)}
                         className="w-28"
+                        {...invalid(error, roundsId)}
                       />
                       <span className="text-xs text-foreground/50">per reply · default {DEFAULT_MAX_ROUNDS}</span>
                     </div>
+                    <FieldError error={error} id={roundsId} />
                   </EditorField>
                 </EditorPage>
 
@@ -1254,7 +1284,7 @@ function AgentEditorDialog() {
                 </Button>
                 <Button
                   onClick={() => void handleSave()}
-                  disabled={saving || !name.trim() || (!!editing && !dirty)}
+                  disabled={saving || (!!editing && !dirty)}
                   className="min-w-[88px]"
                 >
                   {editing ? (saving ? "Saving…" : "Save") : saving ? "Creating…" : "Create agent"}
@@ -1602,10 +1632,12 @@ function ParamsEditor({
   idPrefix,
   value,
   onChange,
+  error,
 }: {
   idPrefix: string;
   value: ParamDraft;
   onChange: (v: ParamDraft) => void;
+  error: SaveError | null;
 }) {
   const set = (patch: Partial<ParamDraft>) => onChange({ ...value, ...patch });
   return (
@@ -1624,10 +1656,12 @@ function ParamsEditor({
                 onChange={(e) => set({ [key]: e.target.value })}
                 placeholder="Chat's"
                 className="mt-1.5"
+                {...invalid(error, `${idPrefix}-${key}`)}
               />
             </label>
           ))}
         </div>
+        {error?.field?.startsWith(idPrefix) && <FieldError error={error} id={error.field} />}
       </EditorField>
       <SettingRow label="Thinking" hint="For models that can reason before they answer.">
         <Segmented

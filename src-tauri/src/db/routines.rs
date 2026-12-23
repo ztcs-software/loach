@@ -35,8 +35,9 @@ pub struct Routine {
     pub model: String,
     pub agent_id: Option<String>,
     pub space_id: Option<String>,
-    /// The folder its run chats get, set only by `routine_pick_folder` from
-    /// the native picker. Null falls back to its agent's folder.
+    /// The folder its run chats get, set only from the native picker
+    /// (`routine_pick_folder`, `routine_claim_folder`). Null falls back to
+    /// its agent's folder.
     pub workspace_root: Option<String>,
     /// The run chat's Thinking switch, or null for the model's default.
     pub think: Option<bool>,

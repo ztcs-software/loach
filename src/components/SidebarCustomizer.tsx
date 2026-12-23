@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Archive,
   Bot,
@@ -44,9 +45,9 @@ const NAV_DRAG_MIME = "application/x-loach-nav";
 
 /**
  * Picks which entries sit on the rail and which under More, and their order:
- * checked ones are on the rail, the rest under More, and dragging a row
- * moves it. Every change applies as it's made. Opened by right-clicking the
- * rail and from the More menu.
+ * checked ones are on the rail, the rest under More, and dragging a row, or
+ * ↑ and ↓ on its handle, moves it. Every change applies as it's made. Opened
+ * by right-clicking the rail and from the More menu.
  */
 export function SidebarCustomizer({
   open,
@@ -61,17 +62,29 @@ export function SidebarCustomizer({
 }) {
   const [dragging, setDragging] = useState<NavId | null>(null);
 
+  const moveByKey = (e: React.KeyboardEvent<HTMLButtonElement>, id: NavId, index: number) => {
+    const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+    if (!by) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    flushSync(() => onChange(moveNavEntry(layout, id, index + by)));
+    // Moved in the DOM too, the row may have lost the focus.
+    handle.focus();
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Customize sidebar</DialogTitle>
-          <DialogDescription>Unchecked items move under More. Drag to change the order.</DialogDescription>
+          <DialogDescription>
+            Unchecked items move under More. Drag to change the order, or press ↑ or ↓ on a row's handle.
+          </DialogDescription>
         </DialogHeader>
 
         <ul className="-mx-2 select-none">
           {/* Chats is the app's own page: always first, never moved. */}
-          <li className={ROW} title="Chats always stays first in the sidebar">
+          <li className={cn(ROW, "p-2")} title="Chats always stays first in the sidebar">
             <Box checked disabled label="Chats" />
             <MessagesSquare className="h-[18px] w-[18px] text-foreground/45" />
             <span className="text-sm text-foreground/55">Chats</span>
@@ -106,17 +119,25 @@ export function SidebarCustomizer({
                 onDragEnd={() => setDragging(null)}
                 className={cn(
                   ROW,
-                  "group cursor-grab hover:bg-foreground/[0.05] active:cursor-grabbing",
+                  "group hover:bg-foreground/[0.05]",
                   dragging === id && "opacity-40",
                 )}
               >
-                <Box checked={onRail} label={`Show ${label} in the sidebar`} onToggle={() => onChange(setOnRail(layout, id, !onRail))} />
-                <Icon className="h-[18px] w-[18px] text-foreground/70" />
-                <span className="text-sm text-foreground/85">{label}</span>
-                <GripVertical
-                  aria-hidden
-                  className="ml-auto h-4 w-4 text-foreground/30 transition-colors group-hover:text-foreground/55"
-                />
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 pl-2">
+                  <Box checked={onRail} label={`Show ${label} in the sidebar`} onToggle={() => onChange(setOnRail(layout, id, !onRail))} />
+                  <Icon className="h-[18px] w-[18px] text-foreground/70" />
+                  <span className="text-sm text-foreground/85">{label}</span>
+                </label>
+                <button
+                  type="button"
+                  aria-label={`Move ${label}, ${index + 1} of ${layout.order.length}`}
+                  aria-keyshortcuts="ArrowUp ArrowDown"
+                  title="Drag, or press ↑ or ↓"
+                  onKeyDown={(e) => moveByKey(e, id, index)}
+                  className="mr-1 cursor-grab rounded-md p-1 text-foreground/30 transition-colors focus-visible:text-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing group-hover:text-foreground/55"
+                >
+                  <GripVertical className="h-4 w-4" />
+                </button>
               </li>
             );
           })}
@@ -132,10 +153,10 @@ export function SidebarCustomizer({
   );
 }
 
-const ROW = "flex items-center gap-3 rounded-xl px-2 py-2";
+const ROW = "flex items-center gap-3 rounded-xl";
 
 /** A check box drawn like the Library's, the real one underneath for the
- *  keyboard and screen readers. */
+ *  keyboard and screen readers. A click reaches it through the row's label. */
 function Box({
   checked,
   disabled = false,
@@ -148,7 +169,7 @@ function Box({
   onToggle?: () => void;
 }) {
   return (
-    <label className={cn("relative inline-flex shrink-0", disabled ? "opacity-50" : "cursor-pointer")}>
+    <span className={cn("relative inline-flex shrink-0", disabled && "opacity-50")}>
       <input
         type="checkbox"
         checked={checked}
@@ -166,6 +187,6 @@ function Box({
       >
         {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
       </span>
-    </label>
+    </span>
   );
 }

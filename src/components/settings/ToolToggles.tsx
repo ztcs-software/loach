@@ -449,6 +449,29 @@ export const ASK_USER_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   ),
 };
 
+const byKey = (...keys: BooleanSettingKey[]) => keys.map((key) => TOOL_TOGGLES.find((t) => t.key === key)!);
+
+const GROUPS = [
+  { title: "Web", tools: [WEB_SEARCH_TOGGLE, ...byKey("web_fetch_enabled")] },
+  {
+    title: "Files and chats",
+    tools: [
+      ...byKey("workspace_tool_enabled", "pdf_tool_enabled"),
+      SEARCH_SOURCES_TOGGLE,
+      SEARCH_CHATS_TOGGLE,
+      RUN_SCRIPT_TOGGLE,
+    ],
+  },
+  { title: "Working through a task", tools: [PLAN_TOGGLE, ASK_USER_TOGGLE, DELEGATE_TOGGLE] },
+];
+
+/** Settings → Tools, grouped by what the tools are for. The last group is
+ *  the rest of `TOOL_TOGGLES`, so one added there is never left out. */
+export const TOOL_GROUPS = [
+  ...GROUPS,
+  { title: "Exact answers", tools: TOOL_TOGGLES.filter((t) => !GROUPS.some((g) => g.tools.includes(t))) },
+];
+
 /** One row in Settings → Tools: icon, title, explanation, and the switch
  *  that flips its setting. Subscribes to just its own boolean so toggling
  *  one tool doesn't re-render the others. `children` are sub-options

@@ -379,8 +379,9 @@ export function agentUsage(): Promise<AgentUsage[]> {
   return invoke("agent_usage");
 }
 
-/** Pick a folder in an agent's editor, in the native dialog. The app holds
- *  it until Save claims it for the agent by `token`; `path` is to show.
+/** Pick a folder in an agent's editor, or in a new routine's (`agentId`
+ *  null), in the native dialog. The app holds it until Save claims it for
+ *  the agent, or the routine, by `token`; `path` is to show.
  *  Null if they cancelled. As with a chat's, there's no way to name the
  *  folder from here. */
 export function pickAgentWorkspace(agentId: string | null): Promise<{ token: string; path: string } | null> {
@@ -388,8 +389,8 @@ export function pickAgentWorkspace(agentId: string | null): Promise<{ token: str
   return invoke("pick_agent_workspace", { agentId });
 }
 
-/** Let go of a folder picked in an agent's editor that closed without
- *  saving. */
+/** Let go of a folder picked in an agent's or a new routine's editor that
+ *  closed without saving. */
 export function discardAgentWorkspace(): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
   return invoke("discard_agent_workspace");
@@ -561,6 +562,13 @@ export function setRoutineEnabled(id: string, enabled: boolean): Promise<Routine
 export function pickRoutineFolder(id: string): Promise<string | null> {
   if (!isTauri) return notInTauri(null);
   return invoke("routine_pick_folder", { id });
+}
+
+/** Give a new routine, on Create, the folder picked in its editor
+ *  (`pickAgentWorkspace`). */
+export function claimRoutineFolder(id: string, token: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("routine_claim_folder", { id, token });
 }
 
 /** Take a routine's folder away, and its "Same chat" chat's with it. */

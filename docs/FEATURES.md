@@ -1342,6 +1342,8 @@ composer's **Think** (§2.2), the Parameters panel or
 
 Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
 (MCP servers in **Settings → MCP**, skills in **Agents & Skills → Skills**).
+The Tools page groups them by use: **Web**, **Files and chats**, **Working
+through a task** and **Exact answers**.
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
 model — or its agent's round limit (§7.1): tools can run in every round
@@ -2791,8 +2793,8 @@ has four pages, and a fifth once the routine is saved:
 - **Runs** — what happened each time it ran, or didn't, with a link to the
   run's chat.
 
-A card's menu has **Run now**, **Edit**, **Runs**, **Duplicate** and
-**Delete**, and its switch turns the routine off. **Pause all** holds every
+The **⋯** menu in a card's corner has **Run now**, **Edit**, **Runs**,
+**Duplicate** and **Delete**, and its switch turns the routine off. **Pause all** holds every
 routine until you press **Resume**.
 
 ### 22.2 What a run does
