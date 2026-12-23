@@ -130,6 +130,7 @@ export function PrivateChat() {
         <ErrorBoundary name="Private Chat">
           <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
+              <LiveStatus />
               <PrivateChatBody />
               <PrivateChatComposer />
             </div>
@@ -364,10 +365,11 @@ function ModelPicker() {
       >
         <div className="flex items-center justify-between px-2 py-1.5">
           <DropdownMenuLabel className="p-0">Models</DropdownMenuLabel>
-          <button
-            type="button"
-            className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-zinc-50"
-            onClick={(e) => {
+          {/* An item, not a bare button, as in the regular chat's menu: the
+              arrow keys only reach items. */}
+          <DropdownMenuItem
+            className="rounded p-1 text-zinc-300"
+            onSelect={(e) => {
               e.preventDefault();
               void refresh();
             }}
@@ -377,7 +379,7 @@ function ModelPicker() {
             <RefreshCw
               className={cn("h-3.5 w-3.5", loading && "animate-spin")}
             />
-          </button>
+          </DropdownMenuItem>
         </div>
         {groups.map((g) => (
           <div key={g.id}>
@@ -410,6 +412,18 @@ function ModelPicker() {
 // ---------------------------------------------------------------------------
 // Body — empty state OR scrollable transcript
 // ---------------------------------------------------------------------------
+
+/** Says that a reply has started or ended, to screen readers only, as the
+ *  regular chat does. */
+function LiveStatus() {
+  const isStreaming = usePrivateChatStore((s) => s.isStreaming);
+  const isEmpty = usePrivateChatStore((s) => s.messages.length === 0);
+  return (
+    <div aria-live="polite" className="sr-only">
+      {isStreaming ? "Assistant is responding…" : isEmpty ? "" : "Response complete."}
+    </div>
+  );
+}
 
 function PrivateChatBody() {
   const messages = usePrivateChatStore((s) => s.messages);
@@ -580,6 +594,7 @@ function ThinkingBlock({
     <div className="mb-2">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-zinc-200"
       >
@@ -971,6 +986,7 @@ function PersonaPill({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       title={persona.description}
       className={cn(
@@ -999,6 +1015,7 @@ function TonePill({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       title={tone.description}
       className={cn(
@@ -1191,6 +1208,8 @@ function PrivateChatComposer() {
                 void submit();
               }
             }}
+            // The placeholder changes mid-reply; the field's name mustn't.
+            aria-label="Message"
             placeholder={placeholder}
             // The Textarea primitive ships with `bg-foreground/[0.05]`,
             // `focus-visible:bg-foreground/[0.07]`, and `backdrop-blur-xl`

@@ -178,7 +178,7 @@ function RemoveConfirm({
             <Label htmlFor="remove-current-pin">Current PIN</Label>
             <Input
               id="remove-current-pin"
-              className="mt-1.5"
+              className="mt-1.5 placeholder:text-foreground/35"
               type="password"
               inputMode="numeric"
               autoComplete="current-password"
@@ -602,7 +602,7 @@ function SetupWizard({
               <Label htmlFor="setup-current-pin">Current PIN</Label>
               <Input
                 id="setup-current-pin"
-                className="mt-1.5"
+                className="mt-1.5 placeholder:text-foreground/35"
                 type="password"
                 inputMode="numeric"
                 autoComplete="current-password"
@@ -689,7 +689,7 @@ function SetupWizard({
                 <Label htmlFor="setup-new-pin">New PIN</Label>
                 <Input
                   id="setup-new-pin"
-                  className="mt-1.5"
+                  className="mt-1.5 placeholder:text-foreground/35"
                   type="password"
                   inputMode="numeric"
                   autoComplete="new-password"
@@ -705,7 +705,7 @@ function SetupWizard({
                 <Label htmlFor="setup-confirm-pin">Confirm PIN</Label>
                 <Input
                   id="setup-confirm-pin"
-                  className="mt-1.5"
+                  className="mt-1.5 placeholder:text-foreground/35"
                   type="password"
                   inputMode="numeric"
                   autoComplete="new-password"

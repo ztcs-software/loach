@@ -59,6 +59,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       applyTheme(merged.theme);
       applyFontSize(merged.font_size);
       applyBackground(merged.background_style);
+      saveLook(merged);
     } catch (e) {
       logger.error("settings hydrate failed", e);
       set({ hydrated: true, loadError: e instanceof Error ? e.message : String(e) });
@@ -80,6 +81,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
     try {
       await setSetting(String(key), String(value));
+      if (key === "theme" || key === "font_size" || key === "background_style") saveLook(get());
     } catch (e) {
       useToastStore.getState().push({
         kind: "error",
@@ -189,4 +191,35 @@ function applyBackground(style: BackgroundStyle) {
   const root = document.documentElement;
   root.classList.toggle("bg-solid", style === "solid");
   root.classList.toggle("bg-gradient", style === "gradient");
+}
+
+/** localStorage: the look last in use, whichever profile's. The settings are
+ *  read only after the unlock, so the lock screen at launch came up in the
+ *  defaults. */
+const LOOK_KEY = "loach:look";
+
+type Look = Pick<Settings, "theme" | "font_size" | "background_style">;
+
+function saveLook({ theme, font_size, background_style }: Look) {
+  try {
+    localStorage.setItem(LOOK_KEY, JSON.stringify({ theme, font_size, background_style }));
+  } catch {
+    /* storage unavailable: the next launch starts in the defaults */
+  }
+}
+
+/** Before the first render: the look last in use, until `hydrate` reads the
+ *  settings themselves. */
+export function applySavedLook() {
+  let look: Look | null = null;
+  try {
+    look = JSON.parse(localStorage.getItem(LOOK_KEY) ?? "null");
+  } catch {
+    /* unavailable or damaged: the defaults */
+  }
+  if (!look) return;
+  useSettingsStore.setState(look);
+  applyTheme(look.theme);
+  applyFontSize(look.font_size);
+  applyBackground(look.background_style);
 }

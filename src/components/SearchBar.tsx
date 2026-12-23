@@ -861,7 +861,7 @@ export function SearchBar() {
                 // line box ~4px taller than the field, and the underlay —
                 // which is `inset-0` on that wrapper — would draw its box
                 // that much above the text it's marking.
-                className="relative block w-full bg-transparent text-sm text-foreground placeholder:text-foreground/40 focus:outline-none"
+                className="relative block w-full bg-transparent text-sm text-foreground placeholder:text-foreground/65 focus:outline-none"
               />
             </div>
 

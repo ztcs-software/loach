@@ -140,7 +140,7 @@ export function LockScreen() {
               <Input
                 id="lock-pin"
                 ref={pinRef}
-                className="mt-1.5 text-center text-lg tracking-[0.5em]"
+                className="mt-1.5 text-center text-lg tracking-[0.5em] placeholder:text-foreground/35"
                 type="password"
                 inputMode="numeric"
                 autoComplete="off"

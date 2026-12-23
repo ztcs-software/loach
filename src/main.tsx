@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { applySavedLook } from "./stores/settingsStore";
 import { useToastStore } from "./stores/toastStore";
 import { logger } from "./lib/logger";
 import { primaryMod } from "./lib/shortcuts";
@@ -71,6 +72,8 @@ window.addEventListener("unhandledrejection", (e) => {
     body: reason instanceof Error ? reason.message : String(reason),
   });
 });
+
+applySavedLook();
 
 ReactDOM.createRoot(document.getElementById("root")!, {
   // React 19 stopped re-throwing render errors: uncaught ones go to

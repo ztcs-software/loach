@@ -86,7 +86,7 @@ function PreviewBackdrop({ variant, mode }: { variant: Variant; mode: Tone }) {
     return (
       <div
         className="absolute inset-0"
-        style={{ background: mode === "dark" ? "#0b0d14" : "#f4efe8" }}
+        style={{ background: mode === "dark" ? "hsl(230, 30%, 6%)" : "hsl(230, 25%, 97%)" }}
       />
     );
   }
@@ -127,7 +127,10 @@ function MiniUIFrame({ mode, variant }: { mode: Tone; variant: Variant }) {
   const stroke = isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
   const fg = isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.7)";
   const muted = isDark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.2)";
-  const accent = "hsl(14, 85%, 55%)";
+  const accent =
+    variant === "gradient" ? "hsl(20, 92%, 49%)" : isDark ? "hsl(210, 100%, 50%)" : "hsl(210, 100%, 47%)";
+  // Solid's chat card stands out from the plain shell around it.
+  const card = variant === "gradient" ? undefined : isDark ? "hsl(230, 25%, 9%)" : "#fff";
 
   return (
     <div className="absolute inset-0 flex gap-1 p-1.5">
@@ -143,7 +146,10 @@ function MiniUIFrame({ mode, variant }: { mode: Tone; variant: Variant }) {
       </div>
 
       {/* Main column */}
-      <div className="flex flex-1 flex-col gap-1">
+      <div
+        className={cn("flex flex-1 flex-col gap-1", card && "rounded-[5px] p-1")}
+        style={card ? { background: card, boxShadow: `0 0 0 1px ${stroke}` } : undefined}
+      >
         {/* Messages area */}
         <div className="flex flex-1 flex-col justify-end gap-1 pr-1">
           <div
@@ -220,7 +226,7 @@ export const ColorModePreview = memo(function ColorModePreview({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "linear-gradient(to bottom left, transparent calc(50% - 0.5px), rgba(255,255,255,0.35) 50%, transparent calc(50% + 0.5px))",
+            "linear-gradient(to bottom right, transparent calc(50% - 0.5px), rgba(255,255,255,0.35) 50%, transparent calc(50% + 0.5px))",
         }}
         aria-hidden
       />

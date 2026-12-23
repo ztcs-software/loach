@@ -5,6 +5,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  leaveField,
 } from "@/components/ui/dialog";
 import { MemoryList } from "@/components/MemoryList";
 import { useChatStore } from "@/stores/chatStore";
@@ -54,7 +55,13 @@ export function GlobalMemoriesDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) leaveField();
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className="max-w-2xl !rounded-3xl"
         onEscapeKeyDown={(e) => {

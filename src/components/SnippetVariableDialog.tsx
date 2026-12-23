@@ -174,7 +174,7 @@ export function SnippetVariableDialog() {
               className="font-mono"
             />
             {inlineKeyError && (
-              <span className="text-xs text-amber-500">
+              <span className="text-xs text-amber-700 dark:text-amber-300">
                 {inlineKeyError}
               </span>
             )}

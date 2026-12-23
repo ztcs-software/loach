@@ -221,7 +221,7 @@ export function ConfirmDialogHost({ children }: { children: ReactNode }) {
                   closeWith(promptValue);
                 }
               }}
-              className="w-full rounded-xl border border-foreground/15 bg-foreground/[0.04] px-3 py-2 text-sm text-foreground placeholder:text-foreground/40 focus:border-foreground/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="w-full rounded-xl border border-foreground/15 bg-foreground/[0.04] px-3 py-2 text-sm text-foreground placeholder:text-foreground/65 focus:border-foreground/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           )}
 

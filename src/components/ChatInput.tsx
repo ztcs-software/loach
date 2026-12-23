@@ -1589,7 +1589,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             }}
             placeholder={placeholder}
             className={cn(
-              "min-h-[28px] max-h-[220px] resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-md leading-relaxed text-foreground placeholder:text-foreground/40 shadow-none ring-0 outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:outline-none focus-visible:bg-transparent rounded-none scrollbar-hidden transition-opacity",
+              "min-h-[28px] max-h-[220px] resize-none border-none bg-transparent backdrop-blur-none px-1 py-1.5 text-md leading-relaxed text-foreground placeholder:text-foreground/65 shadow-none ring-0 outline-none focus-visible:ring-0 focus-visible:border-none focus-visible:outline-none focus-visible:bg-transparent rounded-none scrollbar-hidden transition-opacity",
               dragging && "opacity-0",
             )}
             rows={1}

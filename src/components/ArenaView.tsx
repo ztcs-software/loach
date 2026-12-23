@@ -642,7 +642,7 @@ function ArenaComposer() {
             }}
             placeholder={placeholder}
             rows={1}
-            className="min-h-[28px] max-h-[220px] flex-1 resize-none rounded-none border-none bg-transparent px-1 py-2 text-md leading-relaxed text-foreground shadow-none outline-none ring-0 backdrop-blur-none placeholder:text-foreground/40 focus-visible:border-none focus-visible:bg-transparent focus-visible:outline-none focus-visible:ring-0 scrollbar-hidden"
+            className="min-h-[28px] max-h-[220px] flex-1 resize-none rounded-none border-none bg-transparent px-1 py-2 text-md leading-relaxed text-foreground shadow-none outline-none ring-0 backdrop-blur-none placeholder:text-foreground/65 focus-visible:border-none focus-visible:bg-transparent focus-visible:outline-none focus-visible:ring-0 scrollbar-hidden"
           />
           <button
             type="button"

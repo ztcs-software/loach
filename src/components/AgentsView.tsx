@@ -1455,7 +1455,7 @@ function StartersEditor({ value, onChange }: { value: string[]; onChange: (v: st
               aria-label={`Starter prompt ${i + 1}`}
               placeholder="e.g. Find where this project handles login"
               autoFocus={i === added}
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/35"
+              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/65"
             />
             <RemoveButton label="Remove starter prompt" onClick={() => onChange(value.filter((_, j) => j !== i))} />
           </div>

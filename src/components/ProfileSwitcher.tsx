@@ -207,7 +207,7 @@ function DeleteProfileDialog({ profile, onClose }: { profile: Profile; onClose: 
             <Label htmlFor="delete-profile-pin">Current PIN</Label>
             <Input
               id="delete-profile-pin"
-              className="mt-1.5"
+              className="mt-1.5 placeholder:text-foreground/35"
               type="password"
               inputMode="numeric"
               autoComplete="current-password"

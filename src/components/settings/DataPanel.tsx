@@ -661,7 +661,7 @@ function EraseDialog({
                 <Label htmlFor="erase-verify-pin">Current PIN</Label>
                 <Input
                   id="erase-verify-pin"
-                  className="mt-1.5"
+                  className="mt-1.5 placeholder:text-foreground/35"
                   type="password"
                   inputMode="numeric"
                   autoComplete="current-password"
@@ -697,7 +697,10 @@ function EraseDialog({
         )}
 
         {error && (
-          <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
+          >
             {error}
           </div>
         )}
@@ -908,7 +911,7 @@ function ImportConfirm({
                 <Label htmlFor="reset-verify-pin">Current PIN</Label>
                 <Input
                   id="reset-verify-pin"
-                  className="mt-1.5"
+                  className="mt-1.5 placeholder:text-foreground/35"
                   type="password"
                   inputMode="numeric"
                   autoComplete="current-password"

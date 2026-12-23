@@ -815,7 +815,7 @@ export function ChatCanvas() {
                 onKeyDown={onSearchKeyDown}
                 placeholder="Find in this chat…"
                 spellCheck={false}
-                className="h-7 w-56 min-w-0 bg-transparent px-1 text-[13px] text-foreground placeholder:text-foreground/40 focus:outline-none"
+                className="h-7 w-56 min-w-0 bg-transparent px-1 text-[13px] text-foreground placeholder:text-foreground/65 focus:outline-none"
               />
               <span className="px-1 font-mono text-2xs tabular-nums text-foreground/55">
                 {matchIds.length === 0

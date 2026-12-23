@@ -14,6 +14,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  leaveField,
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -681,7 +682,14 @@ export function ItemPreviewDialog() {
   };
 
   return (
-    <Dialog open={!!id} onOpenChange={(o) => !o && close()}>
+    <Dialog
+      open={!!id}
+      onOpenChange={(o) => {
+        if (o) return;
+        leaveField();
+        close();
+      }}
+    >
       <DialogContent
         className="flex max-h-[86vh] max-w-3xl flex-col gap-0 p-0"
         // Radix hears Escape on the document before the field does, so a

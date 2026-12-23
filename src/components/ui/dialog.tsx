@@ -30,6 +30,13 @@ export function keepOpenOnTitleBar(e: { target: EventTarget | null; preventDefau
   if (e.target instanceof Element && e.target.closest("[data-titlebar], [data-toasts]")) e.preventDefault();
 }
 
+/** For a dialog's `onOpenChange`, when it closes: a field that saves on being
+ *  left never was when Escape or a press outside took it away, and what was
+ *  typed in it was lost. */
+export function leaveField() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {

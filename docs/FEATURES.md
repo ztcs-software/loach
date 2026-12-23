@@ -2191,7 +2191,8 @@ protects that data on a lost or stolen machine is full-disk encryption
 
 Fills the window until the user authenticates. PIN field first when both
 are required (fastest to type on a numeric pad). Wrong attempts clear the
-PIN field (the password field is kept so the user can fix a typo).
+PIN field (the password field is kept so the user can fix a typo). At launch
+it comes up in the theme, color mode and font size last in use.
 
 ### 13.2 Rate limiting
 

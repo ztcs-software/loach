@@ -20,13 +20,13 @@ export function formatBytes(bytes: number): string {
 export function relativeDay(ts: number): "today" | "yesterday" | "week" | "older" {
   const now = new Date();
   const then = new Date(ts);
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfYesterday = startOfToday - 86_400_000;
-  const startOfWeek = startOfToday - 7 * 86_400_000;
+  // Calendar days: one with a clock change isn't 24 hours long.
+  const startOfDay = (daysAgo: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
   const t = then.getTime();
-  if (t >= startOfToday) return "today";
-  if (t >= startOfYesterday) return "yesterday";
-  if (t >= startOfWeek) return "week";
+  if (t >= startOfDay(0)) return "today";
+  if (t >= startOfDay(1)) return "yesterday";
+  if (t >= startOfDay(7)) return "week";
   return "older";
 }
 
