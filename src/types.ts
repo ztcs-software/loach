@@ -675,6 +675,8 @@ export interface ModelInfo {
   capabilities?: string[];
   /** The longest context it takes, in tokens, when the listing says. */
   context_max?: number;
+  /** Where the built-in engine got it: `owner/repo:VARIANT`. */
+  checkpoint?: string;
 }
 
 export interface GenerationParams {

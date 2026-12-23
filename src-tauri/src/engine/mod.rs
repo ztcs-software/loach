@@ -254,6 +254,8 @@ impl InstallProgress {
     }
 }
 
+const UNINSTALLING: &str = "The engine is being uninstalled.";
+
 struct Inner {
     state: EngineState,
     current: Option<Current>,
@@ -263,6 +265,8 @@ struct Inner {
     /// Stopped with Stop, and not started since — a stopped engine otherwise
     /// just hasn't been needed yet. See [`Need::Library`].
     stopped_by_user: bool,
+    /// Its files are being deleted: nothing may start or install it.
+    uninstalling: bool,
     restarts: RestartPolicy,
 }
 
@@ -396,7 +400,7 @@ impl Engine {
             target,
             download: install::download_client()?,
             emit: Box::new(emit),
-            inner: Mutex::new(Inner { state, current, want_running: false, stopped_by_user: false, restarts: RestartPolicy::default() }),
+            inner: Mutex::new(Inner { state, current, want_running: false, stopped_by_user: false, uninstalling: false, restarts: RestartPolicy::default() }),
             run: tokio::sync::Mutex::new(None),
             next_id: AtomicU64::new(1),
             models: Mutex::default(),
@@ -460,6 +464,9 @@ impl Engine {
         // launches.
         let starting = {
             let mut inner = self.inner.lock();
+            if inner.uninstalling {
+                return Err(UNINSTALLING.into());
+            }
             let state = next(&inner.state, Event::Start)?;
             if state == inner.state {
                 None
@@ -684,7 +691,14 @@ impl Engine {
         progress: &(dyn Fn(InstallProgress) + Send + Sync),
     ) -> Result<()> {
         let target = self.target.ok_or_else(|| anyhow!(unsupported_reason(None).unwrap_or_default()))?;
-        self.apply(Event::BeginInstall).map_err(|e| anyhow!(e))?;
+        {
+            let mut inner = self.inner.lock();
+            if inner.uninstalling {
+                bail!(UNINSTALLING);
+            }
+            inner.state = next(&inner.state, Event::BeginInstall).map_err(|e| anyhow!(e))?;
+        }
+        self.emit_now();
         let result = self.install_steps(target, backend, cancel, progress).await;
         let running = self.run.lock().await.as_ref().map(|r| r.port);
         let installed = {
@@ -872,14 +886,22 @@ impl Engine {
     pub async fn uninstall(&self, remove_models: bool) -> Result<EngineStatus, String> {
         {
             let mut inner = self.inner.lock();
+            if inner.uninstalling {
+                return Err(UNINSTALLING.into());
+            }
             if matches!(inner.state, EngineState::Installing { .. }) {
                 return Err(next(&inner.state, Event::Uninstalled).unwrap_err());
             }
             inner.want_running = false;
+            inner.uninstalling = true;
         }
         self.shutdown_process().await;
         let dirs = self.dirs.clone();
         let removed = tokio::task::spawn_blocking(move || -> Result<()> {
+            // First, what says it's installed: with a file left that can't be
+            // deleted, it's then gone and can be installed again, rather than
+            // installed with parts missing.
+            install::remove_file_if_present(&dirs.current_file())?;
             remove_with_retry(&dirs.engine())?;
             if remove_models {
                 remove_with_retry(&dirs.models())?;
@@ -889,8 +911,13 @@ impl Engine {
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r.map_err(|e| format!("{e:#}")));
-        self.inner.lock().current = Current::read(&self.dirs);
-        if self.inner.lock().current.is_none() {
+        let gone = {
+            let mut inner = self.inner.lock();
+            inner.uninstalling = false;
+            inner.current = Current::read(&self.dirs);
+            inner.current.is_none()
+        };
+        if gone {
             let _ = self.apply(Event::Uninstalled);
             if let Some(reason) = unsupported_reason(self.target) {
                 let _ = self.apply(Event::Unsupported(reason));
@@ -1471,6 +1498,41 @@ mod live {
         assert_eq!(seen.lock().len(), 2, "starting, then failed: {:?}", seen.lock());
         assert!(!engine.inner.lock().want_running, "a restart is on its way");
         assert!(engine.run.lock().await.is_none());
+    }
+
+    /// A send or the indexer started the engine again while its files were
+    /// being deleted.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_starts_an_engine_being_uninstalled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, seen) = new_engine(dir.path());
+        engine.inner.lock().state = S::Stopped;
+        engine.inner.lock().uninstalling = true;
+        assert_eq!(engine.start().await.unwrap_err(), UNINSTALLING);
+        assert_eq!(engine.uninstall(false).await.unwrap_err(), UNINSTALLING);
+        if engine.target.is_some() {
+            assert_eq!(engine.install(&Notify::new(), &|_| {}).await.unwrap_err().to_string(), UNINSTALLING);
+        }
+        assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+    }
+
+    /// With a file that can't be deleted, it stayed "installed" with parts
+    /// missing.
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_uninstall_that_leaves_a_file_isnt_installed() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(dir.path().to_path_buf());
+        let lemond = install::lemond_path(&dirs.version_dir("1.0"));
+        std::fs::create_dir_all(lemond.parent().unwrap()).unwrap();
+        let _open = std::fs::OpenOptions::new().write(true).create(true).truncate(true).share_mode(0).open(&lemond).unwrap();
+        Current { version: "1.0".into(), backend: None, installed_at: 0 }.write(&dirs).unwrap();
+        let (engine, _) = new_engine(dir.path());
+        assert!(engine.is_installed());
+        assert!(engine.uninstall(false).await.unwrap_err().contains("couldn't remove"));
+        assert!(!engine.is_installed() && !engine.inner.lock().uninstalling);
+        assert!(Current::read(&dirs).is_none(), "nor after a restart");
     }
 
     /// Indexing and searching the Library started an engine again right

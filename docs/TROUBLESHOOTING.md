@@ -149,7 +149,9 @@ for its models only once it has a key — without one it could only answer
    Dock doesn't see variables set only in a terminal. Then press **Test
    connection**.
 3. "Anthropic's rate limit was reached" and "Anthropic is overloaded" are
-   temporary: wait a moment and send again.
+   temporary. Loach waits up to a minute by itself, with a note beside the
+   reply; when the reply ends with one of them, send again after the time it
+   names.
 
 ### An API connection says the account is out of credit
 

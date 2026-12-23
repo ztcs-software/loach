@@ -97,10 +97,12 @@ Loach talks to an `ollama serve` process over HTTP.
 
 - **Base URL** — defaults to `http://localhost:11434`. Override in
   **Settings → Providers** if you run Ollama on another machine or port.
+  At `0.0.0.0`, which means every address of this computer, Loach starts
+  Ollama there and reaches it at `127.0.0.1`.
 - **Auto-detected on launch** — Loach probes the base URL as soon as it
   starts, so pulled models appear in the model picker without a refresh. If
   Ollama isn't running, the picker says so and offers **Start Ollama**
-  (below); the Models tab shows the connection error.
+  (below); its section of the Models page shows the connection error.
 - **Test connection** — the Providers panel exposes a one-click probe that
   pings `/api/tags` and reports whether the daemon answered and how many
   models it lists, so the user can confirm a custom base URL works without
@@ -197,6 +199,10 @@ to Anthropic's Messages API through Anthropic's official SDK.
   that model's rates. On by default; **Retry declined requests on another
   model** on the card turns it off. When every model declines, the reply ends
   with a note saying so.
+- **Rate limits** — when Anthropic asks for a wait of up to a minute, a note
+  beside the reply says so and Loach tries again after it, twice at most;
+  **Stop** ends the wait. For a longer one the reply ends and says how long
+  to wait.
 - **Prompt caching** is on for every request, so a long conversation's
   earlier turns are read from Anthropic's cache.
 - A new chat on Anthropic starts on **Claude Opus 5.5** while it's listed.
@@ -1100,7 +1106,8 @@ lists them. Open any model, on any connection, for its **Model settings**
   machine** (a curated list over Lemonade's own catalog, with the fit badges
   of §15.1 and the top pick marked), and **Add from Hugging Face**: paste a
   GGUF repository or its link, pick one of its quantizations by size and fit,
-  and it downloads as `<repo>-<quantization>`. The engine reaches
+  and it downloads as `<repo>-<quantization>`, with the owner in front when
+  you have another owner's repository of that name. The engine reaches
   huggingface.co only while a download you started runs. While the engine
   isn't installed, a card points to its setup in **Settings → Providers**.
 - **Ollama** — the installed models and **Pull model** by tag, with
@@ -1108,6 +1115,7 @@ lists them. Open any model, on any connection, for its **Model settings**
   pulling the tag again resumes).
 - **OpenAI-compatible and Anthropic connections** — the models the server
   lists.
+- A connection that can't list its models says why in its own section.
 - **Refresh** re-lists every connection. **Delete** on a local model is
   irreversible.
 

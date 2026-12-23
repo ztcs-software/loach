@@ -914,6 +914,9 @@ pub struct ModelInfo {
     /// says (the built-in engine's `max_context_window`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_max: Option<u32>,
+    /// Where the built-in engine got the model: `owner/repo:VARIANT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<String>,
 }
 
 /// What `model_details` says of a model: what the send layers under the

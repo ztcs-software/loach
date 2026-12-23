@@ -40,11 +40,7 @@ pub async fn start(http: &Client, base_url: &str) -> Result<(), String> {
     static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one_at_a_time = STARTING.lock().await;
 
-    // Everything we PROBE goes to a connectable address; everything we
-    // CONFIGURE keeps the user's own host. They differ for `0.0.0.0` — see
-    // `probe_url`.
-    let probe_url = probe_url(base_url);
-    if crate::providers::ollama::probe(http, &probe_url).await {
+    if crate::providers::ollama::probe(http, base_url).await {
         return Ok(());
     }
 
@@ -71,7 +67,7 @@ pub async fn start(http: &Client, base_url: &str) -> Result<(), String> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     loop {
         tokio::time::sleep(POLL_INTERVAL).await;
-        if crate::providers::ollama::probe(http, &probe_url).await {
+        if crate::providers::ollama::probe(http, base_url).await {
             return Ok(());
         }
         // Notice a server that died on the spot — a port already bound by
@@ -101,21 +97,19 @@ pub async fn start(http: &Client, base_url: &str) -> Result<(), String> {
     }
 }
 
-/// The address to POLL for readiness, given the user's configured base URL.
+/// The address to dial for the server at the user's configured base URL.
 ///
 /// Identical to `base_url` except when the host is unspecified (`0.0.0.0` /
 /// `::`), where it swaps in loopback. Binding to `0.0.0.0` means "listen on
 /// every interface" and is a normal way to run Ollama — but it is not an
 /// address you can *connect* to on Windows, where `connect()` to INADDR_ANY
-/// fails with `WSAEADDRNOTAVAIL`. Probing it there could never succeed, so a
-/// user with that base URL got the full 20-second timeout and a generic
-/// "didn't respond in time" on every launch and every Start Ollama click —
-/// including when a perfectly healthy server was already running, which also
-/// meant we spawned a redundant one.
+/// fails with `WSAEADDRNOTAVAIL`: Loach started that server, then couldn't
+/// list its models or chat with them.
 ///
-/// Only the readiness probe is rewritten. `OLLAMA_HOST` still receives the
-/// user's original host so the server binds where they asked.
-fn probe_url(base_url: &str) -> String {
+/// Every request to Ollama goes through it (`providers::ollama::api_url`).
+/// `OLLAMA_HOST` still receives the user's original host so the server binds
+/// where they asked.
+pub(crate) fn dial_url(base_url: &str) -> String {
     let Ok(url) = reqwest::Url::parse(base_url) else {
         return base_url.to_string();
     };
@@ -322,20 +316,20 @@ mod tests {
     }
 
     /// `0.0.0.0` is a legal thing to configure (it means "bind everything"),
-    /// but it is not connectable on Windows — so the readiness probe has to
-    /// go to loopback or it can never succeed there.
+    /// but it is not connectable on Windows — so every request has to go to
+    /// loopback or it can never succeed there.
     #[test]
-    fn unspecified_hosts_are_probed_on_loopback() {
-        assert_eq!(probe_url("http://0.0.0.0:11434"), "http://127.0.0.1:11434/");
-        assert_eq!(probe_url("http://[::]:11434"), "http://[::1]:11434/");
+    fn unspecified_hosts_are_dialled_on_loopback() {
+        assert_eq!(dial_url("http://0.0.0.0:11434"), "http://127.0.0.1:11434/");
+        assert_eq!(dial_url("http://[::]:11434"), "http://[::1]:11434/");
         // The port and scheme survive the rewrite.
-        assert_eq!(probe_url("https://0.0.0.0:9999"), "https://127.0.0.1:9999/");
+        assert_eq!(dial_url("https://0.0.0.0:9999"), "https://127.0.0.1:9999/");
     }
 
-    /// Everything else is probed exactly as configured — the rewrite is for
+    /// Everything else is dialled exactly as configured — the rewrite is for
     /// the unspecified address only, not a general normalisation.
     #[test]
-    fn specified_hosts_are_probed_verbatim() {
+    fn specified_hosts_are_dialled_verbatim() {
         for url in [
             "http://localhost:11434",
             "http://127.0.0.1:11434",
@@ -343,10 +337,10 @@ mod tests {
             "http://192.168.1.10:11434",
             "https://ollama.example.com",
         ] {
-            assert_eq!(probe_url(url), url, "{url} must not be rewritten");
+            assert_eq!(dial_url(url), url, "{url} must not be rewritten");
         }
         // Unparseable input falls through untouched rather than panicking.
-        assert_eq!(probe_url("not a url"), "not a url");
+        assert_eq!(dial_url("not a url"), "not a url");
     }
 
     /// The spawned server binds where the USER asked, which is not always

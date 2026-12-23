@@ -50,6 +50,19 @@ const BETA_BLOCK_BINDING: &str = "thinking-binding-controls-2026-08-01";
 /// Server-side refusal fallbacks, `fallbacks: "default"` included.
 const BETA_FALLBACKS: &str = "server-side-fallback-2026-07-01";
 
+/// How long a model listing or lookup may take, retries included: what the
+/// other providers' listings get.
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The longest wait Anthropic can ask for that the SDK sits out by itself,
+/// without a word (`hold_long_waits`).
+const SILENT_WAIT_SECS: f64 = 5.0;
+/// The longest one a reply sits out, saying so, and how many per request.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+const MAX_WAITS: u32 = 2;
+/// Marks an error response `hold_long_waits` kept from the SDK's retries.
+const HELD: &str = "x-loach-held";
+
 /// What a reply says when there's no way to authenticate.
 const NO_CREDENTIALS: &str = "Add an Anthropic API key in Settings → Providers → Anthropic, \
                               or switch on \"Use this computer's Anthropic sign-in\" there.";
@@ -104,13 +117,33 @@ fn transport(http: reqwest::Client) -> impl HttpClient {
                 .send()
                 .await
                 .map_err(TransportError::io)?;
-            let (status, headers) = (resp.status(), resp.headers().clone());
+            let (status, mut headers) = (resp.status(), resp.headers().clone());
+            if status == ahttp::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+                hold_long_waits(&mut headers);
+            }
             let mut out = ahttp::Response::new(Body::from_stream(resp.bytes_stream()));
             *out.status_mut() = status;
             *out.headers_mut() = headers;
             Ok::<_, TransportError>(out)
         }
     })
+}
+
+/// The SDK sits out whatever wait an error asks for (`retry-after`), however
+/// long and without a word. One over a few seconds comes back as the error
+/// instead, marked, so a reply can say it and wait (`stream_round`) or end.
+fn hold_long_waits(headers: &mut ahttp::HeaderMap) {
+    let secs = |name: &str, per_sec: f64| {
+        let value = headers.get(name)?.to_str().ok()?;
+        // A date counts as long.
+        Some(value.trim().parse::<f64>().map_or(f64::INFINITY, |n| n / per_sec))
+    };
+    let wait = secs("retry-after-ms", 1000.0).or_else(|| secs("retry-after", 1.0));
+    let final_already = headers.get("x-should-retry").is_some_and(|v| v == "false");
+    if !final_already && wait.is_some_and(|s| s > SILENT_WAIT_SECS) {
+        headers.insert("x-should-retry", ahttp::HeaderValue::from_static("false"));
+        headers.insert(HELD, ahttp::HeaderValue::from_static("1"));
+    }
 }
 
 /// A client for the connection: the stored key, or this computer's sign-in.
@@ -184,7 +217,7 @@ async fn facts_for(client: &Client, model: &str, cancel: &Notify) -> Option<Mode
     if let Some(known) = facts_cache().lock().ok().and_then(|c| c.get(model).cloned()) {
         return Some(known);
     }
-    let lookup = client.beta().models().retrieve(ModelRetrieveParams::new(model));
+    let lookup = client.beta().models().retrieve(ModelRetrieveParams::new(model)).total_timeout(LIST_TIMEOUT);
     let info = select! {
         biased;
         _ = cancel.notified() => return None,
@@ -210,7 +243,7 @@ pub async fn list_models(
 ) -> Result<Vec<ModelInfo>, String> {
     let client = client(http, options, key).await?;
     let params = ModelListParams::new().limit(1000);
-    let mut pages = client.beta().models().list(params).auto_pager();
+    let mut pages = client.beta().models().list(params).total_timeout(LIST_TIMEOUT).auto_pager();
     let mut out = Vec::new();
     while let Some(info) = pages.try_next().await.map_err(|e| describe_call_error(&e))? {
         let Ok(json) = serde_json::to_value(&info) else { continue };
@@ -228,37 +261,62 @@ pub async fn list_models(
             size: None,
             capabilities: Some(capabilities),
             context_max: facts.context_max,
+            checkpoint: None,
         });
     }
     Ok(out)
 }
 
-/// What an API error says to the user.
-fn describe_api_error(status: u16, message: Option<&str>) -> String {
+/// `wait`, as the user is told it.
+fn wait_text(wait: Duration) -> String {
+    match wait.as_secs_f64().ceil() as u64 {
+        ..=1 => "a second".into(),
+        s @ ..=90 => format!("{s} seconds"),
+        s @ ..=5400 => format!("{} minutes", s.div_ceil(60)),
+        s => format!("{} hours", s.div_ceil(3600)),
+    }
+}
+
+/// What an API error says to the user; `wait`, how long it asks to wait.
+fn describe_api_error(status: u16, message: Option<&str>, wait: Option<Duration>) -> String {
     let detail = message.map(str::trim).filter(|m| !m.is_empty());
     let with = |lead: &str| match detail {
         Some(d) => format!("{lead} ({d})"),
         None => lead.to_string(),
     };
+    let again = wait.map_or("in a moment".to_string(), |w| format!("in {}", wait_text(w)));
     match status {
         401 => with(
             "Anthropic didn't accept the credentials. Check the API key in Settings → Providers → \
              Anthropic, or sign in again with `ant auth login`",
         ),
         403 => with("Anthropic refused this request for these credentials"),
-        429 => with("Anthropic's rate limit was reached. Wait a moment and try again"),
-        529 => with("Anthropic is overloaded right now. Try again in a moment"),
+        429 => with(&format!("Anthropic's rate limit was reached. Try again {again}")),
+        529 => with(&format!("Anthropic is overloaded right now. Try again {again}")),
         _ => format!("Anthropic HTTP {status}: {}", detail.unwrap_or("no details")),
     }
 }
 
 fn describe_call_error(e: &CallError) -> String {
     match e {
-        CallError::Api(api) => describe_api_error(api.status().as_u16(), api.message()),
+        CallError::Api(api) => describe_api_error(api.status().as_u16(), api.message(), api.retry_after()),
         CallError::Timeout(_) => "Anthropic didn't answer in time. Try again.".into(),
         CallError::Connection(e) => format!("Couldn't reach Anthropic: {e}"),
         other => format!("Anthropic request failed: {other}"),
     }
+}
+
+/// The wait to sit out before asking again, of an error that names one short
+/// enough, and what the reply says meanwhile.
+fn wait_asked(e: &CallError) -> Option<(Duration, String)> {
+    let CallError::Api(api) = e else { return None };
+    api.header(HELD)?;
+    let wait = api.retry_after().filter(|w| *w <= MAX_WAIT)?;
+    let why = match api.status().as_u16() {
+        429 => "Anthropic's rate limit was reached",
+        _ => "Anthropic is overloaded right now",
+    };
+    Some((wait, format!("{why}. Loach waits {}, then tries again.", wait_text(wait))))
 }
 
 fn describe_stream_error(e: &StreamError) -> String {
@@ -467,26 +525,45 @@ fn to_params(body: Value, betas: &[&'static str]) -> Result<MessageCreateParams,
     Ok(betas.iter().fold(params, |p, beta| p.add_beta(*beta)))
 }
 
-/// Streamed text, as it arrives.
+/// Streamed text, as it arrives, and what to say about a wait before it.
 enum Delta<'a> {
     Text(&'a str),
     Thinking(&'a str),
+    Notice(String),
 }
 
 /// Send one round and read it to the end, passing its text and thinking to
 /// `on_delta` as they come. `Ok(None)` when `cancel` fired first; dropping
-/// the stream closes the connection.
+/// the stream closes the connection. A rate limit's wait is sat out when
+/// it's short enough (`wait_asked`): an agent partway through its rounds
+/// goes on after it.
 async fn stream_round(
     client: &Client,
     params: MessageCreateParams,
     cancel: &Notify,
     mut on_delta: impl FnMut(Delta<'_>),
 ) -> Result<Option<BetaMessage>, String> {
-    let call = client.beta().messages().create_stream(params).accumulate();
-    let mut stream = select! {
-        biased;
-        _ = cancel.notified() => return Ok(None),
-        s = call => s.map_err(|e| describe_call_error(&e))?,
+    let mut waits = 0;
+    let mut stream = loop {
+        let call = client.beta().messages().create_stream(params.clone()).accumulate();
+        let error = select! {
+            biased;
+            _ = cancel.notified() => return Ok(None),
+            s = call => match s {
+                Ok(stream) => break stream,
+                Err(e) => e,
+            },
+        };
+        let Some((wait, notice)) = wait_asked(&error).filter(|_| waits < MAX_WAITS) else {
+            return Err(describe_call_error(&error));
+        };
+        waits += 1;
+        on_delta(Delta::Notice(notice));
+        select! {
+            biased;
+            _ = cancel.notified() => return Ok(None),
+            _ = tokio::time::sleep(wait) => {}
+        }
     };
     loop {
         let next = select! {
@@ -727,6 +804,11 @@ impl crate::agent::Wire for AnthropicWire<'_> {
                 stream_round(&self.client, params, self.cancel, |delta| match delta {
                     Delta::Text(t) => emit_text(app, channel, text_to, t.to_string(), false),
                     Delta::Thinking(t) => emit_text(app, channel, text_to, t.to_string(), true),
+                    // On the reply, for a sub-agent's too: nothing listens
+                    // on its channel.
+                    Delta::Notice(text) => {
+                        let _ = app.emit(&event_channel(&self.req.stream_id), StreamEvent::Notice { text });
+                    }
                 })
                 .await
             }
@@ -891,6 +973,7 @@ mod tests {
         let message = stream_round(&mock_client(api), params, &notify, |d| match d {
             Delta::Text(t) => seen.push((false, t.to_string())),
             Delta::Thinking(t) => seen.push((true, t.to_string())),
+            Delta::Notice(n) => panic!("no wait here: {n}"),
         })
         .await
         .expect("streamed");
@@ -1231,6 +1314,92 @@ mod tests {
         assert!(message.contains("didn't accept the credentials"), "{message}");
         assert!(message.contains("invalid x-api-key"), "{message}");
         assert!(!message.contains("test-key"));
+    }
+
+    /// The SDK waited out whatever a rate limit asked for, unsaid. Only a
+    /// wait of a few seconds is still its own.
+    #[test]
+    fn a_long_wait_comes_back_instead_of_being_sat_out() {
+        let held = |pairs: &[(&'static str, &'static str)]| {
+            let mut h = ahttp::HeaderMap::new();
+            for (k, v) in pairs {
+                h.insert(*k, ahttp::HeaderValue::from_static(v));
+            }
+            hold_long_waits(&mut h);
+            (h.contains_key(HELD), h.get("x-should-retry").map(|v| v.to_str().unwrap().to_string()))
+        };
+        let off = Some("false".to_string());
+        assert_eq!(held(&[("retry-after", "3")]), (false, None));
+        assert_eq!(held(&[]), (false, None));
+        assert_eq!(held(&[("retry-after", "40"), ("x-should-retry", "true")]), (true, off.clone()));
+        assert_eq!(held(&[("retry-after-ms", "40000"), ("retry-after", "1")]), (true, off.clone()));
+        assert_eq!(held(&[("retry-after", "Wed, 21 Oct 2099 07:28:00 GMT")]), (true, off.clone()));
+        // Anthropic's own "don't" is never waited out.
+        assert_eq!(held(&[("retry-after", "40"), ("x-should-retry", "false")]), (false, off));
+    }
+
+    fn limited(api: &MockHttpClient, wait: (&'static str, &'static str)) {
+        let body = json!({ "type": "error", "error": { "type": "rate_limit_error", "message": "too many tokens" } });
+        let response = ahttp::Response::builder()
+            .status(429)
+            .header("content-type", "application/json")
+            .header("x-should-retry", "false")
+            .header(HELD, "1")
+            .header(wait.0, wait.1)
+            .body(body.to_string())
+            .unwrap();
+        api.push_response(response);
+    }
+
+    async fn limited_round(api: &MockHttpClient, cancel: &Notify) -> (Result<Option<BetaMessage>, String>, Vec<String>) {
+        let (body, betas) = request_body(MODEL, None, vec![user("x")], 1024, None, false, &current(), false);
+        let mut notices = Vec::new();
+        let out = stream_round(&mock_client(api), to_params(body, &betas).expect("params"), cancel, |d| {
+            if let Delta::Notice(n) = d {
+                notices.push(n);
+            }
+        })
+        .await;
+        (out, notices)
+    }
+
+    #[tokio::test]
+    async fn a_short_enough_rate_limit_is_said_and_waited_out() {
+        let api = MockHttpClient::new();
+        limited(&api, ("retry-after-ms", "20"));
+        api.push_events(tool_round_events());
+        let (out, notices) = limited_round(&api, &Notify::new()).await;
+        assert!(matches!(out, Ok(Some(_))), "{out:?}");
+        assert_eq!(notices, ["Anthropic's rate limit was reached. Loach waits a second, then tries again."]);
+
+        // Twice at most, then it's the reply's error.
+        for _ in 0..3 {
+            limited(&api, ("retry-after-ms", "20"));
+        }
+        let (out, notices) = limited_round(&api, &Notify::new()).await;
+        assert!(out.unwrap_err().contains("rate limit was reached"));
+        assert_eq!(notices.len(), 2);
+
+        // Too long to wait: the error says how long.
+        limited(&api, ("retry-after", "600"));
+        let (out, notices) = limited_round(&api, &Notify::new()).await;
+        assert_eq!(out.unwrap_err(), "Anthropic's rate limit was reached. Try again in 10 minutes (too many tokens)");
+        assert_eq!(notices, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn stop_ends_a_rate_limits_wait() {
+        let api = MockHttpClient::new();
+        limited(&api, ("retry-after", "50"));
+        let notify = Arc::new(Notify::new());
+        let stopper = notify.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            stopper.notify_one();
+        });
+        let (out, notices) = limited_round(&api, &notify).await;
+        assert!(matches!(out, Ok(None)));
+        assert_eq!(notices, ["Anthropic's rate limit was reached. Loach waits 50 seconds, then tries again."]);
     }
 
     #[test]

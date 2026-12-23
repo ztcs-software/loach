@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfModelName, parseHfRepo } from "./builtinCatalog";
+import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfDownloadName, hfModelName, parseHfRepo } from "./builtinCatalog";
 import { classifyFit, recommendVariant, type HostCapacity } from "./modelChoice";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -66,6 +66,17 @@ describe("Hugging Face", () => {
     expect(hfModelName("Qwen3-8B-GGUF", "Q4_K_M")).toBe("Qwen3-8B-GGUF-Q4_K_M");
     expect(hfModelName("gemma 4", "UD/Q4")).toBe("gemma-4-UD-Q4");
     expect(hfModelName("x", "y".repeat(200))).toHaveLength(128);
+  });
+
+  it("tells two owners' repos of one name apart", () => {
+    const repo = (owner: string) => ({ checkpoint: `${owner}/Qwen3-8B-GGUF`, suggested_name: "Qwen3-8B-GGUF" });
+    const short = "Qwen3-8B-GGUF-Q4_K_M";
+    const taken = new Map([[short, "unsloth/Qwen3-8B-GGUF:Q4_K_M"]]);
+    expect(hfDownloadName(repo("bartowski"), "Q4_K_M", new Map())).toBe(short);
+    // Its own, however its owner's name was typed.
+    expect(hfDownloadName(repo("Unsloth"), "Q4_K_M", taken)).toBe(short);
+    expect(hfDownloadName(repo("bartowski"), "Q4_K_M", taken)).toBe("bartowski-Qwen3-8B-GGUF-Q4_K_M");
+    expect(hfDownloadName(repo("bartowski"), "Q8_0", taken)).toBe("Qwen3-8B-GGUF-Q8_0");
   });
 
   it("reads a repo id or a link to one", () => {

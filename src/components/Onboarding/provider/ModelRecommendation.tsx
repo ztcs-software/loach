@@ -87,10 +87,6 @@ export function ModelCatalog({
     customTagRef.current?.focus({ preventScroll: true });
   };
 
-  // Track tags we've kicked off so we can show their progress chip even
-  // after the run cleans up. Map: tag -> stream id.
-  const [pulledTags, setPulledTags] = useState<Record<string, string>>({});
-
   const recommended = useMemo(
     () => (host ? recommendVariant(families.flatMap((f) => f.variants), host) : null),
     [host, families],
@@ -112,31 +108,15 @@ export function ModelCatalog({
     await setProviderDefault(provider, tag);
     onPulled();
     void pullModel(tag, provider);
-    // The store generates a stream id internally, so we can't pre-bind it.
-    // Instead, after a tick, find this tag's run and remember its id for
-    // progress display.
-    //
-    // Crucially this looks for an UNFINISHED run. A plain `find` once
-    // returned an earlier, already errored run of the tag — Retry re-bound
-    // the row to the dead run and appeared to do nothing while the new pull
-    // streamed invisibly.
-    window.setTimeout(() => {
-      const all = useModelsStore.getState().runs;
-      const match = Object.entries(all).find(
-        ([, r]) => r.kind === "pull" && r.provider === provider && r.target === tag && r.finished === null,
-      );
-      if (match) setPulledTags((t) => ({ ...t, [tag]: match[0] }));
-    }, 50);
   };
 
-  const inFlight = useMemo(() => {
-    const out: Record<string, AdminProgress> = {};
-    for (const [tag, sid] of Object.entries(pulledTags)) {
-      const r = runs[sid];
-      if (r) out[tag] = r;
-    }
-    return out;
-  }, [runs, pulledTags]);
+  // A tag's running download, else its last one: read from the store, so a
+  // row still has it after the user left this step and came back.
+  const runOf = (tag: string): AdminProgress | undefined => {
+    const own = Object.values(runs).filter((r) => r.provider === provider && same(r.target, tag));
+    return own.find((r) => r.finished === null) ?? own.at(-1);
+  };
+  const customRun = customTag.trim() ? runOf(customTag.trim()) : undefined;
 
   return (
     <div className="space-y-3">
@@ -145,7 +125,7 @@ export function ModelCatalog({
           variant={recommended}
           host={host}
           gpuName={gpuName}
-          run={inFlight[recommended.tag]}
+          run={runOf(recommended.tag)}
           verb={ollama ? "Pull" : "Download"}
           onPull={() => void startPull(recommended.tag)}
         />
@@ -241,7 +221,7 @@ export function ModelCatalog({
                         (a.residentGb ?? a.sizeGb) - (b.residentGb ?? b.sizeGb),
                     )
                     .map((v) => {
-                      const run = inFlight[v.tag];
+                      const run = runOf(v.tag);
                       const fit = host ? classifyFit(v, host) : null;
                       return (
                         <VariantRow
@@ -296,9 +276,9 @@ export function ModelCatalog({
             Pull
           </Button>
         </div>
-        {customTag && inFlight[customTag.trim()] && (
+        {customRun && (
           <div className="mt-2">
-            <ProgressBar run={inFlight[customTag.trim()]} />
+            <ProgressBar run={customRun} />
           </div>
         )}
       </div>}

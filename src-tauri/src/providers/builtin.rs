@@ -166,13 +166,24 @@ pub async fn chat_stream(
     };
 
     // Ollama's models out of the VRAM when the last local reply was there.
-    hand_over(&http, &db, &engine, ProviderKind::Builtin).await;
+    if !hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Builtin, &cancel).await {
+        end(StreamEvent::Cancelled);
+        return Ok(());
+    }
 
     // Loaded with the chat's context size, raced against Stop. A load Stop
     // gives up on still finishes in the engine; the next send finds it.
     // Background tasks take the model at whatever size it's loaded; Private
     // Chat and Arena, without tools too, are chats with a size of their own.
-    let max = model_entry(&client, &req.model).await.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
+    let entry = tokio::select! {
+        biased;
+        _ = cancel.notified() => {
+            end(StreamEvent::Cancelled);
+            return Ok(());
+        }
+        m = model_entry(&client, &req.model) => m,
+    };
+    let max = entry.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
     let ctx = context_size(req.params.num_ctx, max);
     let _in_use = engine.in_use(&req.model);
     let loaded = tokio::select! {
@@ -242,6 +253,7 @@ pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String>
                 size: m.size.filter(|s| *s > 0.0).map(|s| (s * 1_073_741_824.0) as u64),
                 capabilities: Some(capabilities(&dir, &m)),
                 context_max: m.max_context_window.and_then(|n| u32::try_from(n).ok()),
+                checkpoint: m.checkpoint,
                 id: m.id,
             })
             .collect()
@@ -726,6 +738,24 @@ pub async fn hand_over(http: &reqwest::Client, db: &Database, engine: &Arc<Engin
     }
 }
 
+/// [`hand_over`] before a reply, raced against Stop: false when `cancel`
+/// fired first. It still finishes then, as the next send won't do it again.
+pub async fn hand_over_unless_stopped(
+    http: &reqwest::Client,
+    db: &Arc<Database>,
+    engine: &Arc<Engine>,
+    to: ProviderKind,
+    cancel: &Notify,
+) -> bool {
+    let (http, db, engine) = (http.clone(), db.clone(), engine.clone());
+    let work = tokio::spawn(async move { hand_over(&http, &db, &engine, to).await });
+    tokio::select! {
+        biased;
+        _ = cancel.notified() => false,
+        _ = work => true,
+    }
+}
+
 /// An Ollama model's context maximum, read out of `/api/show`'s
 /// `model_info` (`<general.architecture>.context_length`).
 pub fn ollama_context_max(info: Option<&Value>) -> Option<u32> {
@@ -738,6 +768,28 @@ pub fn ollama_context_max(info: Option<&Value>) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stop did nothing while the other side's models were unloaded.
+    #[tokio::test]
+    async fn stop_ends_the_wait_for_a_hand_over() {
+        // An Ollama that takes the connection and never answers.
+        let ollama = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("loach.db")).unwrap());
+        db.migrate().unwrap();
+        let url = format!("http://{}", ollama.local_addr().unwrap());
+        db.update_provider_connection(super::super::registry::OLLAMA_ID, "Ollama", &url, true).unwrap();
+        let engine = Engine::new(dir.path().join("engine"), |_| {}).unwrap();
+        *LOCAL_SIDE.lock() = Some(ProviderKind::Ollama);
+
+        let cancel = Notify::new();
+        cancel.notify_one();
+        let http = reqwest::Client::new();
+        let went_on = hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Builtin, &cancel);
+        assert!(!tokio::time::timeout(Duration::from_secs(2), went_on).await.expect("Stop was ignored"));
+        // It's done all the same: the next send finds it so.
+        tokio::time::timeout(Duration::from_secs(5), ollama.accept()).await.expect("dropped with the reply").unwrap();
+    }
 
     #[test]
     fn the_load_size_is_the_chats_capped_at_the_model() {

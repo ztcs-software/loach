@@ -72,10 +72,10 @@ interface ModelsState {
    *  connection that wasn't asked (switched off, or OpenAI without a key) has
    *  no entry. */
   reachable: Record<string, boolean>;
+  /** What each one that didn't answer said. Shown in its section of the
+   *  Models page. */
+  failed: Record<string, string>;
   loading: boolean;
-  /** Last error string from a refresh attempt. Shown inline in the panel so
-   *  users who forget to start `ollama serve` get a clear message. */
-  error: string | null;
 
   /** The model whose Model settings are open in the main view, or null
    *  when the user isn't inside the editor. */
@@ -240,8 +240,8 @@ function forgetModel(
 export const useModelsStore = create<ModelsState>((set, get) => ({
   models: [],
   reachable: {},
+  failed: {},
   loading: false,
-  error: null,
   viewingModel: null,
   runs: {},
   modelDefaults: {},
@@ -289,7 +289,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
 
   refresh: async () => {
     const seq = ++refreshSeq;
-    set({ loading: true, error: null });
+    set({ loading: true });
     const { connections, keySet } = useProvidersStore.getState();
     const ollamaUrl = ollamaBaseUrl();
     // Another Ollama server's Modelfile values and capabilities aren't this
@@ -312,20 +312,18 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     const listed = connections.filter((c) => isListable(c, keySet));
     const results = await Promise.allSettled(listed.map((c) => providerModels(c.id)));
 
-    // Assembled in connection order (Ollama first), and the first failure
-    // wins the error line: Ollama unreachable is the common "not running"
-    // state, surfaced softly (the Models tab shows it inline) without hiding
-    // the other lists.
+    // Assembled in connection order (Ollama first). One that failed (Ollama
+    // not running is common) doesn't hide the other lists.
     const out: ModelInfo[] = [];
     const reachable: Record<string, boolean> = {};
-    let err: string | null = null;
+    const failed: Record<string, string> = {};
     results.forEach((r, i) => {
       const id = listed[i].id;
       reachable[id] = r.status === "fulfilled";
       if (r.status === "fulfilled") {
         out.push(...r.value);
-      } else if (!err) {
-        err = r.reason instanceof Error ? r.reason.message : String(r.reason);
+      } else {
+        failed[id] = r.reason instanceof Error ? r.reason.message : String(r.reason);
       }
     });
 
@@ -345,7 +343,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
           modelCapabilities[m.id] = m.capabilities;
           if (m.context_max) modelContextMax[m.id] = m.context_max;
         }
-        return { models: out, reachable, loading: false, error: err, modelDefaults, modelCapabilities, modelContextMax };
+        return { models: out, reachable, failed, loading: false, modelDefaults, modelCapabilities, modelContextMax };
       });
     }
   },

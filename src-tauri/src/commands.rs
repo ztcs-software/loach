@@ -4256,7 +4256,11 @@ pub async fn chat_stream(
             ProviderKind::Ollama => {
                 // The built-in engine's chat models out of the VRAM, when the
                 // last local reply ran there.
-                providers::builtin::hand_over(&http, &db, &engine, ProviderKind::Ollama).await;
+                if !providers::builtin::hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Ollama, &cancel).await {
+                    let _ = app.emit(&crate::stream::event_channel(&request.stream_id), crate::stream::StreamEvent::Cancelled);
+                    registry.finish_own(&request.stream_id, &cancel);
+                    return Ok(());
+                }
                 providers::ollama::chat_stream(app, http, registry, db, cancel, approvals, request)
                     .await
             }

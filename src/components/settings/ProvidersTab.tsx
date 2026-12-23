@@ -670,8 +670,11 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
     setBusy(true);
     try {
       const saved = await save({ id: c.id, ...fields });
-      setName(saved.name);
-      setUrl(saved.base_url);
+      // The switch saves nothing typed, so what's typed stays to be saved.
+      if (fields.enabled === c.enabled) {
+        setName(saved.name);
+        setUrl(saved.base_url);
+      }
       refreshModels();
     } catch (e) {
       toastError("Couldn't save the connection", e);

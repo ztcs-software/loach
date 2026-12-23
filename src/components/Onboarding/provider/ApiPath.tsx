@@ -92,7 +92,7 @@ function VerifyButton({ busy, disabled, onClick }: { busy: boolean; disabled?: b
 function Outcome({ error, verified, keyStored }: { error: string | null; verified: boolean; keyStored: boolean }) {
   if (error) {
     return (
-      <p className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
+      <p role="alert" className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         {error}
       </p>
@@ -100,7 +100,7 @@ function Outcome({ error, verified, keyStored }: { error: string | null; verifie
   }
   if (verified) {
     return (
-      <p className="flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[13px] text-emerald-800 dark:text-emerald-300">
+      <p role="status" className="flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[13px] text-emerald-800 dark:text-emerald-300">
         <Check className="h-3.5 w-3.5" />
         Connection verified — you're ready to chat.
       </p>
@@ -313,8 +313,27 @@ export function AnthropicPath({
   const [error, setError] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
   const [catalog, setCatalog] = useState<ModelInfo[]>([]);
+  // As in `KeyPath`: a connection set up before is checked once on mount.
+  // Verify & save, or the other way of signing in, makes that moot.
+  const superseded = useRef(false);
+  useEffect(() => {
+    if (!connection || !(keyStored || machineAuth)) return;
+    void providerTest({ id: ANTHROPIC_ID, kind: "anthropic", base_url: connection.base_url, machine_auth: machineAuth })
+      .then((list) => {
+        const ranked = rankChatModels(list, ANTHROPIC_DEFAULT_MODELS);
+        if (superseded.current || ranked.length === 0) return;
+        setCatalog(ranked);
+        setVerified(true);
+        onProvisioned();
+      })
+      .catch(() => {
+        // Quietly: nothing was typed yet, so there's nothing to blame.
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSave = async () => {
+    superseded.current = true;
     setError(null);
     setBusy(true);
     const typed = machineAuth ? "" : key.trim();
@@ -392,6 +411,7 @@ export function AnthropicPath({
             id="onboarding-anthropic-machine-auth"
             checked={machineAuth}
             onCheckedChange={(next) => {
+              superseded.current = true;
               setMachineAuth(next);
               setVerified(false);
               setError(null);

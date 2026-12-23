@@ -364,6 +364,13 @@ pub fn unpack_engine(archive: &Path, manifest: &Manifest, target: &Target, dirs:
     result
 }
 
+pub fn remove_file_if_present(file: &Path) -> Result<()> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| format!("couldn't remove {}", file.display())),
+        _ => Ok(()),
+    }
+}
+
 pub fn remove_dir_if_present(dir: &Path) -> Result<()> {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),

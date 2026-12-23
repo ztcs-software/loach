@@ -15,6 +15,7 @@
 // quantization each (the catalog's), so the list stays short.
 
 import type { SizedVariant } from "@/lib/modelChoice";
+import type { HfVariants } from "@/types";
 
 export interface BuiltinVariant extends SizedVariant {
   /** Lemonade's catalog name, which the model is downloaded and listed by. */
@@ -107,6 +108,23 @@ export const BUILTIN_VARIANTS: BuiltinVariant[] = BUILTIN_CATALOG.flatMap((f) =>
 export function hfModelName(repoName: string, variant: string): string {
   const raw = `${repoName}-${variant}`.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "");
   return raw.slice(0, 128);
+}
+
+/** The name a variant of `found` is registered under: `hfModelName`'s, with
+ *  the owner in front when another owner's repo already has that one. As the
+ *  repo's name leaves its owner out, the second one showed as installed.
+ *  `taken`: the checkpoint each known name stands for. */
+export function hfDownloadName(
+  found: Pick<HfVariants, "checkpoint" | "suggested_name">,
+  variant: string,
+  taken: Map<string, string>,
+): string {
+  const [owner, repo] = found.checkpoint.split("/");
+  const name = hfModelName(found.suggested_name || repo, variant);
+  const has = taken.get(name)?.toLowerCase();
+  return !has || has === `${found.checkpoint}:${variant}`.toLowerCase()
+    ? name
+    : hfModelName(`${owner}-${found.suggested_name || repo}`, variant);
 }
 
 /** `owner/name` from what the user pasted: a repo id, or a Hugging Face

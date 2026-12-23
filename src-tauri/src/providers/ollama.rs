@@ -88,6 +88,11 @@ impl OllamaShowResponse {
     }
 }
 
+/// `path` on the server at `base_url`, at an address that can be dialled.
+pub(crate) fn api_url(base_url: &str, path: &str) -> String {
+    format!("{}{path}", crate::ollama_launch::dial_url(base_url).trim_end_matches('/'))
+}
+
 pub async fn show_model(
     http: &Client,
     base_url: &str,
@@ -97,7 +102,7 @@ pub async fn show_model(
         .await
         .map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
-    let url = format!("{}/api/show", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/show");
     let body = serde_json::json!({ "name": name });
     let resp = http
         .post(url)
@@ -115,7 +120,7 @@ pub async fn delete_model(http: &Client, base_url: &str, name: &str) -> Result<(
         .await
         .map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
-    let url = format!("{}/api/delete", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/delete");
     let body = serde_json::json!({ "name": name });
     let resp = http
         .delete(url)
@@ -329,7 +334,7 @@ pub async fn pull_model(
     if !admin_host_ok(&app, &registry, base_url, &stream_id, &cancel).await {
         return Ok(());
     }
-    let url = format!("{}/api/pull", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/pull");
     let body = serde_json::json!({ "name": name, "stream": true });
     let http = super::http_for(&http, base_url).clone();
     drive_progress_stream(app, registry, stream_id, url, body, http, cancel, Some(pause)).await
@@ -385,7 +390,7 @@ pub async fn probe(http: &Client, base_url: &str) -> bool {
         return false;
     }
     super::http_for(http, base_url)
-        .get(format!("{}/api/tags", base_url.trim_end_matches('/')))
+        .get(api_url(base_url, "/api/tags"))
         .timeout(PROBE_TIMEOUT)
         .send()
         .await
@@ -398,7 +403,7 @@ pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>
         .await
         .map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
-    let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/tags");
     let resp = http
         .get(url)
         .timeout(ADMIN_TIMEOUT)
@@ -417,6 +422,7 @@ pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>
             size: m.size,
             capabilities: None,
             context_max: None,
+            checkpoint: None,
         })
         .collect())
 }
@@ -427,7 +433,7 @@ pub async fn unload_model(http: &Client, base_url: &str, model: &str) -> Result<
         .await
         .map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
-    let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/chat");
     let body = serde_json::json!({
         "model": model,
         "messages": [],
@@ -468,7 +474,7 @@ pub async fn running_models(http: &Client, base_url: &str) -> Result<Vec<String>
     super::refuse_link_local_host(base_url).await.map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
     let ps: Ps = http
-        .get(format!("{}/api/ps", base_url.trim_end_matches('/')))
+        .get(api_url(base_url, "/api/ps"))
         .timeout(PROBE_TIMEOUT)
         .send()
         .await?
@@ -496,7 +502,7 @@ pub async fn preload_model(
         .await
         .map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
-    let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/chat");
     let mut body = serde_json::json!({
         "model": model,
         "messages": [],
@@ -968,7 +974,7 @@ async fn run_one_turn(
     stream_id: &str,
     registry: &StreamRegistry,
 ) -> Result<Option<TurnOutcome>> {
-    let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
+    let url = api_url(base_url, "/api/chat");
     // The Max Tokens cap this request goes out with, to tell a `length`
     // stop at it from one where the context window filled first.
     let num_predict = body["options"]["num_predict"].as_u64();

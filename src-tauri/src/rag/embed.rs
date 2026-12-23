@@ -196,10 +196,9 @@ async fn embed(
     }
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
     let http = crate::providers::http_for(http, &cfg.base_url);
-    let base = cfg.base_url.trim_end_matches('/');
     let vectors = if cfg.kind == ProviderKind::OpenAi {
         let mut req = http
-            .post(format!("{base}/embeddings"))
+            .post(format!("{}/embeddings", cfg.base_url.trim_end_matches('/')))
             .timeout(timeout)
             .json(&serde_json::json!({ "model": cfg.model, "input": inputs }));
         // Off the runtime — blocking OS-keyring read, as in the chat path.
@@ -227,7 +226,7 @@ async fn embed(
         body.data.into_iter().map(|d| d.embedding).collect::<Vec<_>>()
     } else {
         let resp = http
-            .post(format!("{base}/api/embed"))
+            .post(crate::providers::ollama::api_url(&cfg.base_url, "/api/embed"))
             .timeout(timeout)
             .json(&serde_json::json!({ "model": cfg.model, "input": inputs, "truncate": true }))
             .send()

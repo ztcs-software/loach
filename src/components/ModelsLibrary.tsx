@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { FitBadge } from "@/components/FitBadge";
+import { ConnTestResult } from "@/components/settings/ConnTest";
 import { useChatStore } from "@/stores/chatStore";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
@@ -36,7 +37,7 @@ import type { AdminProgress } from "@/stores/modelsStore";
 import { useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
-import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfModelName, parseHfRepo } from "@/lib/builtinCatalog";
+import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfDownloadName, parseHfRepo } from "@/lib/builtinCatalog";
 import { classifyFit, fullOllamaTag, recommendVariant, type HostCapacity } from "@/lib/modelChoice";
 import { useHostCapacity } from "@/lib/useHostCapacity";
 import { builtinDownloadRemove, builtinDownloads, builtinVariants } from "@/lib/tauri";
@@ -46,6 +47,10 @@ import type { BuiltinDownload, HfVariants, ModelInfo, ProviderConnection, Provid
 import { PullProgress } from "./PullProgress";
 
 const BYTES_PER_GIB = 1024 ** 3;
+
+/** The downloads `LeftoverDownloads` last saw running, kept while the page is
+ *  closed: one gone since has finished, and the models are listed again. */
+let leftRunning: string[] = [];
 
 /**
  * The Models page: one section per connection, in connection order.
@@ -62,7 +67,6 @@ const BYTES_PER_GIB = 1024 ** 3;
  */
 export function ModelsLibrary() {
   const loading = useModelsStore((s) => s.loading);
-  const error = useModelsStore((s) => s.error);
   const hydrate = useModelsStore((s) => s.hydrate);
   const refresh = useModelsStore((s) => s.refresh);
   const connections = useProvidersStore((s) => s.connections);
@@ -91,13 +95,6 @@ export function ModelsLibrary() {
           </Button>
         }
       />
-
-      {error && (
-        <div className="mb-4 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
-          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
 
       <div className="space-y-12">
         {engineOffer && (
@@ -131,6 +128,11 @@ export function ModelsLibrary() {
 // Shared bits
 // ---------------------------------------------------------------------------
 
+/** Why a connection has no models to show, as its test says it. */
+function ListFailed({ connection, error }: { connection: ProviderConnection; error: string }) {
+  return <ConnTestResult result={{ kind: "error", error }} kind={connection.kind} providerLabel={connection.name} />;
+}
+
 /** A connection's models, its runs, and the verbs on them. */
 function useConnection(connection: ProviderConnection) {
   const allModels = useModelsStore((s) => s.models);
@@ -140,8 +142,8 @@ function useConnection(connection: ProviderConnection) {
     () => Object.entries(allRuns).filter(([, r]) => r.provider === connection.id),
     [allRuns, connection.id],
   );
-  const reachable = useModelsStore((s) => s.reachable[connection.id]);
-  return { models, runs, reachable };
+  const failed = useModelsStore((s) => s.failed[connection.id]);
+  return { models, runs, failed };
 }
 
 /** Open a new chat on `m`, from the chats canvas (no Space). */
@@ -412,10 +414,18 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 // ---------------------------------------------------------------------------
 
 function BuiltinSection({ connection, host }: { connection: ProviderConnection; host: HostCapacity | null }) {
-  const { models, runs, reachable } = useConnection(connection);
+  const { models, runs, failed } = useConnection(connection);
   const loading = useModelsStore((s) => s.loading);
   const pullModel = useModelsStore((s) => s.pullModel);
   const installed = useMemo(() => new Set(models.map((m) => m.id)), [models]);
+  const checkpoints = useMemo(
+    () =>
+      new Map([
+        ...models.flatMap((m) => (m.checkpoint ? [[m.id, m.checkpoint] as const] : [])),
+        ...runs.flatMap(([, r]) => (r.hf ? [[r.target, r.hf.checkpoint] as const] : [])),
+      ]),
+    [models, runs],
+  );
   // A model already downloading (or paused) isn't offered again: a second
   // pull of it would share its job.
   const busy = useMemo(
@@ -444,11 +454,9 @@ function BuiltinSection({ connection, host }: { connection: ProviderConnection; 
           <EmptyState
             compact
             icon={<Cpu className="h-5 w-5 text-foreground/45" />}
-            title={reachable === false ? "The built-in engine didn't answer" : "No models downloaded yet"}
+            title={failed ? "The built-in engine couldn't list its models" : "No models downloaded yet"}
             description={
-              reachable === false
-                ? "It may still be starting. Try Refresh in a moment."
-                : "Pick one from the recommendations below, or add one from Hugging Face."
+              failed ?? "Pick one from the recommendations below, or add one from Hugging Face."
             }
           />
         )
@@ -458,7 +466,7 @@ function BuiltinSection({ connection, host }: { connection: ProviderConnection; 
         <Recommended host={host} installed={installed} busy={busy} onDownload={(tag) => start(tag)} />
       </div>
       <div className="mt-8">
-        <HuggingFaceAdd host={host} installed={installed} busy={busy} onDownload={start} />
+        <HuggingFaceAdd host={host} installed={installed} checkpoints={checkpoints} busy={busy} onDownload={start} />
       </div>
     </section>
   );
@@ -494,6 +502,11 @@ function LeftoverDownloads({
       builtinDownloads()
         .then((list) => {
           if (cancelled) return;
+          const finished = leftRunning.some((m) => !list.some((j) => j.model === m));
+          leftRunning = list.filter((j) => j.running && !tracked.has(j.model)).map((j) => j.model);
+          // A stopped engine lists none either, and asking it for its models
+          // would start it.
+          if (finished && useEngineStore.getState().status?.state === "ready") void useModelsStore.getState().refresh();
           setJobs(list);
           setError(null);
         })
@@ -506,6 +519,8 @@ function LeftoverDownloads({
       cancelled = true;
       window.clearInterval(timer);
     };
+    // `tracked` is a new set each render: `trackedKey` stands for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick, trackedKey]);
 
   const left = jobs.filter((j) => !tracked.has(j.model) && (j.running || !installed.has(j.model)));
@@ -564,7 +579,14 @@ function LeftoverDownloads({
                   }`}
             </div>
             {pct !== null && (
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+              <div
+                className="mt-2 h-1 w-full overflow-hidden rounded-full bg-foreground/[0.08]"
+                role="progressbar"
+                aria-label={`Downloading ${j.model}`}
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
                 <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
               </div>
             )}
@@ -649,11 +671,14 @@ function Recommended({
 function HuggingFaceAdd({
   host,
   installed,
+  checkpoints,
   busy,
   onDownload,
 }: {
   host: HostCapacity | null;
   installed: Set<string>;
+  /** What each installed or downloading model was downloaded from. */
+  checkpoints: Map<string, string>;
   busy: Set<string>;
   onDownload: (name: string, hf: { checkpoint: string; mmproj: string | null; embedding: boolean }) => void;
 }) {
@@ -723,7 +748,7 @@ function HuggingFaceAdd({
             ) : (
               <div className="max-h-96 divide-y divide-foreground/[0.05] overflow-y-auto rounded-xl border border-foreground/[0.08]">
                 {found.variants.map((v) => {
-                  const name = hfModelName(found.suggested_name || found.checkpoint.split("/")[1], v.name);
+                  const name = hfDownloadName(found, v.name, checkpoints);
                   const sizeGb = v.size_bytes / BYTES_PER_GIB;
                   const have = installed.has(name);
                   const going = busy.has(name);
@@ -772,7 +797,7 @@ function HuggingFaceAdd({
 // ---------------------------------------------------------------------------
 
 function OllamaSection({ connection }: { connection: ProviderConnection }) {
-  const { models, runs } = useConnection(connection);
+  const { models, runs, failed } = useConnection(connection);
   const loading = useModelsStore((s) => s.loading);
   const pullModel = useModelsStore((s) => s.pullModel);
   const [pullOpen, setPullOpen] = useState(false);
@@ -812,7 +837,9 @@ function OllamaSection({ connection }: { connection: ProviderConnection }) {
           to confirm, Esc to cancel. */}
       {pullOpen && (
         <div className="mb-4 rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-4">
-          <label className="eyebrow text-foreground/45">Model tag</label>
+          <label htmlFor="ollama-pull-tag" className="eyebrow text-foreground/45">
+            Model tag
+          </label>
           <div className="mt-1.5 flex gap-2">
             <Input
               autoFocus
@@ -824,6 +851,7 @@ function OllamaSection({ connection }: { connection: ProviderConnection }) {
                 if (e.key === "Enter") void handleStartPull();
                 if (e.key === "Escape") close();
               }}
+              id="ollama-pull-tag"
               placeholder="llama3.1:8b"
               className="h-9 rounded-lg text-sm"
             />
@@ -840,7 +868,9 @@ function OllamaSection({ connection }: { connection: ProviderConnection }) {
         </div>
       )}
       <RunList runs={runs} />
-      {models.length === 0 && !loading ? (
+      {failed ? (
+        <ListFailed connection={connection} error={failed} />
+      ) : models.length === 0 && !loading ? (
         <EmptyState
           compact
           icon={<Cpu className="h-5 w-5 text-foreground/45" />}
@@ -865,8 +895,16 @@ function OllamaSection({ connection }: { connection: ProviderConnection }) {
 // ---------------------------------------------------------------------------
 
 function CatalogSection({ connection }: { connection: ProviderConnection }) {
-  const { models } = useConnection(connection);
+  const { models, failed } = useConnection(connection);
   const setViewingModel = useModelsStore((s) => s.setViewingModel);
+  if (failed) {
+    return (
+      <section>
+        <SectionHeading title={connection.name} />
+        <ListFailed connection={connection} error={failed} />
+      </section>
+    );
+  }
   if (models.length === 0) return null;
   return (
     <section>

@@ -254,7 +254,14 @@ function InstallProgress({
       </ol>
       {bytes && (
         <div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
+          <div
+            className="h-1.5 overflow-hidden rounded-full bg-foreground/10"
+            role="progressbar"
+            aria-label="Downloading the built-in engine"
+            aria-valuenow={Math.min(100, Math.round((bytes.done / Math.max(bytes.total, 1)) * 100))}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div
               className="h-full rounded-full bg-primary transition-[width]"
               style={{ width: `${Math.min(100, (bytes.done / Math.max(bytes.total, 1)) * 100)}%` }}

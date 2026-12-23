@@ -108,6 +108,7 @@ export function ConnTestResult({
     const { hint } = classifyConnError(result.error || "", kind);
     return (
       <div
+        role="alert"
         className={cn(
           "rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-[13px] text-destructive",
           className,
@@ -130,6 +131,7 @@ export function ConnTestResult({
   }
   return (
     <div
+      role="status"
       className={cn(
         "rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-[13px]",
         className,

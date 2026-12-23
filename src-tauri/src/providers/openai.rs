@@ -126,6 +126,7 @@ pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provi
             size: None,
             capabilities: None,
             context_max: None,
+            checkpoint: None,
         })
         .collect())
 }
@@ -1293,14 +1294,10 @@ async fn run_one_turn(
                         // The text so far went out above; the reply ends
                         // here as an error, not Done.
                         if let Some(message) = stream_error {
-                            let _ = app.emit(
-                                channel,
-                                StreamEvent::Error {
-                                    message: format!("OpenAI stream stopped mid-reply: {message}"),
-                                },
-                            );
+                            let message = stopped_mid_reply(dialect, &message);
+                            let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
                             registry.finish_own(stream_id, cancel);
-                            return Err(anyhow!("openai stream error: {message}"));
+                            return Err(anyhow!(message));
                         }
                         if finished {
                             // Fold this turn's reported usage into the
@@ -1348,6 +1345,17 @@ fn request_failed(dialect: Dialect, e: &reqwest::Error) -> String {
     match dialect {
         Dialect::Lemonade => format!("The built-in engine stopped answering ({e}). It restarts on its own; try again in a moment."),
         Dialect::Generic => format!("OpenAI request failed: {e}"),
+    }
+}
+
+/// What an error frame partway through a reply says.
+fn stopped_mid_reply(dialect: Dialect, message: &str) -> String {
+    match dialect {
+        Dialect::Lemonade => format!(
+            "The built-in engine stopped mid-reply: {}. Try again; if it happens again, try a shorter context length or a smaller model.",
+            message.trim().trim_end_matches('.')
+        ),
+        Dialect::Generic => format!("OpenAI stream stopped mid-reply: {message}"),
     }
 }
 
