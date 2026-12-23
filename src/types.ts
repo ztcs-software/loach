@@ -639,6 +639,9 @@ export interface ToolCallRecord {
   /** `write_file` only: size of the file the write replaces, or `null`
    *  when it creates one. Absent on records saved before it existed. */
   existing_bytes?: number | null;
+  /** `write_file` and `edit_file` only: the file that changes, when the path
+   *  is or goes through a link. */
+  link_target?: string;
   /** `run_skill_script` and `run_script` only: the command and folder it
    *  runs in, as the backend worked them out. Absent when the call couldn't
    *  run. */
@@ -856,6 +859,8 @@ export type StreamEvent =
       approval_required?: boolean;
       /** `write_file` only — see `ToolCallRecord.existing_bytes`. */
       existing_bytes?: number | null;
+      /** See `ToolCallRecord.link_target`. */
+      link_target?: string;
       /** `run_skill_script` and `run_script` only — see
        *  `ToolCallRecord.script_run`. */
       script_run?: ScriptRunPreview;

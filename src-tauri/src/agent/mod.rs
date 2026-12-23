@@ -426,6 +426,7 @@ async fn delegate<W: Wire>(
             arguments: call.arguments.clone(),
             approval_required: false,
             existing_bytes: None,
+            link_target: None,
             script_run: None,
             via: None,
             parent: None,

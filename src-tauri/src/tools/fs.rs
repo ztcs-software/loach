@@ -104,6 +104,8 @@ const MAX_LINE_CHARS: usize = 2_000;
 const MAX_WRITE_BYTES: usize = 1024 * 1024;
 const MAX_LIST_ENTRIES: usize = 500;
 const MAX_FIND_RESULTS: usize = 200;
+/// Patterns one `find_files` pattern may stand for, its `{a,b}` written out.
+const MAX_GLOBS: usize = 100;
 /// Directory entries `find_files` and `search_files` will look at before
 /// giving up. Bounds the wall-clock on a huge tree so the call answers with
 /// a hint instead of tripping the 20 s built-in timeout — for a search whose
@@ -1196,6 +1198,20 @@ pub fn write_target_size(root: &Path, args: &Value) -> Option<Option<u64>> {
     }
 }
 
+/// For the approval card: the file a write or an edit changes, relative to
+/// the root, when its `path` is or goes through a link. The card named the
+/// link alone.
+pub fn link_target(root: &Path, args: &Value) -> Option<String> {
+    let rel = args.get("path")?.as_str()?;
+    vet_relative(rel)
+        .ok()?
+        .ancestors()
+        .filter(|p| !p.as_os_str().is_empty())
+        .any(|p| fs::symlink_metadata(root.join(p)).is_ok_and(|m| m.file_type().is_symlink()))
+        .then(|| resolve_target(root, rel).ok())?
+        .map(|p| rel_display(root, &p))
+}
+
 /// The refusal of a `write_file` call that was to create a file, once there is
 /// one by that name after all — saved by the user, say, while the card that
 /// called it new waited for an answer. `None` when there still isn't.
@@ -1316,7 +1332,7 @@ pub fn find_files_schema() -> Value {
         "properties": {
             "pattern": {
                 "type": "string",
-                "description": "Glob pattern: `*` matches within a name, `**` matches across directories, `?` one character, `[abc]` a set."
+                "description": "Glob pattern: `*` matches within a name, `**` matches across directories, `?` one character, `[abc]` a set, `{ts,tsx}` any of these."
             },
             "path": {
                 "type": "string",
@@ -1640,6 +1656,50 @@ fn is_skipped_dir(name: &str) -> bool {
     }
 }
 
+/// `pattern` with every `{a,b}` written out — `*.{ts,tsx}` as `*.ts` and
+/// `*.tsx` — which the `glob` crate takes for the characters themselves. As
+/// in a shell, braces without a comma in them are just that.
+fn expand_braces(pattern: &str) -> Result<Vec<String>, String> {
+    let mut done = Vec::new();
+    let mut todo = vec![pattern.to_string()];
+    while let Some(p) = todo.pop() {
+        if done.len() + todo.len() >= MAX_GLOBS {
+            return Err(format!("`pattern` stands for more than {MAX_GLOBS} patterns — search for fewer at a time"));
+        }
+        match first_alternatives(&p) {
+            Some((open, parts, after)) => {
+                todo.extend(parts.iter().rev().map(|part| format!("{}{part}{}", &p[..open], &p[after..])));
+            }
+            None => done.push(p),
+        }
+    }
+    Ok(done)
+}
+
+/// The first `{…,…}` in `p`: where it opens, its alternatives, and where the
+/// text after it starts.
+fn first_alternatives(p: &str) -> Option<(usize, Vec<&str>, usize)> {
+    p.match_indices('{').find_map(|(open, _)| {
+        let (mut depth, mut from, mut parts) = (0, open + 1, Vec::new());
+        for (i, c) in p[open..].char_indices().map(|(i, c)| (open + i, c)) {
+            match c {
+                '{' => depth += 1,
+                ',' if depth == 1 => {
+                    parts.push(&p[from..i]);
+                    from = i + 1;
+                }
+                '}' if depth == 1 => {
+                    parts.push(&p[from..i]);
+                    return (parts.len() > 1).then_some((open, parts, i + 1));
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
 pub fn dispatch_find_files(root: &Path, args: &Value) -> McpCallResult {
     find_files(root, args, MAX_FIND_VISITED)
 }
@@ -1654,20 +1714,22 @@ fn find_files(root: &Path, args: &Value, max_visited: usize) -> McpCallResult {
     if pattern.is_empty() {
         return err("`pattern` must not be empty");
     }
-    let glob = match glob::Pattern::new(&pattern) {
-        Ok(g) => g,
-        Err(e) => return err(format!("invalid glob pattern: {e}")),
+    let expanded = match expand_braces(&pattern) {
+        Ok(p) => p,
+        Err(e) => return err(e),
     };
     // A bare name pattern (`*.rs`) is matched against each entry's own
     // name, so it finds files at any depth; a pattern with a `/` is matched
     // against the entry's path, where `*` stops at a separator and `**` is
-    // the way across directories.
-    let name_only = !pattern.contains('/');
-    let opts = glob::MatchOptions {
-        case_sensitive: false,
-        require_literal_separator: !name_only,
-        require_literal_leading_dot: false,
-    };
+    // the way across directories. Paths don't start with the `./` a pattern
+    // may. Both sides are lowercased: the crate ignores case in ASCII only.
+    let mut globs = Vec::with_capacity(expanded.len());
+    for p in &expanded {
+        match glob::Pattern::new(&p.trim_start_matches("./").to_lowercase()) {
+            Ok(g) => globs.push((g, !p.contains('/'))),
+            Err(e) => return err(format!("invalid glob pattern: {e}")),
+        }
+    }
 
     let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
     let base = match resolve_read(root, rel) {
@@ -1702,15 +1764,23 @@ fn find_files(root: &Path, args: &Value, max_visited: usize) -> McpCallResult {
             hit_entry_cap = true;
             break;
         }
-        let hit = if name_only {
-            glob.matches_with(&entry.file_name().to_string_lossy(), opts)
-        } else {
-            // Relative to the workspace root, as the description says — or
-            // to `path`, since a model searching inside `src` often writes
-            // the pattern relative to that.
-            glob.matches_with(&rel_display(root, entry.path()), opts)
-                || glob.matches_with(&rel_display(&base, entry.path()), opts)
-        };
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        // Relative to the workspace root, as the description says — or to
+        // `path`, since a model searching inside `src` often writes the
+        // pattern relative to that.
+        let paths = [root, &base].map(|from| rel_display(from, entry.path()).to_lowercase());
+        let hit = globs.iter().any(|(glob, name_only)| {
+            let opts = glob::MatchOptions {
+                case_sensitive: true,
+                require_literal_separator: !name_only,
+                require_literal_leading_dot: false,
+            };
+            if *name_only {
+                glob.matches_with(&name, opts)
+            } else {
+                paths.iter().any(|p| glob.matches_with(p, opts))
+            }
+        });
         if hit {
             let mut shown = rel_display(root, entry.path());
             if entry.file_type().is_dir() {
@@ -1907,10 +1977,10 @@ pub fn dispatch_search_files(root: &Path, args: &Value) -> McpCallResult {
     let Some(pattern) = args.get("pattern").and_then(|v| v.as_str()) else {
         return err("missing required `pattern` argument (string)");
     };
-    let case_sensitive = args
-        .get("case_sensitive")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let case_sensitive = match super::bool_arg(args, "case_sensitive", false) {
+        Ok(b) => b,
+        Err(e) => return err(e),
+    };
 
     // `regex` has no backtracking, so a model-supplied pattern can't blow up
     // exponentially — but it *can* compile to a huge automaton, so bound the
@@ -2146,10 +2216,10 @@ pub fn dispatch_edit_file(root: &Path, args: &Value) -> McpCallResult {
             new_text.len()
         ));
     }
-    let replace_all = args
-        .get("replace_all")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let replace_all = match super::bool_arg(args, "replace_all", false) {
+        Ok(b) => b,
+        Err(e) => return err(e),
+    };
 
     let path = match resolve_read(root, rel) {
         Ok(p) => p,
@@ -3392,6 +3462,30 @@ mod tests {
         assert!(bad.content_text.contains("invalid glob"));
     }
 
+    /// Each of these found nothing: the `glob` crate has no `{a,b}`, paths
+    /// here don't start with `./`, and it ignores case in ASCII only.
+    #[test]
+    fn find_files_takes_braces_a_leading_dot_and_any_alphabet() {
+        let (_d, root) = workspace();
+        fs::create_dir(root.join("src/util")).unwrap();
+        for f in ["src/a.ts", "src/b.tsx", "src/util/c.ts", "Żółw.txt", "x{1}.txt"] {
+            fs::write(root.join(f), "x").unwrap();
+        }
+        let found = |pattern: &str| {
+            let r = dispatch_find_files(&root, &json!({ "pattern": pattern }));
+            assert!(!r.is_error, "{pattern}: {}", r.content_text);
+            r.content_text.lines().filter(|l| l.contains('.') && !l.contains(' ')).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(found("*.{ts,tsx}"), "src/a.ts src/b.tsx src/util/c.ts");
+        assert_eq!(found("src/{*.ts,{util,none}/*.{ts,js}}"), "src/a.ts src/util/c.ts");
+        assert_eq!(found("./src/*.ts"), "src/a.ts");
+        assert_eq!(found("./*.txt"), "x{1}.txt Żółw.txt");
+        assert_eq!(found("*żÓŁ*"), "Żółw.txt");
+        assert_eq!(found("*{1}.txt"), "x{1}.txt");
+        let many = dispatch_find_files(&root, &json!({ "pattern": "{a,b}".repeat(12) }));
+        assert!(many.is_error && many.content_text.contains("more than"), "{}", many.content_text);
+    }
+
     /// A walk the entry cap cut short says so — with no match, where "no
     /// files match" would read as "not in the workspace", and with some,
     /// where it wasn't the result cap that stopped it.
@@ -3982,6 +4076,42 @@ mod tests {
         assert!(!planted.exists(), "a file was created outside the workspace");
         assert!(!planted_dir.exists(), "a directory was created outside the workspace");
         assert!(root.join("README.md").exists());
+    }
+
+    /// The card for a write through a link named the link, not the file that
+    /// changes.
+    #[test]
+    fn a_write_through_a_link_names_the_file_it_changes() {
+        let (_d, root) = workspace();
+        let target = |path: &str| link_target(&root, &json!({ "path": path }));
+        assert_eq!(target("README.md"), None);
+        assert_eq!(target("readme.MD"), None, "another case is no link");
+        assert_eq!(target("new/file.txt"), None);
+        if !try_symlink(&root.join("README.md"), &root.join("alias.md"), false)
+            || !try_symlink(&root.join("src"), &root.join("srclink"), true)
+        {
+            return;
+        }
+        assert_eq!(target("alias.md").as_deref(), Some("README.md"));
+        assert_eq!(target("./srclink/main.rs").as_deref(), Some("src/main.rs"));
+        assert_eq!(target("srclink/new.rs").as_deref(), Some("src/new.rs"));
+    }
+
+    /// Local models write booleans as strings, and the edit was refused with
+    /// the advice to pass what they had passed.
+    #[test]
+    fn booleans_written_as_strings_count() {
+        let (_d, root) = workspace();
+        fs::write(root.join("dup.txt"), "x X x").unwrap();
+        let edit = |all: Value| {
+            dispatch_edit_file(&root, &json!({ "path": "dup.txt", "old_text": "x", "new_text": "y", "replace_all": all }))
+        };
+        assert!(edit(json!("maybe")).content_text.contains("must be true or false"));
+        assert!(edit(json!("false")).is_error);
+        assert!(!edit(json!("true")).is_error);
+        assert_eq!(fs::read_to_string(root.join("dup.txt")).unwrap(), "y X y");
+        let r = dispatch_search_files(&root, &json!({ "pattern": "y x", "path": "dup.txt", "case_sensitive": "true" }));
+        assert!(r.content_text.contains("No matches"), "{}", r.content_text);
     }
 
     /// `delete_file` on a link used to canonicalize it first and delete the

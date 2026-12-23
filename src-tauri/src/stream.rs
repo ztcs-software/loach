@@ -149,6 +149,9 @@ pub enum StreamEvent {
     /// of the file the write would replace, or `null` when it would create
     /// one, so the approval card can say which.
     ///
+    /// `link_target` is set for the built-in `write_file` and `edit_file`
+    /// only: the file that changes, when `path` goes through a link.
+    ///
     /// `script_run` is set for `run_skill_script` and `run_script` only: the
     /// command as it will run and the folder it runs in, so the card shows
     /// the real command rather than the model's arguments.
@@ -166,8 +169,10 @@ pub enum StreamEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         existing_bytes: Option<Option<u64>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        // Boxed: a preview is most of this variant's size, and every event
-        // was as big as the largest one.
+        link_target: Option<Box<std::path::PathBuf>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        // Boxed, as is the path above: a preview is most of this variant's
+        // size, and every event was as big as the largest one.
         script_run: Option<Box<crate::skills::script::Preview>>,
         /// The sub-agent that made the call (`delegate`), by name — its
         /// card says so, and the call stays out of what later messages
@@ -455,6 +460,7 @@ mod tests {
             arguments: serde_json::json!({}),
             approval_required: false,
             existing_bytes: None,
+            link_target: None,
             script_run: None,
             via: parent.map(|_| "Reader".to_string()),
             parent: parent.map(str::to_owned),

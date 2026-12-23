@@ -92,8 +92,9 @@ pub const TOOL_NAME: &str = "calculate";
 /// parser rejects it, which the model then has to recover from.
 pub fn tool_description() -> &'static str {
     "Evaluate a mathematical expression and return the numeric result. \
-     Prefer this over computing arithmetic in your head — it is exact and \
-     deterministic. Supports + - * / ^ % parentheses; functions sin, cos, \
+     Prefer this over computing arithmetic in your head. Whole-number \
+     results come in full up to 9007199254740991; any other result is \
+     rounded to 12 significant digits. Supports + - * / ^ % parentheses; functions sin, cos, \
      tan, asin, acos, atan, sinh, cosh, tanh, sqrt, exp, ln, log (base e), \
      log10, abs, floor, ceil, round, signum; constants pi and e. Trig \
      functions take radians. Use `*` for multiplication explicitly; \
@@ -329,10 +330,10 @@ pub(super) fn format_number(value: f64) -> String {
 
 /// `value` to so many significant digits.
 pub(super) fn format_digits(value: f64, digits: i32) -> String {
-    // Integer-valued floats render as integers. The 1e15 guard keeps us
-    // inside the range where f64 can represent every integer exactly —
-    // beyond that, displaying as "integer" would be a lie.
-    if value.fract() == 0.0 && value.abs() < 1e15 {
+    // Integer-valued floats render as integers, inside the range where f64
+    // can represent every integer exactly (below 2^53) — beyond that,
+    // displaying as "integer" would be a lie.
+    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
         return format!("{}", value as i64);
     }
     // Default Display gives ~17 significant digits for round-trippability.
@@ -553,7 +554,9 @@ mod tests {
         assert_eq!(format_number(123456.789), "123456.789");
         assert_eq!(format_number(1234567890123.5), "1.23456789012e12");
         assert_eq!(format_number(-9.99999999999999), "-10");
-        assert_eq!(format_number(1e15), "1e15");
+        assert_eq!(format_number(94_906_265.0 * 94_906_265.0), "9007199136250225");
+        assert_eq!(format_number(-9_007_199_254_740_991.0), "-9007199254740991");
+        assert_eq!(format_number(9_007_199_254_740_992.0), "9.00719925474e15");
     }
 
     /// The rewrites are textual, so they must leave non-ASCII identifiers and

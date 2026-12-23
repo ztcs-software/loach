@@ -23,9 +23,10 @@ pub fn tool_description() -> &'static str {
      within `cidr`. Both IPv4 and IPv6 supported. Family mismatches \
      return `false` (an IPv4 address never matches an IPv6 prefix). \
      `subnet_info` — given a `cidr`, return the network address, \
-     broadcast (IPv4 only), first/last usable host, prefix length, and \
-     total host count. Host count is the address range size; for IPv4 /31 \
-     and /32 (and IPv6 in general) every address is treated as usable."
+     broadcast (IPv4 only), first/last usable host, prefix length, \
+     netmask, and `host_count`: the usable hosts, so an IPv4 range's size \
+     less its network and broadcast addresses (a /24 has 254). For IPv4 \
+     /31 and /32 (and IPv6 in general) every address is treated as usable."
 }
 
 pub fn input_schema() -> Value {

@@ -212,6 +212,14 @@ mod tests {
         assert_eq!(sorted("v1.10\nv1.9\nv1\n0", json!({"reverse": true})), "v1.10\nv1.9\nv1\n0");
     }
 
+    /// Lines that differ only in spaces tied, and one could sit between two
+    /// identical ones.
+    #[test]
+    fn natural_sort_puts_identical_lines_together() {
+        let r = dispatch(&json!({"input": "file1\nfile1 \nfile1\nfile01\nfile1", "mode": "natural", "unique": true}));
+        assert_eq!(r.content_text, "file01\nfile1\nfile1 ");
+    }
+
     /// As f64s these three are one number, and `unique` kept one of them.
     #[test]
     fn numeric_sort_tells_long_whole_numbers_apart() {

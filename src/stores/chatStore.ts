@@ -2485,6 +2485,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             is_error: false,
             ...(ev.approval_required ? { awaiting_approval: true } : {}),
             ...(ev.existing_bytes !== undefined ? { existing_bytes: ev.existing_bytes } : {}),
+            ...(ev.link_target ? { link_target: ev.link_target } : {}),
             ...(ev.script_run ? { script_run: ev.script_run } : {}),
             ...(ev.via ? { via: ev.via } : {}),
             ...(ev.parent ? { parent: ev.parent } : {}),

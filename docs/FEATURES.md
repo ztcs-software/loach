@@ -1647,12 +1647,14 @@ disk — inside a folder you pick. None of them is offered inside Private
 Chat (§2.8).
 
 - **calculate** — evaluate arithmetic, trig, functions, and constants;
-  results carry 12 significant digits (as do **unit_convert**'s).
+  results carry 12 significant digits (as do **unit_convert**'s), and
+  whole numbers up to about 9 quadrillion every digit.
 - **datetime** — parse, format, and do arithmetic on dates/times, with
   timezone conversion (a time without an offset is read in the zone the
   model names, UTC by default) and business-day counting. Differences
   count whole periods elapsed — a year only once the same date comes
-  round — and days as wall-clock days in the chosen zone.
+  round — and days as wall-clock days in the chosen zone, or without one
+  on the offset each time is written with.
 - **count** — count characters (Unicode scalar values), user-perceived
   characters (graphemes — an emoji with a skin tone, a flag or an accented
   letter counts once), bytes, words, lines, or substring hits.
@@ -1665,16 +1667,17 @@ Chat (§2.8).
   invisible characters in a text. It was **base64** up to 1.8; its switch
   and the agents that use it carry over.
 - **json** — validate, pretty-print, or pull values out by JSON Pointer,
-  keeping object keys in their original order.
+  keeping object keys in their original order. A key repeated in one
+  object is pointed out, since only its last value is kept.
 - **unit_convert** — convert between units across nine categories (length,
   mass, volume, speed, time, area, energy, pressure, temperature).
-- **diff_text** — unified diff between two strings, by line, word, or
-  character.
+- **diff_text** — unified diff between two strings by line, or the text
+  with its changes marked in place by word or character.
 - **sort** — sort lines (lexical, natural, or numeric; reverse / unique).
   Natural puts `Chapter 08` between 7 and 9, and long ids keep every digit.
 - **ip** — CIDR membership checks and subnet info.
 - **regex** — find every match with its line, column and groups (the first
-  200 listed), replace with `$1` / `${name}` (a group the pattern doesn't
+  200 listed, fewer when they're very long), replace with `$1` / `${name}` (a group the pattern doesn't
   have is an error), or split. No look-around or
   backreferences: the engine never backtracks, and the tool says so when a
   pattern uses one.
@@ -1696,7 +1699,8 @@ Chat (§2.8).
   Excel workbooks have to be saved as CSV first. A table that's only in the
   chat is written out again into the call, so a long one is better kept in
   a file.
-- **random** — whole numbers in a range, dice (`2d6+3`), shuffles, picks
+- **random** — whole numbers in a range, dice (`2d6+3`, as many rolls as
+  asked for), shuffles, picks
   and passwords, from the system's secure generator. A password made this
   way stays in the chat, and with a cloud provider it's sent there.
 - **pdf** — generate a downloadable PDF from a structured spec (headings,
@@ -1763,7 +1767,7 @@ that would actually change.
   dependency and build directories (`node_modules`, `target`, `.git`, …)
   shown but not descended into, and links marked rather than followed.
 - **find_files** — locate files by name with a glob (`*.rs` anywhere,
-  `src/**/*.test.ts` by path).
+  `src/**/*.test.ts` by path, `*.{ts,tsx}` for either), ignoring case.
 - **read_file** — contents with line numbers, paged for long files.
 - **search_files** — regex search across contents, with file and line.
 - **write_file** — create a file or replace one whole.
@@ -1795,7 +1799,8 @@ arguments: the contents of a write — saying whether it creates a new file
 or replaces an existing one, and how big that one is; a new file isn't
 written if one by that name has appeared before you answer — a `-`/`+` diff for
 an edit, `from → to` for a move, and a red warning for a deletion. The
-path is shown in full. In a diff, runs of unchanged lines are folded down
+path is shown in full, and for a write or an edit whose path goes through
+a link, so is the file that really changes. In a diff, runs of unchanged lines are folded down
 to three lines of context around each change, and when an edit adds or
 removes the line break at the end of its text, the line is marked *no line
 break after this* — without one, the file's next line joins it. A long

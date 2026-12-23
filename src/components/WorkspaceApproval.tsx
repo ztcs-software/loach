@@ -46,15 +46,22 @@ const MAX_DIFF_LINES = 400;
  *  the call, and the JSON view shows why). `existingBytes` is the backend's
  *  word on what a `write_file` replaces (`ToolCallRecord.existing_bytes`),
  *  `scriptRun` the command a `run_skill_script` or `run_script` runs
- *  (`ToolCallRecord.script_run`). */
+ *  (`ToolCallRecord.script_run`), `linkTarget` the file a write or an edit
+ *  changes through a link (`ToolCallRecord.link_target`). */
 export function workspaceApproval(
   tool: string,
   args: unknown,
   existingBytes?: number | null,
   scriptRun?: ScriptRunPreview,
+  linkTarget?: string,
 ): WorkspaceApproval | null {
   const o = argsObject(args);
   if (!o) return null;
+  const throughLink = linkTarget && (
+    <p className="mt-1.5 text-xs text-foreground/70">
+      This path goes through a link. The file that changes is <Mono>{linkTarget}</Mono>.
+    </p>
+  );
   switch (tool) {
     case "run_skill_script": {
       const skill = str(o, "skill");
@@ -109,7 +116,12 @@ export function workspaceApproval(
             write <Mono>{path}</Mono>
           </>
         ),
-        body: <WritePreview content={content} existingBytes={existingBytes} />,
+        body: (
+          <>
+            {throughLink}
+            <WritePreview content={content} existingBytes={existingBytes} />
+          </>
+        ),
         destructive: false,
       };
     }
@@ -126,8 +138,10 @@ export function workspaceApproval(
         ),
         body: (
           <>
+            {throughLink}
             <DiffPreview oldText={oldText} newText={newText} />
-            {o.replace_all === true && (
+            {/* Also as the string a local model may write, which counts. */}
+            {String(o.replace_all).trim().toLowerCase() === "true" && (
               <p className="mt-1.5 text-xs text-foreground/60">
                 Replaces <span className="font-medium">every</span> occurrence of the
                 removed text, not just the first.

@@ -167,10 +167,11 @@ pub(crate) async fn execute_tool_call(
     if builtin && tool_name == crate::tools::ask_user::TOOL_NAME {
         return ask_user(ctx, call_id, tool_def, args).await;
     }
-    let (existing_bytes, in_git_dir) = match ctx.workspace_root {
+    let (existing_bytes, link_target, in_git_dir) = match ctx.workspace_root {
         Some(root) if builtin && crate::tools::fs::requires_approval(tool_name) => {
             let (root, args) = (root.to_path_buf(), args.clone());
             let is_write = tool_name == crate::tools::fs::WRITE_FILE;
+            let is_edit = tool_name == crate::tools::fs::EDIT_FILE;
             let skill_dirs: Vec<std::path::PathBuf> = tauri::Manager::try_state::<crate::AppState>(ctx.app)
                 .map(|s| s.skill_roots.dirs().map(|d| d.to_path_buf()).collect())
                 .unwrap_or_default();
@@ -178,17 +179,20 @@ pub(crate) async fn execute_tool_call(
                 let size = is_write
                     .then(|| crate::tools::fs::write_target_size(&root, &args))
                     .flatten();
+                let link_target = (is_write || is_edit)
+                    .then(|| crate::tools::fs::link_target(&root, &args))
+                    .flatten();
                 let always_ask = crate::tools::fs::touches_git_dir(&root, &args)
                     || crate::tools::fs::touches_instructions(&root, &args, &skill_dirs);
-                (size, always_ask)
+                (size, link_target, always_ask)
             });
             select! {
                 biased;
                 _ = ctx.cancel.notified() => return None,
-                r = probe => r.unwrap_or((None, false)),
+                r = probe => r.unwrap_or((None, None, false)),
             }
         }
-        _ => (None, false),
+        _ => (None, None, false),
     };
     // A script's card shows the command Loach will actually run, and where,
     // worked out by the same code that will run it.
@@ -263,6 +267,7 @@ pub(crate) async fn execute_tool_call(
             arguments: args.clone(),
             approval_required,
             existing_bytes,
+            link_target: link_target.map(|p| Box::new(p.into())),
             script_run: script_run.clone().map(Box::new),
             via: ctx.via.map(str::to_owned),
             parent: ctx.parent.map(str::to_owned),
@@ -517,6 +522,7 @@ async fn ask_user(
             arguments: parked.as_ref().map_or_else(|_| args.clone(), |(shown, _)| shown.clone()),
             approval_required: parked.is_ok(),
             existing_bytes: None,
+            link_target: None,
             script_run: None,
             via: ctx.via.map(str::to_owned),
             parent: ctx.parent.map(str::to_owned),
@@ -657,6 +663,7 @@ pub(crate) fn emit_unknown_tool_call(
             arguments,
             approval_required: false,
             existing_bytes: None,
+            link_target: None,
             script_run: None,
             via: via.map(str::to_owned),
             parent: parent.map(str::to_owned),

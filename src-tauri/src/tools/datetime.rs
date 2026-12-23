@@ -11,6 +11,8 @@
 //! confident-but-wrong answers without the user having to wire up an
 //! MCP server for a single function.
 
+use std::fmt::Display;
+
 use super::{err, ok};
 use chrono::format::{Item, StrftimeItems};
 use chrono::{
@@ -59,7 +61,7 @@ pub fn tool_description() -> &'static str {
      is earlier; `years` / `months` count a period once the same day of \
      the month comes round, or the last day of a shorter month — Jan 31 → \
      Feb 28 is 1 month, Jan 15 → Feb 14 is 0 — and `days` / `weeks` count \
-     wall-clock days in `timezone`, like `add`), \
+     wall-clock days, like `add`), \
      `tz_convert` (convert a datetime to the target `timezone`, DST-aware; \
      an input without offset is read in `source_timezone`, default UTC), \
      `weekday` (weekday name for a date), \
@@ -90,7 +92,7 @@ pub fn input_schema() -> Value {
             "input": { "type": "string", "description": "Datetime string. Used by parse, format, add, tz_convert, weekday, business_days_from." },
             "from": { "type": "string", "description": "Source datetime for `diff`." },
             "to": { "type": "string", "description": "Target datetime for `diff`." },
-            "timezone": { "type": "string", "description": "IANA timezone. For `now`, `parse`, `format`, `weekday`, `add`: the display tz and the tz a naïve input is interpreted in. For `tz_convert`: the target tz. When it's absent, `format`, `weekday` and `business_days_from` read an input that carries an offset (`+01:00`) on that offset, and everything else is UTC." },
+            "timezone": { "type": "string", "description": "IANA timezone. For `now`, `parse`, `format`, `weekday`, `add`: the display tz and the tz a naïve input is interpreted in. For `tz_convert`: the target tz. When it's absent, `format`, `add`, `diff`, `weekday` and `business_days_from` read an input that carries an offset (`+01:00`) on that offset, and everything else is UTC." },
             "source_timezone": { "type": "string", "description": "IANA timezone a naïve `input` is interpreted in for `tz_convert`. Defaults to UTC; ignored when `input` carries an offset." },
             "unit": {
                 "type": "string",
@@ -244,11 +246,16 @@ fn op_add(args: &Value) -> McpCallResult {
         Ok(dt) => dt,
         Err(e) => return err(e),
     };
-    let shifted = match add_unit(start, &tz, unit, amount) {
-        Ok(dt) => dt,
-        Err(e) => return err(e),
+    // On the input's own offset, when it has one: in UTC, a month after
+    // `2026-01-31T00:30:00+01:00` was March 1 there.
+    let shifted = match own_offset(args, input) {
+        Some(offset) => add_unit(start, &offset, unit, amount).map(|dt| dt.with_timezone(&offset).to_rfc3339()),
+        None => add_unit(start, &tz, unit, amount).map(|dt| dt.with_timezone(&tz).to_rfc3339()),
     };
-    ok(shifted.with_timezone(&tz).to_rfc3339())
+    match shifted {
+        Ok(text) => ok(text),
+        Err(e) => err(e),
+    }
 }
 
 fn op_diff(args: &Value) -> McpCallResult {
@@ -280,7 +287,10 @@ fn op_diff(args: &Value) -> McpCallResult {
         // A date alone counts from its midnight, also where the clocks skipped
         // that one (`start_of_day`): from 01:00 the next day was no day away.
         NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
-            .map_or_else(|_| dt.with_timezone(&tz).naive_local(), |date| date.and_time(chrono::NaiveTime::MIN))
+            .map_or_else(
+                |_| calendar_view(dt, &tz, own_offset(args, text)).naive_local(),
+                |date| date.and_time(chrono::NaiveTime::MIN),
+            )
     };
     match diff_unit((from_dt, clock(from, from_dt)), (to_dt, clock(to, to_dt)), unit) {
         Ok(n) => ok(n.to_string()),
@@ -458,7 +468,7 @@ fn resolve_tz(name: Option<&str>) -> Result<Tz, String> {
 /// Duration-ish units (hours, minutes, seconds) add to the absolute
 /// instant — `+2h` is exactly two hours of elapsed time, which may shift
 /// the wall clock if it crosses a DST transition.
-fn add_unit(start: DateTime<Utc>, tz: &Tz, unit: &str, amount: i64) -> Result<DateTime<Utc>, String> {
+fn add_unit<Z: TimeZone + Display>(start: DateTime<Utc>, tz: &Z, unit: &str, amount: i64) -> Result<DateTime<Utc>, String> {
     let neg = amount < 0;
     let mag = amount.unsigned_abs();
     let local = start.with_timezone(tz);
@@ -505,7 +515,7 @@ fn add_unit(start: DateTime<Utc>, tz: &Tz, unit: &str, amount: i64) -> Result<Da
 /// one the spring-forward skips is an error that says so. chrono's own
 /// `DateTime::checked_add_*` give up on both, which surfaced as a
 /// misleading "outside chrono's supported range".
-fn shifted_to_utc(naive: NaiveDateTime, tz: &Tz) -> Result<DateTime<Utc>, String> {
+fn shifted_to_utc<Z: TimeZone + Display>(naive: NaiveDateTime, tz: &Z) -> Result<DateTime<Utc>, String> {
     match tz.from_local_datetime(&naive) {
         LocalResult::Single(dt) => Ok(dt.with_timezone(&Utc)),
         LocalResult::Ambiguous(early, _) => Ok(early.with_timezone(&Utc)),
@@ -515,7 +525,12 @@ fn shifted_to_utc(naive: NaiveDateTime, tz: &Tz) -> Result<DateTime<Utc>, String
     }
 }
 
-fn apply_months_local(local: DateTime<Tz>, tz: &Tz, months: u32, neg: bool) -> Result<DateTime<Utc>, String> {
+fn apply_months_local<Z: TimeZone + Display>(
+    local: DateTime<Z>,
+    tz: &Z,
+    months: u32,
+    neg: bool,
+) -> Result<DateTime<Utc>, String> {
     let m = Months::new(months);
     let naive = local.naive_local();
     let out = if neg {
@@ -527,7 +542,12 @@ fn apply_months_local(local: DateTime<Tz>, tz: &Tz, months: u32, neg: bool) -> R
     shifted_to_utc(shifted, tz)
 }
 
-fn apply_days_local(local: DateTime<Tz>, tz: &Tz, days: u64, neg: bool) -> Result<DateTime<Utc>, String> {
+fn apply_days_local<Z: TimeZone + Display>(
+    local: DateTime<Z>,
+    tz: &Z,
+    days: u64,
+    neg: bool,
+) -> Result<DateTime<Utc>, String> {
     let d = Days::new(days);
     let naive = local.naive_local();
     let out = if neg {
@@ -696,6 +716,29 @@ mod tests {
 
     /// With no `timezone`, an input's own offset decides its calendar date:
     /// 00:30 on Monday in Warsaw is still Sunday in UTC (B6-05).
+    /// Counted in UTC, whose date is another one near midnight, these came
+    /// out a day or a month off.
+    #[test]
+    fn add_and_diff_count_on_the_inputs_own_offset() {
+        let add = |input: &str, unit: &str| {
+            dispatch(&json!({"op": "add", "input": input, "unit": unit, "amount": 1})).content_text
+        };
+        assert_eq!(add("2026-01-31T00:30:00+01:00", "months"), "2026-02-28T00:30:00+01:00");
+        assert_eq!(add("2026-05-29T21:00:00-04:00", "business_days"), "2026-06-01T21:00:00-04:00");
+        assert_eq!(add("2026-05-29T21:00:00-04:00", "hours"), "2026-05-29T22:00:00-04:00");
+        let diff = |from: &str, to: &str, unit: &str| {
+            dispatch(&json!({"op": "diff", "from": from, "to": to, "unit": unit})).content_text
+        };
+        assert_eq!(diff("2026-05-29T21:00:00-04:00", "2026-06-01T21:00:00-04:00", "business_days"), "1");
+        assert_eq!(diff("2026-01-31T00:30:00+01:00", "2026-02-28T00:30:00+01:00", "months"), "1");
+        // The clocks changed in between: each on its own.
+        assert_eq!(diff("2026-03-01T00:30:00+01:00", "2026-04-01T00:30:00+02:00", "days"), "31");
+        assert_eq!(diff("2026-03-01T00:30:00+01:00", "2026-04-01T00:30:00+02:00", "hours"), "743");
+        // A `timezone` still decides.
+        let r = dispatch(&json!({"op": "add", "input": "2026-01-31T00:30:00+01:00", "unit": "months", "amount": 1, "timezone": "UTC"}));
+        assert_eq!(r.content_text, "2026-02-28T23:30:00+00:00");
+    }
+
     #[test]
     fn calendar_ops_read_the_inputs_own_offset() {
         let input = "2026-11-16T00:30:00+01:00";

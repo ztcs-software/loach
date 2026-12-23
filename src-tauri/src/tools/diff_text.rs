@@ -40,10 +40,11 @@ pub fn tool_description() -> &'static str {
      Modes: `line` (default — diff by line, suitable for code and config), \
      `word` (diff by whitespace-separated word, suitable for prose), \
      `char` (diff by Unicode character, suitable for short strings). \
-     The output is unified-diff text with `-` for `a`-only, `+` for \
-     `b`-only, ` ` for shared. `context` controls the number of \
+     `line` gives unified-diff text with `-` for `a`-only, `+` for \
+     `b`-only, ` ` for shared; its `context` controls the number of \
      surrounding context lines (default 3, set to a large number to \
-     show the whole file)."
+     show the whole file). `word` and `char` give the whole text with the \
+     changes marked in place: `[-only in a-]`, `[+only in b+]`."
 }
 
 pub fn input_schema() -> Value {

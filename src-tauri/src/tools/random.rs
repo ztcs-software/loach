@@ -75,7 +75,10 @@ fn run(args: &Value) -> Result<String, String> {
     let count = count as usize;
     match str_arg(args, "op")?.unwrap_or("number") {
         "number" => numbers(int_arg(args, "min", 1)?, int_arg(args, "max", 100)?, count, bool_arg(args, "unique", false)?),
-        "dice" => roll(args.get("dice").and_then(Value::as_str).ok_or("`dice` needs a `dice` argument, like `2d6+3`")?),
+        "dice" => {
+            let dice = args.get("dice").and_then(Value::as_str).ok_or("`dice` needs a `dice` argument, like `2d6+3`")?;
+            Ok((0..count).map(|_| roll(dice)).collect::<Result<Vec<_>, _>>()?.join("\n"))
+        }
         "shuffle" => {
             let mut items = items(args)?;
             items.shuffle(&mut rand::rng());
@@ -216,6 +219,13 @@ mod tests {
         let text = call(json!({"min": 1, "max": 100, "count": 100, "unique": true}));
         assert_eq!(text.lines().collect::<HashSet<_>>().len(), 100);
         assert!(dispatch(&json!({"min": 1, "max": 3, "count": 4, "unique": true})).is_error);
+    }
+
+    /// `count` was ignored, and six rolls came back as one.
+    #[test]
+    fn dice_roll_as_often_as_asked() {
+        let text = call(json!({"op": "dice", "dice": "4d6", "count": 6}));
+        assert_eq!(text.lines().filter(|l| l.starts_with("4d6: rolled ")).count(), 6, "{text}");
     }
 
     #[test]

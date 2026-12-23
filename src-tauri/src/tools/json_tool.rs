@@ -9,7 +9,10 @@
 //! another crate. Syntax: `/foo/bar/0` — leading slash, slash-separated,
 //! integer indices for arrays. Documented in the description.
 
+use std::collections::HashSet;
+
 use super::{err, ok};
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Value};
 
 use crate::mcp::McpCallResult;
@@ -60,6 +63,100 @@ fn pretty(value: &Value, indent: usize) -> Result<String, String> {
     }
 }
 
+/// `input` parsed, or why it can't be. Values nested past serde_json's 128
+/// levels, and numbers past an f64's range, are still valid JSON: that's this
+/// tool's limit, and it said the JSON was invalid.
+fn parse(input: &str) -> Result<Value, String> {
+    serde_json::from_str(input).map_err(|e| match validate(input) {
+        Ok(()) => format!("this is valid JSON, but past what this tool can read: {e}"),
+        Err(invalid) => invalid,
+    })
+}
+
+fn validate(input: &str) -> Result<(), String> {
+    serde_json::from_str::<IgnoredAny>(input)
+        .map(|_| ())
+        .map_err(|e| format!("invalid JSON at line {} column {}: {e}", e.line(), e.column()))
+}
+
+/// Repeated keys a note names. The rest are counted.
+const MAX_NAMED_KEYS: usize = 5;
+
+/// What to say about keys an object in `input` has more than once, whose
+/// earlier values were dropped without a word. `None` when there are none.
+fn repeated_keys(input: &str) -> Option<String> {
+    let mut keys = Vec::new();
+    // Stops at what `parse` can't read either; what it saw by then counts.
+    let _ = Repeats(&mut keys).deserialize(&mut serde_json::Deserializer::from_str(input));
+    let named = keys.iter().take(MAX_NAMED_KEYS).map(|k| Value::from(k.as_str()).to_string()).collect::<Vec<_>>();
+    let more = keys.len().saturating_sub(MAX_NAMED_KEYS);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    (!named.is_empty()).then(|| {
+        format!("the same object has a key more than once ({}{more}), and only the last value counts", named.join(", "))
+    })
+}
+
+/// Collects the keys that repeat within one object, each once.
+struct Repeats<'a>(&'a mut Vec<String>);
+
+impl<'de> DeserializeSeed<'de> for Repeats<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Repeats<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element_seed(Repeats(self.0))?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut seen = HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            map.next_value_seed(Repeats(self.0))?;
+            if let Some(key) = seen.replace(key) {
+                if !self.0.contains(&key) {
+                    self.0.push(key);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn tool_description() -> &'static str {
     "Validate, pretty-print, or extract a value from JSON. Use this when \
      you're unsure whether a string is valid JSON, when you need a clean \
@@ -72,7 +169,8 @@ pub fn tool_description() -> &'static str {
      arrays, `~1` escapes `/`, `~0` escapes `~`). `format` and `extract` \
      keep key order but re-write numbers as 64-bit values: an integer \
      beyond the 64-bit range, or a decimal with more than ~17 significant \
-     digits, comes back rounded."
+     digits, comes back rounded. A key repeated in one object is pointed \
+     out: only its last value is kept."
 }
 
 pub fn input_schema() -> Value {
@@ -105,15 +203,20 @@ pub fn dispatch(args: &Value) -> McpCallResult {
         Some(s) => s,
         None => return err("missing required `op` argument"),
     };
+    // Ahead of the output: the model's copy of a long one is cut at the end.
+    let noted = |out: String| match repeated_keys(input) {
+        Some(note) => ok(format!("Note: {note}.\n\n{out}")),
+        None => ok(out),
+    };
     match op {
-        "validate" => match serde_json::from_str::<Value>(input) {
-            Ok(_) => ok("valid"),
-            Err(e) => err(format!("invalid JSON at line {} column {}: {e}", e.line(), e.column())),
+        "validate" => match validate(input) {
+            Ok(()) => ok(repeated_keys(input).map_or_else(|| "valid".to_string(), |note| format!("valid, but {note}"))),
+            Err(e) => err(e),
         },
         "format" => {
-            let parsed: Value = match serde_json::from_str(input) {
+            let parsed = match parse(input) {
                 Ok(v) => v,
-                Err(e) => return err(format!("invalid JSON at line {} column {}: {e}", e.line(), e.column())),
+                Err(e) => return err(e),
             };
             // Clamp at the schema's documented max of 8. The schema declares
             // `maximum: 8` but Tauri does not enforce JSON-Schema at the IPC
@@ -126,7 +229,7 @@ pub fn dispatch(args: &Value) -> McpCallResult {
                 Err(e) => return err(e),
             };
             match pretty(&parsed, indent as usize) {
-                Ok(out) => ok(out),
+                Ok(out) => noted(out),
                 Err(e) => err(e),
             }
         }
@@ -135,9 +238,9 @@ pub fn dispatch(args: &Value) -> McpCallResult {
                 Some(s) => s,
                 None => return err("missing required `path` argument for extract"),
             };
-            let parsed: Value = match serde_json::from_str(input) {
+            let parsed = match parse(input) {
                 Ok(v) => v,
-                Err(e) => return err(format!("invalid JSON at line {} column {}: {e}", e.line(), e.column())),
+                Err(e) => return err(e),
             };
             // A pointer starts with `/`; `users/0/name` is one with the slash
             // forgotten, so read it as meant rather than report it missing.
@@ -148,7 +251,7 @@ pub fn dispatch(args: &Value) -> McpCallResult {
             };
             match parsed.pointer(&pointer) {
                 Some(v) => match pretty(v, 2) {
-                    Ok(out) => ok(out),
+                    Ok(out) => noted(out),
                     Err(e) => err(e),
                 },
                 // JSONPath (`$.users[0].name`) finds nothing as a pointer, and
@@ -174,6 +277,33 @@ mod tests {
         let r = dispatch(&json!({"input": r#"{"a":1}"#, "op": "validate"}));
         assert!(!r.is_error);
         assert_eq!(r.content_text, "valid");
+    }
+
+    /// All three are valid JSON, and were called invalid.
+    #[test]
+    fn json_past_the_parsers_limits_is_still_valid() {
+        let deep = |levels: usize| format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+        for input in [deep(128), deep(100_000), r#"{"a":1e400}"#.to_string()] {
+            assert_eq!(dispatch(&json!({"input": input, "op": "validate"})).content_text, "valid");
+            let r = dispatch(&json!({"input": input, "op": "format"}));
+            assert!(r.is_error && r.content_text.starts_with("this is valid JSON, but"), "{}", r.content_text);
+        }
+        let r = dispatch(&json!({"input": format!("{}x", deep(128)), "op": "extract", "path": ""}));
+        assert!(r.content_text.starts_with("invalid JSON at line 1 column 257"), "{}", r.content_text);
+    }
+
+    /// `format` dropped all but the last without a word.
+    #[test]
+    fn repeated_keys_are_pointed_out() {
+        let run = |input: &str, op: &str| dispatch(&json!({"input": input, "op": op, "path": "/a"})).content_text;
+        let twice = r#"{"a":1,"b":[{"c":1,"c":2,"c":3}],"a":2}"#;
+        let note = r#"the same object has a key more than once ("c", "a"), and only the last value counts"#;
+        assert_eq!(run(twice, "validate"), format!("valid, but {note}"));
+        assert!(run(twice, "format").starts_with(&format!("Note: {note}.\n\n{{\n  \"a\": 2,")));
+        assert_eq!(run(twice, "extract"), format!("Note: {note}.\n\n2"));
+        assert_eq!(run(r#"[{"a":1},{"a":{"a":2}}]"#, "validate"), "valid");
+        let many = (0..7).map(|i| format!(r#""k{i}":0,"k{i}":0"#)).collect::<Vec<_>>().join(",");
+        assert!(run(&format!("{{{many}}}"), "validate").contains(r#""k4" and 2 more)"#));
     }
 
     #[test]

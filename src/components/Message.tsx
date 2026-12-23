@@ -206,7 +206,7 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
   // painted red so they never blend in with the amber of an edit.
   const builtin = call.server_id === BUILTIN_SERVER_ID;
   const preview = builtin
-    ? workspaceApproval(tool, call.arguments, call.existing_bytes, call.script_run)
+    ? workspaceApproval(tool, call.arguments, call.existing_bytes, call.script_run, call.link_target)
     : null;
   const destructive = preview?.destructive === true;
   // A script or an unfamiliar link is asked about every time: a standing yes
@@ -431,7 +431,7 @@ function ToolCallItem({
   // approved can still be seen after the fact.
   const preview =
     call.server_id === BUILTIN_SERVER_ID
-      ? workspaceApproval(rawTool, call.arguments, call.existing_bytes, call.script_run)
+      ? workspaceApproval(rawTool, call.arguments, call.existing_bytes, call.script_run, call.link_target)
       : null;
   return (
     <div

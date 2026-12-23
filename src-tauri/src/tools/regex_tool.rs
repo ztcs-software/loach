@@ -21,7 +21,10 @@ const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_PATTERN_CHARS: usize = 2_000;
 /// Matches `find` lists, and pieces `split` returns. The rest are counted.
 const MAX_LISTED: usize = 200;
-/// `replace` can grow its input without limit (`$0$0$0…`).
+/// Characters of one match or group `find` shows.
+const MAX_SHOWN_CHARS: usize = 10_000;
+/// `replace` can grow its input without limit (`$0$0$0…`), and so can `find`
+/// when groups hold one another.
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -139,14 +142,22 @@ fn quoted(text: &str) -> String {
     Value::from(text).to_string()
 }
 
+/// [`quoted`], or the start of a long `text`.
+fn shown(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((at, _)) => format!("{} (its first {MAX_SHOWN_CHARS} characters of {})", quoted(&text[..at]), text.chars().count()),
+        None => quoted(text),
+    }
+}
+
 fn find(re: &Regex, input: &str, limit: Duration) -> Result<String, String> {
     let mut listed = Vec::new();
-    let mut total = 0usize;
+    let (mut total, mut bytes) = (0usize, 0usize);
     // Line and column are counted on from the last match, not from the top.
     let (mut at, mut line, mut column) = (0, 1, 1);
     walk(re, input, limit, |caps| {
         total += 1;
-        if total > MAX_LISTED {
+        if listed.len() >= MAX_LISTED || bytes > MAX_OUTPUT_BYTES {
             return Ok(());
         }
         let whole = caps.get_match();
@@ -154,16 +165,21 @@ fn find(re: &Regex, input: &str, limit: Duration) -> Result<String, String> {
             (line, column) = if c == '\n' { (line + 1, 1) } else { (line, column + 1) };
         }
         at = whole.start();
-        let mut entry = format!("{total}. {} (line {line}, column {column})", quoted(whole.as_str()));
+        let mut entry = format!("{total}. {} (line {line}, column {column})", shown(whole.as_str()));
         for (i, name) in re.capture_names().enumerate().skip(1) {
+            if bytes + entry.len() > MAX_OUTPUT_BYTES {
+                entry.push_str("\n   the other groups are left out: the result is too long");
+                break;
+            }
             let label = name.map_or_else(|| i.to_string(), |n| format!("{i} `{n}`"));
-            let value = caps.get(i).map_or_else(|| "no match".to_string(), |m| quoted(m.as_str()));
+            let value = caps.get(i).map_or_else(|| "no match".to_string(), |m| shown(m.as_str()));
             entry.push_str(&format!("\n   group {label}: {value}"));
         }
+        bytes += entry.len();
         listed.push(entry);
         Ok(())
     })?;
-    let more = if total > MAX_LISTED { format!(", the first {MAX_LISTED} listed") } else { String::new() };
+    let more = if total > listed.len() { format!(", the first {} listed", listed.len()) } else { String::new() };
     let plural = if total == 1 { "match" } else { "matches" };
     Ok(format!("{total} {plural}{more}:\n{}", listed.join("\n")))
 }
@@ -351,6 +367,15 @@ mod tests {
         let grow = json!({"pattern": "(?s).+", "input": "a".repeat(100_000), "op": "replace", "replacement": "$0".repeat(50)});
         assert!(dispatch(&grow).content_text.contains("would be over"));
         assert!(dispatch(&json!({"pattern": r"(\w{200}){200}", "input": "a"})).is_error);
+        // 200 groups that each hold the whole line, of control characters
+        // that take six bytes each: hundreds of megabytes.
+        let line = "\u{1}".repeat(60_000);
+        let nested = format!("{}.+{}", "(".repeat(200), ")".repeat(200));
+        let found = call(json!({"pattern": nested, "input": format!("{line}\n{line}\n{line}")}));
+        assert!(found.len() < 3 * 1024 * 1024 && found.starts_with("3 matches, the first 1 listed:"), "{}", found.len());
+        assert!(found.contains("the other groups are left out"));
+        let long = call(json!({"pattern": "(?s).+", "input": "ż".repeat(10_001)}));
+        assert!(long.contains("(its first 10000 characters of 10001)"));
         let slow = run(&json!({"pattern": "a", "input": "aaa"}), Duration::ZERO);
         assert!(slow.unwrap_err().contains("too long"));
     }
