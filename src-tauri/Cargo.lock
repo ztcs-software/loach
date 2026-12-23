@@ -2727,6 +2727,7 @@ dependencies = [
  "walkdir",
  "web_atoms 0.2.6",
  "windows",
+ "x11-dl",
  "xattr",
  "zbus-secret-service-keyring-store",
  "zip",

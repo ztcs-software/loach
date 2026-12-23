@@ -589,7 +589,7 @@ pub async fn open_session_workspace(
         if !std::path::Path::new(&stored).is_dir() {
             return Err("the folder no longer exists — pick it again".to_string());
         }
-        open::that_detached(&stored).map_err(|e| format!("couldn't open the folder: {e}"))
+        crate::child_env::open_detached(&stored).map_err(|e| format!("couldn't open the folder: {e}"))
     })
     .await
     .map_err(|e| format!("open folder task panicked: {e}"))?
@@ -900,7 +900,7 @@ pub async fn skills_open_folder(state: State<'_, AppState>) -> Result<(), String
     let dir = state.skill_roots.loach_dir().to_path_buf();
     tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create the skills folder: {e}"))?;
-        open::that_detached(&dir).map_err(|e| format!("couldn't open the folder: {e}"))
+        crate::child_env::open_detached(&dir).map_err(|e| format!("couldn't open the folder: {e}"))
     })
     .await
     .map_err(|e| format!("open folder task panicked: {e}"))?
@@ -2419,7 +2419,7 @@ pub async fn engine_open_logs(state: State<'_, AppState>) -> Result<(), String> 
     let dir = state.engine.logs_dir();
     tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create the log folder: {e}"))?;
-        open::that_detached(&dir).map_err(|e| format!("couldn't open the folder: {e}"))
+        crate::child_env::open_detached(&dir).map_err(|e| format!("couldn't open the folder: {e}"))
     })
     .await
     .map_err(|e| format!("open folder task panicked: {e}"))?
@@ -5284,6 +5284,8 @@ pub async fn export_data_to_file(
     let path = chosen
         .into_path()
         .map_err(|e| format!("invalid path returned from dialog: {e}"))?;
+    #[cfg(target_os = "linux")]
+    let path = with_json_extension(path)?;
 
     // `write_snapshot` reads every table (messages and space files carry
     // inlined base64 bodies) and writes as it reads — blocking, so on the
@@ -5298,6 +5300,24 @@ pub async fn export_data_to_file(
     })
     .await
     .map_err(|e| format!("export task panicked: {e}"))?
+}
+
+/// The name a backup is saved under on Linux. GTK's save dialog keeps a name
+/// typed without an extension as it is, where the others add it, and the
+/// import dialog then doesn't list the file. A file already there under the
+/// full name is refused: the dialog asked about replacing the name typed.
+#[cfg(any(target_os = "linux", test))]
+fn with_json_extension(path: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+        return Ok(path);
+    }
+    let mut name = path.into_os_string();
+    name.push(".json");
+    let path = std::path::PathBuf::from(name);
+    if path.exists() {
+        return Err(format!("{} already exists. Pick it to replace it, or choose another name.", path.display()));
+    }
+    Ok(path)
 }
 
 /// Write `path` through a temp file beside it, put in its place only once
@@ -5355,7 +5375,8 @@ pub async fn import_data_with_dialog(
     let path_opt = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .add_filter("Loach export", &["json"])
+            // GTK's filter tells upper case from lower.
+            .add_filter("Loach export", if cfg!(target_os = "linux") { &["json", "JSON"] } else { &["json"] })
             .blocking_pick_file()
     })
     .await
@@ -6170,7 +6191,9 @@ fn open_in_vscode_blocking(
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("code").arg(&path).spawn().map_err(|e| {
+        let mut cmd = Command::new("code");
+        crate::child_env::clean(&mut cmd);
+        cmd.arg(&path).spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 not_found
             } else {
@@ -6180,6 +6203,49 @@ fn open_in_vscode_blocking(
     }
 
     Ok(())
+}
+
+/// Whether closing the window can hide it in the tray.
+#[tauri::command]
+pub fn tray_available(app: AppHandle) -> bool {
+    crate::tray_available(&app)
+}
+
+/// Open a link in the browser or the mail app, on Linux. The shell plugin's
+/// `open`, which the other systems use, starts it with the AppImage's own
+/// environment (`child_env`).
+#[tauri::command]
+pub async fn open_link(url: String) -> Result<(), String> {
+    if !["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
+        return Err("only web and mail links can be opened".into());
+    }
+    tokio::task::spawn_blocking(move || crate::child_env::open_detached(&url))
+        .await
+        .map_err(|e| format!("open link task panicked: {e}"))?
+        .map_err(|e| format!("couldn't open the link: {e}"))
+}
+
+/// The clipboard's text, on Linux: WebKitGTK refuses `clipboard.readText()`.
+/// Empty when it holds no text. (Its setting that allows it would allow it to
+/// every frame, the HTML preview's included.)
+#[tauri::command]
+pub async fn clipboard_read_text(app: AppHandle) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_text(move |_, text| {
+                let _ = tx.send(text.unwrap_or_default().to_string());
+            });
+        })
+        .map_err(err)?;
+        rx.await.map_err(err)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Err("the web view reads the clipboard itself here".into())
+    }
 }
 
 /// The first `file` in one of `path`'s folders.
@@ -6630,6 +6696,20 @@ mod tests {
         assert!(validate_provider(&db, "").is_err());
         db.create_provider_connection(conn("lmstudio", "openai", "http://localhost:1234/v1")).unwrap();
         assert!(validate_provider(&db, "lmstudio").is_ok());
+    }
+
+    #[test]
+    fn a_backup_named_without_its_extension_gets_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = |name: &str| with_json_extension(dir.path().join(name));
+        assert_eq!(named("backup.json"), Ok(dir.path().join("backup.json")));
+        assert_eq!(named("backup.JSON"), Ok(dir.path().join("backup.JSON")));
+        assert_eq!(named("backup"), Ok(dir.path().join("backup.json")));
+        assert_eq!(named("backup.2026.12"), Ok(dir.path().join("backup.2026.12.json")));
+        // Never over a file the dialog didn't ask about.
+        std::fs::write(dir.path().join("backup.json"), "older").unwrap();
+        assert!(named("backup").unwrap_err().contains("already exists"));
+        assert!(named("backup.json").is_ok());
     }
 
     /// X3-02: a failed export leaves the backup it was replacing as it was,

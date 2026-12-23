@@ -1,4 +1,5 @@
 mod agent;
+mod child_env;
 mod commands;
 mod db;
 mod engine;
@@ -61,6 +62,63 @@ fn is_app_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
 
 /// The tray icon's id.
 const TRAY_ID: &str = "loach-tray";
+
+/// Whether there's a tray icon to bring a hidden window back by.
+pub(crate) fn tray_available(app: &tauri::AppHandle) -> bool {
+    #[cfg(target_os = "linux")]
+    if !desktop_has_tray() {
+        return false;
+    }
+    app.tray_by_id(TRAY_ID).is_some()
+}
+
+/// Whether the desktop shows tray icons at all. Creating one succeeds either
+/// way: stock GNOME has no tray, and the icon just never appears. It shows
+/// where something answers for StatusNotifierItem (KDE, GNOME's AppIndicator
+/// extension), and otherwise in an old X11 tray, which the indicator library
+/// falls back to.
+#[cfg(target_os = "linux")]
+fn desktop_has_tray() -> bool {
+    use gtk::gio;
+    use gtk::glib::prelude::*;
+
+    let watcher = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+        .and_then(|bus| {
+            bus.call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                Some(&("org.kde.StatusNotifierWatcher",).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                500,
+                gio::Cancellable::NONE,
+            )
+        })
+        .is_ok_and(|reply| reply.child_value(0).get() == Some(true));
+    watcher || x11_has_tray().unwrap_or(false)
+}
+
+/// Whether an old X11 tray is running: it owns a selection named after the
+/// screen. `None` without an X server.
+#[cfg(target_os = "linux")]
+fn x11_has_tray() -> Option<bool> {
+    let xlib = x11_dl::xlib::Xlib::open().ok()?;
+    // SAFETY: a connection of its own, closed before it's returned from, and
+    // a name that ends in a NUL.
+    unsafe {
+        let display = (xlib.XOpenDisplay)(std::ptr::null());
+        if display.is_null() {
+            return None;
+        }
+        let name = format!("_NET_SYSTEM_TRAY_S{}\0", (xlib.XDefaultScreen)(display));
+        let tray = (xlib.XInternAtom)(display, name.as_ptr().cast(), 0);
+        let owner = (xlib.XGetSelectionOwner)(display, tray);
+        (xlib.XCloseDisplay)(display);
+        Some(owner != 0)
+    }
+}
 
 /// Hide the main window for the tray — after telling the renderer, which
 /// locks first when "Lock when minimized" is on (`autoLock.ts`), and giving
@@ -587,7 +645,7 @@ pub fn run() {
                         let keep = app.try_state::<AppState>().is_some_and(|state| {
                             matches!(state.db.get_setting("close_to_tray"), Ok(Some(v)) if v == "true")
                         });
-                        if !keep || app.tray_by_id(TRAY_ID).is_none() {
+                        if !keep || !tray_available(app) {
                             return;
                         }
                         api.prevent_close();
@@ -784,6 +842,9 @@ pub fn run() {
             commands::wipe_user_data,
             commands::factory_reset,
             commands::updater_supported,
+            commands::tray_available,
+            commands::clipboard_read_text,
+            commands::open_link,
             commands::open_in_vscode,
             commands::engine_status,
             commands::engine_plan,

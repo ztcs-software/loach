@@ -616,6 +616,7 @@ impl StdioSession {
         let program = resolve_program(command);
 
         let mut cmd = Command::new(&program);
+        crate::child_env::clean(cmd.as_std_mut());
         cmd.args(server.args())
             .envs(server.env())
             .stdin(Stdio::piped())
@@ -1307,13 +1308,7 @@ pub(crate) async fn login_shell_path() -> Option<std::ffi::OsString> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "/bin/sh".into());
         let script = format!("printf '%s' {ENV_MARK}; env; printf '%s' {ENV_MARK}");
-        let mut cmd = Command::new(&shell);
-        cmd.args(["-i", "-l", "-c", script.as_str()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        let out = match tokio::time::timeout(LOGIN_SHELL_TIMEOUT, cmd.output()).await {
+        let out = match tokio::time::timeout(LOGIN_SHELL_TIMEOUT, login_shell(&shell, &script).output()).await {
             Ok(Ok(out)) => out,
             _ => {
                 tracing::warn!("couldn't read PATH from the login shell {shell:?}");
@@ -1323,11 +1318,35 @@ pub(crate) async fn login_shell_path() -> Option<std::ffi::OsString> {
         let shell_path = path_from_env_dump(&String::from_utf8_lossy(&out.stdout))?;
         Some(merge_paths(
             std::ffi::OsStr::new(&shell_path),
-            std::env::var_os("PATH").as_deref(),
+            crate::child_env::var_os("PATH").as_deref(),
         ))
     })
     .await
     .clone()
+}
+
+/// `script` run by `shell` the way a terminal starts it, in a session of its
+/// own: an interactive bash takes over the terminal Loach was started from,
+/// and with Loach in its background (`loach &`) the kernel stopped both, the
+/// whole app, timeout included. Without a terminal bash goes on without job
+/// control.
+#[cfg(unix)]
+fn login_shell(shell: &std::ffi::OsStr, script: &str) -> Command {
+    let mut cmd = Command::new(shell);
+    crate::child_env::clean(cmd.as_std_mut());
+    cmd.args(["-i", "-l", "-c", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    // SAFETY: `setsid` is async-signal-safe, and all the closure calls.
+    unsafe {
+        cmd.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    cmd
 }
 
 /// The `PATH=` line between the two [`ENV_MARK`]s of an `env` dump.
@@ -1843,6 +1862,17 @@ mod tests {
         let merged = merge_paths(&join(&["/opt/homebrew/bin", "/usr/bin"]), Some(&join(&["/usr/bin", "/bin"])));
         assert_eq!(merged, join(&["/opt/homebrew/bin", "/usr/bin", "/bin"]));
         assert_eq!(merge_paths(&join(&["/a"]), None), join(&["/a"]));
+    }
+
+    /// In Loach's own session, a bash started from a terminal with
+    /// `loach &` stopped the whole app.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_login_shell_gets_a_session_of_its_own() {
+        let child = login_shell("/bin/sh".as_ref(), "sleep 5").spawn().unwrap();
+        let pid = child.id().unwrap() as libc::pid_t;
+        // SAFETY: only asks about a process, which is still running.
+        assert_eq!(unsafe { libc::getsid(pid) }, pid);
     }
 
     #[tokio::test]

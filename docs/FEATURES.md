@@ -2860,8 +2860,11 @@ routine until you press **Resume**.
   missed too.
 - **Closing the window** quits Loach on Windows and Linux, and routines stop.
   **Settings → General → Keep running when closed** hides it in the tray
-  instead, and routines keep running. The Routines page offers this too. On
-  macOS closing the window only hides it.
+  instead, and routines keep running. The Routines page offers this too. It
+  needs a desktop with a tray: GNOME has none without its AppIndicator
+  extension, and closing quits there either way. On macOS closing the window
+  only hides it; on macOS 13 and older, the system may pause routines a few
+  minutes after the window is closed or minimized, until you bring it back.
 - **App lock** (§13). Nothing runs between launch and the first unlock.
   If Loach locks later, routines keep running behind the lock screen.
 

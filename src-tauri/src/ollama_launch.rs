@@ -254,6 +254,7 @@ fn fallback_paths() -> Vec<PathBuf> {
 /// the orphan, so a server that dies on a bound port leaves no zombie.
 fn spawn_serve(bin: &Path, base_url: &str) -> std::io::Result<tokio::process::Child> {
     let mut cmd = tokio::process::Command::new(bin);
+    crate::child_env::clean(cmd.as_std_mut());
     cmd.arg("serve")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

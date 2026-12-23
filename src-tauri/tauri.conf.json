@@ -27,6 +27,7 @@
         "visible": true,
         "shadow": true,
         "dragDropEnabled": false,
+        "backgroundThrottling": "disabled",
         "backgroundColor": "#06070f",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-webrtc-ip-handling-policy=disable_non_proxied_udp --host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.microsoft.com, EXCLUDE *.bing.com, EXCLUDE *.msedgeservices.com\""
       }
@@ -51,7 +52,8 @@
     "longDescription": "Loach is a native desktop chat client for LLMs: models on your computer with its built-in engine or Ollama, or Anthropic and OpenAI-compatible APIs, with a developer-focused UI.",
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
     }
   },
   "plugins": {

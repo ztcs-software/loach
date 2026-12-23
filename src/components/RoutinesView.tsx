@@ -32,6 +32,7 @@ import { NEED_LABELS, ROUTINE_TEMPLATES, findTemplate, unmetNeeds, type RoutineT
 import { openRoutineChat } from "@/lib/navigation";
 import { nextRunText, runTimeText, scheduleText } from "@/lib/routines";
 import { IS_MAC } from "@/lib/shortcuts";
+import { useTrayAvailable } from "@/lib/useTrayAvailable";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/stores/chatStore";
 import { useMcpStore } from "@/stores/mcpStore";
@@ -65,7 +66,8 @@ export function RoutinesView() {
   const loaded = useRoutineStore((s) => s.loaded);
   const openEditor = useRoutineStore((s) => s.openEditor);
   const paused = useSettingsStore((s) => s.routines_paused);
-  const closeToTray = useSettingsStore((s) => s.close_to_tray);
+  const trayAvailable = useTrayAvailable();
+  const closeToTray = useSettingsStore((s) => s.close_to_tray) && trayAvailable;
   const [loadError, setLoadError] = useState<string | null>(null);
   const now = useNow();
 
@@ -124,9 +126,11 @@ export function RoutinesView() {
         <div className="mb-8 flex items-center gap-3 rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3 text-[13px] text-foreground/70">
           <Info className="h-4 w-4 shrink-0 text-foreground/45" />
           <span className="flex-1">Closing the window quits Loach, and routines stop until you open it again.</span>
-          <Button size="sm" variant="outline" onClick={() => void useSettingsStore.getState().update("close_to_tray", true)}>
-            Keep running in the tray
-          </Button>
+          {trayAvailable && (
+            <Button size="sm" variant="outline" onClick={() => void useSettingsStore.getState().update("close_to_tray", true)}>
+              Keep running in the tray
+            </Button>
+          )}
         </div>
       )}
 

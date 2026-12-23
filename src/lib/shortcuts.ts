@@ -21,6 +21,10 @@ export const IS_MAC =
       .userAgentData?.platform || navigator.platform,
   );
 
+/** True when running on Linux, where WebKitGTK's window needs the backend's
+ *  help for a few things (`readClipboardText`, `openExternal`). */
+export const IS_LINUX = typeof navigator !== "undefined" && /linux/i.test(navigator.platform);
+
 /** Action id — used as the key in switch/dispatch tables and in the help
  *  dialog. Not user-visible. */
 export type ShortcutAction =

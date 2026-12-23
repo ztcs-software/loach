@@ -10,12 +10,14 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { IS_MAC } from "@/lib/shortcuts";
+import { useTrayAvailable } from "@/lib/useTrayAvailable";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useState } from "react";
 
 export function GeneralTab({ open }: { open: boolean }) {
   const settings = useSettingsStore();
+  const trayAvailable = useTrayAvailable();
   const [tonesInfoOpen, setTonesInfoOpen] = useState(false);
   const userNameField = useBufferedSetting("user_name", settings.user_name, settings.update, open);
   const systemPromptField = useBufferedSetting(
@@ -68,6 +70,12 @@ export function GeneralTab({ open }: { open: boolean }) {
                           Closing the window hides Loach in the tray, so routines keep running. Quit it from the
                           tray icon's menu; opening Loach again brings the window back.
                         </p>
+                        {!trayAvailable && (
+                          <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                            This desktop has no tray, so closing the window quits Loach either way. On GNOME, the
+                            AppIndicator extension adds one.
+                          </p>
+                        )}
                       </div>
                       <Switch
                         id="settings-close-to-tray"

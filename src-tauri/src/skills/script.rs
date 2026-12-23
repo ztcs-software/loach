@@ -547,6 +547,7 @@ pub async fn run(plan: Plan) -> McpCallResult {
         Err(e) => return failed(e),
     };
     let mut cmd = tokio::process::Command::new(&program);
+    crate::child_env::clean(cmd.as_std_mut());
     // Windows PowerShell (`pwsh`, elsewhere, writes UTF-8) runs the script
     // through [`PS_UTF8_WRAPPER`].
     if plan.program == "powershell" {
@@ -593,7 +594,7 @@ pub async fn run(plan: Plan) -> McpCallResult {
             ("PYTHONPATH", vec![cwd.to_path_buf()]),
             ("NODE_PATH", vec![cwd.join("node_modules"), cwd.to_path_buf()]),
         ] {
-            let inherited = std::env::var_os(var);
+            let inherited = crate::child_env::var_os(var);
             let paths = dirs.into_iter().chain(inherited.iter().flat_map(std::env::split_paths));
             if let Ok(joined) = std::env::join_paths(paths) {
                 cmd.env(var, joined);

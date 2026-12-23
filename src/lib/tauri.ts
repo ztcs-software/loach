@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { activeProfileId } from "@/lib/profiles";
+import { IS_LINUX } from "@/lib/shortcuts";
 import type {
   AdminEvent,
   Agent,
@@ -114,6 +115,11 @@ export async function openExternal(url: string): Promise<void> {
   if (!url || url === "#") return;
   if (isTauri) {
     try {
+      if (IS_LINUX) {
+        // The plugin would start the browser with the AppImage's environment.
+        await invoke("open_link", { url });
+        return;
+      }
       const { open } = await import("@tauri-apps/plugin-shell");
       await open(url);
       return;
@@ -122,6 +128,13 @@ export async function openExternal(url: string): Promise<void> {
     }
   }
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** The clipboard's text. On Linux from the backend: WebKitGTK refuses
+ *  `readText()` even on a click. */
+export function readClipboardText(): Promise<string> {
+  if (isTauri && IS_LINUX) return invoke("clipboard_read_text");
+  return navigator.clipboard.readText();
 }
 
 /** Mint a unique-ish id for the no-backend fallback path. `Date.now()` alone
@@ -2091,6 +2104,13 @@ export function factoryReset(auth?: DestructiveAuth): Promise<string[]> {
 export function updaterSupported(): Promise<boolean> {
   if (!isTauri) return notInTauri(false);
   return invoke<boolean>("updater_supported");
+}
+
+/** Whether closing the window can hide it in the tray: a Linux desktop may
+ *  have none, and closing then quits whatever `close_to_tray` says. */
+export function trayAvailable(): Promise<boolean> {
+  if (!isTauri) return notInTauri(true);
+  return invoke("tray_available");
 }
 
 // ------------ built-in engine ------------

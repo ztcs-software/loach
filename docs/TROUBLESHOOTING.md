@@ -741,7 +741,10 @@ its menu, which says why a run was skipped or failed:
 
 - **Loach has to be running.** Closing the window quits it on Windows and
   Linux. Turn on **Settings → General → Keep running when closed** to keep it
-  in the tray. A sleeping computer runs nothing. A missed run catches up once
+  in the tray. That needs a desktop with a tray; on GNOME, install the
+  AppIndicator extension. On macOS 13 and older, keep the window open on
+  screen: the system may pause a closed or minimized one. A sleeping computer
+  runs nothing. A missed run catches up once
   Loach is back, unless **If Loach wasn't running** is set to **Skip it**.
 - **It's switched off or paused.** A routine from a backup usually comes back
   switched off, and one set to run once switches itself off afterwards.
@@ -1297,6 +1300,9 @@ a suffix such as `-beta-1` or `-rc-1`) — download those from GitHub.
 by **Settings → Data → Export data**. The per-chat **Export context**
 Markdown is not an import source; paste it into another chat with
 **Import context** instead.
+
+On Linux, a backup that Loach 1.8 or older saved under a name without
+`.json` isn't listed. Add `.json` to the file's name.
 
 An "unsupported export schema" error means the backup was made by a newer
 Loach than the one restoring it: `'loach/v4'` by 2.0 or later, which an

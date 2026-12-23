@@ -41,7 +41,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
-import { openSessionWorkspace } from "@/lib/tauri";
+import { openSessionWorkspace, readClipboardText } from "@/lib/tauri";
 import { agentSourcesId, chatRetrievalMode, SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL } from "@/lib/notices";
 import { ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
@@ -907,7 +907,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   const pasteFromClipboard = async (sel?: { start: number; end: number }) => {
     let clip = "";
     try {
-      clip = await navigator.clipboard.readText();
+      clip = await readClipboardText();
     } catch {
       setError("Clipboard access was blocked.");
       return;
@@ -1076,7 +1076,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
         // Benign — happens when the user stops without saying anything.
       } else if (code === "not-allowed" || code === "service-not-allowed") {
         setError(
-          "Microphone access was blocked. Allow it in your OS sound settings to dictate.",
+          "Microphone access was blocked. Allow it in your system's privacy settings to dictate.",
         );
       } else {
         setError(`Dictation error: ${code}`);

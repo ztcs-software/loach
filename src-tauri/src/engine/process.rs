@@ -203,6 +203,7 @@ fn no_proxy(listed: Option<&str>) -> String {
 
 pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawned> {
     let mut cmd = tokio::process::Command::new(lemond);
+    crate::child_env::clean(cmd.as_std_mut());
     cmd.args(args(dirs, port))
         .current_dir(dirs.engine())
         .stdin(Stdio::null())
@@ -412,6 +413,7 @@ pub fn explain_start_failure(output: &str) -> String {
 /// where a missing library shows (D9); anywhere, an antivirus block.
 pub async fn test_start(lemond: &Path) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new(lemond);
+    crate::child_env::clean(cmd.as_std_mut());
     cmd.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     {

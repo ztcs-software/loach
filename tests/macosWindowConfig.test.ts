@@ -37,4 +37,10 @@ describe("macOS window config", () => {
       hiddenTitle: true,
     });
   });
+
+  // Closing only hides the window there, and WebKit suspends a hidden page
+  // after a few minutes: routines stopped (`useRoutineRunner`).
+  it("keeps the page running while the window is hidden", () => {
+    expect(mac.app.windows[0].backgroundThrottling).toBe("disabled");
+  });
 });

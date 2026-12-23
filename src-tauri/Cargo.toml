@@ -197,7 +197,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dx
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# All four already in the tree on Linux (tauri / tao, keyring's `v1` store,
+# All five already in the tree on Linux (tauri / tao, keyring's `v1` store,
 # and tar), so declaring them costs no new crate.
 #
 # `gtk` shows the fatal startup dialog on the main thread's own GLib loop:
@@ -206,11 +206,13 @@ libc = "0.2"
 # `keyring-core` + the Secret Service store rebuild the keyring store when
 # keyring's one-shot init failed (`secrets::keyring_entry`).
 # `xattr` carries a file's ACL over to its new copy (`tools/fs.rs`).
+# `x11-dl` asks the X server about an old-style tray (`desktop_has_tray`).
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 keyring-core = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 xattr = "1"
+x11-dl = "2"
 
 [features]
 # this feature is used for production builds or when a dev server is not specified

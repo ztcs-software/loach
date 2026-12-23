@@ -20,6 +20,7 @@
         "visible": true,
         "shadow": true,
         "dragDropEnabled": false,
+        "backgroundThrottling": "disabled",
         "backgroundColor": "#06070f",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-webrtc-ip-handling-policy=disable_non_proxied_udp --host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.microsoft.com, EXCLUDE *.bing.com, EXCLUDE *.msedgeservices.com\""
       }

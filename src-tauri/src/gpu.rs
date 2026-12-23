@@ -159,15 +159,16 @@ fn nvidia_smi() -> Option<GpuInfo> {
     use std::process::Stdio;
 
     let spawn = |program: &str| {
-        std::process::Command::new(program)
-            .args([
-                "--query-gpu=memory.total,name",
-                "--format=csv,noheader,nounits",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()
+        let mut cmd = std::process::Command::new(program);
+        crate::child_env::clean(&mut cmd);
+        cmd.args([
+            "--query-gpu=memory.total,name",
+            "--format=csv,noheader,nounits",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
     };
     // WSL's copy only when there's none on PATH: one that's there but hangs
     // has had its timeout, and the other would hang on the same driver.
