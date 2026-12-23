@@ -19,8 +19,8 @@ import {
   replayableReply,
 } from "@/lib/providerErrors";
 import { getTone } from "@/lib/tones";
-import { settingsKey } from "@/lib/modelSettings";
-import { modelCanThink, modelSettingsLayer } from "./chatStore";
+import { modelCanThink, settingsKey } from "@/lib/modelSettings";
+import { modelSettingsLayer } from "./chatStore";
 import { useModelsStore } from "./modelsStore";
 import { useSettingsStore } from "./settingsStore";
 import {

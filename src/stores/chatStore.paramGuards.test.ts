@@ -19,7 +19,8 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   };
 });
 
-import { __testing, layerParams, modelCanThink, modelSettingsLayer, parseOverrides } from "./chatStore";
+import { modelCanThink } from "@/lib/modelSettings";
+import { __testing, layerParams, modelSettingsLayer, parseOverrides } from "./chatStore";
 import { useModelsStore } from "./modelsStore";
 import { useSettingsStore } from "./settingsStore";
 import { useSpaceStore } from "./spaceStore";

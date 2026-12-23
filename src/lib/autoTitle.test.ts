@@ -4,7 +4,7 @@
 // a model that can't give a title all leave the chat's title alone.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { ChatRequest, StreamEvent } from "@/types";
+import type { ChatRequest, ModelSettings, ProviderId, StreamEvent } from "@/types";
 
 const mocks = vi.hoisted(() => ({
   requests: [] as ChatRequest[],
@@ -67,10 +67,10 @@ const host: TitleHost = {
   rename: async (id, title) => void titles.set(id, title),
 };
 
-function queue(sessionId = "chat-1") {
+function queue(sessionId = "chat-1", provider: ProviderId = "ollama") {
   queueChatTitle({
     sessionId,
-    provider: "ollama",
+    provider,
     model: "gemma3n:e4b",
     placeholder: PLACEHOLDER,
     userText: FIRST,
@@ -146,6 +146,32 @@ describe("nameChats", () => {
       params: { num_ctx: 8192, max_tokens: 40, think: false },
     });
     expect(req.messages[0].content).toContain(FIRST);
+  });
+
+  it("switches thinking off where only the model's settings say it thinks", async () => {
+    useModelsStore.setState({
+      modelCapabilities: { "gemma3n:e4b": ["completion"] },
+      modelSettings: { "ollama/gemma3n:e4b": { params_json: '{"think":true}' } as ModelSettings },
+    });
+    mocks.replies = ["Haiku about Loaches"];
+    queue();
+    await nameChats(host);
+    expect(mocks.requests[0].params.think).toBe(false);
+
+    // One that can't think isn't sent it: Ollama answers that with a 400.
+    useModelsStore.setState({ modelSettings: {} });
+    mocks.replies = ["Haiku about Loaches"];
+    titles.set("chat-2", PLACEHOLDER);
+    queue("chat-2");
+    await nameChats(host);
+    expect(mocks.requests[1].params).not.toHaveProperty("think");
+  });
+
+  it("leaves a cloud model room to reason before the title", async () => {
+    mocks.replies = ["Haiku about Loaches"];
+    queue("chat-1", "openai");
+    await nameChats(host);
+    expect(mocks.requests[0].params.max_tokens).toBe(2000);
   });
 
   it("leaves a title the user set while the model wrote one", async () => {

@@ -74,6 +74,16 @@ export function rawSettingsParams(row: Pick<ModelSettings, "params_json"> | unde
   }
 }
 
+/** Whether a local model takes the Thinking switch: its capabilities list
+ *  "thinking", or its Model settings set a Thinking default — what lets one
+ *  that reasons without its capabilities saying so be switched at all. */
+export function modelCanThink(
+  capabilities: string[] | undefined,
+  modelSettings: Partial<GenerationParams>,
+): boolean {
+  return (capabilities?.includes("thinking") ?? false) || modelSettings.think !== undefined;
+}
+
 /** localStorage key of the per-model Thinking defaults kept before Model
  *  settings, folded into them on the first hydrate and then removed. */
 export const THINK_PREFS_KEY = "loach:model-think-prefs";

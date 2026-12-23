@@ -1,7 +1,7 @@
 import { listMessages } from "@/lib/tauri";
 import { stripInlinedAttachments } from "@/lib/files";
 import { logger } from "@/lib/logger";
-import { runOneShot, thinkingOff } from "@/lib/oneShot";
+import { oneShotCap, runOneShot, thinkingOff } from "@/lib/oneShot";
 import { profileStorageKey } from "@/lib/profiles";
 import {
   MAX_MEMORY_CHARS,
@@ -458,7 +458,7 @@ async function extractRun(
           ...runner,
           // Small budget — a JSON object with a handful of one-line facts
           // shouldn't need more.
-          max_tokens: 512,
+          max_tokens: oneShotCap(provider, 512, 4000),
           // Low temperature — we want deterministic-ish dedupe behaviour.
           temperature: 0.2,
           // Suppress chain-of-thought; we only care about the final JSON.

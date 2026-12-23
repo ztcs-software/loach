@@ -74,9 +74,9 @@ function KeyField({
   );
 }
 
-function VerifyButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+function VerifyButton({ busy, disabled, onClick }: { busy: boolean; disabled?: boolean; onClick: () => void }) {
   return (
-    <Button size="sm" disabled={busy} onClick={onClick} className="gap-1.5">
+    <Button size="sm" disabled={busy || disabled} onClick={onClick} className="gap-1.5">
       {busy ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
       ) : (
@@ -269,7 +269,7 @@ export function KeyPath({
           <Label htmlFor="onboarding-api-key">API key</Label>
           <div className="mt-1.5 flex gap-2">
             <KeyField id="onboarding-api-key" value={key} onChange={setKey} stored={keyStored} placeholder="sk-…" />
-            <VerifyButton busy={busy || !url.trim()} onClick={() => void handleSave()} />
+            <VerifyButton busy={busy} disabled={!url.trim()} onClick={() => void handleSave()} />
           </div>
           <p className="mt-1.5 text-xs text-foreground/50">
             {keyHint} Keys are stored in your OS credential manager, never written to disk in plain text.{" "}

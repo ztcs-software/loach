@@ -1027,7 +1027,7 @@ async fn run_one_turn(
                 }
                 fold_timings(timed, turn_timings);
                 *cut_off = length_stop.then(|| CutOff::of_length_stop(turn_tokens, cap));
-                return Ok(Some(decide_outcome(accum)));
+                return Ok(Some(decide_outcome(accum, length_stop)));
             }
             maybe = byte_stream.next() => {
                 match maybe {
@@ -1280,7 +1280,7 @@ async fn run_one_turn(
                             }
                             fold_timings(timed, turn_timings);
                             *cut_off = length_stop.then(|| CutOff::of_length_stop(turn_tokens, cap));
-                            return Ok(Some(decide_outcome(accum)));
+                            return Ok(Some(decide_outcome(accum, length_stop)));
                         }
                         if finish_seen && usage_deadline.is_none() {
                             usage_deadline = Some(tokio::time::Instant::now() + USAGE_GRACE);
@@ -1303,7 +1303,7 @@ async fn run_one_turn(
                         }
                         fold_timings(timed, turn_timings);
                         *cut_off = length_stop.then(|| CutOff::of_length_stop(turn_tokens, cap));
-                        return Ok(Some(decide_outcome(accum)));
+                        return Ok(Some(decide_outcome(accum, length_stop)));
                     }
                 }
             }
@@ -1330,7 +1330,7 @@ fn fold_timings(timed: &mut (u64, f64), turn: Option<Timings>) {
     }
 }
 
-fn decide_outcome(accum: Vec<AccumTool>) -> TurnOutcome {
+fn decide_outcome(accum: Vec<AccumTool>, length_stop: bool) -> TurnOutcome {
     // Filter out half-formed entries — a streamed delta with index N may
     // have left empty slots in earlier indexes that the model never
     // populated. Those are debris and would error on dispatch.
@@ -1338,7 +1338,11 @@ fn decide_outcome(accum: Vec<AccumTool>) -> TurnOutcome {
         .into_iter()
         .filter(|t| !t.name.is_empty())
         .collect();
-    if valid.is_empty() {
+    // The length limit fell inside a call, or right after its name: the reply
+    // ends as cut off. Run, the half-written arguments failed the tool, and
+    // the model wrote the same long call again.
+    let cut = length_stop && valid.iter().any(|t| !matches!(serde_json::from_str(&t.arguments), Ok(Value::Object(_))));
+    if valid.is_empty() || cut {
         TurnOutcome::Done
     } else {
         TurnOutcome::Tools(valid)
@@ -1980,7 +1984,7 @@ mod tests {
             AccumTool { id: None, name: String::new(), arguments: String::new(), extra_content: None },
             AccumTool { id: Some("call_1".into()), name: "get_weather".into(), arguments: "{}".into(), extra_content: None },
         ];
-        match decide_outcome(accum) {
+        match decide_outcome(accum, false) {
             TurnOutcome::Tools(valid) => {
                 assert_eq!(valid.len(), 1);
                 assert_eq!(valid[0].name, "get_weather");
@@ -1989,8 +1993,25 @@ mod tests {
         }
 
         let debris = vec![AccumTool { id: None, name: String::new(), arguments: "{}".into(), extra_content: None }];
-        assert!(matches!(decide_outcome(debris), TurnOutcome::Done));
-        assert!(matches!(decide_outcome(vec![]), TurnOutcome::Done));
+        assert!(matches!(decide_outcome(debris, false), TurnOutcome::Done));
+        assert!(matches!(decide_outcome(vec![], false), TurnOutcome::Done));
+    }
+
+    #[test]
+    fn a_call_cut_off_by_the_length_limit_is_not_run() {
+        let call = |arguments: &str| AccumTool {
+            id: Some("call_1".into()),
+            name: "write_file".into(),
+            arguments: arguments.into(),
+            extra_content: None,
+        };
+        let whole = r#"{"path":"a.txt","content":"hi"}"#;
+        for cut in [r#"{"path":"a.txt","content":"Once upon"#, "", "{"] {
+            assert!(matches!(decide_outcome(vec![call(whole), call(cut)], true), TurnOutcome::Done), "{cut:?}");
+        }
+        // Finished before the limit, or malformed without one: as before.
+        assert!(matches!(decide_outcome(vec![call(whole)], true), TurnOutcome::Tools(_)));
+        assert!(matches!(decide_outcome(vec![call("{path: a}")], false), TurnOutcome::Tools(_)));
     }
 
     // --- SseChunk ---------------------------------------------------------------

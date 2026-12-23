@@ -11,6 +11,7 @@ import {
   decodeModelChoice,
   formatGb,
   fullOllamaTag,
+  isEmbeddingModel,
   needsDefaultModel,
   rankChatModels,
   recommendVariant,
@@ -214,6 +215,24 @@ describe("rankChatModels", () => {
 
   it("never lists a model twice when the preferences repeat one", () => {
     expect(rankChatModels([m("a"), m("b")], ["b", "b"]).map((x) => x.id)).toEqual(["b", "a"]);
+  });
+});
+
+// Private Chat's and onboarding's pick skips these: after pulling one for the Library it was
+// the newest model, so the pick, and the first send failed.
+describe("isEmbeddingModel", () => {
+  it("goes by capabilities once they're known", () => {
+    expect(isEmbeddingModel("embeddinggemma:latest", ["embedding"])).toBe(true);
+    expect(isEmbeddingModel("my-model:latest", ["embedding"])).toBe(true);
+    expect(isEmbeddingModel("qwen3:8b", ["completion", "tools"])).toBe(false);
+    // A chat model whose name happens to mention it.
+    expect(isEmbeddingModel("embed-chat:7b", ["completion"])).toBe(false);
+  });
+
+  it("falls back to the name while they aren't", () => {
+    expect(isEmbeddingModel("nomic-embed-text:latest", undefined)).toBe(true);
+    expect(isEmbeddingModel("EmbeddingGemma:300m", [])).toBe(true);
+    expect(isEmbeddingModel("llama3.2:latest", undefined)).toBe(false);
   });
 });
 

@@ -87,7 +87,7 @@ import {
 } from "@/lib/providerErrors";
 import { defaultNumCtx, isU32 } from "@/lib/modelParams";
 import { decodeModelChoice, fullOllamaTag } from "@/lib/modelChoice";
-import { hasField, paramsForKind, settingsKey } from "@/lib/modelSettings";
+import { hasField, modelCanThink, paramsForKind, settingsKey } from "@/lib/modelSettings";
 import { findAgent, type AgentView } from "@/lib/agents";
 import { userDelegationOf, withLive } from "@/lib/delegation";
 import { getTone } from "@/lib/tones";
@@ -968,16 +968,6 @@ export function resolveTurnParams(
   if (kind === "builtin") delete merged.num_gpu;
   if (kind !== "ollama") delete merged.num_thread;
   return merged;
-}
-
-/** Whether a local model takes the Thinking switch: its capabilities list
- *  "thinking", or its Model settings set a Thinking default — what lets one
- *  that reasons without its capabilities saying so be switched at all. */
-export function modelCanThink(
-  capabilities: string[] | undefined,
-  modelSettings: Partial<GenerationParams>,
-): boolean {
-  return (capabilities?.includes("thinking") ?? false) || modelSettings.think !== undefined;
 }
 
 /** The last typing warm-up sent (see `warmModelForTyping`), so keystrokes

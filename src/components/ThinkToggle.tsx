@@ -1,10 +1,10 @@
 import { Brain } from "lucide-react";
-import { layerParams, modelCanThink, modelSettingsLayer, parseOverrides, useChatStore } from "@/stores/chatStore";
+import { layerParams, modelSettingsLayer, parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
 import { isLocalKind, kindOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
-import { settingsKey } from "@/lib/modelSettings";
+import { modelCanThink, settingsKey } from "@/lib/modelSettings";
 import { cn } from "@/lib/utils";
 
 /**

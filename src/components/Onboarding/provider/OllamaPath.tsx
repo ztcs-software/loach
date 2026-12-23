@@ -8,7 +8,7 @@ import { AlertCircle, Check, ExternalLink, Loader2, Play, RefreshCw, Server, XCi
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { fullOllamaTag } from "@/lib/modelChoice";
+import { fullOllamaTag, isEmbeddingModel } from "@/lib/modelChoice";
 import { ollamaStart, openExternal, providerModels } from "@/lib/tauri";
 import { useHostCapacity } from "@/lib/useHostCapacity";
 import { useLivePulls } from "@/lib/usePullRuns";
@@ -135,7 +135,14 @@ export function OllamaPath({
     // few seconds — the user would watch it strobe between two states.
     if (!opts?.quiet) setProbe({ kind: "probing" });
     try {
-      const list = await providerModels(OLLAMA_ID);
+      const installed = await providerModels(OLLAMA_ID);
+      // Without the ones that can't chat: Ollama lists the newest first, so
+      // an embedding model pulled last became the default, and the first
+      // send failed. Its listing doesn't say which they are.
+      const { loadModelDefaults } = useModelsStore.getState();
+      await Promise.all(installed.map((m) => loadModelDefaults(m.id, OLLAMA_ID)));
+      const caps = useModelsStore.getState().modelCapabilities;
+      const list = installed.filter((m) => !isEmbeddingModel(m.id, caps[m.id]));
       setProbe({ kind: "up", models: list });
       if (list.length > 0) {
         // Pre-existing models — pin the first as the default so Continue is

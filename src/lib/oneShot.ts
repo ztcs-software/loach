@@ -1,3 +1,4 @@
+import { modelCanThink, rawSettingsParams, settingsKey } from "@/lib/modelSettings";
 import { makeRequestId, startChatStream } from "@/lib/tauri";
 import { useModelsStore } from "@/stores/modelsStore";
 import { isLocalProvider } from "@/stores/providersStore";
@@ -6,12 +7,21 @@ import type { ChatRequest, GenerationParams, ProviderId } from "@/types";
 /** `think: false` for a model that takes it, else nothing. Reasoning would be
  *  generated and thrown away (only `token` frames are kept), inside the call's
  *  time limit and token cap. On a local model (Ollama's, the built-in
- *  engine's) only when it lists the capability: Ollama answers any other with
- *  a 400 (`readSessionParams` avoids it the same way). */
+ *  engine's) only when it can think (`modelCanThink`): Ollama answers any
+ *  other with a 400 (`readSessionParams` avoids it the same way). */
 export function thinkingOff(provider: ProviderId, model: string): Pick<GenerationParams, "think"> {
-  return !isLocalProvider(provider) || useModelsStore.getState().modelCapabilities[model]?.includes("thinking")
+  const { modelCapabilities, modelSettings } = useModelsStore.getState();
+  const own = rawSettingsParams(modelSettings[settingsKey(provider, model)]).think;
+  return !isLocalProvider(provider) || modelCanThink(modelCapabilities[model], typeof own === "boolean" ? { think: own } : {})
     ? { think: false }
     : {};
+}
+
+/** The token cap for a hidden call that needs `tokens`. A cloud model may
+ *  reason whatever `think` says, and that counts toward the cap: with none to
+ *  spare the answer came back empty, and billed. It gets `roomy`. */
+export function oneShotCap(provider: ProviderId, tokens: number, roomy: number): number {
+  return isLocalProvider(provider) ? tokens : roomy;
 }
 
 /**

@@ -26,12 +26,46 @@ interface Mapping {
   build: (raw: string) => string;
 }
 
+/** What the server itself said in an HTTP error (`Ollama HTTP 500 …: <body>`):
+ *  its JSON body's message, or a plain-text body. `null` when there's none, or
+ *  only an HTML page. */
+function serverReason(raw: string): string | null {
+  const body = /\bHTTP \d{3}\b[^:]*:\s*([\s\S]+)$/.exec(raw)?.[1];
+  if (!body || body.startsWith("<")) return null;
+  let reason: unknown = body;
+  try {
+    const json = JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1));
+    reason = json.error?.message ?? json.error ?? json.message ?? json.detail;
+  } catch {
+    // Plain text.
+  }
+  if (typeof reason !== "string") return null;
+  // One line: the note it goes into is one.
+  const line = reason.replace(/\s+/g, " ").trim();
+  return line.length > 300 ? `${line.slice(0, 300)}…` : line || null;
+}
+
+/** `advice`, then the server's own reason: a status code alone covers causes
+ *  the advice doesn't fit. */
+function withReason(advice: string): (raw: string) => string {
+  return (raw) => {
+    const reason = serverReason(raw);
+    return reason ? `${advice} The server said: ${reason}` : advice;
+  };
+}
+
 const MAPPINGS: Mapping[] = [
   // The built-in engine's errors are worded by the backend already, with a
   // hint per Lemonade error code (`providers/builtin.rs::describe_error`):
   // passed through, or `model_not_found` would read as a URL to check.
   {
     match: ["built-in engine"],
+    build: (raw) => raw,
+  },
+  // Worded by the backend too, with Anthropic's own reason
+  // (`providers/anthropic.rs::describe_api_error`).
+  {
+    match: ["anthropic's rate limit"],
     build: (raw) => raw,
   },
   // The backend's own hint on a 401/403 when it withheld the bearer over
@@ -99,19 +133,25 @@ const MAPPINGS: Mapping[] = [
   },
   {
     match: ["403", "forbidden"],
-    build: () => "API key not authorized for this endpoint or model.",
+    build: withReason("API key not authorized for this endpoint or model."),
   },
   {
     match: ["404", "not found"],
-    build: () => "endpoint or model not found. Check the model name and URL.",
+    build: withReason("endpoint or model not found. Check the model name and URL."),
+  },
+  // OpenAI's 429 for an account with nothing left to spend, which no wait
+  // fixes; others send a 402.
+  {
+    match: ["insufficient_quota", "payment required"],
+    build: withReason("the account is out of credit or over its spending limit. Check its billing with the provider."),
   },
   {
     match: ["429", "rate limit", "too many requests"],
-    build: () => "rate limited. Wait a moment and try again.",
+    build: withReason("rate limited. Wait a moment and try again."),
   },
   {
     match: ["500", "502", "503", "504", "internal server error", "bad gateway", "service unavailable"],
-    build: () => "the upstream server returned an error. Try again later.",
+    build: withReason("the upstream server returned an error. Try again later."),
   },
   {
     // Not "max_tokens": a model refusing that parameter, or a cap set above

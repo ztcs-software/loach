@@ -7,14 +7,20 @@ import { useEffect, useMemo, useRef } from "react";
 import { EngineSetup } from "@/components/EngineSetup";
 import { BUILTIN_CATALOG } from "@/lib/builtinCatalog";
 import { engineUsable } from "@/lib/engineSetup";
+import { isEmbeddingModel } from "@/lib/modelChoice";
 import { useHostCapacity } from "@/lib/useHostCapacity";
 import { useLivePulls } from "@/lib/usePullRuns";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { BUILTIN_ID } from "@/types";
+import { BUILTIN_ID, type ModelInfo } from "@/types";
 import { ModelCatalog } from "./ModelRecommendation";
 import { OnboardingDefaultPicker } from "./shared";
+
+/** The engine's models a chat can run on. */
+function chatModels(models: ModelInfo[]): ModelInfo[] {
+  return models.filter((m) => m.provider === BUILTIN_ID && !isEmbeddingModel(m.id, m.capabilities, BUILTIN_ID));
+}
 
 export function BuiltinPath({
   onProvisioned,
@@ -27,18 +33,21 @@ export function BuiltinPath({
 }) {
   const usable = useEngineStore((s) => engineUsable(s.status));
   const models = useModelsStore((s) => s.models);
-  const installed = useMemo(() => models.filter((m) => m.provider === BUILTIN_ID), [models]);
+  const installed = useMemo(() => chatModels(models), [models]);
   const pinnedModel = useSettingsStore((s) => s.default_model);
   const setProviderDefault = useSettingsStore((s) => s.setProviderDefault);
   const { host, gpuName } = useHostCapacity();
   const livePulls = useLivePulls().filter((p) => p.run.provider === BUILTIN_ID).length;
 
   // Models already there (an engine kept from before): the first becomes the
-  // default unless one of them already is.
+  // default unless one of them already is, or another provider's model is (see
+  // `OllamaPath`): looking at this path mustn't replace a verified one.
   useEffect(() => {
     if (!usable || installed.length === 0) return;
     const s = useSettingsStore.getState();
-    if (!(s.default_provider === BUILTIN_ID && installed.some((m) => m.id === s.default_model))) {
+    const alreadyPinned =
+      s.default_provider === BUILTIN_ID ? installed.some((m) => m.id === s.default_model) : !!s.default_model;
+    if (!alreadyPinned) {
       void setProviderDefault(BUILTIN_ID, installed[0].id);
     }
     onProvisioned();
@@ -57,7 +66,7 @@ export function BuiltinPath({
         .getState()
         .refresh()
         .then(() => {
-          if (!useModelsStore.getState().models.some((m) => m.provider === BUILTIN_ID)) onUnprovisioned();
+          if (chatModels(useModelsStore.getState().models).length === 0) onUnprovisioned();
         });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -36,7 +36,8 @@ import { Markdown, StreamingMarkdown } from "./Markdown";
 import { readFiles, type PendingFile } from "@/lib/fileReads";
 import { providerModels } from "@/lib/tauri";
 import { kindOf, labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
-import { settingsKey } from "@/lib/modelSettings";
+import { isEmbeddingModel } from "@/lib/modelChoice";
+import { modelCanThink, settingsKey } from "@/lib/modelSettings";
 import {
   DEFAULT_PERSONA_ID,
   getPersona,
@@ -44,7 +45,7 @@ import {
   type Persona,
 } from "@/lib/personas";
 import { DEFAULT_TONE_ID, getTone, TONES, type Tone } from "@/lib/tones";
-import { modelCanThink, modelSettingsLayer, useChatStore } from "@/stores/chatStore";
+import { modelSettingsLayer, useChatStore } from "@/stores/chatStore";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
 import {
   effectivePrivateParams,
@@ -192,17 +193,6 @@ function PrivateChatHeader() {
  *  beside the installed ones, but Ollama runs it on ollama.com. */
 function isCloudModel(id: string): boolean {
   return /:(?:.+-)?cloud$/i.test(id);
-}
-
-/** An embedding-only model (EmbeddingGemma, nomic-embed-text, …), which
- *  can't chat: its capabilities say "embedding" — or, from Ollama's
- *  `/api/show`, lack "completion" — or, before they're known (or when they
- *  came back empty), its name says "embed". The built-in engine's never list
- *  "completion": they say what else a model can do. */
-function isEmbeddingModel(id: string, capabilities: string[] | undefined, provider: ProviderId = OLLAMA_ID): boolean {
-  if (capabilities?.includes("embedding")) return true;
-  if (capabilities && capabilities.length > 0) return provider === OLLAMA_ID && !capabilities.includes("completion");
-  return /embed/i.test(id);
 }
 
 /** One section of the picker: a local connection and what it lists. */
@@ -1265,4 +1255,4 @@ function PrivateChatComposer() {
   );
 }
 
-export const __testing = { isCloudModel, isEmbeddingModel, isLoopbackUrl };
+export const __testing = { isCloudModel, isLoopbackUrl };

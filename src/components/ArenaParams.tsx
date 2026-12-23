@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { GpuLayersRow, SeedRow, Section, SliderRow, ThinkingRow } from "@/components/ParameterPanel";
-import { layerParams, modelCanThink, modelSettingsLayer } from "@/stores/chatStore";
+import { layerParams, modelSettingsLayer } from "@/stores/chatStore";
 import { useArenaStore, type ArenaSideId } from "@/stores/arenaStore";
 import { useDefaultNumCtx, useModelsStore } from "@/stores/modelsStore";
 import { kindOf, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { settingsKey } from "@/lib/modelSettings";
+import { modelCanThink, settingsKey } from "@/lib/modelSettings";
 import type { GenerationParams } from "@/types";
 
 /** The context-length stops the chat's Parameters panel snaps to. */

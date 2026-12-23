@@ -2,7 +2,7 @@ import { cutText } from "@/lib/files";
 import { logger } from "@/lib/logger";
 import type { RunnerOptions } from "@/lib/memory";
 import { clip } from "@/lib/memoryRules";
-import { runOneShot, thinkingOff } from "@/lib/oneShot";
+import { oneShotCap, runOneShot, thinkingOff } from "@/lib/oneShot";
 import { isLocalProvider } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import type { ProviderId } from "@/types";
@@ -27,8 +27,8 @@ const MAX_TITLE_WORDS = 10;
 const MAX_TRIES = 2;
 
 /** Generous: a large model run mostly from RAM reads the prompt at tens of
- *  tokens a second. */
-const TITLE_TIMEOUT_MS = 30_000;
+ *  tokens a second, and a cloud one may reason first. */
+const TITLE_TIMEOUT_MS = 60_000;
 
 // The language asked for twice, in these words: with "in the language the
 // user wrote in", gemma4:e4b titled an English chat about headphones in
@@ -177,7 +177,12 @@ async function runPass(host: TitleHost): Promise<boolean> {
           model: job.model,
           system_prompt: TITLE_SYSTEM_PROMPT,
           messages: [{ role: "user", content: titlePrompt(job.userText, job.replyText), images: [] }],
-          params: { ...runner, max_tokens: 40, temperature: 0.3, ...thinkingOff(job.provider, job.model) },
+          params: {
+            ...runner,
+            max_tokens: oneShotCap(job.provider, 40, 2000),
+            temperature: 0.3,
+            ...thinkingOff(job.provider, job.model),
+          },
           no_tools: true,
         },
         { signal, timeoutMs: TITLE_TIMEOUT_MS, what: "chat title" },

@@ -2413,9 +2413,11 @@ catalog renders unadorned.
 
 No provider path pins a default model silently. A download started here
 becomes the default; a built-in engine or Ollama that already has models
-shows a picker of them; the API paths rank the server's catalog so a chat
-model leads (the preset's recommended model first — §1.3, §1.4 — and an
-embedding or audio model never) and show the pick in the same picker.
+shows a picker of them, without its embedding models, which can't chat; the
+API paths rank the server's catalog so a chat model leads (the preset's
+recommended model first — §1.3, §1.4 — and an embedding or audio model never)
+and show the pick in the same picker. Looking at the built-in engine or Ollama
+leaves a default already set on another provider as it is.
 
 ### 15.2 Downloads that outlive the wizard
 

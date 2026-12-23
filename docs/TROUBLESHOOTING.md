@@ -151,6 +151,16 @@ for its models only once it has a key — without one it could only answer
 3. "Anthropic's rate limit was reached" and "Anthropic is overloaded" are
    temporary: wait a moment and send again.
 
+### An API connection says the account is out of credit
+
+**Problem.** Every request fails with "the account is out of credit or over
+its spending limit", often on a new account.
+
+**Solution.** The key works, but the provider won't run requests for it. Add
+credit or raise the limit on the provider's billing page; waiting doesn't
+help. Other errors quote the provider too, after "The server said": go by
+that when the advice before it doesn't fit.
+
 ### Key won't save on Linux
 
 **Problem.** Saving an API key throws an error, or when you reopen
@@ -276,7 +286,8 @@ Tokens** and **Repeat Penalty** only appear in its **Advanced** view:
 
 - Lower **Temperature** for more focused answers, raise it for more variety.
 - Raise **Max Tokens** if the answer keeps cutting off — a reply that hit
-  the limit ends with a "Cut off at the Max Tokens limit" line. On a
+  the limit ends with a "Cut off at the Max Tokens limit" line. A tool call
+  it was still writing then, such as a long file, isn't run. On a
   thinking model the limit covers the reasoning too, so a long chain of
   thought can leave little room for the answer.
 - A reply that ends with "Cut off: the context window is full" ran out of

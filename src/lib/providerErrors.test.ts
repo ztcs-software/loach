@@ -103,6 +103,35 @@ describe("formatProviderError", () => {
     expect(out).toBe("Built-in — the connection dropped during the reply. Send again to retry.");
   });
 
+  it("adds the server's own reason to a status code's advice", () => {
+    const says = (raw: string) => formatProviderError({ provider: "openai", label: "X", raw });
+    expect(says('OpenAI HTTP 404 Not Found: {"error":{"message":"No endpoints found that support tool use","code":404}}')).toBe(
+      "X — endpoint or model not found. Check the model name and URL. The server said: No endpoints found that support tool use",
+    );
+    expect(says(`Ollama HTTP 500 Internal Server Error: ${JSON.stringify({ error: "llama runner process\n has terminated" })}`)).toBe(
+      "X — the upstream server returned an error. Try again later. The server said: llama runner process has terminated",
+    );
+    // Gemini sends an array; others plain text, or a proxy's HTML page.
+    expect(says('OpenAI HTTP 429 Too Many Requests: [{"error":{"message":"10 requests a minute"}}]')).toContain("said: 10 requests a minute");
+    expect(says("OpenAI HTTP 503 Service Unavailable: loading model")).toContain("said: loading model");
+    expect(says("OpenAI HTTP 502 Bad Gateway: <html><h1>502</h1></html>")).toBe("X — the upstream server returned an error. Try again later.");
+    expect(says(`OpenAI HTTP 500 Internal Server Error: ${"x".repeat(5000)}`).length).toBeLessThan(450);
+  });
+
+  it("doesn't call an account without credit rate limited", () => {
+    const out = formatProviderError({
+      provider: "openai", label: "OpenAI",
+      raw: 'OpenAI HTTP 429 Too Many Requests: {"error":{"message":"You exceeded your current quota.","type":"insufficient_quota","code":"insufficient_quota"}}',
+    });
+    expect(out).toContain("the account is out of credit");
+    expect(out).not.toContain("Wait a moment");
+  });
+
+  it("keeps the reason in Anthropic's rate limit message", () => {
+    const raw = "Anthropic's rate limit was reached. Wait a moment and try again (50 requests per minute)";
+    expect(formatProviderError({ provider: "anthropic", label: "Anthropic", raw })).toBe(`Anthropic — ${raw}`);
+  });
+
   it("keeps the raw message on fallthrough, stripping a leading 'Error: '", () => {
     const out = formatProviderError({ provider: "ollama", label: "Ollama", raw: "Error: kaboom xyz" });
     expect(out).toBe("Ollama — kaboom xyz");

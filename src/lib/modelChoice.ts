@@ -13,7 +13,7 @@
 //      audio model).
 //   3. Comparing a typed Ollama tag with the ones being pulled or installed.
 
-import type { ModelInfo, ProviderId } from "@/types";
+import { OLLAMA_ID, type ModelInfo, type ProviderId } from "@/types";
 
 const BYTES_PER_GB = 1024 ** 3;
 
@@ -248,6 +248,17 @@ export function rankChatModels(models: ModelInfo[], preferred: readonly string[]
     (NON_CHAT_PATTERN.test(m.id) ? rest : chat).push(m);
   }
   return [...hinted, ...chat, ...rest];
+}
+
+/** An embedding-only model (EmbeddingGemma, nomic-embed-text, …), which
+ *  can't chat: its capabilities say "embedding" — or, from Ollama's
+ *  `/api/show`, lack "completion" — or, before they're known (or when they
+ *  came back empty), its name says "embed". The built-in engine's never list
+ *  "completion": they say what else a model can do. */
+export function isEmbeddingModel(id: string, capabilities: string[] | undefined, provider: ProviderId = OLLAMA_ID): boolean {
+  if (capabilities?.includes("embedding")) return true;
+  if (capabilities && capabilities.length > 0) return provider === OLLAMA_ID && !capabilities.includes("completion");
+  return /embed/i.test(id);
 }
 
 /** Whether "Use most recent" has no model to start a new chat on: no model
