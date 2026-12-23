@@ -32,6 +32,9 @@ import { ProgressBar, fmtPct } from "./shared";
 export interface CatalogVariant extends SizedVariant {
   tag: string;
   label: string;
+  /** The download in decimal GB, to show, when `sizeGb` is in GiB (the
+   *  built-in engine's catalog). */
+  catalogGb?: number;
 }
 
 export interface CatalogFamily {
@@ -244,7 +247,7 @@ export function ModelCatalog({
                         <VariantRow
                           key={v.tag}
                           label={v.label}
-                          sizeGb={v.sizeGb}
+                          sizeGb={v.catalogGb ?? v.sizeGb}
                           residentGb={v.residentGb}
                           tag={v.tag}
                           run={run}
@@ -341,7 +344,7 @@ function RecommendationCard({
         <div className="min-w-0 flex-1">
           <p className="font-mono text-sm font-medium">{variant.tag}</p>
           <p className="mt-0.5 text-xs text-foreground/60">
-            ~{formatGb(variant.sizeGb)} download ·{" "}
+            ~{formatGb(variant.catalogGb ?? variant.sizeGb)} download ·{" "}
             {variant.residentGb !== undefined && `~${formatGb(variant.residentGb)} in memory · `}
             {fit.tier === "comfortable"
               ? basis.kind === "vram"

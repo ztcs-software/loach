@@ -253,12 +253,13 @@ export function rankChatModels(models: ModelInfo[], preferred: readonly string[]
 /** An embedding-only model (EmbeddingGemma, nomic-embed-text, …), which
  *  can't chat: its capabilities say "embedding" — or, from Ollama's
  *  `/api/show`, lack "completion" — or, before they're known (or when they
- *  came back empty), its name says "embed". The built-in engine's never list
+ *  came back empty), its name says so (`bge-m3`, which the Library offers,
+ *  and `all-minilm` don't say "embed"). The built-in engine's never list
  *  "completion": they say what else a model can do. */
 export function isEmbeddingModel(id: string, capabilities: string[] | undefined, provider: ProviderId = OLLAMA_ID): boolean {
   if (capabilities?.includes("embedding")) return true;
   if (capabilities && capabilities.length > 0) return provider === OLLAMA_ID && !capabilities.includes("completion");
-  return /embed/i.test(id);
+  return /embed|\bbge-|minilm/i.test(id);
 }
 
 /** Whether "Use most recent" has no model to start a new chat on: no model

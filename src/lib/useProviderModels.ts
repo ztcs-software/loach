@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { isEmbeddingModel } from "@/lib/modelChoice";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -16,7 +17,8 @@ export interface ProviderModelGroup {
 
 /**
  * The installed models of every switched-on connection, one group each in
- * connection order, for a model picker.
+ * connection order, for a model picker. Embedding models are left out: they
+ * can't chat.
  *
  * Read from `modelsStore`, which lists each connection that's worth asking
  * (`isListable`: Ollama, a key, or a server of the user's own — local ones
@@ -37,6 +39,7 @@ export function useProviderModels() {
   const settingsHydrated = useSettingsStore((s) => s.hydrated);
   const onboardingCompleted = useSettingsStore((s) => s.onboarding_completed);
   const models = useModelsStore((s) => s.models);
+  const capabilities = useModelsStore((s) => s.modelCapabilities);
   const reachable = useModelsStore((s) => s.reachable);
   const loading = useModelsStore((s) => s.loading);
   const refresh = useModelsStore((s) => s.refresh);
@@ -58,11 +61,13 @@ export function useProviderModels() {
         .filter((c) => c.enabled)
         .map((c) => ({
           connection: c,
-          models: models.filter((m) => m.provider === c.id),
+          models: models.filter(
+            (m) => m.provider === c.id && !isEmbeddingModel(m.id, capabilities[m.id] ?? m.capabilities, c.id),
+          ),
           up: reachable[c.id] ?? null,
           keySet: !!keySet[c.id],
         })),
-    [connections, models, reachable, keySet],
+    [connections, models, capabilities, reachable, keySet],
   );
 
   return { groups, loading, refresh };
@@ -72,8 +77,8 @@ export function useProviderModels() {
 export function emptyConnectionLabel(g: ProviderModelGroup): string {
   // The built-in engine: started on demand, its models downloaded in Loach.
   if (g.connection.kind === "builtin") {
-    return g.up === false ? "The built-in engine isn't running" : g.up ? "No models downloaded" : "Checking…";
+    return g.up === false ? "The built-in engine isn't running" : g.up ? "No chat models downloaded" : "Checking…";
   }
   if (g.up === false) return "Couldn't connect";
-  return g.keySet || g.up ? "No models" : "Not connected";
+  return g.keySet || g.up ? "No chat models" : "Not connected";
 }

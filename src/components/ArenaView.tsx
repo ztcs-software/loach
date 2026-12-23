@@ -244,7 +244,7 @@ function ArenaModelPicker({ side: id }: { side: ArenaSideId }) {
               <DropdownMenuItem disabled>
                 {g.connection.kind === "ollama"
                   ? g.up
-                    ? "No models installed"
+                    ? "No chat models installed"
                     : "Not running"
                   : emptyConnectionLabel(g)}
               </DropdownMenuItem>

@@ -60,7 +60,7 @@ import { cn } from "@/lib/utils";
 import { exportSession, ollamaStart } from "@/lib/tauri";
 import { EyeOff, Layers } from "lucide-react";
 import { parseImportContext, type ParsedImport } from "@/lib/importContext";
-import type { ProviderId, Session } from "@/types";
+import type { ModelInfo, ProviderId, Session } from "@/types";
 
 export function ChatHeader({ session }: { session: Session | undefined }) {
   const { confirm } = useConfirm();
@@ -406,6 +406,20 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
     if (!session) return;
     setSessionModel(session.id, provider, model);
   };
+  const modelItem = (provider: ProviderId, m: ModelInfo) => {
+    const current = session?.provider === provider && session.model === m.id;
+    return (
+      <DropdownMenuItem
+        key={`${provider}:${m.id}`}
+        aria-current={current || undefined}
+        onSelect={() => select(provider, m.id)}
+        className="justify-between gap-3"
+      >
+        <span className="truncate">{m.label}</span>
+        {current && <Check className="h-3.5 w-3.5 shrink-0" />}
+      </DropdownMenuItem>
+    );
+  };
 
   const spaceName = useSpaceStore((s) => {
     if (!session?.space_id) return null;
@@ -521,7 +535,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                   </DropdownMenuLabel>
                   {g.models.length === 0 && (
                     <DropdownMenuItem disabled>
-                      {g.up ? "No models installed" : "Not running"}
+                      {g.up ? "No chat models installed" : "Not running"}
                     </DropdownMenuItem>
                   )}
                   {/* `=== false` rather than `!g.up`: it starts as null and we
@@ -552,11 +566,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                       )}
                     </>
                   )}
-                  {g.models.map((m) => (
-                    <DropdownMenuItem key={`${g.connection.id}:${m.id}`} onSelect={() => select(g.connection.id, m.id)}>
-                      {m.label}
-                    </DropdownMenuItem>
-                  ))}
+                  {g.models.map((m) => modelItem(g.connection.id, m))}
                 </Fragment>
               ) : (
                 <Fragment key={g.connection.id}>
@@ -568,11 +578,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                   {/* All of them: the menu scrolls, and typing a model's first
                       letters jumps to it. A cap at 30 left OpenRouter's and
                       OpenAI's later models with no way in. */}
-                  {g.models.map((m) => (
-                    <DropdownMenuItem key={`${g.connection.id}:${m.id}`} onSelect={() => select(g.connection.id, m.id)}>
-                      {m.label}
-                    </DropdownMenuItem>
-                  ))}
+                  {g.models.map((m) => modelItem(g.connection.id, m))}
                 </Fragment>
               ),
             )}

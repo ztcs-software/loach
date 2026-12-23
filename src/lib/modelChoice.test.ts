@@ -232,6 +232,8 @@ describe("isEmbeddingModel", () => {
   it("falls back to the name while they aren't", () => {
     expect(isEmbeddingModel("nomic-embed-text:latest", undefined)).toBe(true);
     expect(isEmbeddingModel("EmbeddingGemma:300m", [])).toBe(true);
+    expect(isEmbeddingModel("bge-m3:latest", undefined)).toBe(true);
+    expect(isEmbeddingModel("all-minilm:l6-v2", undefined)).toBe(true);
     expect(isEmbeddingModel("llama3.2:latest", undefined)).toBe(false);
   });
 });

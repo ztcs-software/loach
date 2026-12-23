@@ -61,8 +61,11 @@ export function backendDownload(plan: EnginePlan, backend: string): { backend: s
   return b ? { backend: b.backend, min: b.min_bytes, max: b.max_bytes } : null;
 }
 
-/** Bytes as the summary shows them: MB under a GB, else GB with one decimal. */
+/** A download's or a model's size: MB under a GB, else GB with one decimal.
+ *  In 1000s, as Ollama and Hugging Face give model sizes; files use the
+ *  `formatBytes` in `utils`, in 1024s as Windows shows them. */
 export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
   return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 }

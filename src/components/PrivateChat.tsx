@@ -247,29 +247,26 @@ function ModelPicker() {
         // A listing that fails is a server that's down (or switched off).
         const listed = await Promise.all(ids.map((p) => providerModels(p).catch(() => null)));
         if (id !== reqId.current) return;
+        const caps = useModelsStore.getState().modelCapabilities;
         const next: PickerGroup[] = ids.map((p, i) => ({
           id: p,
           up: listed[i] !== null,
-          models: (listed[i] ?? []).filter((x) =>
-            // Cloud tags are left out: Ollama forwards them to ollama.com,
-            // and nothing typed here should leave this machine's servers.
-            // The built-in engine's embedding models can't chat at all.
-            p === OLLAMA_ID ? !isCloudModel(x.id) : !isEmbeddingModel(x.id, x.capabilities, p),
+          models: (listed[i] ?? []).filter(
+            (x) =>
+              // Cloud tags are left out: Ollama forwards them to ollama.com,
+              // and nothing typed here should leave this machine's servers.
+              // Embedding models can't chat at all.
+              !(p === OLLAMA_ID && isCloudModel(x.id)) && !isEmbeddingModel(x.id, caps[x.id] ?? x.capabilities, p),
           ),
         }));
         setGroups(next);
         // Auto-pick a default model if none chosen yet — the user shouldn't
         // have to open the dropdown just to send their first message. Prefer
         // their most-recent local model from regular sessions, falling back
-        // to the first installed one that can chat: Ollama's list is newest
-        // first, so after pulling an embedding model for the Library that
-        // was the pick, and the first send failed.
+        // to the first installed one.
         if (!usePrivateChatStore.getState().model) {
           const sessions = useChatStore.getState().sessions;
-          const caps = useModelsStore.getState().modelCapabilities;
-          const chatModels = next.flatMap((g) =>
-            g.models.filter((x) => !isEmbeddingModel(x.id, caps[x.id] ?? x.capabilities, g.id)).map((x) => ({ p: g.id, m: x.id })),
-          );
+          const chatModels = next.flatMap((g) => g.models.map((x) => ({ p: g.id, m: x.id })));
           const recent = sessions
             .filter((s) => ids.includes(s.provider) && s.model)
             .sort((a, b) => b.updated_at - a.updated_at)
@@ -395,7 +392,7 @@ function ModelPicker() {
             </DropdownMenuLabel>
             {g.models.length === 0 && (
               <DropdownMenuItem disabled>
-                {g.up ? "No models installed" : g.id === OLLAMA_ID ? "Ollama not running" : "Not available"}
+                {g.up ? "No chat models installed" : g.id === OLLAMA_ID ? "Ollama not running" : "Not available"}
               </DropdownMenuItem>
             )}
             {g.models.map((m) => (
@@ -1112,7 +1109,7 @@ function PrivateChatComposer() {
     (!isStreaming && ((!text.trim() && attachments.length === 0) || reading.length > 0)) || !model;
 
   const placeholder = !model
-    ? "Pick an Ollama model to start the conversation…"
+    ? "Pick a model to start the conversation…"
     : isStreaming
       ? "Replying — press Stop to cancel…"
       : "Type a private message…";

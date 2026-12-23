@@ -633,6 +633,12 @@
       box-shadow 0.25s ease;
   }
 
+  /* Aurora Dark's mesh is reddest behind the composer: boosted like the
+     others, it turned the box a red that read as an error. */
+  .bg-gradient.dark .glass-prompt {
+    backdrop-filter: blur(40px) saturate(90%);
+  }
+
   .glass-prompt > * {
     border: none !important;
   }

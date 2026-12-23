@@ -59,6 +59,8 @@ describe("the download summary", () => {
   it("states sizes plainly", () => {
     expect(formatBytes(10_584_958)).toBe("11 MB");
     expect(formatBytes(2_010_000_000)).toBe("2.0 GB");
+    expect(formatBytes(9_608_350_718)).toBe("9.6 GB");
+    expect(formatBytes(0)).toBe("0 MB");
     expect(formatRange(499_000_000, 504_310_345)).toBe("about 504 MB");
     expect(formatRange(25_600_000, 504_310_345)).toBe("26 MB–504 MB");
   });

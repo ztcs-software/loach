@@ -17,7 +17,8 @@ import { useUIStore } from "@/stores/uiStore";
 import { defaultNumCtx, parseModelParameters } from "@/lib/modelParams";
 import { hasField, paramsForKind, settingsKey, type ModelSettingsField } from "@/lib/modelSettings";
 import { modelDetails } from "@/lib/tauri";
-import { cn, formatBytes } from "@/lib/utils";
+import { formatBytes } from "@/lib/engineSetup";
+import { cn } from "@/lib/utils";
 import type { GenerationParams, ModelDetails } from "@/types";
 
 /** Unsaved edits by `settingsKey`, for as long as the app runs. Back and New

@@ -37,10 +37,11 @@ import { useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfModelName, parseHfRepo } from "@/lib/builtinCatalog";
-import { classifyFit, formatGb, fullOllamaTag, recommendVariant, type HostCapacity } from "@/lib/modelChoice";
+import { classifyFit, fullOllamaTag, recommendVariant, type HostCapacity } from "@/lib/modelChoice";
 import { useHostCapacity } from "@/lib/useHostCapacity";
 import { builtinDownloadRemove, builtinDownloads, builtinVariants } from "@/lib/tauri";
-import { cn, formatBytes } from "@/lib/utils";
+import { formatBytes } from "@/lib/engineSetup";
+import { cn } from "@/lib/utils";
 import type { BuiltinDownload, HfVariants, ModelInfo, ProviderConnection, ProviderId } from "@/types";
 import { PullProgress } from "./PullProgress";
 
@@ -201,7 +202,6 @@ function ModelTile({
   onNewChat?: () => void;
   onDelete?: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const sizeLabel = model.size ? formatBytes(model.size) : null;
   const caps = (model.capabilities ?? []).filter((c) => c !== "tools");
   return (
@@ -232,16 +232,13 @@ function ModelTile({
             {model.id}
           </h3>
         </div>
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               aria-label="Model actions"
               onClick={(e) => e.stopPropagation()}
-              className={cn(
-                "-m-1 rounded-md p-1 text-foreground/45 transition-opacity hover:bg-foreground/10 hover:text-foreground",
-                menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-              )}
+              className="-m-1 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
@@ -611,7 +608,7 @@ function Recommended({
                 return (
                   <div key={v.tag} className="flex items-center gap-2 px-4 py-2">
                     <span className="w-24 shrink-0 text-sm text-foreground/85">{v.label}</span>
-                    <span className="w-16 shrink-0 text-xs tabular-nums text-foreground/50">{formatGb(v.sizeGb)}</span>
+                    <span className="w-16 shrink-0 text-xs tabular-nums text-foreground/50">{formatBytes(v.catalogGb * 1e9)}</span>
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                       {host && <FitBadge fit={classifyFit(v, host)} />}
                       {pick?.tag === v.tag && (
@@ -629,7 +626,7 @@ function Recommended({
                         variant={pick?.tag === v.tag ? "default" : "outline"}
                         className="h-7 shrink-0 gap-1 px-2 text-xs"
                         disabled={going}
-                        title={`Download ${v.tag} (${formatGb(v.sizeGb)}) from Hugging Face`}
+                        title={`Download ${v.tag} (${formatBytes(v.catalogGb * 1e9)}) from Hugging Face`}
                         onClick={() => onDownload(v.tag)}
                       >
                         <Download className="h-3 w-3" />
@@ -736,7 +733,7 @@ function HuggingFaceAdd({
                         {v.name}
                       </span>
                       <span className="w-16 shrink-0 text-xs tabular-nums text-foreground/50">
-                        {v.size_bytes > 0 ? formatGb(sizeGb) : "—"}
+                        {v.size_bytes > 0 ? formatBytes(v.size_bytes) : "—"}
                       </span>
                       <span className="min-w-0 flex-1">
                         {host && v.size_bytes > 0 && <FitBadge fit={classifyFit({ sizeGb }, host)} />}

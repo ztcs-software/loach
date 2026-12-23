@@ -206,8 +206,9 @@ to Anthropic's Messages API through Anthropic's official SDK.
 
 Every chat shows a model dropdown in its header that lists the catalogs of
 every connection switched on, one group per connection (each group lists
-every model its server offers — the menu scrolls, and typing a model's first
-letters jumps to it). Switching a chat's model:
+every model its server offers, except embedding models, which can't chat —
+the menu scrolls, and typing a model's first letters jumps to it), with a
+tick on the chat's own. Switching a chat's model:
 
 - Persists onto the session row so reloads remember it.
 - Updates the global "most recent (provider, model)" pair used by **Default
@@ -239,14 +240,15 @@ transcript of messages.
   answer — **Called <tool> tool** for one call, **Called N tools** for
   more — styled like the Thinking block. Expand it to
   see each call's name, arguments, and result (or error, *Denied*, or
-  *No answer*).
+  *No answer*). Beside the name is what the call was about: its search,
+  link, file or script, when its arguments give one.
   A call still open when the reply ends — you pressed Stop, it failed, or
   Loach closed — is marked *Interrupted*, saying whether it can have run: one stopped
   while running may still have finished (a workspace write that was under
   way completes on disk regardless).
   A call that needs your approval — an MCP tool (§9.2), a workspace change
   (§9.4), a script (§9.5, §9.6) or a web page whose link hasn't come up in
-  the chat — shows an **approval card** above the block with **Allow
+  the chat — shows an **approval card** below what the model has said so far, with **Allow
   once**, **Deny**, and a standing yes: **Always allow <tool>** for an MCP
   tool, **Allow <tool> for this chat** for a workspace tool, none for a
   script or a web page. The reply waits until you answer.
@@ -572,8 +574,8 @@ while a dialog such as Settings is open).
   Ollama's. Cloud and OpenAI-compatible providers aren't shown in the model
   picker — their data path crosses too many intermediaries to honour the
   "leaves no trace" promise. Ollama's cloud models (`…:cloud` tags) are left
-  out too, since Ollama runs them on ollama.com, and so are the built-in
-  engine's embedding models. When the Ollama base URL points at another
+  out too, since Ollama runs them on ollama.com, and so are embedding
+  models. When the Ollama base URL points at another
   machine, the overlay says so: messages to Ollama go to the server at that
   address.
 - **No tools.** Servers configured in **Settings → MCP** are not exposed
@@ -1391,7 +1393,7 @@ can leave it out.
 **Questions.** With the built-in `ask_user` tool the model can stop
 partway through a reply to ask you something: which of two readings you
 meant, or a choice only you can make. It can offer a few answers to pick
-from. The question shows as a card above the reply, like an approval
+from. The question shows as a card below the reply so far, like an approval
 prompt, with a button for each offered answer, a box for your own, and
 **Skip**, which tells the model to carry on with its best judgement and
 say what it assumed. The reply waits for the answer, up to the same ten
@@ -2790,8 +2792,8 @@ has four pages, and a fifth once the routine is saved:
 - **Behaviour** — a new chat for each run or one chat that every run adds
   to, how many run chats to keep, what happens to tools that need approval,
   when to notify you, and the time limit (15 minutes unless you change it).
-- **Runs** — what happened each time it ran, or didn't, with a link to the
-  run's chat.
+- **Runs** — what happened each time it ran, or didn't, how long it took,
+  and a link to the run's chat.
 
 The **⋯** menu in a card's corner has **Run now**, **Edit**, **Runs**,
 **Duplicate** and **Delete**, and its switch turns the routine off. **Pause all** holds every

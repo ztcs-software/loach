@@ -368,7 +368,6 @@ function AgentCard({
   onExport?: () => void;
   onDelete?: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const Icon = agentIcon(agent.icon);
   return (
     <article className="group relative flex h-full flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-5 transition-colors hover:border-foreground/20 hover:bg-foreground/[0.04]">
@@ -389,15 +388,12 @@ function AgentCard({
         <div className="min-w-0 flex-1">
           <h3 className="line-clamp-1 text-md font-semibold text-foreground/90">{agent.name}</h3>
         </div>
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               aria-label="Agent actions"
-              className={cn(
-                "relative -m-1 rounded-md p-1 text-foreground/45 transition-opacity hover:bg-foreground/10 hover:text-foreground",
-                menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-              )}
+              className="relative -m-1 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>

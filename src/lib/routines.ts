@@ -75,6 +75,15 @@ export function nextRunText(nextRunAt: number | null, now: number): string {
   return dayAndTime(new Date(nextRunAt));
 }
 
+/** How long a run took: "42 s", "14 min 2 s", "1 h 5 min". */
+export function runLengthText(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
 /** When a run happened, from `now`: "Today, 08:00", "Yesterday, 18:30",
  *  "Mon 21 Dec, 08:00". */
 export function runTimeText(at: number, now: number): string {

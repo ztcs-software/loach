@@ -6,6 +6,7 @@
 import type { BuiltinStorage, StorageStats } from "@/types";
 import { BUILTIN_ID, OLLAMA_ID } from "@/types";
 import { Cpu, Database, HardDrive, Loader2, Trash2 } from "lucide-react";
+import { formatBytes as formatModelBytes } from "@/lib/engineSetup";
 import { formatBytes } from "@/lib/utils";
 import { builtinModelsStorage, storageStats } from "@/lib/tauri";
 import { useEffect, useState } from "react";
@@ -158,7 +159,7 @@ export function StorageTile() {
                 <h4 className="text-sm font-medium text-foreground">Built-in engine models</h4>
                 {builtinDisk && (
                   <span className="shrink-0 text-xs tabular-nums text-foreground/75">
-                    {formatBytes(builtinDisk.bytes)} on disk
+                    {formatModelBytes(builtinDisk.bytes)} on disk
                   </span>
                 )}
               </div>
@@ -181,7 +182,7 @@ export function StorageTile() {
                       </span>
                       <span className="flex shrink-0 items-center gap-2">
                         {m.size ? (
-                          <span className="text-xs tabular-nums text-foreground/60">{formatBytes(m.size)}</span>
+                          <span className="text-xs tabular-nums text-foreground/60">{formatModelBytes(m.size)}</span>
                         ) : null}
                         <button
                           type="button"
@@ -228,7 +229,7 @@ export function StorageTile() {
         </div>
         {local.length > 0 && (
           <span className="shrink-0 text-xs tabular-nums text-foreground/75">
-            {formatBytes(localBytes)}
+            {formatModelBytes(localBytes)}
           </span>
         )}
       </section>

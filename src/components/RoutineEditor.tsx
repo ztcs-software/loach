@@ -43,7 +43,7 @@ import { SectionTitle } from "@/components/settings/shared";
 import { agentIcon, allAgents, findAgent } from "@/lib/agents";
 import { openRoutineChat } from "@/lib/navigation";
 import { fillTemplate, missingFields, type RoutineTemplate } from "@/lib/routineTemplates";
-import { runTimeText, scheduleText } from "@/lib/routines";
+import { runLengthText, runTimeText, scheduleText } from "@/lib/routines";
 import {
   claimRoutineFolder,
   clearRoutineFolder,
@@ -913,7 +913,7 @@ function RunsList({
                 <span className="rounded-full bg-foreground/[0.06] px-2 py-px text-2xs text-foreground/60">{TRIGGERS[r.trigger]}</span>
                 <RunStatus run={r} />
                 {r.finished_at && r.status !== "skipped" && (
-                  <span className="text-2xs text-foreground/45">{Math.max(1, Math.round((r.finished_at - r.started_at) / 1000))} s</span>
+                  <span className="text-2xs text-foreground/45">{runLengthText(r.finished_at - r.started_at)}</span>
                 )}
               </div>
               {r.detail && <p className={HINT}>{r.detail}</p>}

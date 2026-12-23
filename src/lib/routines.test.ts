@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { nextRunText, runTimeText, scheduleText } from "./routines";
+import { nextRunText, runLengthText, runTimeText, scheduleText } from "./routines";
 
 describe("scheduleText", () => {
   it("names the days and times of a times schedule", () => {
@@ -41,6 +41,17 @@ describe("nextRunText", () => {
     expect(nextRunText(at(9, 0, 24), now)).toBe("Thu 24 Dec at 09:00");
     expect(nextRunText(now - 1, now)).toBe("Due now");
     expect(nextRunText(null, now)).toBe("Not scheduled");
+  });
+});
+
+describe("runLengthText", () => {
+  it("counts in minutes and hours once a run is that long", () => {
+    expect(runLengthText(120)).toBe("1 s");
+    expect(runLengthText(42_300)).toBe("42 s");
+    expect(runLengthText(59_700)).toBe("1 min");
+    expect(runLengthText(842_000)).toBe("14 min 2 s");
+    expect(runLengthText(3_600_000)).toBe("1 h");
+    expect(runLengthText(3_930_000)).toBe("1 h 5 min");
   });
 });
 

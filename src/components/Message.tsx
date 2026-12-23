@@ -59,6 +59,7 @@ import { SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL, PAUSED_TOOL } from "@/lib/notices";
 import { liveTail, nestCalls } from "@/lib/delegation";
 import { PLAN_TOOL, UPDATE_PLAN_TOOL } from "@/lib/plan";
+import { toolTarget } from "@/lib/toolTarget";
 import { isQuestion, questionOf } from "@/lib/askUser";
 import { SourcesUsedChip } from "./library/SourcesUsedChip";
 
@@ -181,9 +182,10 @@ function delegatedTo(call: ToolCallRecord): string | null {
 }
 
 /**
- * Per-call consent prompt. Rendered above the collapsed tool block (not
- * inside it) while the backend is parked waiting for an answer, so the
- * decision is never hidden behind a disclosure toggle. The three answers
+ * Per-call consent prompt. Rendered below the reply's text (not inside the
+ * collapsed tool block) while the backend is parked waiting for an answer,
+ * so the decision is never hidden behind a disclosure toggle and comes after
+ * what the model said about it. The three answers
  * mirror what LM Studio / Jan / Claude Desktop offer: run it this once,
  * run it and stop asking for this tool, or refuse — the model is told
  * about a refusal and continues without the result.
@@ -296,7 +298,7 @@ function ApprovalCard({ call }: { call: ToolCallRecord }) {
 }
 
 /**
- * An `ask_user` question, above the collapsed tool block while the reply
+ * An `ask_user` question, below the reply's text while the reply
  * waits for the answer — the question, a button for each answer the model
  * offered, a box for the user's own, and Skip, which tells the model to go
  * on without one. Rendered as plain text: the question is the model's, and
@@ -394,6 +396,19 @@ function LiveText({ live, folded }: { live: NonNullable<ToolCallRecord["live"]>;
   );
 }
 
+/** What a call was about — its search, file or link — after its tool's name.
+ *  Its text is the model's, so invisible characters are shown. */
+function Target({ call }: { call: ToolCallRecord }) {
+  const target = toolTarget(call.arguments);
+  if (!target) return null;
+  return (
+    <span className="font-sans opacity-75">
+      {" · "}
+      <Revealed text={target} />
+    </span>
+  );
+}
+
 /** `subCalls`: a `delegate` call's — the calls its sub-agent made, shown
  *  inside its card. `nested`: one of those. */
 function ToolCallItem({
@@ -458,6 +473,7 @@ function ToolCallItem({
         <span className="min-w-0 truncate font-mono text-foreground/80">
           {rawTool}
           {delegatedTo(call) && <span className="font-sans text-foreground/60"> → {delegatedTo(call)}</span>}
+          <Target call={call} />
         </span>
         {call.via && !nested && (
           <span
@@ -543,6 +559,9 @@ function ToolCallItem({
   );
 }
 
+/** The calls waiting for the user's yes or answer, a sub-agent's included. */
+const awaitingUser = (calls: ToolCallRecord[]) => calls.filter((c) => c.result === null && c.awaiting_approval);
+
 /**
  * `interactive` is true only for the message currently streaming: that is
  * the only time an `awaiting_approval` record has a backend parked behind
@@ -562,7 +581,7 @@ function ToolCallsBlock({
 
   // Every call can ask for approval, a sub-agent's too; the block counts
   // the reply's own, with a sub-agent's inside its `delegate` card.
-  const awaiting = interactive ? calls.filter((c) => c.result === null && c.awaiting_approval) : [];
+  const awaiting = interactive ? awaitingUser(calls) : [];
   const { top, children } = nestCalls(calls);
   const anyPending = top.some((c) => c.result === null);
   const anyFailed = top.some((c) => c.result !== null && c.is_error && !c.denied);
@@ -587,32 +606,32 @@ function ToolCallsBlock({
 
   return (
     <div className="mb-2">
-      {awaiting.map((c) =>
-        isQuestion(c) ? <QuestionCard key={c.id} call={c} /> : <ApprovalCard key={c.id} call={c} />,
-      )}
       <button
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
-        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground/70 transition-colors"
+        className="flex max-w-full items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground/70 transition-colors"
       >
         {open ? (
-          <ChevronDown className="h-3.5 w-3.5" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
         )}
         {asking ? (
-          <MessageCircleQuestion className="h-3.5 w-3.5 text-primary" />
+          <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0 text-primary" />
         ) : awaiting.length > 0 ? (
-          <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />
         ) : anyPending ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
         ) : anyFailed ? (
-          <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400" />
         ) : (
-          <Wrench className="h-3.5 w-3.5" />
+          <Wrench className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span>{label}</span>
+        <span className="min-w-0 truncate">
+          {label}
+          {top.length === 1 && awaiting.length === 0 && !working && <Target call={top[0]} />}
+        </span>
       </button>
       {!open && awaiting.length === 0 && working?.live && <LiveText live={working.live} folded />}
       {open && (
@@ -1216,6 +1235,13 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                 <Markdown content={message.content} math className="text-md" />
               )}
             </MarkdownSourceProvider>
+          </div>
+        )}
+        {!isUser && isStreaming && awaitingUser(toolCalls).length > 0 && (
+          <div className="mt-2">
+            {awaitingUser(toolCalls).map((c) =>
+              isQuestion(c) ? <QuestionCard key={c.id} call={c} /> : <ApprovalCard key={c.id} call={c} />,
+            )}
           </div>
         )}
         {!isUser && images.length > 0 && (

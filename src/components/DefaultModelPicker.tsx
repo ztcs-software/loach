@@ -119,7 +119,7 @@ export function DefaultModelPicker({
                 </DropdownMenuLabel>
                 {g.models.length === 0 && (
                   <DropdownMenuItem disabled>
-                    {g.up === null ? "Checking…" : g.up ? "No models installed" : "Not running"}
+                    {g.up === null ? "Checking…" : g.up ? "No chat models installed" : "Not running"}
                   </DropdownMenuItem>
                 )}
               </>

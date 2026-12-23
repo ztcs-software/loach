@@ -652,7 +652,6 @@ function DatasetCard({
   onOpen: () => void;
   onEdit: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const deleteDataset = useDeleteDataset();
   const members = useMembers(dataset, items);
   const tokens = members.reduce((n, i) => n + itemTokens(i), 0);
@@ -686,16 +685,13 @@ function DatasetCard({
           <p className="mt-0.5 text-xs text-foreground/45">{mixLabel(members)}</p>
         </div>
         <SelectBox checked={selected} visible={selecting} onToggle={onToggle} label={`Select ${dataset.name}`} />
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               aria-label="Dataset actions"
               onClick={(e) => e.stopPropagation()}
-              className={cn(
-                "-m-1 rounded-md p-1 text-foreground/45 transition-opacity hover:bg-foreground/10 hover:text-foreground",
-                menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-              )}
+              className="-m-1 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
@@ -917,29 +913,19 @@ function DatasetMenuItems({ item }: { item: LibraryItemMeta }) {
   );
 }
 
-function ItemMenu({ item, onOpenChange }: { item: LibraryItemMeta; onOpenChange?: (o: boolean) => void }) {
+function ItemMenu({ item }: { item: LibraryItemMeta }) {
   const openPreview = useLibraryStore((s) => s.openPreview);
   const openTextEditor = useLibraryStore((s) => s.openTextEditor);
   const refreshLink = useLibraryStore((s) => s.refreshLink);
   const deleteItems = useDeleteLibraryItems();
-  const [open, setOpen] = useState(false);
   return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        onOpenChange?.(o);
-      }}
-    >
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={`Actions for ${item.title}`}
           onClick={(e) => e.stopPropagation()}
-          className={cn(
-            "rounded-md p-1 text-foreground/45 transition-opacity hover:bg-foreground/10 hover:text-foreground",
-            open ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-          )}
+          className="rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
         >
           <MoreHorizontal className="h-4 w-4" />
         </button>
