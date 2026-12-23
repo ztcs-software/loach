@@ -3,6 +3,9 @@
 //! user pauses, blurs, or closes the dialog.
 
 import type { Settings } from "@/types";
+import { estimateTokens, formatTokens } from "@/lib/contextUsage";
+import { cn } from "@/lib/utils";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 
@@ -91,6 +94,26 @@ export function useBufferedSetting(
   };
 
   return { value: draft, onChange, onBlur: () => void flush() };
+}
+
+/** The size of the custom instructions, with a warning once they take half of
+ *  the default context length. They go out with every message: a book pasted
+ *  in made every chat fail, a new one too. */
+export function InstructionsSize({ text }: { text: string }) {
+  const contextLength = useSettingsStore((s) => s.default_num_ctx);
+  const tokens = estimateTokens(text.trim());
+  if (tokens === 0) return null;
+  const tooLong = tokens > contextLength / 2;
+  return (
+    <p
+      role="status"
+      className={cn("mt-1.5 text-xs", tooLong ? "text-amber-700 dark:text-amber-300" : "text-foreground/50")}
+    >
+      ~{formatTokens(tokens)} tokens
+      {tooLong &&
+        ` of the default context length of ${formatTokens(contextLength)}. That leaves little or no room for the chat itself; shorten them.`}
+    </p>
+  );
 }
 
 export function SectionTitle({ children }: { children: React.ReactNode }) {

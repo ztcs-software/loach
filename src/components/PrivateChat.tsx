@@ -1110,7 +1110,7 @@ function PrivateChatComposer() {
     try {
       await send(trimmed, toSend);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to send message");
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 

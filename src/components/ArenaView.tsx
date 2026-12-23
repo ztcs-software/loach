@@ -577,7 +577,7 @@ function ArenaComposer() {
     try {
       await send(trimmed, toSend);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't send the message");
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 

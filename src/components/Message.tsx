@@ -1224,8 +1224,11 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
             </div>
           )
         ) : !hasText && !isStreaming && !message.thinking && toolCalls.length === 0 ? (
-          // Stopped before anything arrived: say so, not an empty gap.
-          <p className="py-1 text-xs italic text-muted-foreground">Stopped before replying.</p>
+          // Nothing arrived: say so, not an empty gap. Only a reply that ran
+          // to its end has metrics.
+          <p className="py-1 text-xs italic text-muted-foreground">
+            {showMetrics ? "The model sent an empty reply." : "Stopped before replying."}
+          </p>
         ) : (
           // Mounts as the reply's text takes over from the waiting dots: fade
           // it in then. A settled reply (an opened chat) mounts without it.

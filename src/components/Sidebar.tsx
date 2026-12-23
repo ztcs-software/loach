@@ -43,7 +43,7 @@ import { NAV_ITEMS, SidebarCustomizer } from "@/components/SidebarCustomizer";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { findChatLabel } from "@/lib/labels";
-import { useChatStore } from "@/stores/chatStore";
+import { MAX_FOLDER_NAME_LENGTH, MAX_TITLE_LENGTH, useChatStore } from "@/stores/chatStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -604,6 +604,7 @@ function ChatList() {
           body: `“${target.title || "Untitled"}” and “${dragged.title || "Untitled"}” will be grouped into it.`,
           defaultValue: "New folder",
           placeholder: "Folder name",
+          maxLength: MAX_FOLDER_NAME_LENGTH,
           confirmLabel: "Create folder",
         });
         const trimmed = name?.trim();
@@ -851,7 +852,7 @@ function FolderRow({
         ) : (
           <FolderIcon className="mr-1.5 h-4 w-4 shrink-0 text-foreground/55" />
         )}
-        <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+        <span className="mr-6 min-w-0 flex-1 truncate">{folder.name}</span>
 
         {/* Chat count shares the right slot with the kebab, the way the
             unread dot does on a chat row: visible at rest, out of the way
@@ -894,6 +895,7 @@ function FolderRow({
                     title: "Rename folder",
                     defaultValue: folder.name,
                     placeholder: "Folder name",
+                    maxLength: MAX_FOLDER_NAME_LENGTH,
                     confirmLabel: "Rename",
                   });
                   const trimmed = name?.trim();
@@ -979,6 +981,7 @@ function ChatFolderSubmenu({ session }: { session: Pick<Session, "id" | "title" 
       body: `“${session.title || "Untitled"}” will be moved into it.`,
       defaultValue: "New folder",
       placeholder: "Folder name",
+      maxLength: MAX_FOLDER_NAME_LENGTH,
       confirmLabel: "Create folder",
     });
     const trimmed = name?.trim();
@@ -1090,6 +1093,7 @@ const SessionRow = memo(function SessionRowImpl({
       <li>
         <Input
           autoFocus
+          maxLength={MAX_TITLE_LENGTH}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {

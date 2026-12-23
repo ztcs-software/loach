@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { noteActivity } from "@/lib/autoLock";
 import { sandboxPreviewUrl } from "@/lib/tauri";
 import { useSecurityStore } from "@/stores/securityStore";
@@ -12,6 +12,21 @@ function isFrameMessage(data: unknown, type: string): boolean {
     (data as { type?: unknown }).type === type
   );
 }
+
+/** Whether the user has just clicked or pressed a key in `frame`, whose user
+ *  activation reaches this window as well — or, where that isn't exposed,
+ *  whether it has focus. The page can post the host page's reports too, so
+ *  they count only then. */
+function justUsed(frame: HTMLIFrameElement | null): boolean {
+  const ua = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
+  return ua ? ua.isActive : document.activeElement === frame;
+}
+
+/** Messages a second a page may send before it's taken for one flooding the
+ *  app, and the loads of its own: each gets the whole page again. The host
+ *  page's reports stay far below either. */
+const MAX_MESSAGES_PER_SECOND = 100;
+const MAX_LOADS_PER_SECOND = 5;
 
 /**
  * Renders untrusted HTML — a model's code block, an `.html` attachment — as a
@@ -31,29 +46,53 @@ function isFrameMessage(data: unknown, type: string): boolean {
 export function HtmlPreview({ html, scripts }: { html: string; scripts: boolean }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const src = sandboxPreviewUrl(scripts);
+  /** The page flooded the app with messages and was taken away: answering
+   *  them kept Loach too busy to notice Stop scripts being clicked. */
+  const [stopped, setStopped] = useState(false);
 
   useEffect(() => {
+    setStopped(false);
+    let second = 0;
+    let messages = 0;
+    let loads = 0;
     const onMessage = (e: MessageEvent) => {
       const frame = frameRef.current?.contentWindow;
       if (!frame || e.source !== frame) return;
+      // Counted before `data` is read, which is what decodes a large one.
+      const now = Math.floor(performance.now() / 1000);
+      if (now !== second) {
+        second = now;
+        messages = 0;
+        loads = 0;
+      }
+      messages += 1;
+      if (messages > MAX_MESSAGES_PER_SECOND) {
+        setStopped(true);
+        return;
+      }
       // Typing or playing in the frame never reaches the app's own listeners,
       // so the host page reports it, and the panic key pressed in there.
       // Nothing else the frame sends is honoured.
       if (isFrameMessage(e.data, "loach-preview:lock")) {
-        useSecurityStore.getState().lock();
+        // The key was pressed in the frame, so it has focus; the click on
+        // Run scripts, which counts as use as well, leaves that outside.
+        if (document.activeElement === frameRef.current && justUsed(frameRef.current)) {
+          useSecurityStore.getState().lock();
+        }
         return;
       }
       if (isFrameMessage(e.data, "loach-preview:activity")) {
-        // The page can post this too, and could hold the idle lock off for
-        // someone who walked away. So it counts only right after a real
-        // click or keypress in the frame, whose user activation reaches this
-        // window as well — or, where that isn't exposed, while the frame
-        // has focus.
-        const ua = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
-        if (ua ? ua.isActive : document.activeElement === frameRef.current) noteActivity();
+        // Else the page could hold the idle lock off for someone who walked
+        // away.
+        if (justUsed(frameRef.current)) noteActivity();
         return;
       }
       if (e.data?.type !== "loach-preview:ready" || e.data.scripts !== scripts) return;
+      loads += 1;
+      if (loads > MAX_LOADS_PER_SECOND) {
+        setStopped(true);
+        return;
+      }
       // The frame's origin is opaque, so "*" is the only target that reaches
       // it; `frame-src` means only our own host page can be loaded there.
       frame.postMessage({ type: "loach-preview:render", html }, "*");
@@ -66,6 +105,18 @@ export function HtmlPreview({ html, scripts }: { html: string; scripts: boolean 
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
         HTML preview is only available in the desktop app.
+      </div>
+    );
+  }
+
+  if (stopped) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground"
+      >
+        This page was stopped because it kept Loach too busy.
+        {scripts && " Press Stop scripts to see it without them."}
       </div>
     );
   }

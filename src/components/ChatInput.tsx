@@ -658,6 +658,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    // This much fills the box at its tallest. Measuring laid the whole text
+    // out again, twice, on every key press.
+    if (text.length > 10_000) {
+      el.style.height = "220px";
+      return;
+    }
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
@@ -1137,6 +1143,10 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       const insertSeq = useUIStore.getState().composerInsertSeq;
       const key = draftKey;
       setRunningCommand({ text, files });
+      // Filed here too, not only by the effect: a command that leaves this
+      // composer at once (`/space`, `/routine`) unmounts it in the same
+      // render, and its text was back in the box on the way back.
+      drafts.set(key, { text: "", attachments: attachments.filter((a) => !files.includes(a)) });
       const outcome = await dispatchCommand(trimmed, { confirm, attachments: files });
       setRunningCommand(null);
       if (outcome.kind === "handled") {
@@ -1244,7 +1254,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       // canvas tells the user that happened.
       await send(sentText, sentAttachments);
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Failed to send message";
+      const message = e instanceof Error ? e.message : String(e);
       if (!mountedRef.current) {
         // Sent from a Space's page: `sendUserMessage` left the page, and so
         // this composer, before failing — its error line and state are gone.

@@ -18,6 +18,7 @@ import { useModelsStore } from "@/stores/modelsStore";
 import { connectionOf, sameServer, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { ANTHROPIC_ID, type ModelInfo, type ProviderConnection, type ProviderId } from "@/types";
+import { baseUrlProblem } from "@/components/settings/shared";
 import { OnboardingDefaultPicker } from "./shared";
 
 /** A reachable endpoint with nothing to chat with — LM Studio with no model
@@ -74,9 +75,10 @@ function KeyField({
   );
 }
 
-function VerifyButton({ busy, disabled, onClick }: { busy: boolean; disabled?: boolean; onClick: () => void }) {
+/** Submits the form it's in, as Enter in its fields does. */
+function VerifyButton({ busy, disabled }: { busy: boolean; disabled?: boolean }) {
   return (
-    <Button size="sm" disabled={busy || disabled} onClick={onClick} className="gap-1.5">
+    <Button size="sm" type="submit" disabled={busy || disabled} className="gap-1.5">
       {busy ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
       ) : (
@@ -188,11 +190,17 @@ export function KeyPath({
   }, []);
 
   const handleSave = async () => {
+    const typed = key.trim();
+    const target = url.trim();
+    const problem = baseUrlProblem(target);
+    if (problem) {
+      setError(problem);
+      setVerified(false);
+      return;
+    }
     superseded.current = true;
     setError(null);
     setBusy(true);
-    const typed = key.trim();
-    const target = url.trim();
     try {
       // The stored key goes along only while the URL is still the saved one,
       // and saving another server's removes it.
@@ -243,7 +251,13 @@ export function KeyPath({
     : "Local servers like LM Studio usually need no key — leave it blank.";
   return (
     <div className="space-y-4">
-      <div className="space-y-4 rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSave();
+        }}
+        className="space-y-4 rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-4"
+      >
         <div>
           <Label htmlFor="onboarding-api-url">Base URL</Label>
           <Input
@@ -269,7 +283,7 @@ export function KeyPath({
           <Label htmlFor="onboarding-api-key">API key</Label>
           <div className="mt-1.5 flex gap-2">
             <KeyField id="onboarding-api-key" value={key} onChange={setKey} stored={keyStored} placeholder="sk-…" />
-            <VerifyButton busy={busy} disabled={!url.trim()} onClick={() => void handleSave()} />
+            <VerifyButton busy={busy} disabled={!url.trim()} />
           </div>
           <p className="mt-1.5 text-xs text-foreground/50">
             {keyHint} Keys are stored in your OS credential manager, never written to disk in plain text.{" "}
@@ -277,7 +291,7 @@ export function KeyPath({
           </p>
         </div>
         <Outcome error={error} verified={verified} keyStored={keyStored} />
-      </div>
+      </form>
       {catalog.length > 0 && connection && (
         <OnboardingDefaultPicker
           models={catalog}
@@ -385,13 +399,19 @@ export function AnthropicPath({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-4 rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSave();
+        }}
+        className="space-y-4 rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-4"
+      >
         {!machineAuth && (
           <div>
             <Label htmlFor="onboarding-anthropic-key">API key</Label>
             <div className="mt-1.5 flex gap-2">
               <KeyField id="onboarding-anthropic-key" value={key} onChange={setKey} stored={keyStored} placeholder="sk-ant-…" />
-              <VerifyButton busy={busy} onClick={() => void handleSave()} />
+              <VerifyButton busy={busy} />
             </div>
             <p className="mt-1.5 text-xs text-foreground/50">
               Stored in your OS credential manager, never written to disk in plain text.{" "}
@@ -421,7 +441,7 @@ export function AnthropicPath({
         </div>
         {machineAuth && (
           <div>
-            <VerifyButton busy={busy} onClick={() => void handleSave()} />
+            <VerifyButton busy={busy} />
           </div>
         )}
         <p className="text-xs text-foreground/50">
@@ -429,7 +449,7 @@ export function AnthropicPath({
           at that model's rates. You can turn this off in Settings → Providers.
         </p>
         <Outcome error={error} verified={verified} keyStored={keyStored && !machineAuth} />
-      </div>
+      </form>
       {catalog.length > 0 && (
         <OnboardingDefaultPicker
           models={catalog}

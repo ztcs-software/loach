@@ -497,6 +497,8 @@ FIFO queue:
   up stays: with a name, a pin, a label, a folder, a workspace folder,
   instructions, parameters, Library sources or skills of its own. So a chat
   emptied with `/clear` stays too, until you delete it.
+- **After a crash** — if Loach went down while opening a chat, the next start
+  leaves that chat closed and says so. Pick it in the sidebar to try again.
 - **Archived** — a quiet footer row with a count appears whenever archived
   chats exist and opens **Settings → Archive** (§2.7).
 
@@ -2130,7 +2132,8 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
   Windows the engine itself also refuses it the UDP it would need). One gap
   is left on macOS and Linux: with **Run scripts** on, a page's own code can
   still open a connection to a server with a `<link rel="preconnect">`,
-  which tells that server your IP address.
+  which tells that server your IP address. A page that floods Loach with
+  messages, or keeps reloading itself, is stopped, with a note in its place.
 
 The canvas and the parameters sidebar share the right slot — the canvas
 wins when both would be open.
@@ -2172,7 +2175,7 @@ protects that data on a lost or stolen machine is full-disk encryption
 - **PIN** (4, 6, or 8 digits), **Password** (at least 8 characters), or
   **both**.
 - **Optional hint** stored alongside (plaintext — the user has to be able
-  to read it after a failed unlock).
+  to read it after a failed unlock). It can't contain the PIN or password.
 - **Argon2id** hashing in Rust; the lock blob lives in the OS credential
   store (Windows Credential Manager / Linux Secret Service / macOS
   Keychain), never on disk in plaintext, never in SQLite.

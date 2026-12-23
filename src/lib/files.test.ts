@@ -3,7 +3,7 @@
 // through as NUL-ridden noise and a legacy Windows-1250 one (Polish Notepad's
 // old default) lost every Polish letter to U+FFFD.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { Attachment } from "@/types";
 import {
   decodeTextBytes,
@@ -110,6 +110,22 @@ describe("fileToAttachment", () => {
     const a = await fileToAttachment(new File(['{"a":1}\n'], "data.jsonl"));
     expect(a.kind).toBe("text");
     expect(a.data).toBe('{"a":1}\n');
+  });
+  it("refuses a file that is an image or a Word document only by name", async () => {
+    vi.stubGlobal(
+      "FileReader",
+      class {
+        result = "data:;base64,";
+        onload?: () => void;
+        readAsDataURL() {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    await expect(fileToAttachment(new File(["just text"], "photo.png", { type: "image/png" }))).rejects.toThrow(/not a PNG/);
+    await expect(fileToAttachment(new File(["PK\u0003\u0004 broken"], "letter.docx"))).rejects.toThrow(/not a Word/);
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
+    expect((await fileToAttachment(new File([jpeg], "photo.png"))).kind).toBe("image");
   });
   // F3-01: the cut left half an emoji ahead of the marker, and the lone
   // surrogate failed every send carrying the attachment.

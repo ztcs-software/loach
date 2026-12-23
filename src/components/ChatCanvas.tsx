@@ -9,6 +9,7 @@ import { useUIStore } from "@/stores/uiStore";
 import { extractSummary } from "@/lib/contextUsage";
 import { cn, prefersReducedMotion } from "@/lib/utils";
 import { stripInlinedAttachments } from "@/lib/files";
+import { clearChatOpening, markChatOpening, OPENED_AFTER_MS } from "@/lib/openingChat";
 import type { Message } from "@/types";
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -672,6 +673,7 @@ export function ChatCanvas() {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <OpeningMark sessionId={sessionId} />
       {/* Polite live region for stream lifecycle — visually hidden (3.4). */}
       <div aria-live="polite" className="sr-only">
         {liveStatus}
@@ -875,6 +877,22 @@ export function ChatCanvas() {
       </div>
     </div>
   );
+}
+
+/** Marks the chat as being opened until it has been on screen for a moment
+ *  (`openingChat.ts`). Ahead of the messages: layout effects run in order, and
+ *  the messages' own measure the page, which is where one that is too much
+ *  for the renderer takes it down. */
+function OpeningMark({ sessionId }: { sessionId: string }) {
+  useLayoutEffect(() => {
+    markChatOpening(sessionId);
+    const timer = setTimeout(clearChatOpening, OPENED_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      clearChatOpening();
+    };
+  }, [sessionId]);
+  return null;
 }
 
 /**

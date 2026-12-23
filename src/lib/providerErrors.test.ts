@@ -94,6 +94,13 @@ describe("formatProviderError", () => {
     expect(out).toContain("too long for this model's context window");
   });
 
+  it("names what doesn't fit when it isn't the conversation", () => {
+    const says = (raw: string) =>
+      formatProviderError({ provider: "ollama", label: "Ollama", raw, contextFull: "your instructions are too long." });
+    expect(says("the input length exceeds the context length")).toBe("Ollama — your instructions are too long.");
+    expect(says("connection refused")).not.toContain("instructions");
+  });
+
   it("says so when the server went away mid-reply", () => {
     // What a reply read when the built-in engine was killed during it.
     const out = formatProviderError({

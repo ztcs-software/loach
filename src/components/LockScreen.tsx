@@ -40,6 +40,16 @@ export function LockScreen() {
   const [showingHint, setShowingHint] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Seconds until the lockout ends, counted down from the backend's error. */
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => {
+      setWait(wait - 1);
+      if (wait === 1) setError(null);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
 
   const pinRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -83,7 +93,9 @@ export function LockScreen() {
         else passwordRef.current?.focus();
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      setWait(Number(/Try again in (\d+) second/.exec(message)?.[1] ?? 0));
     } finally {
       setBusy(false);
     }
@@ -182,7 +194,7 @@ export function LockScreen() {
             </div>
           )}
 
-          {error && (
+          {(error || wait > 0) && (
             <div
               // Announced: focus goes back to the emptied field, and a
               // screen reader said nothing about why.
@@ -191,7 +203,17 @@ export function LockScreen() {
                 "rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive",
               )}
             >
-              {error}
+              {wait > 0 ? (
+                <>
+                  {/* Read out once, not every second. */}
+                  <span className="sr-only">{error}</span>
+                  <span aria-hidden className="tabular-nums">
+                    Too many failed attempts. Try again in {wait} second{wait === 1 ? "" : "s"}.
+                  </span>
+                </>
+              ) : (
+                error
+              )}
             </div>
           )}
 

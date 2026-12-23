@@ -51,6 +51,7 @@ interface PromptRequest {
   defaultValue?: string;
   /** Placeholder for the input. */
   placeholder?: string;
+  maxLength?: number;
   confirmLabel?: string;
   cancelLabel?: string;
 }
@@ -212,6 +213,7 @@ export function ConfirmDialogHost({ children }: { children: ReactNode }) {
               aria-label={active.title}
               value={promptValue}
               placeholder={active.placeholder}
+              maxLength={active.maxLength}
               onChange={(e) => setPromptValue(e.target.value)}
               onKeyDown={(e) => {
                 // The Enter that confirms an IME candidate isn't the prompt's.

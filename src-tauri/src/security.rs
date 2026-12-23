@@ -425,7 +425,9 @@ fn check_lockout(st: &UnlockState) -> Result<()> {
     if let Some(until) = st.locked_until {
         let now = Instant::now();
         if until > now {
-            let remaining = (until - now).as_secs().max(1);
+            // Rounded up: the lock screen counts it down and then lets the
+            // user try again.
+            let remaining = (until - now).as_millis().div_ceil(1000);
             bail!(
                 "Too many failed attempts. Try again in {} second{}.",
                 remaining,
@@ -562,6 +564,9 @@ pub fn setup(
         if h.chars().count() > 256 {
             return Err(anyhow!("Hint must be at most 256 characters"));
         }
+        if let Some(secret) = hint_gives_away(h, pin.filter(|_| needs_pin), password.filter(|_| needs_pw)) {
+            return Err(anyhow!("The hint can't contain your {secret}."));
+        }
     }
 
     let cfg = LockConfig {
@@ -584,6 +589,19 @@ pub fn setup(
     reset_unlock_state();
     allow_model_loads();
     Ok(())
+}
+
+/// Which secret `hint` has in it, if any: "Show hint" is there for anyone at
+/// the lock screen.
+fn hint_gives_away(hint: &str, pin: Option<&str>, password: Option<&str>) -> Option<&'static str> {
+    let hint = hint.to_lowercase();
+    if pin.is_some_and(|p| hint.contains(p)) {
+        Some("PIN")
+    } else if password.is_some_and(|p| hint.contains(&p.to_lowercase())) {
+        Some("password")
+    } else {
+        None
+    }
 }
 
 /// Verify supplied credentials against the stored hashes. Both required
@@ -890,6 +908,13 @@ mod tests {
         // Both must still verify against the original secret.
         assert!(verify("same-password", &a));
         assert!(verify("same-password", &b));
+    }
+
+    #[test]
+    fn a_hint_with_the_secret_in_it_is_caught() {
+        assert_eq!(hint_gives_away("it's 1234!", Some("1234"), None), Some("PIN"));
+        assert_eq!(hint_gives_away("Correct-Horse, as ever", None, Some("correct-horse")), Some("password"));
+        assert_eq!(hint_gives_away("the year we met", Some("1234"), Some("correct-horse")), None);
     }
 
     #[test]

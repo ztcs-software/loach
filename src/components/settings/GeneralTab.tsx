@@ -5,7 +5,7 @@ import { canonicalToneId, DEFAULT_TONE_ID, TONES } from "@/lib/tones";
 import { DefaultModelPicker, DefaultModelPreloadToggle } from "./DefaultModelPicker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SectionTitle, useBufferedSetting } from "./shared";
+import { InstructionsSize, SectionTitle, useBufferedSetting } from "./shared";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -106,6 +106,7 @@ export function GeneralTab({ open }: { open: boolean }) {
                     Applied to every new chat. Individual chats can override
                     this from per-chat or per-Space settings.
                   </p>
+                  <InstructionsSize text={systemPromptField.value} />
                 </div>
 
                 <Separator />

@@ -424,7 +424,11 @@ export function AddLinkDialog({
   const existing = normalized ? items.find((i) => i.kind === "link" && i.url === normalized) : undefined;
 
   const submit = async () => {
-    if (!normalized || fetching.current) return;
+    if (fetching.current) return;
+    if (!normalized) {
+      setError("Enter a web address, such as https://example.com/article.");
+      return;
+    }
     const { signal } = (fetching.current = new AbortController());
     setBusy(true);
     setError(null);
@@ -471,7 +475,10 @@ export function AddLinkDialog({
           <Field label="Web address">
             <Input
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={(e) => {
+                setUrl(e.target.value);
+                setError(null);
+              }}
               placeholder="https://example.com/article"
               autoFocus
               inputMode="url"
@@ -488,7 +495,7 @@ export function AddLinkDialog({
             <Button type="button" variant="outline" onClick={close} className="rounded-lg">
               Cancel
             </Button>
-            <Button type="submit" disabled={!normalized || busy} className="gap-1.5 rounded-lg">
+            <Button type="submit" disabled={!url.trim() || busy} className="gap-1.5 rounded-lg">
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {busy ? "Fetching…" : existing ? "Refresh" : "Add link"}
             </Button>

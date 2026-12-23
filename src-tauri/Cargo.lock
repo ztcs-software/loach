@@ -2726,6 +2726,7 @@ dependencies = [
  "uuid",
  "walkdir",
  "web_atoms 0.2.6",
+ "webview2-com",
  "windows",
  "x11-dl",
  "xattr",

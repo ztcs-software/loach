@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, Sparkles } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
+import { InstructionsSize } from "@/components/settings/shared";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useOnboardingStore } from "@/stores/onboardingStore";
 import { cn } from "@/lib/utils";
@@ -59,6 +60,7 @@ export function PromptStep({ onClose }: { onClose: () => void }) {
           placeholder="You are a helpful assistant…"
           className="resize-none text-[13px] leading-relaxed"
         />
+        <InstructionsSize text={value} />
 
         <div className="rounded-xl border border-foreground/[0.08] bg-foreground/[0.02]">
           <button

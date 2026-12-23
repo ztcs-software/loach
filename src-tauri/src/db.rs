@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use r2d2::Pool;
 use r2d2_sqlite::SqliteConnectionManager;
@@ -4341,7 +4341,15 @@ impl Database {
         if let Err(e) = conn.pragma_update(None, "foreign_keys", "ON") {
             tracing::error!("failed to re-enable foreign_keys after restore: {e:?}");
         }
-        result
+        // The one a hand-edited or merged backup runs into; SQLite's own
+        // "UNIQUE constraint failed: sessions.id" says nothing to a user.
+        result.map_err(|e| match e.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code()) {
+            Some(rusqlite::ErrorCode::ConstraintViolation) => anyhow!(
+                "this backup is damaged: something in it is there twice ({}). Nothing was changed",
+                e.to_string().trim_start_matches("UNIQUE constraint failed: ")
+            ),
+            _ => e,
+        })
     }
 
     fn restore_snapshot_locked(
@@ -6438,6 +6446,18 @@ mod tests {
         db.create_provider_connection(connection("gemini", "https://g")).unwrap();
         db.wipe_user_data().unwrap();
         assert!(db.get_provider_connection("gemini").unwrap().is_some());
+    }
+
+    #[test]
+    fn restoring_a_backup_with_the_same_chat_twice_says_so_and_changes_nothing() {
+        let (db, _dir) = fresh_db();
+        db.create_session("chat", "ollama", "llama3", None, None).unwrap();
+        let mut snap = db.snapshot().unwrap();
+        snap.data.sessions.push(snap.data.sessions[0].clone());
+
+        let error = db.restore_snapshot(&snap).unwrap_err().to_string();
+        assert!(error.contains("there twice (sessions.id)"), "{error}");
+        assert_eq!(db.list_sessions().unwrap().len(), 1);
     }
 
     /// A snapshot that names a Space, folder or fork source it doesn't carry

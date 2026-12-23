@@ -145,7 +145,7 @@ export function StepShell({
             {skippable && (
               <Button
                 variant="ghost"
-                onClick={onSkip}
+                onClick={(e) => e.detail <= 1 && onSkip?.()}
                 className="text-foreground/55 hover:text-foreground"
               >
                 Skip
@@ -158,7 +158,9 @@ export function StepShell({
                 live-looking arrow that did nothing. */}
             {primaryLabel !== null && (
               <Button
-                onClick={onPrimary}
+                // Only the first of several quick clicks: a dozen of them went
+                // through the whole wizard, unread.
+                onClick={(e) => e.detail <= 1 && onPrimary?.()}
                 disabled={primaryDisabled}
                 className="gap-1.5 px-5"
               >

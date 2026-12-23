@@ -1,4 +1,4 @@
-import { isPreparingSend, useChatStore } from "@/stores/chatStore";
+import { isPreparingSend, MAX_FOLDER_NAME_LENGTH, MAX_TITLE_LENGTH, useChatStore } from "@/stores/chatStore";
 import { useGlobalMemoryStore } from "@/stores/globalMemoryStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { connectionLabel, useMcpStore } from "@/stores/mcpStore";
@@ -375,6 +375,9 @@ async function runRename(rest: string): Promise<CommandResult> {
   const session = requireSession();
   const title = rest.trim();
   if (!title) throw new Error("Usage: /rename <title>");
+  if (title.length > MAX_TITLE_LENGTH) {
+    throw new Error(`A title can be at most ${MAX_TITLE_LENGTH} characters.`);
+  }
   await useChatStore.getState().rename(session.id, title);
   return ok("Renamed chat", title);
 }
@@ -1309,6 +1312,9 @@ async function runFolder(rest: string): Promise<CommandResult> {
   if (existing) {
     await chat.moveToFolder(session.id, existing.id);
     return ok("Moved to folder", existing.name);
+  }
+  if (name.length > MAX_FOLDER_NAME_LENGTH) {
+    throw new Error(`A folder name can be at most ${MAX_FOLDER_NAME_LENGTH} characters.`);
   }
   const folder = await chat.createFolderWith(name, [session.id]);
   return ok("Created folder", folder.name);

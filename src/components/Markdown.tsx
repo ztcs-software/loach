@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { Component, memo, useEffect, useId, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -298,12 +298,52 @@ function rehypeHighlightCapped() {
   };
 }
 
+// How deep blocks and inline markup may nest: a list level takes two, so 50
+// nested lists. Every level is an element inside the last, and the webview
+// overflows its stack laying out some 1,700 of them: a line of that many `>`
+// took the whole window down, not just the message.
+const MAX_DEPTH = 100;
+
+interface MdastNode {
+  type: string;
+  value?: string;
+  children?: MdastNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
+
+const NESTING_BLOCKS = new Set(["blockquote", "listItem", "footnoteDefinition"]);
+const NESTING_INLINE = new Set(["paragraph", "heading", "emphasis", "strong", "delete", "link", "linkReference"]);
+
+/** Leaves whatever nests deeper than `MAX_DEPTH` as the text it was written
+ *  as. Walks the tree with a stack of its own: a recursive walk would
+ *  overflow on the very trees this is for. */
+function remarkMaxDepth() {
+  return (tree: unknown, file: { value: unknown }) => {
+    const source = String(file.value);
+    const stack: { node: MdastNode; depth: number }[] = [{ node: tree as MdastNode, depth: 0 }];
+    for (let at = stack.pop(); at; at = stack.pop()) {
+      const { node, depth } = at;
+      const children = node.children ?? [];
+      const block = NESTING_BLOCKS.has(node.type);
+      if (depth >= MAX_DEPTH && (block || NESTING_INLINE.has(node.type)) && children.some((c) => c.children)) {
+        const text: MdastNode = {
+          type: "text",
+          value: source.slice(children[0].position?.start.offset, children[children.length - 1].position?.end.offset),
+        };
+        node.children = [block ? { type: "paragraph", children: [text] } : text];
+      } else {
+        for (const child of children) stack.push({ node: child, depth: depth + 1 });
+      }
+    }
+  };
+}
+
 // Hoisted out of the render so react-markdown sees a stable `components`
 // reference. Inline `{}` literals create a fresh object every render,
 // which forces react-markdown to re-mount its component map even when
 // nothing else changed — measurable per-token cost on the streaming
 // bubble where this component re-renders thousands of times.
-const MARKDOWN_PLUGINS_REMARK = [remarkGfm];
+const MARKDOWN_PLUGINS_REMARK = [remarkGfm, remarkMaxDepth];
 const MARKDOWN_PLUGINS_REHYPE = [rehypeTexFallback, rehypeHighlightCapped];
 // Same pipeline minus syntax highlighting, used for the still-streaming tail
 // of a message. Re-highlighting a growing block on every animation-frame flush
@@ -535,6 +575,31 @@ const MarkdownBody = memo(function MarkdownBody({
   );
 });
 
+/** Shows `content` as it was written when rendering it as Markdown throws, so
+ *  one message can't take the chat down with it: some 10,000 `>` overflow the
+ *  parser itself, before `remarkMaxDepth` sees a tree. Text that only grew
+ *  since — a reply still streaming in — stays plain: it would throw again. */
+class PlainTextOnError extends Component<
+  { content: string; children: ReactNode },
+  { failed: boolean; content: string }
+> {
+  override state = { failed: false, content: this.props.content };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  static getDerivedStateFromProps(props: { content: string }, state: { failed: boolean; content: string }) {
+    if (state.failed && props.content.startsWith(state.content)) return null;
+    return { failed: false, content: props.content };
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return <div className="whitespace-pre-wrap break-words">{this.props.content}</div>;
+  }
+}
+
 // `memo` so non-streaming messages skip the entire react-markdown re-parse when
 // their parent re-renders for unrelated reasons.
 export const Markdown = memo(function Markdown({
@@ -546,7 +611,9 @@ export const Markdown = memo(function Markdown({
   const idPrefix = useIdPrefix();
   return (
     <div className={cn(PROSE_CLASS, className)}>
-      <MarkdownBody content={source} highlight math={math} idPrefix={idPrefix} />
+      <PlainTextOnError content={source}>
+        <MarkdownBody content={source} highlight math={math} idPrefix={idPrefix} />
+      </PlainTextOnError>
     </div>
   );
 });
@@ -647,16 +714,20 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
   return (
     <div className={cn(PROSE_CLASS, className)}>
       {blocks.map((block, i) => (
-        <MarkdownBody key={i} content={block} highlight math={math} idPrefix={idPrefix} />
+        <PlainTextOnError key={i} content={block}>
+          <MarkdownBody content={block} highlight math={math} idPrefix={idPrefix} />
+        </PlainTextOnError>
       ))}
-      <MarkdownBody content={tail} highlight={false} math={math} idPrefix={idPrefix} />
+      <PlainTextOnError content={tail}>
+        <MarkdownBody content={tail} highlight={false} math={math} idPrefix={idPrefix} />
+      </PlainTextOnError>
     </div>
   );
 });
 
 // Exposed for unit tests only (`Markdown.test.ts`). These are the security-
 // sensitive pure helpers behind H5 (TeX fallback must never touch code) and
-// H8 (link scheme allow-list), plus the highlight size cap; not part of the
+// H8 (link scheme allow-list), plus the highlight size and nesting caps; not part of the
 // public API.
 export const __testing = {
   texReplace,
@@ -664,4 +735,6 @@ export const __testing = {
   shouldOpenExternally,
   misleadingHost,
   rehypeHighlightCapped,
+  remarkMaxDepth,
+  MAX_DEPTH,
 };

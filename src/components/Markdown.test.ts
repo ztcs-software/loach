@@ -7,10 +7,14 @@
 // H8: assistant links are opened through the OS handler only for allow-listed
 // schemes; javascript:/file:/data:/relative hrefs are refused.
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { describe, it, expect } from "vitest";
 import { __testing, stableBlocks, stableSplit } from "./Markdown";
 
-const { texReplace, rehypeTexFallback, shouldOpenExternally, misleadingHost, rehypeHighlightCapped } =
+const { texReplace, rehypeTexFallback, shouldOpenExternally, misleadingHost, rehypeHighlightCapped, remarkMaxDepth, MAX_DEPTH } =
   __testing;
 
 // UX-04: a link whose text is one address and whose target is another.
@@ -262,6 +266,32 @@ describe("rehypeHighlightCapped", () => {
     rehypeHighlightCapped()(tree as any, {} as any);
     expect(code.properties.className).toEqual(["language-js"]);
     expect(code.children).toEqual([{ type: "text", value: text }]);
+  });
+});
+
+// Some 1,700 nested quotes or 900 nested list items took down the webview's
+// whole renderer process, and with it the window.
+describe("remarkMaxDepth", () => {
+  const render = (text: string) =>
+    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm, remarkMaxDepth] }, text));
+  const count = (html: string, tag: string) => html.split(`<${tag}>`).length - 1;
+
+  it("stops nested quotes at the cap and keeps the rest as written", () => {
+    const html = render(`${">".repeat(5000)} **hi**`);
+    expect(count(html, "blockquote")).toBe(MAX_DEPTH);
+    expect(html).toContain(`${"&gt;".repeat(5000 - MAX_DEPTH)} **hi**`);
+  });
+
+  it("stops nested lists at the cap", () => {
+    const html = render(`${"- ".repeat(1700)}hi`);
+    expect(count(html, "ul")).toBe(MAX_DEPTH / 2);
+    expect(html).toContain("- - hi");
+  });
+
+  it("leaves ordinary nesting alone", () => {
+    const text = `> 1. a\n>    - **b** _c [d](https://e.example)_\n>\n>      > f\n\n| g |\n|---|\n| **h** |`;
+    const plain = renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, text));
+    expect(render(text)).toBe(plain);
   });
 });
 

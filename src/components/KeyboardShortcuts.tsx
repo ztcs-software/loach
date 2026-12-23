@@ -100,6 +100,8 @@ export function KeyboardShortcuts() {
 
       e.preventDefault();
       e.stopPropagation();
+      // Held down, a key repeats: two seconds of Ctrl+N made ten chats.
+      if (e.repeat) return;
 
       void run(spec.action);
     };

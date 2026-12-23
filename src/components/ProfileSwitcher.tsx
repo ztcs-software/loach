@@ -23,6 +23,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { DEFAULT_PROFILE_ID } from "@/lib/profiles";
 import type { Profile } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
+import { useChatStore } from "@/stores/chatStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -42,14 +43,28 @@ function failed(title: string, e: unknown) {
 export function ProfileSwitcher({ disabled }: { disabled: boolean }) {
   const profiles = useProfileStore((s) => s.profiles);
   const activeId = useProfileStore((s) => s.activeId);
-  const { prompt } = useConfirm();
+  const { confirm, prompt } = useConfirm();
   const [deleting, setDeleting] = useState<Profile | null>(null);
   const active = profiles.find((p) => p.id === activeId) ?? profiles[0];
   // A row's rename or delete button, clicked: the row's own select (which
   // closes the menu) runs it in place of opening the profile.
   const rowAction = useRef<(() => void) | null>(null);
 
+  /** Ask before a switch cuts off a reply; `true` to go on. */
+  const mayLeave = async () => {
+    const { runningTask, queue } = useChatStore.getState();
+    if (!runningTask && queue.length === 0) return true;
+    return confirm({
+      title: "Switch profile during a reply?",
+      body: `A reply is still being written. It stops, and the part written so far is kept.${
+        queue.length > 0 ? " Messages waiting for their turn don't get a reply." : ""
+      }`,
+      confirmLabel: "Stop and switch",
+    });
+  };
+
   const open = async (id: string) => {
+    if (id !== activeId && !(await mayLeave())) return;
     try {
       await useProfileStore.getState().switchTo(id);
     } catch (e) {
@@ -64,7 +79,7 @@ export function ProfileSwitcher({ disabled }: { disabled: boolean }) {
       placeholder: "Profile name",
       confirmLabel: "Add profile",
     });
-    if (!name?.trim()) return;
+    if (!name?.trim() || !(await mayLeave())) return;
     try {
       await useProfileStore.getState().create(name);
     } catch (e) {

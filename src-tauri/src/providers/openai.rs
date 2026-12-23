@@ -1038,6 +1038,9 @@ async fn run_one_turn(
     // when the `usage` frame that follows it has had its chance to arrive.
     let mut length_stop = false;
     let mut usage_deadline: Option<tokio::time::Instant> = None;
+    // Whether any frame parsed. A web page in the server's place answers 200
+    // and has none.
+    let mut answered = false;
 
     loop {
         select! {
@@ -1114,6 +1117,7 @@ async fn run_one_turn(
                                     );
                                 }
                                 if let Ok(parsed) = parsed {
+                                    answered = true;
                                     if let Some(err) = parsed.error.as_ref() {
                                         stream_error = Some(stream_error_message(err));
                                         break;
@@ -1321,6 +1325,12 @@ async fn run_one_turn(
                         );
                         registry.finish_own(stream_id, cancel);
                         return Err(e.into());
+                    }
+                    None if !answered && dialect == Dialect::Generic => {
+                        let message = "the server didn't answer like an OpenAI-compatible API. Check the address in Settings → Providers.";
+                        let _ = app.emit(channel, StreamEvent::Error { message: message.into() });
+                        registry.finish_own(stream_id, cancel);
+                        return Err(anyhow!(message));
                     }
                     None => {
                         // Stream ended without an explicit terminator — same

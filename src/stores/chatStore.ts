@@ -73,6 +73,7 @@ import { buildCompactedMarkdown } from "@/lib/export";
 import {
   baseSystemPrompt,
   computeContextUsage,
+  estimateTokens,
   extractSummary,
   stripSummaryBlock,
   SUMMARY_END_TAG,
@@ -144,6 +145,7 @@ import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns
 import { noticeRecord, pausedRecord } from "@/lib/notices";
 import { withPlan } from "@/lib/plan";
 import { isQuestion } from "@/lib/askUser";
+import { takeChatLeftOpening } from "@/lib/openingChat";
 import { replayToolCalls, shorten, STORED_RESULT_CHARS } from "@/lib/toolReplay";
 
 interface ActiveStream {
@@ -1819,6 +1821,21 @@ function dropReplaced(sessionId: string) {
   );
 }
 
+/** What to say when the context window overflowed though the chat isn't to
+ *  blame: its instructions don't fit on their own, so a new chat fails the
+ *  same way. `undefined` when it is the conversation. */
+function overlongInstructions(get: Getter, task: QueueTask): string | undefined {
+  const { system_prompt, params } = task.request;
+  const window = params.num_ctx ?? DEFAULT_PARAMS.num_ctx ?? 8192;
+  if (estimateTokens(system_prompt) <= window) return undefined;
+  const own = stripSummaryBlock(get().sessions.find((s) => s.id === task.sessionId)?.system_prompt ?? null).trim();
+  const custom = useSettingsStore.getState().global_system_prompt.trim();
+  if (estimateTokens(custom) > window && (!own || own === custom)) {
+    return "your custom instructions are too long for this model. Shorten them in Settings → General, then start a new chat.";
+  }
+  return "this chat's instructions, memories and sources are too long for this model on their own. Shorten or remove some, or pick a model with a bigger window.";
+}
+
 /** Say why a regenerate ended with nothing to show; `finishRunning` puts the
  *  earlier reply back. */
 function reportFailedRegenerate(get: Getter, sessionId: string, why: string) {
@@ -2561,6 +2578,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
             label: labelOf(task.request.provider),
             baseUrl: connectionOf(task.request.provider)?.base_url,
             raw: ev.message,
+            contextFull: overlongInstructions(get, task),
           });
           if (buf.replaced) {
             reportFailedRegenerate(get, sessionId, friendly);
@@ -3095,6 +3113,22 @@ async function untouched(sessions: Session[]): Promise<Session[]> {
   return sessions.filter((_, i) => flags[i]);
 }
 
+/** `fn`, each call starting once the one before it is done. New chat removes
+ *  the empty chats before it makes one: overlapping calls didn't see each
+ *  other's, so clicking it quickly left one empty chat per click. */
+function oneAtATime<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (...args) => {
+    const run = last.then(() => fn(...args));
+    last = run.catch(() => {});
+    return run;
+  };
+}
+
+/** Longest title and folder name the rename fields and commands take. */
+export const MAX_TITLE_LENGTH = 200;
+export const MAX_FOLDER_NAME_LENGTH = 80;
+
 export const useChatStore = create<ChatState>((set, get) => ({
   sessions: [],
   folders: [],
@@ -3175,7 +3209,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
       } else {
         const remaining = get().sessions;
         const nextLive = remaining.find((s) => !s.archived_at);
-        if (nextLive) await get().selectSession(nextLive.id);
+        if (nextLive && nextLive.id === takeChatLeftOpening()) {
+          useToastStore.getState().push({
+            kind: "info",
+            title: `“${nextLive.title}” wasn't reopened`,
+            body: "Loach closed while opening it last time. Pick it in the sidebar to try again.",
+            durationMs: 20_000,
+          });
+        } else if (nextLive) {
+          await get().selectSession(nextLive.id);
+        }
       }
     } catch (e) {
       logger.error("chat hydrate failed", e);
@@ -3235,7 +3278,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  newSession: async (opts) => {
+  newSession: oneAtATime(async (opts) => {
     // Remove the existing empty sessions (no messages) with nothing of their
     // own (`untouched`) before creating a new one.
     // Use per-session counts rather than N sequential transcript loads —
@@ -3357,7 +3400,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       void useModelsStore.getState().loadModelDefaults(m, p);
     }
     return session;
-  },
+  }),
 
   rename: async (id, title) => {
     await renameSession(id, title);

@@ -49,7 +49,7 @@ import {
 import { ChatLabelSubmenu } from "@/components/ChatLabelMenu";
 import { ChatSpaceSubmenu } from "@/components/ChatSpaceMenu";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { isPreparingSend, useChatStore } from "@/stores/chatStore";
+import { isPreparingSend, MAX_TITLE_LENGTH, useChatStore } from "@/stores/chatStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useRoutineStore } from "@/stores/routineStore";
@@ -731,6 +731,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
           <div className="mt-2">
             <input
               autoFocus
+              maxLength={MAX_TITLE_LENGTH}
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {

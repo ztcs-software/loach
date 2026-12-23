@@ -1082,6 +1082,9 @@ async fn run_one_turn(
     // count either.
     let mut turn_eval: Option<u32> = None;
     let mut turn_eval_duration: Option<u64> = None;
+    // Whether any line was one of Ollama's. A web page in its place (a Wi-Fi
+    // sign-in, a router, the wrong port) answers 200 and has none.
+    let mut answered = false;
 
     loop {
         select! {
@@ -1130,6 +1133,7 @@ async fn run_one_turn(
                                     if let Some(d) = parsed.eval_duration {
                                         turn_eval_duration = Some(d);
                                     }
+                                    answered |= parsed.done || parsed.message.is_some();
                                     if let Some(msg) = parsed.message {
                                         if let Some(think) = msg.thinking {
                                             if !think.is_empty() {
@@ -1221,6 +1225,12 @@ async fn run_one_turn(
                         );
                         registry.finish_own(stream_id, cancel);
                         return Err(e.into());
+                    }
+                    None if !answered => {
+                        let message = "the server didn't answer like Ollama. Check the address in Settings → Providers.";
+                        let _ = app.emit(channel, StreamEvent::Error { message: message.into() });
+                        registry.finish_own(stream_id, cancel);
+                        return Err(anyhow!(message));
                     }
                     None => {
                         // EOF without an explicit `done: true` — treat as a

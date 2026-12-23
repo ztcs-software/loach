@@ -9,6 +9,10 @@ import { selectMemoriesForPrompt } from "@/lib/memoryRules";
 import { cn } from "@/lib/utils";
 import type { MemoryRow } from "@/types";
 
+/** Rows shown at first, and added by "Show more": three thousand took over a
+ *  second to open. Search still goes through all of them. */
+const PAGE = 200;
+
 /**
  * Scope-agnostic memory editor shared by a Space's Memory tab and the
  * global-memories dialog: manual add, inline edit (commit on blur), delete,
@@ -51,6 +55,7 @@ export function MemoryList({
   const [editVal, setEditVal] = useState("");
   const [adding, setAdding] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
 
   // Title lookup for the "from chat" link. A memory whose source chat was
   // deleted since just shows no link — the row itself is still valid.
@@ -226,7 +231,7 @@ export function MemoryList({
             </p>
           ) : (
             <ul className="divide-y divide-foreground/[0.06] overflow-hidden rounded-xl border border-foreground/10 bg-foreground/[0.02]">
-              {visible.map((m) => {
+              {visible.slice(0, limit).map((m) => {
                 const sourceTitle = m.source_session_id
                   ? sessionTitles.get(m.source_session_id)
                   : undefined;
@@ -305,6 +310,11 @@ export function MemoryList({
                 );
               })}
             </ul>
+          )}
+          {visible.length > limit && (
+            <Button size="sm" variant="ghost" onClick={() => setLimit(limit + PAGE)} className="w-full rounded-xl">
+              Show {Math.min(PAGE, visible.length - limit)} more of {visible.length}
+            </Button>
           )}
         </>
       )}

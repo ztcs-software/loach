@@ -1,5 +1,6 @@
 import type { Attachment, ImageScaling } from "@/types";
 import { scaledSize } from "@/lib/imageScaling";
+import { logger } from "@/lib/logger";
 import { saveBinaryToFile, saveTextToFile } from "@/lib/tauri";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
@@ -319,7 +320,12 @@ export function endsWithCutNote(text: string): boolean {
 
 async function extractDocxText(buf: ArrayBuffer): Promise<ExtractionResult> {
   const mammoth = await import("mammoth/mammoth.browser");
-  const { value } = await mammoth.extractRawText({ arrayBuffer: buf });
+  const { value } = await mammoth.extractRawText({ arrayBuffer: buf }).catch((e) => {
+    // JSZip's own words were "Can't find end of central directory", with a
+    // link to its documentation.
+    logger.warn("couldn't open a Word file", e);
+    throw new Error("The file is damaged, password-protected or not a Word (.docx) document.");
+  });
   const raw = value.trim();
   if (raw.length <= MAX_EXTRACTED_CHARS) {
     return { text: raw, truncated: false };
@@ -398,6 +404,12 @@ export function looksLikeText(head: Uint8Array): boolean {
   }
 }
 
+/** Whether a file starts as a PNG, JPEG, GIF or WebP one does. */
+function looksLikeImage(head: Uint8Array): boolean {
+  const start = String.fromCharCode(...head.slice(0, 12));
+  return /^(\x89PNG|\xff\xd8\xff|GIF8|RIFF[^]{4}WEBP)/.test(start);
+}
+
 export async function fileToAttachment(file: File): Promise<Attachment> {
   if (file.size > MAX_FILE_BYTES) {
     throw new FileTooLargeError(file.name, file.size);
@@ -407,6 +419,11 @@ export async function fileToAttachment(file: File): Promise<Attachment> {
 
   // Images
   if (IMAGE_MIMES.has(mime) || ["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
+    // By its contents too: another file renamed to .png was taken, then
+    // failed the send with the provider's raw JSON.
+    if (!looksLikeImage(new Uint8Array(await file.slice(0, 12).arrayBuffer()))) {
+      throw new Error("The file is damaged or not a PNG, JPEG, WebP or GIF image.");
+    }
     return {
       kind: "image",
       name: file.name,

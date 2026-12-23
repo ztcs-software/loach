@@ -10,6 +10,7 @@ mod preload;
 mod profiles;
 mod providers;
 mod rag;
+mod renderer_crash;
 mod routines;
 mod sandbox;
 mod secrets;
@@ -244,7 +245,11 @@ pub fn run() {
         )
         .init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder =
+        builder.on_web_content_process_terminate(|webview| renderer_crash::recover(|| webview.reload()));
+    builder
         // First, as the plugin requires. A second launch (Start menu while
         // hidden to the tray, a desktop file, a double click on the app)
         // brings the running window back and exits, instead of a second
@@ -658,6 +663,11 @@ pub fn run() {
             }
 
             routines::notify::init(app.handle());
+
+            #[cfg(not(target_os = "macos"))]
+            if let Some(window) = app.get_webview_window("main") {
+                renderer_crash::watch(&window);
+            }
 
             Ok(())
         })

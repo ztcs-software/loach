@@ -54,6 +54,13 @@ function withReason(advice: string): (raw: string) => string {
   };
 }
 
+const CONTEXT_FULL: Mapping = {
+  // Not "max_tokens": a model refusing that parameter, or a cap set above
+  // its output limit, is not an over-long conversation.
+  match: ["context length", "context window", "maximum context"],
+  build: () => "the conversation is too long for this model's context window. Start a new chat or pick a model with a bigger window.",
+};
+
 const MAPPINGS: Mapping[] = [
   // The built-in engine's errors are worded by the backend already, with a
   // hint per Lemonade error code (`providers/builtin.rs::describe_error`):
@@ -153,12 +160,7 @@ const MAPPINGS: Mapping[] = [
     match: ["500", "502", "503", "504", "internal server error", "bad gateway", "service unavailable"],
     build: withReason("the upstream server returned an error. Try again later."),
   },
-  {
-    // Not "max_tokens": a model refusing that parameter, or a cap set above
-    // its output limit, is not an over-long conversation.
-    match: ["context length", "context window", "maximum context"],
-    build: () => "the conversation is too long for this model's context window. Start a new chat or pick a model with a bigger window.",
-  },
+  CONTEXT_FULL,
 ];
 
 // Match a single needle against the lowercased error string. Purely numeric
@@ -234,6 +236,9 @@ export function formatProviderError(opts: {
   label?: string;
   baseUrl?: string;
   raw: string;
+  /** Said instead when the context window overflowed: a new chat doesn't
+   *  help when it's the instructions that don't fit. */
+  contextFull?: string;
 }): string {
   const { provider, baseUrl, raw } = opts;
   const label = opts.label || provider;
@@ -241,7 +246,8 @@ export function formatProviderError(opts: {
   const matched = MAPPINGS.find((m) =>
     m.match.some((needle) => matchNeedle(hay, needle)),
   );
-  const friendly = matched ? matched.build(raw) : raw;
+  const friendly =
+    matched === CONTEXT_FULL && opts.contextFull ? opts.contextFull : matched ? matched.build(raw) : raw;
   // Strip a leading "Error: " that the Rust side sometimes prepends —
   // looks odd next to our own "_⚠" prefix.
   const tidy = friendly.replace(/^error:\s*/i, "");

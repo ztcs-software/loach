@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { activeProfileId } from "@/lib/profiles";
 import { IS_LINUX } from "@/lib/shortcuts";
@@ -66,6 +66,29 @@ import type {
   SystemInfo,
   WorkspaceInstructions,
 } from "@/types";
+
+/** `value` with half of a cut emoji (a lone surrogate) in any of its strings
+ *  replaced by U+FFFD. Pasted text can hold one, and it fails the IPC's JSON
+ *  decode: the message, memory or note with it could never be saved or sent.
+ *  Returned as it is when there is none. */
+export function wellFormed<T>(value: T): T;
+export function wellFormed(value: unknown): unknown {
+  if (typeof value === "string") return value.toWellFormed();
+  if (Array.isArray(value)) {
+    const next = value.map((v) => wellFormed(v));
+    return next.some((v, i) => v !== value[i]) ? next : value;
+  }
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    const entries = Object.entries(value);
+    const next = entries.map(([k, v]) => [k, wellFormed(v)] as const);
+    return next.some(([, v], i) => v !== entries[i][1]) ? Object.fromEntries(next) : value;
+  }
+  return value;
+}
+
+function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return tauriInvoke<T>(command, args && wellFormed(args));
+}
 
 /**
  * True when the JS bundle is hosted inside the Tauri WebView. False when

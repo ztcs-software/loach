@@ -257,7 +257,13 @@ export function ModelCatalog({
           </button>
           . Example: <span className="font-mono">granite4.2:8b</span>.
         </p>
-        <div className="mt-2 flex gap-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void startPull(customTag.trim());
+          }}
+          className="mt-2 flex gap-2"
+        >
           <Input
             id="onboarding-custom-tag"
             ref={customTagRef}
@@ -268,14 +274,14 @@ export function ModelCatalog({
           />
           <Button
             size="sm"
+            type="submit"
             disabled={!customTag.trim()}
-            onClick={() => void startPull(customTag.trim())}
             className="gap-1.5"
           >
             <Download className="h-3.5 w-3.5" />
             Pull
           </Button>
-        </div>
+        </form>
         {customRun && (
           <div className="mt-2">
             <ProgressBar run={customRun} />

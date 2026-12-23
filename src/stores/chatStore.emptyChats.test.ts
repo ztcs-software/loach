@@ -107,6 +107,12 @@ describe("empty chats", () => {
     expect(db.deleted).toEqual([first.id]);
   });
 
+  it("New chat clicked quickly leaves one", async () => {
+    const made = await Promise.all(Array.from({ length: 5 }, () => useChatStore.getState().newSession({ spaceId: null })));
+    expect(ids()).toEqual([made[4].id]);
+    expect(db.deleted).toEqual(made.slice(0, 4).map((s) => s.id));
+  });
+
   it("startup keeps them too, and opens the plain one that's left", async () => {
     const talk = chat("talk", { title: "Talk" });
     db.sessions = [setUp[1], talk, ...plain, setUp[5]];

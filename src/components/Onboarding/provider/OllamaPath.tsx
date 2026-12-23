@@ -18,6 +18,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { OLLAMA_ID, type ModelInfo } from "@/types";
 import { ModelCatalog, type CatalogFamily } from "./ModelRecommendation";
+import { baseUrlProblem } from "@/components/settings/shared";
 import { OnboardingDefaultPicker, StatusPanel } from "./shared";
 
 // Recommended Ollama catalog. Sizes are rough disk-footprint estimates so
@@ -121,6 +122,7 @@ export function OllamaPath({
   const [probe, setProbe] = useState<OllamaProbe>({ kind: "probing" });
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState(baseUrl);
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -220,7 +222,9 @@ export function OllamaPath({
 
   const handleUrlSave = async () => {
     const next = urlDraft.trim();
-    if (!next) return;
+    const problem = baseUrlProblem(next);
+    setUrlError(problem);
+    if (problem) return;
     const ollama = connectionOf(OLLAMA_ID);
     try {
       await useProvidersStore
@@ -339,21 +343,35 @@ export function OllamaPath({
       )}
 
       {editingUrl && (
-        <div className="rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleUrlSave();
+          }}
+          className="rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3"
+        >
           <Label htmlFor="onboarding-ollama-url">Ollama base URL</Label>
           <div className="mt-1.5 flex gap-2">
             <Input
               id="onboarding-ollama-url"
               value={urlDraft}
-              onChange={(e) => setUrlDraft(e.target.value)}
+              onChange={(e) => {
+                setUrlDraft(e.target.value);
+                setUrlError(null);
+              }}
               placeholder="http://localhost:11434"
               className="h-9"
             />
-            <Button size="sm" onClick={() => void handleUrlSave()}>
+            <Button size="sm" type="submit">
               Save
             </Button>
           </div>
-        </div>
+          {urlError && (
+            <p role="alert" className="mt-1.5 text-xs text-destructive">
+              {urlError}
+            </p>
+          )}
+        </form>
       )}
 
       {/* Models already installed — let the user choose which one this

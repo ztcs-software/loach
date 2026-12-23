@@ -26,6 +26,7 @@ import {
   useMcpStore,
   type McpServerView,
 } from "@/stores/mcpStore";
+import { baseUrlProblem } from "@/components/settings/shared";
 import { useToastStore } from "@/stores/toastStore";
 import { cn } from "@/lib/utils";
 import type { McpServerInput, McpTestResult, McpTransport } from "@/types";
@@ -404,6 +405,8 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
     if (bad !== null) {
       throw new Error(`Header line “${bad}” needs Name: value.`);
     }
+    const urlProblem = baseUrlProblem(url.trim());
+    if (urlProblem) throw new Error(urlProblem);
     return {
       ...base,
       url: url.trim(),
