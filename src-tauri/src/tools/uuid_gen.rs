@@ -49,7 +49,10 @@ pub fn input_schema() -> Value {
 }
 
 pub fn dispatch(args: &Value) -> McpCallResult {
-    let version = args.get("version").and_then(|v| v.as_str()).unwrap_or("v4");
+    let version = match crate::tools::str_arg(args, "version") {
+        Ok(v) => v.unwrap_or("v4"),
+        Err(e) => return err(e),
+    };
     let count = match crate::tools::int_arg(args, "count", 1) {
         Ok(n) => n,
         Err(e) => return err(e),

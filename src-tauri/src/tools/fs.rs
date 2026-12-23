@@ -130,6 +130,9 @@ fn cut_by_depth(entry: &walkdir::DirEntry) -> bool {
 /// entry's size *before* the file is read, so a multi-gigabyte log in the
 /// tree costs a stat, not an allocation.
 const MAX_SEARCH_FILE_BYTES: u64 = 512 * 1024;
+/// The same when `path` names one file: `read_file` sends the model here for
+/// the ones too big for it. As the `table` tool reads.
+const MAX_NAMED_SEARCH_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Project instructions files, in the order they're looked for at the
 /// workspace root; the first usable one is read on every turn and appended
@@ -1375,7 +1378,7 @@ pub fn search_files_schema() -> Value {
             },
             "path": {
                 "type": "string",
-                "description": "Subdirectory to search, relative to the workspace root. Defaults to the whole workspace."
+                "description": "Subdirectory or single file to search, relative to the workspace root. Defaults to the whole workspace, less files over 512 KB: name one to search it."
             },
             "extensions": {
                 "type": "array",
@@ -1938,9 +1941,12 @@ pub fn dispatch_search_files(root: &Path, args: &Value) -> McpCallResult {
         Err(e) => return err(e),
     };
 
+    let cap = if base.is_file() { MAX_NAMED_SEARCH_BYTES } else { MAX_SEARCH_FILE_BYTES };
+
     let mut matches = String::new();
     let mut match_count = 0usize;
     let mut files_read = 0usize;
+    let mut too_big: Vec<String> = Vec::new();
     let mut visited = 0usize;
     let mut hit_match_cap = false;
     let mut hit_file_cap = false;
@@ -1986,12 +1992,17 @@ pub fn dispatch_search_files(root: &Path, args: &Value) -> McpCallResult {
         }
         // Stat before read: a huge file must cost nothing more than a
         // directory entry.
-        let size = entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-        if size > MAX_SEARCH_FILE_BYTES {
+        let Ok(size) = entry.metadata().map(|m| m.len()) else {
             continue;
-        }
-        let Ok(Some(bytes)) = read_capped(path, MAX_SEARCH_FILE_BYTES) else {
-            continue;
+        };
+        let read = if size > cap { Ok(None) } else { read_capped(path, cap) };
+        let bytes = match read {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                too_big.push(rel_display(root, path));
+                continue;
+            }
+            Err(_) => continue,
         };
         files_read += 1;
         // Each file in its own encoding, so a Windows-1250 or UTF-16 file
@@ -2020,18 +2031,32 @@ pub fn dispatch_search_files(root: &Path, args: &Value) -> McpCallResult {
         }
     }
 
+    // Said, or "no matches" reads as "not there".
+    let skipped = match too_big.as_slice() {
+        [] => String::new(),
+        [file] if cap == MAX_NAMED_SEARCH_BYTES => {
+            return err(format!("`{file}` is over {}, the most search_files can read", human_size(cap)));
+        }
+        files => format!(
+            "\n[{} file(s) over {} weren't searched: {}{} — pass one as `path` to search it]",
+            files.len(),
+            human_size(cap),
+            files[..files.len().min(5)].join(", "),
+            if files.len() > 5 { ", …" } else { "" }
+        ),
+    };
     if match_count == 0 {
         if hit_file_cap {
             return ok(format!(
                 "No matches for `{pattern}` in the part of the tree searched — a search \
                  stops after {MAX_SEARCH_FILES} files or {MAX_FIND_VISITED} entries. \
-                 Pass `path` or `extensions` to narrow it."
+                 Pass `path` or `extensions` to narrow it.{skipped}"
             ));
         }
         if too_deep {
-            return ok(format!("No matches for `{pattern}`.\n{DEPTH_NOTE}"));
+            return ok(format!("No matches for `{pattern}`.\n{DEPTH_NOTE}{skipped}"));
         }
-        return ok(format!("No matches for `{pattern}`."));
+        return ok(format!("No matches for `{pattern}`.{skipped}"));
     }
     let mut text = format!("{match_count} match(es) for `{pattern}`:\n{matches}");
     if hit_match_cap {
@@ -2043,6 +2068,7 @@ pub fn dispatch_search_files(root: &Path, args: &Value) -> McpCallResult {
     } else if too_deep {
         text.push_str(&format!("\n{DEPTH_NOTE}\n"));
     }
+    text.push_str(&skipped);
     ok(text)
 }
 
@@ -3460,6 +3486,27 @@ mod tests {
             .unwrap();
         let r = dispatch_search_files(&root, &json!({ "pattern": "needle" }));
         assert!(r.content_text.contains("No matches"), "{}", r.content_text);
+        assert!(r.content_text.contains("1 file(s) over 512"), "{}", r.content_text);
+        assert!(r.content_text.contains("big.log"), "{}", r.content_text);
+        // Not one the search was never meant to look in.
+        let r = dispatch_search_files(&root, &json!({ "pattern": "needle", "extensions": ["rs"] }));
+        assert!(!r.content_text.contains("big.log"), "{}", r.content_text);
+    }
+
+    /// `read_file` sends the model here for a big log, which was skipped too.
+    #[test]
+    fn search_reads_a_big_file_named_in_path() {
+        let (_d, root) = workspace();
+        let log = "filler line\n".repeat(500_000) + "the needle\n";
+        assert!(log.len() as u64 > MAX_READ_FILE_BYTES);
+        fs::write(root.join("big.log"), log).unwrap();
+        let args = json!({ "pattern": "needle", "path": "big.log" });
+        let r = dispatch_search_files(&root, &args);
+        assert!(r.content_text.contains("big.log:500001: the needle"), "{}", r.content_text);
+
+        fs::File::create(root.join("big.log")).unwrap().set_len(MAX_NAMED_SEARCH_BYTES + 1).unwrap();
+        let r = dispatch_search_files(&root, &args);
+        assert!(r.is_error && r.content_text.contains("the most search_files can read"), "{}", r.content_text);
     }
 
     #[test]

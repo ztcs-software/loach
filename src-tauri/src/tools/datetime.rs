@@ -276,7 +276,13 @@ fn op_diff(args: &Value) -> McpCallResult {
         Ok(dt) => dt,
         Err(e) => return err(format!("could not parse `to`: {e}")),
     };
-    match diff_unit(from_dt, to_dt, &tz, unit) {
+    let clock = |text: &str, dt: DateTime<Utc>| {
+        // A date alone counts from its midnight, also where the clocks skipped
+        // that one (`start_of_day`): from 01:00 the next day was no day away.
+        NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
+            .map_or_else(|_| dt.with_timezone(&tz).naive_local(), |date| date.and_time(chrono::NaiveTime::MIN))
+    };
+    match diff_unit((from_dt, clock(from, from_dt)), (to_dt, clock(to, to_dt)), unit) {
         Ok(n) => ok(n.to_string()),
         Err(e) => err(e),
     }
@@ -542,32 +548,36 @@ fn apply_seconds(start: DateTime<Utc>, secs: i64, neg: bool) -> Result<DateTime<
         .ok_or_else(|| "result is outside chrono's supported range".to_string())
 }
 
-fn diff_unit(from: DateTime<Utc>, to: DateTime<Utc>, tz: &Tz, unit: &str) -> Result<i64, String> {
+/// `from` and `to` each as an instant and the local wall clock then.
+fn diff_unit(
+    (from, from_local): (DateTime<Utc>, NaiveDateTime),
+    (to, to_local): (DateTime<Utc>, NaiveDateTime),
+    unit: &str,
+) -> Result<i64, String> {
     // Calendar units have to be read in the caller's timezone: "how many
     // months apart" depends on which *local* date each instant lands on, and
     // the UTC date can sit a day either side of it. Reading the UTC fields
     // instead made e.g. a Fri→Mon `business_days` diff in America/New_York
     // answer 2 (UTC sees Sat→Tue) where the local answer is 1. Duration units
     // are frame-independent, so those keep using the UTC instants directly.
-    let from_local = from.with_timezone(tz);
-    let to_local = to.with_timezone(tz);
+    //
     // Calendar units count whole periods elapsed on the local wall clock,
     // the inverse of `add`: what `add` would reach from `from` without
     // passing `to`. Subtracting the year/month fields instead counted
     // boundaries crossed (Dec 31 → Jan 1 was a year), and an absolute
     // day count came up an hour short of every day a spring-forward is in.
-    let wall_clock = to_local.naive_local() - from_local.naive_local();
+    let wall_clock = to_local - from_local;
     match unit {
-        "years" => Ok(whole_months_between(from_local.naive_local(), to_local.naive_local())? / 12),
-        "months" => whole_months_between(from_local.naive_local(), to_local.naive_local()),
+        "years" => Ok(whole_months_between(from_local, to_local)? / 12),
+        "months" => whole_months_between(from_local, to_local),
         "weeks" => Ok(wall_clock.num_weeks()),
         "days" => Ok(wall_clock.num_days()),
         "hours" => Ok(to.signed_duration_since(from).num_hours()),
         "minutes" => Ok(to.signed_duration_since(from).num_minutes()),
         "seconds" => Ok(to.signed_duration_since(from).num_seconds()),
         "business_days" => {
-            let from_date = from_local.date_naive();
-            let to_date = to_local.date_naive();
+            let from_date = from_local.date();
+            let to_date = to_local.date();
             // Mirror the magnitude cap `op_add` / `op_business_days_from`
             // enforce: `business_days_between` walks the span one day at a
             // time, so an uncapped diff between two far-apart (but individually
@@ -825,6 +835,20 @@ mod tests {
         assert_eq!(diff("2026-05-25T10:00:00", "2026-05-26T09:00:00", "days", "UTC"), "0");
         // Hours stay absolute: that March has one hour fewer.
         assert_eq!(diff("2026-03-01", "2026-04-01", "hours", "Europe/Warsaw"), "743");
+    }
+
+    /// From a day whose midnight the clocks skipped, which starts at 01:00,
+    /// every whole day and month came out one short.
+    #[test]
+    fn diff_counts_from_a_date_without_a_midnight() {
+        assert_eq!(diff("2026-04-24", "2026-04-25", "days", "Africa/Cairo"), "1");
+        assert_eq!(diff("2026-04-24", "2026-05-24", "days", "Africa/Cairo"), "30");
+        assert_eq!(diff("2026-04-24", "2026-05-24", "months", "Africa/Cairo"), "1");
+        assert_eq!(diff("2026-09-06", "2026-09-07", "days", "America/Santiago"), "1");
+        assert_eq!(diff("2018-11-04", "2018-12-04", "months", "America/Sao_Paulo"), "1");
+        // The day itself is an hour short, and a time given counts as given.
+        assert_eq!(diff("2026-04-24", "2026-04-25", "hours", "Africa/Cairo"), "23");
+        assert_eq!(diff("2026-04-24T01:00:00", "2026-04-25", "days", "Africa/Cairo"), "0");
     }
 
     #[test]

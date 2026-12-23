@@ -118,6 +118,55 @@ pub fn bool_arg(args: &serde_json::Value, key: &str, default: bool) -> Result<bo
     }
 }
 
+/// [`int_arg`] for a string, `None` when it's absent. For an option: without
+/// it, `version: 7` made v4 UUIDs.
+pub fn str_arg<'a>(args: &'a serde_json::Value, key: &str) -> Result<Option<&'a str>, String> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| format!("`{key}` must be a string")),
+    }
+}
+
+/// A number to compare and sort by. An f64 holds some 16 digits, so longer
+/// ids that differ in the last ones came out equal; `whole`, a whole number
+/// read as one, tells those apart.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Exact {
+    pub value: f64,
+    pub whole: Option<i128>,
+}
+
+impl Exact {
+    /// `value` mustn't be NaN.
+    pub fn new(value: f64, whole: Option<i128>) -> Self {
+        // `-0` is 0.
+        Self { value: value + 0.0, whole }
+    }
+}
+
+impl Ord for Exact {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // By value first: with some of them whole and some not, only that
+        // puts all of them in one order.
+        let whole = |n: &Self| n.whole.unwrap_or(n.value as i128);
+        self.value.total_cmp(&other.value).then_with(|| whole(self).cmp(&whole(other)))
+    }
+}
+
+impl PartialOrd for Exact {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Exact {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Exact {}
+
 /// A tool's error result.
 pub(crate) fn err(msg: impl Into<String>) -> crate::mcp::types::McpCallResult {
     crate::mcp::types::McpCallResult {
@@ -167,4 +216,31 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         s.push(DIGITS[usize::from(b & 0xf)] as char);
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// Each of these ran with the option's default instead, and said nothing:
+    /// `algorithm: 512` gave a SHA-256 digest.
+    #[test]
+    fn an_option_of_the_wrong_type_is_refused() {
+        for (key, r) in [
+            ("version", super::uuid_gen::dispatch(&json!({"version": 7}))),
+            ("algorithm", super::hash::dispatch(&json!({"input": "abc", "algorithm": 512}))),
+            ("input_format", super::hash::dispatch(&json!({"input": "abc", "input_format": ["hex"]}))),
+            ("mode", super::diff_text::dispatch(&json!({"a": "a", "b": "b", "mode": 1}))),
+            ("mode", super::sort_tool::dispatch(&json!({"input": "b\na", "mode": ["natural"]}))),
+            ("op", super::encode_tool::dispatch(&json!({"input": "YQ==", "format": "base64", "op": ["decode"]}))),
+            ("op", super::random::dispatch(&json!({"op": ["dice"], "dice": "2d6"}))),
+            ("op", super::regex_tool::dispatch(&json!({"pattern": "a", "input": "a", "op": ["split"]}))),
+            ("flags", super::regex_tool::dispatch(&json!({"pattern": "a", "input": "A", "flags": ["i"]}))),
+            ("sort_by", super::table::dispatch(None, &json!({"input": "a\n1", "sort_by": ["a"]}))),
+        ] {
+            assert!(r.is_error, "{key}: {}", r.content_text);
+            assert_eq!(r.content_text, format!("`{key}` must be a string"));
+        }
+        assert!(!super::uuid_gen::dispatch(&json!({"version": null})).is_error, "null is left out");
+    }
 }

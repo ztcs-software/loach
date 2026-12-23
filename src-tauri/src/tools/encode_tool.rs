@@ -7,7 +7,7 @@
 //! tool lists that name it so are read as this tool (`db::agent_from_row`).
 
 use super::fs::unreviewable_char;
-use super::{decode_hex, err, hex, ok};
+use super::{decode_hex, err, hex, ok, str_arg};
 use base64::Engine;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
@@ -64,10 +64,11 @@ pub fn dispatch(args: &Value) -> McpCallResult {
         return err(format!("input is {} bytes; max is {MAX_INPUT_BYTES}", input.len()));
     }
     let format = args.get("format").and_then(Value::as_str).unwrap_or_default();
-    let done = match args.get("op").and_then(Value::as_str).unwrap_or("encode") {
-        "encode" => encode(input, format),
-        "decode" => decode(input, format),
-        other => return err(format!("unknown op `{other}` — use encode or decode")),
+    let done = match str_arg(args, "op") {
+        Ok(None | Some("encode")) => encode(input, format),
+        Ok(Some("decode")) => decode(input, format),
+        Ok(Some(other)) => Err(format!("unknown op `{other}` — use encode or decode")),
+        Err(e) => Err(e),
     };
     match done {
         Ok(text) => ok(text),
@@ -111,7 +112,7 @@ fn decode(input: &str, format: &str) -> Result<String, String> {
             decode_lenient(input, format == "base64url").map_err(|e| format!("invalid base64 input: {e}"))?
         }
         "url" => percent_decode_str(input).collect(),
-        "html" => return Ok(super::fetch_url::decode_entities(input)),
+        "html" => return Ok(super::fetch_url::decode_entities(input, '\u{A0}')),
         "hex" => decode_hex(input)?,
         "codepoints" => return read_codepoints(input),
         other => return Err(unknown(other)),

@@ -1,11 +1,13 @@
 //! Built-in `sort` tool — lexical, natural, or numeric line sort.
 //!
 //! Models often produce `file1, file10, file2` order when the user
-//! clearly wanted `file1, file2, file10`. `natord` exists for exactly
+//! clearly wanted `file1, file2, file10`. `natural` exists for exactly
 //! this case. The other modes are just for completeness so the model
 //! has one tool to reach for instead of three.
 
-use super::{err};
+use std::cmp::Ordering;
+
+use super::{err, Exact};
 use serde_json::{json, Value};
 
 use crate::mcp::McpCallResult;
@@ -59,15 +61,15 @@ pub fn dispatch(args: &Value) -> McpCallResult {
     if input.len() > MAX_INPUT_BYTES {
         return err(format!("input is {} bytes; max is {MAX_INPUT_BYTES}", input.len()));
     }
-    let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("lexical");
     let flags = (|| {
         Ok::<_, String>((
+            crate::tools::str_arg(args, "mode")?.unwrap_or("lexical"),
             crate::tools::bool_arg(args, "reverse", false)?,
             crate::tools::bool_arg(args, "unique", false)?,
             crate::tools::bool_arg(args, "case_sensitive", true)?,
         ))
     })();
-    let (reverse, unique, case_sensitive) = match flags {
+    let (mode, reverse, unique, case_sensitive) = match flags {
         Ok(f) => f,
         Err(e) => return err(e),
     };
@@ -87,9 +89,12 @@ pub fn dispatch(args: &Value) -> McpCallResult {
         }
         "natural" => {
             if case_sensitive {
-                lines.sort_by(|a, b| natord::compare(a, b));
+                lines.sort_by(|a, b| natural(a, b));
             } else {
-                lines.sort_by(|a, b| natord::compare_ignore_case(a, b));
+                // Lowercased once each, as above.
+                let mut lowered: Vec<(String, String)> = lines.into_iter().map(|l| (l.to_lowercase(), l)).collect();
+                lowered.sort_by(|a, b| natural(&a.0, &b.0));
+                lines = lowered.into_iter().map(|(_, l)| l).collect();
             }
         }
         "numeric" => {
@@ -102,21 +107,21 @@ pub fn dispatch(args: &Value) -> McpCallResult {
             // comparator non-transitive — which left the whole list unsorted
             // (and could trip the standard sort's order-violation panic).
             // "NaN" shows up in real data columns, so this is reachable.
-            let mut decorated: Vec<(usize, Option<f64>, String)> = lines
+            let mut decorated: Vec<(usize, Option<Exact>, String)> = lines
                 .iter()
                 .enumerate()
                 .map(|(i, l)| {
                     let n = l.trim().parse::<f64>().ok().filter(|v| !v.is_nan());
-                    (i, n, l.clone())
+                    (i, n.map(|v| Exact::new(v, l.trim().parse().ok())), l.clone())
                 })
                 .collect();
             decorated.sort_by(|a, b| match (a.1, b.1) {
                 // `reverse` flips the numbers alone: reversing the whole list
                 // put the unparseable lines first, against the description.
-                (Some(x), Some(y)) if reverse => y.total_cmp(&x),
-                (Some(x), Some(y)) => x.total_cmp(&y),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(x), Some(y)) if reverse => y.cmp(&x),
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
                 (None, None) => a.0.cmp(&b.0),
             });
             // `unique` keeps one line per number, as `sort -nu` does: `1`,
@@ -155,6 +160,29 @@ pub fn dispatch(args: &Value) -> McpCallResult {
     }
 }
 
+/// Runs of digits compare as numbers, whatever zeros they start with, and
+/// the rest character by character. Lines that come out equal (`img1` and
+/// `img01`) go by their text.
+fn natural(a: &str, b: &str) -> Ordering {
+    // The run of digits `s` starts with, and what follows it.
+    let run = |s: &'_ str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let (mut x, mut y) = (a, b);
+    while let (Some(c), Some(d)) = (x.chars().next(), y.chars().next()) {
+        let (m, n) = (run(x), run(y));
+        let order = if m > 0 && n > 0 {
+            let (p, q) = (x[..m].trim_start_matches('0'), y[..n].trim_start_matches('0'));
+            p.len().cmp(&q.len()).then_with(|| p.cmp(q))
+        } else {
+            c.cmp(&d)
+        };
+        if order.is_ne() {
+            return order;
+        }
+        (x, y) = if m > 0 { (&x[m..], &y[n..]) } else { (&x[c.len_utf8()..], &y[d.len_utf8()..]) };
+    }
+    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +196,32 @@ mod tests {
         }));
         assert!(!r.is_error);
         assert_eq!(r.content_text, "file1\nfile2\nfile10");
+    }
+
+    /// A zero in front made a number sort digit by digit.
+    #[test]
+    fn natural_sort_reads_past_leading_zeros() {
+        let sorted = |input: &str, more: Value| {
+            let mut args = json!({"input": input, "mode": "natural"});
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            dispatch(&args).content_text
+        };
+        assert_eq!(sorted("Chapter 08\nChapter 7\nChapter 10\nChapter 9", json!({})), "Chapter 7\nChapter 08\nChapter 9\nChapter 10");
+        assert_eq!(sorted("img2\nimg010\nimg1\nimg10\nimg01", json!({})), "img01\nimg1\nimg2\nimg010\nimg10");
+        assert_eq!(sorted("b2\nB010\na\nb", json!({"case_sensitive": false})), "a\nb\nb2\nB010");
+        assert_eq!(sorted("v1.10\nv1.9\nv1\n0", json!({"reverse": true})), "v1.10\nv1.9\nv1\n0");
+    }
+
+    /// As f64s these three are one number, and `unique` kept one of them.
+    #[test]
+    fn numeric_sort_tells_long_whole_numbers_apart() {
+        let ids = "1234567890123456789\n1234567890123456788\n1234567890123456787";
+        let r = dispatch(&json!({"input": ids, "mode": "numeric", "unique": true}));
+        assert_eq!(r.content_text, "1234567890123456787\n1234567890123456788\n1234567890123456789");
+        // Beside ones that aren't whole, or are written otherwise.
+        let mixed = "9007199254740993\n1e16\n9007199254740992\n0.5\n007\n7.0\n-0\n0";
+        let r = dispatch(&json!({"input": mixed, "mode": "numeric", "unique": true}));
+        assert_eq!(r.content_text, "-0\n0.5\n007\n9007199254740992\n9007199254740993\n1e16");
     }
 
     #[test]

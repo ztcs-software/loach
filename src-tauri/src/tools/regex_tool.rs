@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{err, ok};
+use super::{err, ok, str_arg};
 use regex::{Captures, Regex, RegexBuilder};
 use serde_json::{json, Value};
 
@@ -71,9 +71,9 @@ fn run(args: &Value, limit: Duration) -> Result<String, String> {
     if pattern.chars().count() > MAX_PATTERN_CHARS {
         return Err(format!("the pattern is longer than {MAX_PATTERN_CHARS} characters"));
     }
-    let flags = text("flags").unwrap_or_default();
+    let flags = str_arg(args, "flags")?.unwrap_or_default();
     let re = compile(pattern, flags)?;
-    let op = text("op").unwrap_or("find");
+    let op = str_arg(args, "op")?.unwrap_or("find");
     if matches!(op, "find" | "replace") && !re.is_match(input) {
         // Checking a list of lines against `^…$` takes `m`, which models
         // forget; "no match" alone would read as every line failing.
@@ -168,7 +168,52 @@ fn find(re: &Regex, input: &str, limit: Duration) -> Result<String, String> {
     Ok(format!("{total} {plural}{more}:\n{}", listed.join("\n")))
 }
 
+/// `with` with each group's name in braces. The crate takes every letter,
+/// digit and `_` after a `$` for the name, and drops a group the pattern
+/// lacks: `$2_$1` lost its first group, and `$1st` was nothing at all. A
+/// name can't start with a digit, so there the number ends where the digits
+/// do, as in other engines. A group that isn't there is an error.
+fn braced(re: &Regex, with: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(with.len());
+    let mut rest = with;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let end = |s: &str, part: fn(char) -> bool| s.find(|c| !part(c)).unwrap_or(s.len());
+        let (name, after) = if let Some(more) = rest.strip_prefix('$') {
+            out.push_str("$$");
+            rest = more;
+            continue;
+        } else if let Some((name, after)) = rest.strip_prefix('{').and_then(|r| r.split_once('}')) {
+            (name, after)
+        } else if rest.starts_with(|c: char| c.is_ascii_digit()) {
+            rest.split_at(end(rest, |c| c.is_ascii_digit()))
+        } else {
+            rest.split_at(end(rest, |c| c.is_ascii_alphanumeric() || c == '_'))
+        };
+        if name.is_empty() {
+            // A `$` by itself.
+            out.push_str("$$");
+            continue;
+        }
+        let known = match name.parse::<usize>() {
+            Ok(n) => n < re.captures_len(),
+            Err(_) => re.capture_names().flatten().any(|n| n == name),
+        };
+        if !known {
+            return Err(format!(
+                "the replacement inserts group `{name}`, which the pattern doesn't have — write `${{name}}` to end a name before a letter, digit or `_`, and `$$` for a dollar sign"
+            ));
+        }
+        out.push_str(&format!("${{{name}}}"));
+        rest = after;
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 fn replace(re: &Regex, input: &str, with: &str, limit: Duration) -> Result<String, String> {
+    let with = &braced(re, with)?;
     let mut out = String::with_capacity(input.len());
     let mut at = 0;
     walk(re, input, limit, |caps| {
@@ -266,6 +311,22 @@ mod tests {
         );
         assert_eq!(call(json!({"pattern": "x", "input": "axb", "op": "replace", "replacement": ""})), "ab");
         assert!(dispatch(&json!({"pattern": "x", "input": "x", "op": "replace"})).is_error);
+    }
+
+    /// The crate reads `$2_` as a group called `2_`, and inserted nothing.
+    #[test]
+    fn a_groups_number_ends_with_its_digits() {
+        let replace = |pattern: &str, input: &str, with: &str| {
+            dispatch(&json!({"pattern": pattern, "input": input, "op": "replace", "replacement": with}))
+        };
+        assert_eq!(replace(r"(\w+) (\w+)", "john smith", "$2_$1").content_text, "smith_john");
+        assert_eq!(replace(r"(\d+)", "on May 1", "$1st").content_text, "on May 1st");
+        assert_eq!(replace(r"(?<day>\d+)", "May 1", "${day}st, $day, $0").content_text, "May 1st, 1, 1");
+        assert_eq!(replace("a", "a", "$ 5, ${, $$1, zł$").content_text, "$ 5, ${, $1, zł$");
+        for missing in ["$2", "${2}", "$name", "$1$5"] {
+            let r = replace("(a)", "a", missing);
+            assert!(r.is_error && r.content_text.contains("doesn't have"), "{missing}: {}", r.content_text);
+        }
     }
 
     #[test]

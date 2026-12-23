@@ -1635,7 +1635,8 @@ Chat (§2.8).
 - **uuid** — generate v4 or v7 UUIDs (up to 100 per call).
 - **encode** — to and from base64 (standard or URL-safe), URL
   percent-encoding (for one part of a URL, so `/` and `&` are escaped
-  too), HTML entities, hex, and Unicode code points, which also show
+  too), HTML entities (decoding knows every name HTML has), hex, and
+  Unicode code points, which also show
   invisible characters in a text. It was **base64** up to 1.8; its switch
   and the agents that use it carry over.
 - **json** — validate, pretty-print, or pull values out by JSON Pointer,
@@ -1645,9 +1646,11 @@ Chat (§2.8).
 - **diff_text** — unified diff between two strings, by line, word, or
   character.
 - **sort** — sort lines (lexical, natural, or numeric; reverse / unique).
+  Natural puts `Chapter 08` between 7 and 9, and long ids keep every digit.
 - **ip** — CIDR membership checks and subnet info.
 - **regex** — find every match with its line, column and groups (the first
-  200 listed), replace with `$1` / `${name}`, or split. No look-around or
+  200 listed), replace with `$1` / `${name}` (a group the pattern doesn't
+  have is an error), or split. No look-around or
   backreferences: the engine never backtracks, and the tool says so when a
   pattern uses one.
 - **table** — filter, group, sort and total a table: CSV, TSV, `;` or `|`
@@ -1657,6 +1660,9 @@ Chat (§2.8).
   and percentiles; with nothing asked it summarises every column. Decimal
   commas are recognised column by column; when nothing in a column tells
   whether `1.234` is a decimal or a thousand, a note says how it was read.
+  Whole numbers keep every digit, other figures up to 15. Asking for a
+  number column above or below something that isn't a number is an error,
+  and `code = 007` finds that code, not `7`.
   Values it can't read as numbers are left out and counted in a note, and
   so are rows that don't fit the header. It reads files only where the
   model also has `read_file`: with
@@ -1753,7 +1759,8 @@ the result says so, so the model can point `path` at a subdirectory
 rather than conclude the file isn't there. Other limits: `read_file` and
 `edit_file` handle files up to 4 MB, a write may be at most 1 MB and one
 edit may grow a file by at most 1 MB, `search_files` skips files over
-512 KB and stops after 2,000 files or 100 matches, `list_directory` stops
+512 KB, names them, and searches one of up to 20 MB when the model asks for
+it by path; it stops after 2,000 files or 100 matches, `list_directory` stops
 at 500 entries and `find_files` at 200 results — each says so when it
 stops early. Both searches also give up after looking at 50,000 entries.
 

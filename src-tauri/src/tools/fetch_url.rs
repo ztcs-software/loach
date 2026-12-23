@@ -755,7 +755,7 @@ fn html_to_text(html: &str) -> (Option<String>, String) {
             // stored whole in the message's web-fetch tool record. Decoded
             // from a bounded slice — entities only shorten text.
             let head: String = raw[start..].chars().take(MAX_TITLE_CHARS * MAX_ENTITY_LEN).collect();
-            let one_line = decode_entities(&head).split_whitespace().collect::<Vec<_>>().join(" ");
+            let one_line = decode_entities(&head, ' ').split_whitespace().collect::<Vec<_>>().join(" ");
             one_line.chars().take(MAX_TITLE_CHARS).collect::<String>()
         })
         .filter(|s| !s.is_empty());
@@ -786,7 +786,7 @@ fn html_to_text(html: &str) -> (Option<String>, String) {
 
     // Strip all remaining tags.
     let s = strip_all_tags(&s);
-    let s = decode_entities(&s);
+    let s = decode_entities(&s, ' ');
     let s = collapse_whitespace(&s);
 
     (title, s)
@@ -975,13 +975,15 @@ fn strip_all_tags(s: &str) -> String {
 }
 
 /// How far past an `&` we look for the closing `;`. Generous next to the
-/// longest thing `decode_entities` recognises (`&#x10FFFF;`, 9 chars after
-/// the `&`) while keeping the scan per-`&` constant instead of linear.
+/// longest thing `decode_entities` recognises
+/// (`&CounterClockwiseContourIntegral;`, 32 chars after the `&`) while
+/// keeping the scan per-`&` constant instead of linear.
 const MAX_ENTITY_LEN: usize = 32;
 
-/// Also how the `encode` tool decodes HTML.
-pub(super) fn decode_entities(s: &str) -> String {
-    // Handle the common named entities plus decimal & hex numeric references.
+/// Also how the `encode` tool decodes HTML, exactly: there `nbsp` is a
+/// non-breaking space, where a page's text gets an ordinary one.
+pub(super) fn decode_entities(s: &str, nbsp: char) -> String {
+    // Handle HTML's named entities plus decimal & hex numeric references.
     // Unknown entities are left as-is.
     //
     // Walk by `char_indices` instead of byte-indexing so a non-ASCII glyph
@@ -997,10 +999,8 @@ pub(super) fn decode_entities(s: &str) -> String {
             // `&`s with no `;` made every one of them walk the whole
             // remaining body, so a hostile 5 MB document (the body cap)
             // pinned a worker for minutes with no timeout and no cancel
-            // path. Every entity this function decodes is short — the
-            // longest named one is `&hellip;` and the longest numeric is
-            // `&#x10FFFF;` — so anything past the window isn't an entity
-            // and the old scan was pure waste. `char_indices().take()`
+            // path. Every entity this function decodes fits the window, so
+            // anything past it isn't one and the old scan was pure waste. `char_indices().take()`
             // keeps the bound char-safe on multi-byte input.
             if let Some(rel) = s[i + 1..]
                 .char_indices()
@@ -1011,19 +1011,7 @@ pub(super) fn decode_entities(s: &str) -> String {
                 let end = i + 1 + rel; // index of the ';'
                 let name = &s[i + 1..end];
                 let replacement: Option<String> = match name {
-                    "amp" => Some("&".into()),
-                    "lt" => Some("<".into()),
-                    "gt" => Some(">".into()),
-                    "quot" => Some("\"".into()),
-                    "apos" | "#39" => Some("'".into()),
-                    "nbsp" | "#160" => Some(" ".into()),
-                    "mdash" | "#8212" => Some("—".into()),
-                    "ndash" | "#8211" => Some("–".into()),
-                    "hellip" | "#8230" => Some("…".into()),
-                    "lsquo" | "#8216" => Some("‘".into()),
-                    "rsquo" | "#8217" => Some("’".into()),
-                    "ldquo" | "#8220" => Some("“".into()),
-                    "rdquo" | "#8221" => Some("”".into()),
+                    "nbsp" | "#160" => Some(nbsp.into()),
                     n if n.starts_with("#x") || n.starts_with("#X") => {
                         u32::from_str_radix(&n[2..], 16)
                             .ok()
@@ -1035,7 +1023,13 @@ pub(super) fn decode_entities(s: &str) -> String {
                         .ok()
                         .and_then(char::from_u32)
                         .map(|c| c.to_string()),
-                    _ => None,
+                    // One character or two (0: there's no second). Both are
+                    // 0 for the start of a name, which the list has too.
+                    _ => web_atoms::NAMED_ENTITIES.get(&s[i + 1..=end]).filter(|(first, _)| *first != 0).map(
+                        |(first, second)| {
+                            [*first, *second].into_iter().filter(|c| *c != 0).filter_map(char::from_u32).collect()
+                        },
+                    ),
                 };
                 if let Some(r) = replacement {
                     out.push_str(&r);
@@ -1187,8 +1181,21 @@ mod tests {
         // Entities surrounded by multi-byte characters must decode without
         // corrupting the surrounding text.
         let s = "日本&amp;語";
-        let decoded = decode_entities(s);
+        let decoded = decode_entities(s, ' ');
         assert_eq!(decoded, "日本&語");
+    }
+
+    /// Only a dozen names were known, and the rest stayed as they were.
+    #[test]
+    fn decodes_every_entity_html_names() {
+        let decoded = |s: &str| decode_entities(s, '\u{A0}');
+        assert_eq!(decoded("Caf&eacute; &copy; 2026 &euro;5 &mdash; &quot;&lt;&amp;&gt;&quot; &apos;&#39;"), "Café © 2026 €5 — \"<&>\" ''");
+        assert_eq!(decoded("a&nbsp;b&#160;c&#xA0;d"), "a\u{A0}b\u{A0}c\u{A0}d");
+        assert_eq!(decode_entities("a&nbsp;b&#160;c", ' '), "a b c", "a page's text");
+        assert_eq!(decoded("&CounterClockwiseContourIntegral;&NotEqualTilde;"), "∳≂̸");
+        for left in ["&unknown;", "&eacut;", "&;", "AT&T; R&D", "&eacute"] {
+            assert_eq!(decoded(left), left);
+        }
     }
 
     #[test]

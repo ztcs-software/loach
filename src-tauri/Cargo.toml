@@ -91,10 +91,11 @@ flate2 = "1"
 
 # Backing crates for the rest of the built-in tools. Each is small,
 # pure-Rust, and pulled in only because the model can't do the task
-# reliably itself (hash digests, IP arithmetic, natural sort, line diffs).
+# reliably itself (hash digests, IP arithmetic, line diffs).
 sha2 = "0.11"
 similar = "3"
-natord = "1"
+# HTML's named entities. Already in the tree (tauri-utils), so no new code.
+web_atoms = "0.2"
 ipnet = "2"
 # Grapheme clusters for the `count` tool's `graphemes` mode — the characters
 # a reader sees, where `chars` counts scalar values. Already in the tree

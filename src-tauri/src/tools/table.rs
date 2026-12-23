@@ -15,8 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::builtin::BUILTIN_SERVER_ID;
-use super::calculate::format_number;
-use super::{bool_arg, err, int_arg, ok};
+use super::calculate::{format_digits, format_number};
+use super::{bool_arg, err, int_arg, ok, str_arg, Exact};
 use serde_json::{json, Value};
 
 use crate::db::Database;
@@ -154,7 +154,7 @@ fn run(root: Option<&Path>, args: &Value) -> Result<String, String> {
     let conditions = strings(args, "where")?;
     let groups = strings(args, "group_by")?;
     let mut aggregates = strings(args, "aggregate")?;
-    let sort_by = args.get("sort_by").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let sort_by = str_arg(args, "sort_by")?.filter(|s| !s.trim().is_empty());
     let descending = bool_arg(args, "descending", false)?;
     let limit = int_arg(args, "limit", DEFAULT_LIMIT)?.clamp(1, MAX_LIMIT) as usize;
 
@@ -306,7 +306,7 @@ impl Table {
             .map(|c| {
                 let (mark, either) = decimal_mark(records.iter().map(|r| r[c].as_str()), if separator == b';' { ',' } else { '.' });
                 if let Some((cell, value)) = either.and_then(|cell| Some((cell, number(cell, mark)?))) {
-                    unclear.push(format!("`{cell}` in `{}` read as {}", headers[c], format_number(value)));
+                    unclear.push(format!("`{cell}` in `{}` read as {}", headers[c], format_number(value.value)));
                 }
                 mark
             })
@@ -351,15 +351,21 @@ impl Table {
         self.rows.iter().map(|r| r[column].as_str()).filter(|c| !c.is_empty()).collect()
     }
 
+    /// Whether a column is a number column: mostly numbers, perhaps with a
+    /// few odd cells.
+    fn holds_numbers(&self, column: usize) -> bool {
+        let cells = self.cells(column);
+        cells.iter().filter(|c| number(c, self.marks[column]).is_some()).count() * 2 > cells.len()
+    }
+
     /// What a column holds: its figures, or its commonest values.
     fn describe(&self, column: usize) -> String {
         let header = &self.headers[column];
         let cells = self.cells(column);
-        let numbers: Vec<f64> = cells.iter().filter_map(|c| number(c, self.marks[column])).collect();
+        let numbers: Vec<Exact> = cells.iter().filter_map(|c| number(c, self.marks[column])).collect();
         let empty = self.rows.len() - cells.len();
         let empty = if empty > 0 { format!(", {empty} empty") } else { String::new() };
-        // Mostly numbers is a number column with a few odd cells.
-        if numbers.len() * 2 > cells.len() {
+        if self.holds_numbers(column) {
             let odd = cells.len() - numbers.len();
             let odd = if odd > 0 { format!(", {odd} not numbers") } else { String::new() };
             let figures: Vec<String> = ["sum", "mean", "median", "min", "max", "stdev"]
@@ -490,7 +496,7 @@ impl Table {
             "distinct" => return cells.iter().collect::<HashSet<_>>().len().to_string(),
             _ => {}
         }
-        let numbers: Vec<f64> = cells.iter().filter_map(|c| number(c, self.marks[column])).collect();
+        let numbers: Vec<Exact> = cells.iter().filter_map(|c| number(c, self.marks[column])).collect();
         // The first and last of a column of dates, or names.
         if numbers.is_empty() && matches!(function, "min" | "max") {
             let found = if function == "min" { cells.iter().min() } else { cells.iter().max() };
@@ -545,7 +551,7 @@ fn clipped(cell: &str) -> String {
 }
 
 struct SortKey {
-    number: Option<f64>,
+    number: Option<Exact>,
     text: String,
     descending: bool,
 }
@@ -554,7 +560,7 @@ impl Ord for SortKey {
     fn cmp(&self, other: &Self) -> Ordering {
         let turned = |o: Ordering| if self.descending { o.reverse() } else { o };
         match (self.number, other.number) {
-            (Some(a), Some(b)) => turned(a.total_cmp(&b)),
+            (Some(a), Some(b)) => turned(a.cmp(&b)),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => self
@@ -622,7 +628,7 @@ fn decimal_mark<'a>(cells: impl Iterator<Item = &'a str>, default: char) -> (cha
 /// `cell` as a number, with `mark` as its decimal mark: a currency or
 /// percent sign and thousands separators are allowed (but none after a
 /// leading `0`: `0.250` isn't 250), anything else isn't.
-fn number(cell: &str, mark: char) -> Option<f64> {
+fn number(cell: &str, mark: char) -> Option<Exact> {
     let sign_free = |s: &str| s.trim().trim_matches(['$', '€', '£', '¥', '%']).trim().to_string();
     let mut body = sign_free(cell);
     let mut negative = false;
@@ -649,8 +655,10 @@ fn number(cell: &str, mark: char) -> Option<f64> {
     if !digits(first) || !digits(fraction) || (first.is_empty() && fraction.is_empty()) {
         return None;
     }
-    let value: f64 = format!("0{plain}.{fraction}0e{}", exponent.parse::<i16>().ok()?).parse().ok()?;
-    Some(if negative { -value } else { value }).filter(|v| v.is_finite())
+    let exponent = exponent.parse::<i16>().ok()?;
+    let value: f64 = format!("0{plain}.{fraction}0e{exponent}").parse().ok()?;
+    let whole = plain.parse::<i128>().ok().filter(|_| exponent == 0 && fraction.chars().all(|c| c == '0'));
+    Some(if negative { Exact::new(-value, whole.map(|n| -n)) } else { Exact::new(value, whole) }).filter(|n| n.value.is_finite())
 }
 
 /// 90 for `p90`.
@@ -658,26 +666,58 @@ fn percentile_of(function: &str) -> Option<f64> {
     function.strip_prefix('p')?.parse::<f64>().ok().filter(|p| *p > 0.0 && *p < 100.0)
 }
 
+/// `value`, worked out from numbers up to `largest`, to the digits an f64 can
+/// be sure of: 15, since 12 cut the cents off a total in the billions, but
+/// none past `largest`'s own 15, or 100.1 less 100 is 0.0999999999999943.
+fn worked_out(value: f64, largest: f64) -> String {
+    let decimals = 14 - largest.max(f64::MIN_POSITIVE).log10().floor() as i32;
+    let rounded = usize::try_from(decimals).ok().and_then(|d| format!("{value:.d$}").parse().ok());
+    format_digits(rounded.unwrap_or(value), 15)
+}
+
+/// The sum, with what each addition rounds off kept and added at the end
+/// (Neumaier's): ten thousand 0.1s came to 1000.00000000016.
+fn total(numbers: &[Exact]) -> f64 {
+    let (mut sum, mut lost) = (0.0f64, 0.0);
+    for Exact { value, .. } in numbers {
+        let next = sum + value;
+        lost += if sum.abs() >= value.abs() { (sum - next) + value } else { (value - next) + sum };
+        sum = next;
+    }
+    sum + lost
+}
+
+/// One of a column's own numbers, with every digit it has.
+fn own_figure(n: &Exact) -> String {
+    match n.whole {
+        Some(whole) => whole.to_string(),
+        None if (1e-4..1e15).contains(&n.value.abs()) => n.value.to_string(),
+        None => format!("{:e}", n.value),
+    }
+}
+
 /// A figure of some numbers, empty when they have none (the mean of
 /// nothing, the deviation of one).
-fn figure(function: &str, numbers: &[f64]) -> String {
+fn figure(function: &str, numbers: &[Exact]) -> String {
     let n = numbers.len() as f64;
-    let sum: f64 = numbers.iter().sum();
+    let sum = total(numbers);
+    let largest = numbers.iter().map(|n| n.value.abs()).fold(0.0, f64::max);
     if function == "sum" {
-        return format_number(sum);
+        let whole = numbers.iter().try_fold(0i128, |sum, n| sum.checked_add(n.whole?));
+        return whole.map_or_else(|| worked_out(sum, largest), |sum| sum.to_string());
     }
     if numbers.is_empty() || (function == "stdev" && numbers.len() < 2) {
         return String::new();
     }
-    let value = match function {
-        "mean" => sum / n,
+    match function {
+        "mean" => worked_out(sum / n, largest),
         "stdev" => {
             let mean = sum / n;
-            (numbers.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
+            format_number((numbers.iter().map(|x| (x.value - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt())
         }
         _ => {
             let mut sorted = numbers.to_vec();
-            sorted.sort_by(f64::total_cmp);
+            sorted.sort();
             let share = match function {
                 "min" => 0.0,
                 "max" => 1.0,
@@ -688,10 +728,12 @@ fn figure(function: &str, numbers: &[f64]) -> String {
             };
             let at = share * (n - 1.0);
             let (low, high) = (sorted[at.floor() as usize], sorted[at.ceil() as usize]);
-            low + (high - low) * at.fract()
+            if low == high {
+                return own_figure(&low);
+            }
+            worked_out(low.value + (high.value - low.value) * at.fract(), largest)
         }
-    };
-    format_number(value)
+    }
 }
 
 /// One `where` condition.
@@ -699,7 +741,7 @@ struct Condition {
     column: usize,
     operator: &'static str,
     value: String,
-    number: Option<f64>,
+    number: Option<Exact>,
 }
 
 /// Longest first, so `>=` isn't read as `>`.
@@ -728,7 +770,7 @@ impl Condition {
         // `price > 5 and city = Oslo` would quietly compare price with the
         // text `5 and city = Oslo`.
         let lower = condition.value.to_lowercase();
-        for joiner in [" and ", " or "] {
+        for joiner in [" and ", " or ", "&&", "||"] {
             for (at, _) in lower.match_indices(joiner) {
                 if condition.value.get(at + joiner.len()..).is_some_and(|rest| Self::read(table, rest).is_some()) {
                     return Err(format!(
@@ -736,6 +778,14 @@ impl Condition {
                     ));
                 }
             }
+        }
+        // As text, `price > 10 USD` holds for 3.
+        if matches!(condition.operator, "<" | "<=" | ">" | ">=") && condition.number.is_none() && table.holds_numbers(condition.column) {
+            let (header, operator) = (&table.headers[condition.column], condition.operator);
+            return Err(format!(
+                "`{}` isn't a number, and `{header}` is a column of numbers — write just the number, like `{header} {operator} 10`",
+                condition.value
+            ));
         }
         Ok(condition)
     }
@@ -757,7 +807,10 @@ impl Condition {
         let (operator, value) =
             OPERATORS.iter().find_map(|(written, operator)| rest.strip_prefix(written).map(|value| (*operator, value)))?;
         let value = unquoted(value).to_string();
-        let number = number(&value, '.');
+        // As the column writes its numbers, else the other way: `9,5` and
+        // `9.5` are both plain enough beside whole ones.
+        let marks = if table.marks[column] == ',' { [',', '.'] } else { ['.', ','] };
+        let number = marks.into_iter().find_map(|mark| number(&value, mark));
         Some(Self { column, operator, value, number })
     }
 
@@ -765,8 +818,11 @@ impl Condition {
         if self.operator == "contains" {
             return cell.to_lowercase().contains(&self.value.to_lowercase());
         }
+        // `code = 007` is after that code, not the number 7.
+        let code = self.value.len() > 1 && self.value.starts_with('0') && self.value.bytes().all(|b| b.is_ascii_digit());
         let order = match (self.number, number(cell, mark)) {
-            (Some(value), Some(cell)) => cell.total_cmp(&value),
+            _ if code && matches!(self.operator, "=" | "!=") => cell.cmp(&self.value),
+            (Some(value), Some(cell)) => cell.cmp(&value),
             // Not a number, against one: only ever unequal.
             (Some(_), None) => return self.operator == "!=",
             // An empty cell is neither before nor after anything.
@@ -958,8 +1014,57 @@ mod tests {
             ("2026-01-02", None),
             ("1e999", None),
         ] {
-            assert_eq!(number(cell, '.'), want, "{cell:?}");
+            assert_eq!(number(cell, '.').map(|n| n.value), want, "{cell:?}");
         }
+    }
+
+    /// Compared as text, `price > 10 USD` held for 3, and `kwota > 9,5` on a
+    /// column of decimal commas left out 100,0.
+    #[test]
+    fn a_value_is_read_as_its_column_writes_numbers() {
+        let rows = |input: &str, condition: &str| {
+            let text = call(json!({"input": input, "where": [condition]}));
+            text.lines().skip(2).map(|l| l.split(';').next().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let kwota = "kwota;x\n100,0;a\n2,5;b\n9,9;c";
+        assert_eq!(rows(kwota, "kwota > 9,5"), ["100,0", "9,9"]);
+        assert_eq!(rows(kwota, "kwota > 9.5"), ["100,0", "9,9"]);
+        assert_eq!(rows("n;x\n9;a\n10;b", "n > 9,5"), ["10"]);
+
+        let price = "price,name\n100,a\n20,b\n3,c";
+        let text = refused(json!({"input": price, "where": ["price > 10 USD"]}));
+        assert!(text.contains("`10 USD` isn't a number") && text.contains("`price > 10`"), "{text}");
+        for joined in ["price > 5 && name = a", "price > 5 || name = a"] {
+            assert!(refused(json!({"input": price, "where": [joined]})).contains("two conditions"), "{joined}");
+        }
+    }
+
+    /// Past an f64's digits, ids came out equal and figures were cut short.
+    #[test]
+    fn long_numbers_keep_their_digits() {
+        let ids = "id,v\n1234567890123456788,a\n1234567890123456789,b\n1234567890123456787,c";
+        let lines = |args: Value| call(args).lines().skip(2).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(lines(json!({"input": ids, "where": ["id = 1234567890123456789"]})), ["1234567890123456789,b"]);
+        assert_eq!(lines(json!({"input": ids, "where": ["id > 1234567890123456787"]})).len(), 2);
+        assert_eq!(lines(json!({"input": ids, "sort_by": "id", "limit": 1})), ["1234567890123456787,c"]);
+        assert_eq!(
+            lines(json!({"input": ids, "aggregate": ["min(id)", "max(id)", "median(id)", "sum(id)"]})),
+            ["1234567890123456787,1234567890123456789,1234567890123456788,3703703670370370364"]
+        );
+        let money = "m\n12345678901.23\n0.01";
+        assert_eq!(lines(json!({"input": money, "aggregate": ["sum(m)", "max(m)"]})), ["12345678901.24,12345678901.23"]);
+        // The digits past the 12th aren't always the numbers' own.
+        let tenths = format!("n\n{}", "0.1\n".repeat(10_000));
+        assert_eq!(lines(json!({"input": tenths, "aggregate": ["sum(n)", "mean(n)"]})), ["1000,0.1"]);
+        let balance = json!({"input": "n\n100.1\n-100", "aggregate": ["sum(n)", "mean(n)", "median(n)"]});
+        assert_eq!(lines(balance), ["0.1,0.05,0.05"]);
+        let tiny = json!({"input": "n\n0.00001\n0.00002\n1.5e20", "aggregate": ["min(n)", "max(n)", "median(n)"]});
+        assert_eq!(lines(tiny), ["1e-5,1.5e20,2e-5"]);
+        // A code with zeros in front is that code; a plain number still
+        // finds one written so.
+        let codes = "code,v\n7,a\n007,b";
+        assert_eq!(lines(json!({"input": codes, "where": ["code = 007"]})), ["007,b"]);
+        assert_eq!(lines(json!({"input": codes, "where": ["code = 7"]})).len(), 2);
     }
 
     #[test]

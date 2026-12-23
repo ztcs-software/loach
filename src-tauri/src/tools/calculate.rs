@@ -324,6 +324,11 @@ fn format_result(value: f64) -> String {
 /// ordinary magnitudes and in scientific notation (`5.1e-12`) for very
 /// small or large ones, switching where C's `%g` does.
 pub(super) fn format_number(value: f64) -> String {
+    format_digits(value, 12)
+}
+
+/// `value` to so many significant digits.
+pub(super) fn format_digits(value: f64, digits: i32) -> String {
     // Integer-valued floats render as integers. The 1e15 guard keeps us
     // inside the range where f64 can represent every integer exactly —
     // beyond that, displaying as "integer" would be a lie.
@@ -337,11 +342,11 @@ pub(super) fn format_number(value: f64) -> String {
     // `{:.11e}` rounds to 12 significant digits and reports the exponent
     // after rounding (9.99999999999999 → 1.00000000000e1), so it picks the
     // layout.
-    let sci = format!("{value:.11e}");
+    let sci = format!("{value:.*e}", (digits - 1) as usize);
     let (mantissa, exp) = sci.split_once('e').expect("`{:e}` always writes an exponent");
     let exp: i32 = exp.parse().expect("`{:e}` writes an integer exponent");
-    if (-4..12).contains(&exp) {
-        trim_fraction(&format!("{value:.*}", (11 - exp) as usize)).to_string()
+    if (-4..digits).contains(&exp) {
+        trim_fraction(&format!("{value:.*}", (digits - 1 - exp) as usize)).to_string()
     } else {
         format!("{}e{exp}", trim_fraction(mantissa))
     }

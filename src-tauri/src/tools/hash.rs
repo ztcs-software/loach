@@ -55,14 +55,14 @@ pub fn dispatch(args: &Value) -> McpCallResult {
     if input.len() > MAX_INPUT_BYTES {
         return err(format!("input is {} bytes; max is {MAX_INPUT_BYTES}", input.len()));
     }
-    let algo = args
-        .get("algorithm")
-        .and_then(|v| v.as_str())
-        .unwrap_or("sha256");
-    let fmt = args
-        .get("input_format")
-        .and_then(|v| v.as_str())
-        .unwrap_or("utf8");
+    let algo = match crate::tools::str_arg(args, "algorithm") {
+        Ok(a) => a.unwrap_or("sha256"),
+        Err(e) => return err(e),
+    };
+    let fmt = match crate::tools::str_arg(args, "input_format") {
+        Ok(f) => f.unwrap_or("utf8"),
+        Err(e) => return err(e),
+    };
     let bytes = match decode_input(input, fmt) {
         Ok(b) => b,
         Err(e) => return err(e),

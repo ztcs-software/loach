@@ -83,7 +83,10 @@ pub fn dispatch(args: &Value) -> McpCallResult {
             "input too long (max {MAX_INPUT_BYTES} bytes per side)"
         ));
     }
-    let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("line");
+    let mode = match crate::tools::str_arg(args, "mode") {
+        Ok(m) => m.unwrap_or("line"),
+        Err(e) => return err(e),
+    };
     let context = match crate::tools::int_arg(args, "context", 3) {
         Ok(n) => n.clamp(0, 1000) as usize,
         Err(e) => return err(e),

@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use super::{bool_arg, err, int_arg, ok};
+use super::{bool_arg, err, int_arg, ok, str_arg};
 use rand::seq::{IndexedRandom, SliceRandom};
 use rand::RngExt;
 use serde_json::{json, Value};
@@ -73,7 +73,7 @@ fn run(args: &Value) -> Result<String, String> {
         return Err(format!("`count` must be from 1 to {MAX_COUNT}"));
     }
     let count = count as usize;
-    match args.get("op").and_then(Value::as_str).unwrap_or("number") {
+    match str_arg(args, "op")?.unwrap_or("number") {
         "number" => numbers(int_arg(args, "min", 1)?, int_arg(args, "max", 100)?, count, bool_arg(args, "unique", false)?),
         "dice" => roll(args.get("dice").and_then(Value::as_str).ok_or("`dice` needs a `dice` argument, like `2d6+3`")?),
         "shuffle" => {
