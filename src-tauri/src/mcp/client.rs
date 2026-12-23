@@ -98,9 +98,8 @@ const MAX_SESSION_ID_BYTES: usize = 1024;
 const MAX_TOOL_RESULT_TEXT_BYTES: usize = 256 * 1024;
 
 /// Per-`Resource` ceiling when we stringify a `CallToolContent::Resource`
-/// into the tool result. A resource is opaque JSON that the server thinks
-/// is relevant to the tool call; we don't render it specially, just
-/// `.to_string()` it as a fallback. A pathological server could return a
+/// into the tool result: one with neither the `text` nor the `blob` the spec
+/// asks for, so opaque JSON. A pathological server could return a
 /// multi-MB nested object — cap each one at 4 KiB so a long resource list
 /// doesn't blow past `MAX_TOOL_RESULT_TEXT_BYTES` on the strength of a
 /// single oversized resource.
@@ -282,7 +281,7 @@ impl McpSession {
         // flattened result. Extracted as a pure function so the mapping —
         // notably image → attachment — is unit-testable without a live
         // server.
-        Ok(assemble_call_result(parsed.content, parsed.is_error))
+        Ok(assemble_call_result(parsed))
     }
 
     /// A request carrying everything that places it in this session: the
@@ -391,12 +390,14 @@ impl Drop for CancelOnDrop {
 }
 
 /// Fold a tool's content array into the result we hand the provider layer:
-/// text pieces concatenated under a running byte cap, `Image` content
-/// surfaced as image attachments (the frontend renders them inline rather
-/// than dropping them to a placeholder), and resources stringified with a
-/// per-item cap. Pure and allocation-bounded so it's unit-testable without
-/// a live server.
-pub(super) fn assemble_call_result(content: Vec<CallToolContent>, is_error: bool) -> McpCallResult {
+/// text pieces and embedded text files concatenated under a running byte
+/// cap, and `Image` content surfaced as image attachments (the frontend
+/// renders them inline rather than dropping them to a placeholder). The
+/// structured result repeats the text, as the spec asks, so it is read only
+/// when there is none. Pure and allocation-bounded so it's unit-testable
+/// without a live server.
+pub(super) fn assemble_call_result(result: CallToolResult) -> McpCallResult {
+    let CallToolResult { content, structured_content, is_error } = result;
     let mut text = String::new();
     let mut attachments: Vec<Attachment> = Vec::new();
     let mut truncated = false;
@@ -421,7 +422,14 @@ pub(super) fn assemble_call_result(content: Vec<CallToolContent>, is_error: bool
                 truncated |= append_capped(&mut text, "[image attached]");
             }
             CallToolContent::Resource { resource } => {
-                if let Some(r) = resource {
+                let field = |key: &str| resource.as_ref().and_then(|r| r.get(key)).and_then(Value::as_str);
+                let uri = field("uri").unwrap_or("unnamed");
+                if let Some(t) = field("text") {
+                    truncated |= append_capped(&mut text, &format!("[resource: {uri}]\n{t}"));
+                } else if field("blob").is_some() {
+                    let mime = field("mimeType").unwrap_or("unknown type");
+                    truncated |= append_capped(&mut text, &format!("[resource: {uri} — binary ({mime}), not shown]"));
+                } else if let Some(r) = resource {
                     // Cap the per-resource stringification too — a single
                     // huge nested object can otherwise dominate the
                     // result and crowd out the actual tool output.
@@ -463,6 +471,9 @@ pub(super) fn assemble_call_result(content: Vec<CallToolContent>, is_error: bool
             // the provider sees more than enough already.
             break;
         }
+    }
+    if let Some(structured) = structured_content.filter(|_| text.is_empty()) {
+        truncated |= append_capped(&mut text, &structured.to_string());
     }
     if truncated {
         // Append the truncation notice unconditionally — `append_capped`
@@ -944,13 +955,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn result(content: Vec<CallToolContent>, is_error: bool) -> CallToolResult {
+        CallToolResult { content, structured_content: None, is_error }
+    }
+
     #[test]
     fn image_content_becomes_an_attachment() {
         let content = vec![CallToolContent::Image {
             data: "aGVsbG8=".to_string(),
             mime_type: Some("image/jpeg".to_string()),
         }];
-        let r = assemble_call_result(content, false);
+        let r = assemble_call_result(result(content, false));
         assert_eq!(r.attachments.len(), 1);
         let a = &r.attachments[0];
         assert_eq!(a.kind, "image");
@@ -968,7 +983,7 @@ mod tests {
             data: "eA==".to_string(),
             mime_type: None,
         }];
-        let r = assemble_call_result(content, false);
+        let r = assemble_call_result(result(content, false));
         assert_eq!(r.attachments[0].mime, "image/png");
         assert!(r.attachments[0].name.ends_with(".png"));
     }
@@ -980,7 +995,7 @@ mod tests {
             CallToolContent::Image { data: "eQ==".to_string(), mime_type: Some("image/png".to_string()) },
             CallToolContent::Text { text: "after".to_string() },
         ];
-        let r = assemble_call_result(content, false);
+        let r = assemble_call_result(result(content, false));
         assert_eq!(r.attachments.len(), 1);
         assert!(r.content_text.contains("before"));
         assert!(r.content_text.contains("after"));
@@ -993,26 +1008,43 @@ mod tests {
             CallToolContent::Text { text: big.clone() },
             CallToolContent::Text { text: big },
         ];
-        let r = assemble_call_result(content, false);
+        let r = assemble_call_result(result(content, false));
         assert!(r.content_text.contains("truncated by Loach"));
     }
 
     #[test]
     fn empty_error_result_gets_placeholder_text() {
-        let r = assemble_call_result(vec![], true);
+        let r = assemble_call_result(result(vec![], true));
         assert!(r.is_error);
         assert_eq!(r.content_text, "tool returned no content");
         assert!(r.attachments.is_empty());
     }
 
+    /// A file used to reach the model as the first 4 KiB of its JSON.
     #[test]
-    fn resource_is_stringified() {
-        let content = vec![CallToolContent::Resource {
-            resource: Some(json!({ "uri": "file:///x", "text": "hi" })),
-        }];
-        let r = assemble_call_result(content, false);
-        assert!(r.content_text.contains("file:///x"));
+    fn a_text_resource_is_read_whole_and_a_binary_one_named() {
+        let file = "a \"quoted\" line\n".repeat(1000);
+        let content = vec![
+            CallToolContent::Resource { resource: Some(json!({ "uri": "file:///x", "text": file })) },
+            CallToolContent::Resource {
+                resource: Some(json!({ "uri": "file:///y", "mimeType": "application/pdf", "blob": "eA==" })),
+            },
+        ];
+        let r = assemble_call_result(result(content, false));
+        assert_eq!(
+            r.content_text,
+            format!("[resource: file:///x]\n{file}\n[resource: file:///y — binary (application/pdf), not shown]")
+        );
         assert!(r.attachments.is_empty());
+    }
+
+    #[test]
+    fn a_structured_result_is_read_when_there_is_no_text() {
+        let parse = |v: Value| assemble_call_result(serde_json::from_value(v).expect("parses")).content_text;
+        assert_eq!(parse(json!({ "content": [], "structuredContent": { "temp": 21 } })), r#"{"temp":21}"#);
+        assert_eq!(parse(json!({ "structuredContent": { "temp": 21 } })), r#"{"temp":21}"#);
+        let both = json!({ "content": [{ "type": "text", "text": "21 degrees" }], "structuredContent": { "temp": 21 } });
+        assert_eq!(parse(both), "21 degrees");
     }
 
     /// A transport error goes to the model and the transcript, so it must

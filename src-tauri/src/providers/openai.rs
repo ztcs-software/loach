@@ -303,7 +303,16 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
                 imgs.extend(images);
                 thought.push_str(&reasoning);
             }
-            _ => turns.push(Turn::Plain(role, content, images.collect(), reasoning)),
+            _ => {
+                // A reply stopped after its tools ran and before a word of
+                // answer: Mistral's templates skip tool turns when they check
+                // that the roles alternate, saw two user turns in a row and
+                // refused every later message in the chat.
+                if role == "user" && matches!(turns.last(), Some(Turn::Tool(_))) {
+                    turns.push(Turn::Plain("assistant", NO_ANSWER.to_string(), Vec::new(), String::new()));
+                }
+                turns.push(Turn::Plain(role, content, images.collect(), reasoning));
+            }
         }
     }
     for turn in turns {
@@ -337,6 +346,24 @@ fn build_messages(req: &ChatRequest, structured: bool) -> Vec<Value> {
         out.push(turn);
     }
     out
+}
+
+/// Stands in for the answer of an earlier reply that ended after its tool
+/// calls without one.
+const NO_ANSWER: &str = "[This reply ended here, before an answer.]";
+
+/// The round limit's note (`agent::last_round_note`) as this wire sends it:
+/// at the end of the last tool result, not as a user turn after it, which the
+/// templates [`NO_ANSWER`] is for refuse as well.
+fn note_in_last_result(messages: &mut Vec<Value>) {
+    let [.., result, note] = messages.as_mut_slice() else { return };
+    if result["role"] != "tool" || note["role"] != "user" {
+        return;
+    }
+    if let (Some(text), Some(note)) = (result["content"].as_str(), note["content"].as_str()) {
+        result["content"] = json!(format!("{text}\n\n{note}"));
+        messages.pop();
+    }
 }
 
 /// The field a reply's reasoning goes back in. DeepSeek's thinking models
@@ -581,7 +608,8 @@ fn request_body(model: &str, messages: &[Value], p: &GenerationParams, tools: Op
 
 impl crate::agent::Wire for OpenAiWire<'_> {
     async fn round(&mut self, messages: &[Value], last: bool) -> Result<Option<crate::agent::Round>> {
-        let sent = with_reasoning(messages, self.refused.iter().any(|f| f == REASONING));
+        let mut sent = with_reasoning(messages, self.refused.iter().any(|f| f == REASONING));
+        note_in_last_result(&mut sent);
         let mut body = request_body(&self.req.model, &sent, &self.params, self.tools_json.as_ref(), last, self.dialect);
         for field in &self.refused {
             apply_refusal(&mut body, field);
@@ -623,7 +651,10 @@ impl crate::agent::Wire for OpenAiWire<'_> {
                     .map(|(idx, c)| crate::agent::ToolRequest {
                         arguments: parse_args(&c.arguments),
                         wire_id: wire_call_id(c.id.as_deref(), turn, idx),
-                        wire_arguments: Value::String(c.arguments),
+                        // As the model wrote them, unless that's no JSON
+                        // object: vLLM and llama.cpp parse the history's
+                        // arguments, and refused the whole next round.
+                        wire_arguments: Value::String(if is_json_object(&c.arguments) { c.arguments } else { "{}".into() }),
                         wire_extra: c.extra_content,
                         name: c.name,
                     })
@@ -1341,7 +1372,7 @@ fn decide_outcome(accum: Vec<AccumTool>, length_stop: bool) -> TurnOutcome {
     // The length limit fell inside a call, or right after its name: the reply
     // ends as cut off. Run, the half-written arguments failed the tool, and
     // the model wrote the same long call again.
-    let cut = length_stop && valid.iter().any(|t| !matches!(serde_json::from_str(&t.arguments), Ok(Value::Object(_))));
+    let cut = length_stop && valid.iter().any(|t| !is_json_object(&t.arguments));
     if valid.is_empty() || cut {
         TurnOutcome::Done
     } else {
@@ -1392,6 +1423,10 @@ fn wire_call_id(id: Option<&str>, turn: u32, idx: usize) -> String {
     id.filter(|id| !id.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("call_{turn}_{idx}"))
+}
+
+fn is_json_object(s: &str) -> bool {
+    matches!(serde_json::from_str(s), Ok(Value::Object(_)))
 }
 
 /// Parse a model-emitted tool-call argument string. The protocol promises
@@ -1627,6 +1662,38 @@ mod tests {
         let roles: Vec<&str> = flat.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["user", "assistant", "user"]);
         assert!(flat[1]["content"].as_str().unwrap().contains("calculate({\"expr\":\"2+2\"}) returned:\n4"));
+    }
+
+    /// Without its tool turns, as Mistral's templates count, the history
+    /// still alternates: after a reply stopped before it answered, and in the
+    /// last round, whose note goes into the last tool result.
+    #[test]
+    fn no_user_turn_directly_follows_a_tool_turn() {
+        let req: ChatRequest = serde_json::from_value(json!({
+            "stream_id": "s", "provider": "openai", "model": "m", "base_url": "http://x",
+            "params": {},
+            "messages": [
+                { "role": "user", "content": "what's 2+2?" },
+                { "role": "assistant", "content": "", "tool_calls": [
+                    { "id": "h1_0", "name": "calculate", "arguments": { "expr": "2+2" }, "result": "4" },
+                ]},
+                { "role": "user", "content": "go on" },
+            ],
+        }))
+        .unwrap();
+        let roles = |msgs: &[Value]| -> Vec<String> { msgs.iter().map(|m| m["role"].as_str().unwrap().into()).collect() };
+        let mut msgs = build_messages(&req, true);
+        assert_eq!(roles(&msgs), ["user", "assistant", "tool", "assistant", "user"]);
+        assert_eq!(msgs[3]["content"], NO_ANSWER);
+        note_in_last_result(&mut msgs);
+        assert_eq!(msgs.len(), 5, "the user's own message stays a turn");
+
+        msgs.push(json!({ "role": "assistant", "content": null, "tool_calls": [] }));
+        msgs.push(json!({ "role": "tool", "tool_call_id": "c", "content": "8" }));
+        msgs.push(json!({ "role": "user", "content": "[Note]" }));
+        note_in_last_result(&mut msgs);
+        assert_eq!(roles(&msgs)[4..], ["user", "assistant", "tool"]);
+        assert_eq!(msgs[6]["content"], "8\n\n[Note]");
     }
 
     /// DeepSeek refuses a conversation with tools whose assistant turns have

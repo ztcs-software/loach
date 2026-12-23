@@ -529,7 +529,9 @@ pub async fn dispatch_tool_call(
     }
 
     if let Some(p) = pooled.as_mut() {
-        match p.session.call_tool(name, arguments).await {
+        let out = p.session.call_tool(name, arguments).await;
+        p.used_at = Instant::now();
+        match out {
             Ok(r) => return Ok(r),
             Err(e) => {
                 // A *pooled* session failing is the expected shape of "the
@@ -578,7 +580,7 @@ pub async fn dispatch_tool_call(
     // failed session, though — see `keeps_session`.
     let fresh = PooledSession {
         fingerprint,
-        created_at: Instant::now(),
+        used_at: Instant::now(),
         session,
     };
     if out.as_ref().err().is_none_or(|e| keeps_session(&fresh, e)) {
@@ -704,11 +706,13 @@ async fn ensure_pooled<'a>(
         let session = open_session(server).await?;
         *pooled = Some(PooledSession {
             fingerprint,
-            created_at: Instant::now(),
+            used_at: Instant::now(),
             session,
         });
     }
-    Ok(&mut pooled.as_mut().expect("just filled").session)
+    let pooled = pooled.as_mut().expect("just filled");
+    pooled.used_at = Instant::now();
+    Ok(&mut pooled.session)
 }
 
 /// Forget (and for stdio: kill) the pooled session for one server. Called
@@ -757,28 +761,32 @@ fn clear_slot(slot: SessionSlot) {
     });
 }
 
-/// How long a pooled session may be reused before we re-handshake. Servers
-/// commonly expire idle sessions on their own schedule; a ceiling well under
-/// the usual timeouts keeps the failure-and-retry path rare rather than
-/// routine.
-const SESSION_TTL: Duration = Duration::from_secs(120);
+/// How long a pooled session may lie unused before we re-handshake. A server
+/// may keep state in it (an open page, a sign-in, a transaction), which a new
+/// one loses, so longer than an approval card can wait
+/// (`providers::APPROVAL_TIMEOUT`). Servers expire idle sessions on their own
+/// schedule too: one that did so sooner should say so with a 404, and the
+/// call is then retried in a new session.
+const SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 
 struct PooledSession {
     /// Config the session was opened against. Any change to the server's URL
     /// / headers / command line makes the pooled entry unusable, so a config
     /// edit that slips past `drop_session` is still caught on the next call.
     fingerprint: String,
-    created_at: Instant,
+    /// When it last answered, or failed to. Not when it was opened: a session
+    /// in the middle of a reply was dropped by age, with its state.
+    used_at: Instant,
     session: Session,
 }
 
 impl PooledSession {
-    /// HTTP sessions age out after [`SESSION_TTL`] (servers expire idle
-    /// sessions on their own schedule). A stdio process is the session —
+    /// HTTP sessions age out [`SESSION_TTL`] after their last use. A stdio
+    /// process is the session —
     /// it stays good for as long as it is running and answering.
     fn is_fresh(&self) -> bool {
         match &self.session {
-            Session::Http(_) => self.created_at.elapsed() < SESSION_TTL,
+            Session::Http(_) => self.used_at.elapsed() < SESSION_TTL,
             Session::Stdio(s) => s.is_alive() && !s.is_hung(),
         }
     }
@@ -1117,7 +1125,7 @@ mod tests {
         let row = stdio_row("big", "set /p _=", "read _");
         let pooled = PooledSession {
             fingerprint: session_fingerprint(&row),
-            created_at: Instant::now(),
+            used_at: Instant::now(),
             session: Session::Stdio(Box::new(StdioSession::spawn(&row).await.expect("spawn"))),
         };
         let too_long = anyhow::Error::new(stdio::UnreadableReply)
@@ -1151,13 +1159,13 @@ mod tests {
         let row = stdio_row("x", "set /p _=", "read _");
         let stdio = PooledSession {
             fingerprint: session_fingerprint(&row),
-            created_at: Instant::now(),
+            used_at: Instant::now(),
             session: Session::Stdio(Box::new(StdioSession::spawn(&row).await.expect("spawn"))),
         };
         let web = http_row("x");
         let http = PooledSession {
             fingerprint: session_fingerprint(&web),
-            created_at: Instant::now(),
+            used_at: Instant::now(),
             session: Session::Http(McpSession::new(reqwest::Client::new(), &web).expect("session")),
         };
         for pooled in [&stdio, &http] {
@@ -1165,6 +1173,28 @@ mod tests {
             assert!(!keeps_session(pooled, &anyhow!("POST to MCP server failed")));
         }
         assert!(!keeps_session(&http, &anyhow!("server responded with HTTP 400: not initialized")));
+    }
+
+    /// An HTTP session was dropped two minutes after it was opened, even in
+    /// the middle of a reply, and the server lost what it kept in it.
+    #[tokio::test]
+    async fn an_http_session_ages_from_its_last_use() {
+        let row = http_row("web");
+        let last_used = |minutes: u64| {
+            Some(PooledSession {
+                fingerprint: session_fingerprint(&row),
+                // `None` on a machine that booted less than that ago.
+                used_at: Instant::now().checked_sub(Duration::from_secs(minutes * 60))?,
+                session: Session::Http(McpSession::new(reqwest::Client::new(), &row).expect("session")),
+            })
+        };
+        let (Some(used), Some(idle)) = (last_used(11), last_used(16)) else { return };
+        assert!(!idle.is_fresh());
+        assert!(used.is_fresh(), "longer than an approval card can wait");
+        let mut pooled = Some(used);
+        // Nothing listens there: a new session would fail to open.
+        ensure_pooled(&mut pooled, &row).await.expect("the same session");
+        assert!(pooled.expect("kept").used_at.elapsed() < Duration::from_secs(60), "used just now");
     }
 
     /// Server names are free-form; the slug keeps only what a function name

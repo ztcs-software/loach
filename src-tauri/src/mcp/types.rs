@@ -169,9 +169,10 @@ pub struct Attachment {
 }
 
 /// Outcome of a single `tools/call`. `content_text` is the human/model-
-/// readable string concatenated from every text block in the MCP response —
-/// stringified JSON for any non-text content (image, resource link) so the
-/// model always gets *something* to read. `is_error` mirrors the MCP
+/// readable string concatenated from every text block in the MCP response,
+/// embedded text files among them, with a short note for any other content
+/// (image, resource link), or the structured result when there is none of
+/// these — so the model always gets *something* to read. `is_error` mirrors the MCP
 /// `isError` field; we still return Ok at the Rust layer because a tool
 /// failure isn't a transport failure — the model is supposed to see the
 /// error message and react.
@@ -194,6 +195,8 @@ pub struct McpCallResult {
 pub struct CallToolResult {
     #[serde(default)]
     pub content: Vec<CallToolContent>,
+    #[serde(default, rename = "structuredContent")]
+    pub structured_content: Option<Value>,
     #[serde(default, rename = "isError")]
     pub is_error: bool,
 }

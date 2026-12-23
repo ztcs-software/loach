@@ -1417,7 +1417,8 @@ context — which helps small local models most. Limits:
   the reply to answer with, and it gets at most its own agent's round
   limit of them. When they run out, the sub-agent's answer says it was cut
   short; with too few left for it to use a tool and then answer, the model
-  is told so instead.
+  is told so instead. After a `/delegate` that left the reply only that last
+  round, the reply pauses as above, with **Continue**.
 - It runs on the chat's model and context length, whatever its agent
   names: switching mid-reply would have Ollama reload the model, slow on a
   small graphics card. Its agent's temperature, top P, max tokens and
@@ -1477,6 +1478,8 @@ Loach speaks two MCP transports. Configure servers in **Settings → MCP**.
   checks, each response is capped at 4 MiB, and the per-request
   timeout is 30 s. Like web fetch (§9.1), Loach connects to the screened
   address directly, never through a proxy, and doesn't follow redirects.
+  What a server keeps for its session (an open page, a sign-in) lasts until
+  15 minutes pass without a call, unless the server ends it sooner.
 - **Local process (stdio)** — a command (`npx`, `uvx`, `node`, or a full
   path), one argument per line, and optional `NAME=value` environment
   variables layered over Loach's own. Loach starts the program and
@@ -1516,6 +1519,11 @@ Loach speaks two MCP transports. Configure servers in **Settings → MCP**.
 On either transport, a tool call whose server reports progress on it
 (`notifications/progress`) gets a fresh 30 s with each report, up to 10
 minutes in all, so a long tool that says it's still working isn't cut off.
+
+The model reads the text a tool returns, a text file it attaches included, up
+to the cap every tool result has (§9). Images show in the chat; of them and of
+any other file the model gets only a note. Structured data is passed on when
+the tool sends no text with it.
 
 For each server:
 

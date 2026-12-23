@@ -754,7 +754,7 @@ impl StdioSession {
             .request("tools/call", Some(params), REQUEST_TIMEOUT)
             .await?;
         let parsed: CallToolResult = unwrap_response(resp)?;
-        Ok(assemble_call_result(parsed.content, parsed.is_error))
+        Ok(assemble_call_result(parsed))
     }
 
     /// Send one request and wait for its reply. Failures are tagged

@@ -48,7 +48,8 @@ pub(crate) struct ToolRequest {
     /// The id the provider pairs the call and its result by in the history.
     pub wire_id: String,
     /// The arguments as they go back into the history: an object for Ollama,
-    /// the string the model sent for an OpenAI-compatible server.
+    /// the string the model sent for an OpenAI-compatible server (`{}` when
+    /// that wasn't an object).
     pub wire_arguments: Value,
     /// Provider data the call must go back with in the reply's later rounds
     /// (an OpenAI-compatible call's `extra_content`: Gemini's thought
@@ -215,9 +216,10 @@ fn sub_agent_limit(used: u32, max: u32, own: u32, has_tools: bool) -> Option<u32
 }
 
 /// What the model is told on that round: no more tools, answer with what it
-/// has. In the user's turn, as the one place every chat template takes a
-/// late message — but marked as Loach's. A sub-agent answers the reply that
-/// delegated to it; the reply answers the user, who can press Continue.
+/// has. In the user's turn, marked as Loach's; the OpenAI-compatible wire
+/// moves it into the last tool result, since some chat templates refuse a
+/// user turn there. A sub-agent answers the reply that delegated to it; the
+/// reply answers the user, who can press Continue.
 fn last_round_note(sub_agent: bool) -> Value {
     let whom = if sub_agent {
         "Answer now with what you have: what you found or did, and what's still left to do."
@@ -276,8 +278,10 @@ fn drive<'a, W: Wire>(
     Box::pin(async move {
         let has_tools = !r.tools.is_empty();
         // A sub-agent starts partway through the shared count: its own
-        // rounds are the ones from here to `limit`.
-        let first = r.rounds.used();
+        // rounds are the ones from here to `limit`. A reply's are all of
+        // them, the ones a `/delegate` used up before it too: left with only
+        // the last, it still had tools taken away, and pauses.
+        let first = if r.tool_ctx.via.is_some() { r.rounds.used() } else { 0 };
         let span = limit.saturating_sub(first);
         let mut last_text = String::new();
         while r.rounds.used() < limit {
