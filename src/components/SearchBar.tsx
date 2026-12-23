@@ -22,7 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
+import { cn, mouseMoved } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 import { matches, modalDialogOpen, SHORTCUTS } from "@/lib/shortcuts";
 import { searchMessages } from "@/lib/tauri";
@@ -964,7 +964,7 @@ export function SearchBar() {
                   id={`search-option-${i}`}
                   role="option"
                   aria-selected={i === activeIndex}
-                  onMouseEnter={() => setActiveIndex(i)}
+                  onMouseMove={(e) => mouseMoved(e) && setActiveIndex(i)}
                   // preventDefault on mousedown so the input doesn't blur
                   // before our click handler runs.
                   onMouseDown={(e) => e.preventDefault()}

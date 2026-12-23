@@ -826,13 +826,12 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
   // selection ends up with blank lines bracketing the actual text.
   //
   // Intercept the copy event for the user bubble and write exactly the
-  // selected slice of the prompt — backed by the original string in the DOM,
-  // not the browser's selection serialization. The kebab's "Copy message"
+  // selected slice of the prompt — the text in the DOM, not the browser's
+  // selection serialization. The kebab's "Copy message"
   // and the right-click "Copy" already go through navigator.clipboard
   // directly and aren't affected by this handler; only the Ctrl+C / Cmd+C
   // path needs the interception. Falls through to the default behaviour when
-  // the selection doesn't intersect the prompt or when the structure is
-  // unexpected (multi-text-node) so we never make copy *worse* than today.
+  // the selection doesn't intersect the prompt.
   const handleUserCopy = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) return;
@@ -845,14 +844,13 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
       return;
     const p = bubble.querySelector<HTMLParagraphElement>("[data-prompt-text]");
     if (!p || !range.intersectsNode(p)) return;
-    const textNode = p.firstChild;
-    if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return;
-    const fullText = textNode.nodeValue ?? "";
-    const start =
-      range.startContainer === textNode ? range.startOffset : 0;
-    const end =
-      range.endContainer === textNode ? range.endOffset : fullText.length;
-    const text = fullText.slice(start, end);
+    // By range, not by text node: the finder's marks split the prompt into
+    // several, and only the text before the first match was copied.
+    const part = document.createRange();
+    part.selectNodeContents(p);
+    if (p.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+    if (p.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+    const text = part.toString();
     if (!text) return;
     e.preventDefault();
     e.clipboardData.setData("text/plain", text);

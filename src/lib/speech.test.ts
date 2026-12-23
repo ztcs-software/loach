@@ -83,5 +83,6 @@ describe("speechChunks", () => {
 
   it("has nothing to say for a code-only reply", () => {
     expect(speechChunks("```py\nprint(1)\n```")).toEqual([]);
+    expect(speechChunks("```npm install x```\n\nThen restart.").at(-1)).toBe("Then restart.");
   });
 });

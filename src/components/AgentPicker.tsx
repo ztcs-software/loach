@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { agentIcon, allAgents, type AgentView } from "@/lib/agents";
-import { cn } from "@/lib/utils";
+import { cn, mouseMoved } from "@/lib/utils";
 import { useAgentStore } from "@/stores/agentStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelsStore } from "@/stores/modelsStore";
@@ -185,7 +185,7 @@ export function AgentPalette({
                 id={`${listId}-${i}`}
                 aria-selected={i === highlightIndex}
                 data-agent-index={i}
-                onMouseEnter={() => onHighlightChange(i)}
+                onMouseMove={(e) => mouseMoved(e) && onHighlightChange(i)}
                 onClick={() => onSelect(a)}
                 className={cn(
                   "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors",

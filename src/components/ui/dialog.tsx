@@ -24,9 +24,10 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 /** For a dialog's `onPointerDownOutside`: a press on the title bar isn't a
  *  dismissal. The bar sits above the overlay, and on Windows and Linux it is
  *  the only way to move or minimise the window — a drag there closed the
- *  dialog instead. */
+ *  dialog instead. Nor is one on a notification, above the overlay too:
+ *  dismissing it took the dialog along, and what was typed in it. */
 export function keepOpenOnTitleBar(e: { target: EventTarget | null; preventDefault: () => void }) {
-  if (e.target instanceof Element && e.target.closest("[data-titlebar]")) e.preventDefault();
+  if (e.target instanceof Element && e.target.closest("[data-titlebar], [data-toasts]")) e.preventDefault();
 }
 
 const DialogContent = React.forwardRef<

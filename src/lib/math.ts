@@ -255,7 +255,8 @@ export function normalizeMath(src: string): string {
       continue;
     }
 
-    if (fence) {
+    // As `openingFence`: "```npm install```" on one line is a code span.
+    if (fence && !(fence[3][0] === "`" && line.slice(fence[0].length).includes("`"))) {
       flush();
       inFence = true;
       fenceChar = fence[3][0];

@@ -159,6 +159,8 @@ describe("runRoutine", () => {
     expect(get().runningTask).toMatchObject({ sessionId: "sess-R", routineRun: "run-1" });
     const sent = get().messages["sess-R"].find((m) => m.role === "user")!;
     expect(sent.content).toMatch(/^News for \d{4}-\d{2}-\d{2}, please\.$/);
+    // Not the user's message: nothing on screen scrolls to it.
+    expect(get().lastSentId).toBeNull();
     expect(routineStream()).toBeTruthy();
     expect(mocks.finished).toEqual([]);
   });

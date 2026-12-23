@@ -204,6 +204,10 @@ describe("normalizeMath — code is never touched", () => {
     );
   });
 
+  it("rewrites math after a one-line code span in three backticks", () => {
+    expect(normalizeMath("```npm i \\(x\\)```\nso \\( b \\)")).toBe("```npm i \\(x\\)```\nso $$ b $$");
+  });
+
   it("does not promote a $$ … $$ line that is inline code", () => {
     const src = "`$$x$$`";
     expect(normalizeMath(src)).toBe(src);

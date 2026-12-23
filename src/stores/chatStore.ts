@@ -228,6 +228,9 @@ interface ChatState {
    *  an empty list that passed for a fresh install ("No chat open"). */
   loadError: string | null;
   messages: Record<string, Message[]>;
+  /** The last message the user sent (a routine's prompt isn't one), for the
+   *  chat's view to scroll to. */
+  lastSentId: string | null;
   streamingByMessage: Record<string, MessageMetrics | null>;
   activeStream: ActiveStream | null;
   /** Answer the consent prompt for a tool call on the running stream.
@@ -2050,6 +2053,14 @@ function runnerOptionsFor(get: Getter) {
   };
 }
 
+/** The chats with `msg`'s, just written, at the top: the database sets a
+ *  chat's `updated_at` with each message, and the sidebar groups by it. */
+function movedUp(sessions: Session[], msg: Message): Session[] {
+  const chat = sessions.find((s) => s.id === msg.session_id);
+  if (!chat) return sessions;
+  return [{ ...chat, updated_at: msg.created_at }, ...sessions.filter((s) => s !== chat)];
+}
+
 /** Promotes the head of the waiting queue to be the running task. Deferred
  *  via `queueMicrotask` so we don't try to start a new stream inside the
  *  same tick as the previous `done` event handler.
@@ -2181,6 +2192,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     );
     return true;
   }
+  set((s) => ({ sessions: movedUp(s.sessions, assistantMsg) }));
   // A regenerate's original leaves the screen now, its replacement's row
   // written; the database keeps it for longer (see
   // `QueueTask.replacesMessageId`).
@@ -2755,6 +2767,8 @@ async function sendToSession(
         ...s.messages,
         [sessionId]: [...(s.messages[sessionId] ?? []), userMsg],
       },
+      sessions: movedUp(s.sessions, userMsg),
+      ...(opts?.routineRun ? {} : { lastSentId: userMsg.id }),
     }));
 
     // Auto-title from first user message.
@@ -2977,6 +2991,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   hydrated: false,
   loadError: null,
   messages: {},
+  lastSentId: null,
   streamingByMessage: {},
   activeStream: null,
   respondToolApproval: (callId, decision) =>

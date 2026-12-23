@@ -1004,6 +1004,13 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     [],
   );
 
+  // Nor under Private Chat, which has no dictation of its own because the
+  // audio can leave this computer.
+  const privateChatOpen = usePrivateChatStore((s) => s.open);
+  useEffect(() => {
+    if (privateChatOpen) recognitionRef.current?.abort();
+  }, [privateChatOpen]);
+
   const startDictation = () => {
     if (!SR || listening) return;
     setError(null);
@@ -1024,7 +1031,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     const joinWithSpace = (a: string, b: string) =>
       a.length === 0 || /\s$/.test(a) || b.length === 0 ? a + b : `${a} ${b}`;
 
+    // Stopped and started again, the old recogniser's last events come after
+    // the new one's start: they turned the button off with the mic still on.
+    const isCurrent = () => recognitionRef.current === recognition;
+
     recognition.onresult = (ev) => {
+      if (!isCurrent()) return;
       if (textRef.current !== dictatedRef.current) {
         baseTextRef.current = textRef.current;
       }
@@ -1053,6 +1065,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     };
 
     recognition.onerror = (ev) => {
+      if (!isCurrent()) return;
       // `not-allowed` fires when the user denies the mic permission, and
       // `service-not-allowed` when the underlying network speech service
       // is unreachable (Chromium routes through Google's hosted ASR when
@@ -1071,6 +1084,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     };
 
     recognition.onend = () => {
+      if (!isCurrent()) return;
       setListening(false);
       recognitionRef.current = null;
     };

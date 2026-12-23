@@ -206,6 +206,10 @@ export function ChatCanvas() {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  // The view was put where it is by a jump, not by the user. A jump's first
+  // frames are still near the bottom, which turned `stickToBottom` back on,
+  // and a streaming reply pulled the view down again.
+  const jumped = useRef(false);
   // Mirror of the ref into React state — the scroll-to-bottom button needs
   // to re-render when this flips, which a ref alone can't trigger. Kept in
   // sync via the same scroll handler that updates `stickToBottom`.
@@ -327,6 +331,7 @@ export function ChatCanvas() {
       // Off the bottom until the scroll lands, or the content observer below
       // pulls the view back down when opening the finder mounts older rows.
       stickToBottom.current = false;
+      jumped.current = true;
       el.scrollIntoView({
         behavior: prefersReducedMotion() ? "auto" : "smooth",
         block: "center",
@@ -444,15 +449,42 @@ export function ChatCanvas() {
     if (!el) return;
     const onScroll = () => {
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-      stickToBottom.current = distance < 80;
+      if (!jumped.current) stickToBottom.current = distance < 80;
       // Only show the button when there's a meaningful chunk above the
       // fold; the same 200px threshold ChatGPT uses keeps tiny scroll
       // jitter (e.g. mid-token reflow) from flashing the chip on/off.
       setShowScrollButton(distance > 200);
     };
+    // Whatever the user scrolls with: the wheel, a finger, the scrollbar,
+    // keys — but not typing, in the finder a jump is still under way.
+    const onInput = () => {
+      jumped.current = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.target instanceof Element && e.target.closest("input, textarea"))) onInput();
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
+    el.addEventListener("wheel", onInput, { passive: true });
+    el.addEventListener("touchmove", onInput, { passive: true });
+    el.addEventListener("pointerdown", onInput);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", onInput);
+      el.removeEventListener("touchmove", onInput);
+      el.removeEventListener("pointerdown", onInput);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
+
+  // A message the user sends is scrolled to, and its reply followed, from
+  // wherever they were reading. Before the effect below, which scrolls.
+  const lastSentId = useChatStore((s) => s.lastSentId);
+  useEffect(() => {
+    if (!lastSentId || messages.at(-1)?.id !== lastSentId) return;
+    jumped.current = false;
+    stickToBottom.current = true;
+  }, [messages, lastSentId]);
 
   useEffect(() => {
     if (!stickToBottom.current) return;
@@ -498,6 +530,7 @@ export function ChatCanvas() {
     // work to that same effect, which runs on the `messages` change this
     // switch causes.
     stickToBottom.current = true;
+    jumped.current = false;
   }
 
   // Searching needs every matching row mounted: jump-to-match and the inline
@@ -528,6 +561,7 @@ export function ChatCanvas() {
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
     stickToBottom.current = true;
+    jumped.current = false;
     setShowScrollButton(false);
   };
 
@@ -572,6 +606,7 @@ export function ChatCanvas() {
     // As for a search match: the rows this jump may have revealed would
     // otherwise have the content observer pull the view back to the bottom.
     stickToBottom.current = false;
+    jumped.current = true;
     el.scrollIntoView({
       behavior: prefersReducedMotion() ? "auto" : "smooth",
       block: "center",

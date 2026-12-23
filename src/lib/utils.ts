@@ -45,6 +45,13 @@ export function relativeTime(ts: number): string {
   return `${Math.floor(days / 365)}y ago`;
 }
 
+/** For a list whose highlight follows both the mouse and the arrow keys: did
+ *  the mouse itself move? The browser also reports a resting one when rows
+ *  scroll or appear under it, which took the highlight from the keyboard. */
+export function mouseMoved(e: { movementX: number; movementY: number }): boolean {
+  return e.movementX !== 0 || e.movementY !== 0;
+}
+
 /** True when the OS "reduce motion" accessibility setting is on. Use it to
  *  swap `behavior: "smooth"` for `"auto"` on programmatic scrolls — the CSS
  *  reduced-motion reset (globals.css) can't reach JS-specified scroll

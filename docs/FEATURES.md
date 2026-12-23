@@ -371,7 +371,7 @@ The input box at the bottom of every chat.
 - **Voice dictation** — the microphone button next to Send turns speech
   into text in the message box, using the system's speech recognition.
   It's shown only where the web view offers one (most Linux builds
-  don't).
+  don't). Opening Private Chat (§2.8) stops it.
 - **Right-click menu** — right-click the message box for **Cut**,
   **Copy**, **Paste** and **Select All**.
 
@@ -454,7 +454,7 @@ FIFO queue:
 ### 2.5 Chat list (sidebar)
 
 - **Grouped by recency** — Pinned, Today, Yesterday, This week, Older
-  chats.
+  chats. Sending a message moves its chat to the top.
 - **Per-row indicator** — spinner while generating, accent dot for unread
   replies that finished (or failed) while you were in another chat.
 - **Per-row menu** — **Pin this chat** / **Unpin**, **Label**, **Move to

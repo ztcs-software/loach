@@ -152,6 +152,16 @@ describe("sendUserMessage edges", () => {
     expect(JSON.parse(userCall!.attachments_json!)).toEqual([pdf]);
   });
 
+  // The database moved it up, but the sidebar only showed that after a restart.
+  it("moves the chat to the top of the list, and names the message for the view to scroll to", async () => {
+    useChatStore.setState({ sessions: [session("sess-B"), session("sess-A")] });
+    await get().sendUserMessage("hi", []);
+    const sent = get().messages["sess-A"]!.find((m) => m.role === "user")!;
+    expect(get().sessions.map((s) => s.id)).toEqual(["sess-A", "sess-B"]);
+    expect(get().sessions[0]!.updated_at).toBeGreaterThanOrEqual(sent.created_at);
+    expect(get().lastSentId).toBe(sent.id);
+  });
+
   it("parks a send while Private Chat holds the queue, and starts it on release", async () => {
     get().setQueueHeld(true);
     await get().sendUserMessage("hi", []);

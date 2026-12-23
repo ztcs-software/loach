@@ -34,6 +34,7 @@ import { FileChip, ReadingChip } from "./FileChip";
 import { ChipDivider, PersonaChip, ToneChip } from "./ComposerChip";
 import { Markdown, StreamingMarkdown } from "./Markdown";
 import { readFiles, type PendingFile } from "@/lib/fileReads";
+import { stripInlinedAttachments } from "@/lib/files";
 import { providerModels } from "@/lib/tauri";
 import { kindOf, labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { isEmbeddingModel } from "@/lib/modelChoice";
@@ -503,10 +504,12 @@ function PrivateMessageBubble({
   isStreaming: boolean;
 }) {
   if (message.role === "user") {
+    // The attachments' text is in `content` for the model.
+    const typed = stripInlinedAttachments(message.content);
     return (
       <div className="mb-4 flex justify-end">
         <div className="max-w-[78%] rounded-3xl rounded-tr-lg border border-white/[0.06] bg-white/[0.06] px-4 py-2.5 text-md text-zinc-100">
-          <div className="whitespace-pre-wrap break-words">{message.content}</div>
+          {typed && <div className="whitespace-pre-wrap break-words">{typed}</div>}
           {message.attachments && message.attachments.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {message.attachments.map((a, i) => (

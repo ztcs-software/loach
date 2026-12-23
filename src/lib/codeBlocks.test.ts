@@ -22,6 +22,14 @@ describe("codeBlocks", () => {
     ]);
   });
 
+  it("doesn't take a one-line code span in three backticks for an open block", () => {
+    expect(codeBlocks("Run:\n```npm install x```\nthen\n```js\nlet a;\n```")).toEqual([
+      { code: "let a;", language: "js" },
+    ]);
+    // A tilde fence may have backticks after it.
+    expect(codeBlocks("~~~ `x`\na\n~~~")).toHaveLength(1);
+  });
+
   it("has nothing for prose", () => {
     expect(codeBlocks("no code here")).toEqual([]);
     expect(lastCodeBlock("no code here")).toBeNull();

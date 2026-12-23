@@ -30,10 +30,11 @@ export interface Fence {
 const OPEN_FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^\s*(`{3,}|~{3,})\s*$/;
 
-/** The fence `line` opens, with its info string, or null. */
+/** The fence `line` opens, with its info string, or null. Backticks after a
+ *  backtick run make it a code span on one line ("```npm install```"). */
 export function openingFence(line: string): (Fence & { info: string }) | null {
   const m = OPEN_FENCE.exec(line);
-  return m ? { char: m[1][0], length: m[1].length, info: m[2].trim() } : null;
+  return m && !(m[1][0] === "`" && m[2].includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2].trim() } : null;
 }
 
 /** Does `line` close `open`? Only a run of the same character, at least as

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { cn } from "@/lib/utils";
+import { cn, mouseMoved } from "@/lib/utils";
 import type { PaletteEntry } from "@/lib/commands/parser";
 
 interface CommandPaletteProps {
@@ -61,7 +61,7 @@ export function CommandPalette({
       id={`${listId}-${i}`}
       aria-selected={i === highlightIndex}
       data-palette-index={i}
-      onMouseEnter={() => onHighlightChange(i)}
+      onMouseMove={(e) => mouseMoved(e) && onHighlightChange(i)}
       onClick={() => onSelect(entry)}
       className={cn(
         "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors",

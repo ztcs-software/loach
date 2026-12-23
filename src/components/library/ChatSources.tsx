@@ -17,7 +17,7 @@ import { goToAgents } from "@/components/AgentPicker";
 import { formatTokens } from "@/lib/contextUsage";
 import { setSessionRetrievalMode } from "@/lib/tauri";
 import { chatRetrievalMode, estimateChatSources, spaceSourceCount } from "@/lib/sources";
-import { cn } from "@/lib/utils";
+import { cn, mouseMoved } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelNumCtx, useModelsStore } from "@/stores/modelsStore";
@@ -489,7 +489,7 @@ export function MentionPalette({
             id={`${listId}-${i}`}
             aria-selected={i === highlightIndex}
             data-mention-index={i}
-            onMouseEnter={() => onHighlightChange(i)}
+            onMouseMove={(e) => mouseMoved(e) && onHighlightChange(i)}
             onClick={() => onSelect(e)}
             className={cn(
               "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors",

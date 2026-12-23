@@ -25,10 +25,16 @@ export function ToastHost() {
     if (!unlocked) clear();
   }, [unlocked, clear]);
 
-  if (!unlocked || toasts.length === 0) return null;
+  if (!unlocked) return null;
 
+  // Mounted with nothing in it too: an open dialog hides the rest of the app
+  // from screen readers, except live regions that were there before it.
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col items-end gap-2">
+    <div
+      data-toasts
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col items-end gap-2"
+    >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} onDismiss={() => dismiss(t.id)} />
       ))}
