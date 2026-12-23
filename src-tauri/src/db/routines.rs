@@ -87,6 +87,13 @@ pub struct RoutineRun {
     pub detail: Option<String>,
 }
 
+impl Routine {
+    /// The chat every run adds to, once a `same_chat` routine has one.
+    pub fn same_chat(&self) -> Option<&str> {
+        self.session_id.as_deref().filter(|_| self.output == "same_chat")
+    }
+}
+
 /// A run the renderer is to start: send `prompt` into `session`.
 #[derive(Debug, Serialize, Clone)]
 pub struct ClaimedRun {
@@ -100,6 +107,10 @@ pub struct ClaimedRun {
     /// The sidebar folder `session` is filed in, possibly just created.
     pub folder: Folder,
     pub time_limit_min: i64,
+    /// The `same_chat` chat had another project folder before this run: what
+    /// it was allowed to do there is to be asked again.
+    #[serde(skip)]
+    pub moved: bool,
 }
 
 /// What a poll turned up.
@@ -298,10 +309,9 @@ fn ensure_folder(tx: &Transaction, r: &Routine, now_ms: i64) -> Result<Folder> {
     Ok(folder)
 }
 
-/// A new chat for one of `r`'s runs, with its model, agent, Space, folder
-/// and Thinking switch. Its workspace folder is the routine's, else its
-/// saved agent's, as a new chat started as that agent gets.
-fn insert_session(tx: &Transaction, r: &Routine, title: &str, folder_id: &str, now_ms: i64) -> Result<Session> {
+/// The workspace folder of `r`'s runs: its own, else its saved agent's, as a
+/// new chat started as that agent gets.
+fn run_workspace(tx: &Transaction, r: &Routine) -> Result<Option<String>> {
     let agent_folder = match r.agent_id.as_deref() {
         Some(agent) if !agent.starts_with(crate::agent::BUILTIN_PREFIX) => tx
             .query_row("SELECT workspace_root FROM agents WHERE id = ?1", [agent], |row| row.get::<_, Option<String>>(0))
@@ -309,7 +319,31 @@ fn insert_session(tx: &Transaction, r: &Routine, title: &str, folder_id: &str, n
             .flatten(),
         _ => None,
     };
-    let workspace_root = r.workspace_root.clone().or(agent_folder);
+    Ok(r.workspace_root.clone().or(agent_folder))
+}
+
+/// Give the `same_chat` chat what `r` runs as now: the routine may have been
+/// edited since its last run. The chat's other parameters stay.
+fn update_session(tx: &Transaction, r: &Routine, session: &Session) -> Result<Session> {
+    let mut params: serde_json::Map<String, serde_json::Value> =
+        session.params_json.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default();
+    match r.think {
+        Some(think) => params.insert("think".into(), think.into()),
+        None => params.remove("think"),
+    };
+    let params_json = (!params.is_empty()).then(|| serde_json::Value::Object(params).to_string());
+    tx.execute(
+        "UPDATE sessions SET provider = ?1, model = ?2, params_json = ?3, space_id = ?4, agent_id = ?5, workspace_root = ?6
+         WHERE id = ?7",
+        params![r.provider, r.model, params_json, r.space_id, r.agent_id, run_workspace(tx, r)?, session.id],
+    )?;
+    Ok(tx.query_row(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"), [&session.id], session_from_row)?)
+}
+
+/// A new chat for one of `r`'s runs, with its model, agent, Space, folder,
+/// Thinking switch and workspace folder.
+fn insert_session(tx: &Transaction, r: &Routine, title: &str, folder_id: &str, now_ms: i64) -> Result<Session> {
+    let workspace_root = run_workspace(tx, r)?;
     let params_json = r.think.map(|think| serde_json::json!({ "think": think }).to_string());
     let id = Uuid::new_v4().to_string();
     tx.execute(
@@ -413,8 +447,8 @@ fn archive_old_runs(tx: &Transaction, routine_id: &str, keep: i64, now_ms: i64) 
     Ok(())
 }
 
-/// Start a run of `r`: its chat (new, or its `same_chat` one), its folder,
-/// the run row, and the prompt to send.
+/// Start a run of `r`: its chat (new, or its `same_chat` one as `r` runs it
+/// now), its folder, the run row, and the prompt to send.
 fn start_run<Tz: TimeZone>(
     tx: &Transaction,
     r: &Routine,
@@ -430,7 +464,7 @@ where
     let now_ms = now.timestamp_millis();
     let folder = ensure_folder(tx, r, now_ms)?;
     let same_chat = r.output == "same_chat";
-    let existing = match r.session_id.as_deref().filter(|_| same_chat) {
+    let existing = match r.same_chat() {
         Some(id) => tx
             .query_row(
                 &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1 AND archived_at IS NULL"),
@@ -440,8 +474,13 @@ where
             .optional()?,
         None => None,
     };
+    let mut moved = false;
     let session = match existing {
-        Some(session) => session,
+        Some(before) => {
+            let session = update_session(tx, r, &before)?;
+            moved = session.workspace_root != before.workspace_root;
+            session
+        }
         None => {
             let title = if same_chat {
                 r.name.clone()
@@ -477,7 +516,7 @@ where
         },
         now_ms,
     )?;
-    Ok(ClaimedRun { run, routine_name: r.name.clone(), prompt, session, folder, time_limit_min: r.time_limit_min })
+    Ok(ClaimedRun { run, routine_name: r.name.clone(), prompt, session, folder, time_limit_min: r.time_limit_min, moved })
 }
 
 impl Database {
@@ -603,15 +642,24 @@ impl Database {
         Ok(saved)
     }
 
-    /// Set or clear the folder a routine's run chats get. `false` when the
-    /// routine no longer exists.
-    pub fn set_routine_workspace_root(&self, id: &str, root: Option<&str>) -> Result<bool> {
-        let conn = self.conn.lock();
-        let n = conn.execute(
+    /// Set or clear the folder a routine's run chats get, and its
+    /// `same_chat` chat's with it. `None` when the routine no longer exists.
+    pub fn set_routine_workspace_root(&self, id: &str, root: Option<&str>) -> Result<Option<Routine>> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE routines SET workspace_root = ?1, updated_at = ?2 WHERE id = ?3",
             params![root, Utc::now().timestamp_millis(), id],
         )?;
-        Ok(n == 1)
+        let saved = load_routine(&tx, id)?;
+        if let Some(chat) = saved.as_ref().and_then(Routine::same_chat) {
+            tx.execute(
+                "UPDATE sessions SET workspace_root = ?1 WHERE id = ?2 AND archived_at IS NULL",
+                params![root, chat],
+            )?;
+        }
+        tx.commit()?;
+        Ok(saved)
     }
 
     /// Delete a routine and its run history. Its chats stay, as ordinary
@@ -1084,6 +1132,63 @@ mod tests {
         let third = db.run_routine_now(&r.id, waw("2026-12-20 15:00:00"), &Warsaw).unwrap();
         assert_ne!(third.session.id, first.session.id);
         assert_eq!(db.get_routine(&r.id).unwrap().unwrap().session_id, Some(third.session.id));
+    }
+
+    #[test]
+    fn a_same_chat_run_uses_the_routine_as_it_is_now() {
+        let (db, _dir) = fresh_db();
+        db.conn
+            .lock()
+            .execute(
+                "INSERT INTO agents (id, name, icon, workspace_root, created_at, updated_at)
+                 VALUES ('a1', 'Coder', 'code', 'C:\\proj', 0, 0)",
+                [],
+            )
+            .unwrap();
+        let mut i = input(daily_8());
+        i.output = "same_chat".into();
+        let r = db.save_routine(i.clone(), waw("2026-12-20 12:00:00"), &Warsaw).unwrap();
+        let mut hour = 12;
+        let mut run = || {
+            hour += 1;
+            let c = db.run_routine_now(&r.id, waw(&format!("2026-12-20 {hour}:00:00")), &Warsaw).unwrap();
+            db.finish_routine_run(&c.run.id, "succeeded", None, 1).unwrap();
+            c
+        };
+        let first = run();
+        assert!(!first.moved);
+        // Set in the chat itself: kept, but for what the routine decides.
+        db.conn
+            .lock()
+            .execute(
+                r#"UPDATE sessions SET params_json = '{"temperature":0.2,"think":true}' WHERE id = ?1"#,
+                [&first.session.id],
+            )
+            .unwrap();
+
+        i.id = Some(r.id.clone());
+        i.provider = "openai".into();
+        i.model = "gpt-5".into();
+        i.agent_id = Some("a1".into());
+        i.think = None;
+        db.save_routine(i, waw("2026-12-20 13:30:00"), &Warsaw).unwrap();
+        let second = run();
+        let s = &second.session;
+        assert_eq!(s.id, first.session.id);
+        assert_eq!((s.provider.as_str(), s.model.as_str(), s.agent_id.as_deref()), ("openai", "gpt-5", Some("a1")));
+        assert_eq!(s.params_json.as_deref(), Some(r#"{"temperature":0.2}"#));
+        assert_eq!(s.workspace_root.as_deref(), Some("C:\\proj"), "the agent's folder");
+        assert!(second.moved);
+        assert!(!run().moved);
+
+        // The routine's folder reaches the chat, and leaves it, at once.
+        let chat_folder = || db.get_session(&first.session.id).unwrap().unwrap().workspace_root;
+        let saved = db.set_routine_workspace_root(&r.id, Some("D:\\own")).unwrap().unwrap();
+        assert_eq!(saved.same_chat(), Some(first.session.id.as_str()));
+        assert_eq!(chat_folder().as_deref(), Some("D:\\own"));
+        db.set_routine_workspace_root(&r.id, None).unwrap();
+        assert_eq!(chat_folder(), None);
+        assert!(db.set_routine_workspace_root("gone", None).unwrap().is_none());
     }
 
     #[test]

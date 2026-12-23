@@ -4364,8 +4364,9 @@ pub async fn routine_set_enabled(
 }
 
 /// Pick the folder a routine's run chats get, in the native picker, as for
-/// a chat's (`pick_session_workspace`): the renderer never names a path.
-/// Returns it, or `None` when the user cancels.
+/// a chat's (`pick_session_workspace`): the renderer never names a path. A
+/// "Same chat" routine's chat gets it too. Returns it, or `None` when the
+/// user cancels.
 #[tauri::command]
 pub async fn routine_pick_folder(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Option<String>, String> {
     if state.db.get_routine(&id).map_err(err)?.is_none() {
@@ -4374,16 +4375,24 @@ pub async fn routine_pick_folder(app: AppHandle, state: State<'_, AppState>, id:
     let Some(stored) = pick_project_folder(app).await? else {
         return Ok(None);
     };
-    if !state.db.set_routine_workspace_root(&id, Some(&stored)).map_err(err)? {
+    let Some(routine) = state.db.set_routine_workspace_root(&id, Some(&stored)).map_err(err)? else {
         return Err("That routine no longer exists.".into());
+    };
+    if let Some(chat) = routine.same_chat() {
+        state.approvals.revoke_session(chat);
     }
     Ok(Some(stored))
 }
 
-/// Take a routine's folder away. Run chats that already got it keep it.
+/// Take a routine's folder away, and its "Same chat" chat's with it. Chats of
+/// single runs keep theirs.
 #[tauri::command]
 pub async fn routine_clear_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.db.set_routine_workspace_root(&id, None).map_err(err).map(|_| ())
+    let routine = state.db.set_routine_workspace_root(&id, None).map_err(err)?;
+    if let Some(chat) = routine.as_ref().and_then(|r| r.same_chat()) {
+        state.approvals.revoke_session(chat);
+    }
+    Ok(())
 }
 
 /// A routine's runs, newest first: 50 unless `limit` says otherwise.
@@ -4424,6 +4433,9 @@ pub async fn routines_claim_due(
     for run in claim.failed {
         announce_ended(&app, &run);
     }
+    for run in claim.runs.iter().filter(|run| run.moved) {
+        state.approvals.revoke_session(&run.session.id);
+    }
     Ok(claim.runs)
 }
 
@@ -4436,7 +4448,11 @@ fn announce_ended(app: &AppHandle, run: &crate::db::routines::RoutineRun) {
 /// Start a run of a routine now, whatever its schedule.
 #[tauri::command]
 pub async fn routine_run_now(state: State<'_, AppState>, id: String) -> Result<crate::db::routines::ClaimedRun, String> {
-    state.db.run_routine_now(&id, chrono::Utc::now(), &chrono::Local).map_err(err)
+    let run = state.db.run_routine_now(&id, chrono::Utc::now(), &chrono::Local).map_err(err)?;
+    if run.moved {
+        state.approvals.revoke_session(&run.session.id);
+    }
+    Ok(run)
 }
 
 /// Record how a run ended: `succeeded`, `needs_attention`, `failed`,

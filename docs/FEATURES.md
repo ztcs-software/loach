@@ -2771,6 +2771,13 @@ routine until you press **Resume**.
   filed in a sidebar folder named after the routine. Past the number you
   keep (20 by default), older ones are archived, not deleted. Pinned chats
   and those you replied in stay.
+- When every run adds to one chat, that chat takes what the routine says
+  under **Run as** at each run, so a change there reaches it, and a change
+  made in the chat itself lasts until the next run. Its project folder
+  changes, or goes, as soon as you change or remove the routine's. Once its
+  messages fill half the model's context window, or about 30,000 tokens, the
+  older runs are summarised before the next one, as **Compact context** does
+  (§2.10); if that fails, the run goes ahead with the whole chat.
 - Runs share the queue with your own chats (§2.4). One that comes due while
   a reply is being written waits for it.
 - **Tools that need approval** are skipped by default: the call is refused,
@@ -2779,6 +2786,7 @@ routine until you press **Resume**.
   counts as refused after 10 minutes. No setting approves a call for you.
   The model can't ask you questions during a run.
 - A run still going at its time limit is stopped and marked **Timed out**.
+  The limit counts from when its reply starts, not while it waits.
 - If the agent or Space a routine uses was deleted, its runs fail and say
   so. Pick another one, or none, under **Run as**.
 

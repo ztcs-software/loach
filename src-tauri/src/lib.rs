@@ -77,6 +77,13 @@ fn hide_main_window(w: &tauri::WebviewWindow) {
     });
 }
 
+/// Bring the main window back for the tray, hidden or minimised.
+fn show_main_window(w: &tauri::WebviewWindow) {
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+}
+
 /// Show a blocking native error dialog and exit. Used during `setup` for
 /// failures we can't reasonably recover from (data dir unresolvable, DB
 /// corrupt, etc.) — much friendlier than the prior `panic!` which left
@@ -477,8 +484,7 @@ pub fn run() {
                     .on_menu_event(|app, event| match event.id.as_ref() {
                         "show" => {
                             if let Some(w) = app.get_webview_window("main") {
-                                let _ = w.show();
-                                let _ = w.set_focus();
+                                show_main_window(&w);
                             }
                         }
                         "hide" => {
@@ -501,11 +507,11 @@ pub fn run() {
                         {
                             let app = tray.app_handle();
                             if let Some(w) = app.get_webview_window("main") {
-                                if w.is_visible().unwrap_or(false) {
+                                // A minimised window counts as visible.
+                                if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
                                     hide_main_window(&w);
                                 } else {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
+                                    show_main_window(&w);
                                 }
                             }
                         }

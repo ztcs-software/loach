@@ -72,6 +72,7 @@ import { useGlobalMemoryStore } from "./globalMemoryStore";
 import { buildCompactedMarkdown } from "@/lib/export";
 import {
   baseSystemPrompt,
+  computeContextUsage,
   extractSummary,
   stripSummaryBlock,
   SUMMARY_END_TAG,
@@ -292,6 +293,8 @@ interface ChatState {
   pickWorkspace: (sessionId: string) => Promise<string | null>;
   /** Drop this chat's workspace directory. */
   clearWorkspace: (sessionId: string) => Promise<void>;
+  /** Show the folder the backend gave a chat, or null once it took it away. */
+  showWorkspace: (sessionId: string, root: string | null) => void;
   /** Each chat's project instructions (`LOACHFILE.md`, else `CLAUDE.md` or
    *  `AGENTS.md`) as last read, by session id — null when the workspace has
    *  none. Drives the workspace badge and the context usage row; the model's
@@ -467,24 +470,21 @@ function skippedForApprovalDetail(count: number): string {
     : `${count} actions needed approval and were skipped.`;
 }
 
-/** Track a routine run's task and arm its time limit: past it, the chat's
- *  reply is stopped and the run reported as timed out. */
-function trackRoutineTask(
-  taskId: string,
-  sessionId: string,
-  run: { runId: string; timeLimitMin: number },
-  get: Getter,
-) {
-  const tracked: RoutineTask = { ...run, sessionId, timer: null, timedOut: false };
+/** Track a routine run's task. */
+function trackRoutineTask(taskId: string, sessionId: string, run: { runId: string; timeLimitMin: number }) {
+  routineTasks.set(taskId, { ...run, sessionId, timer: null, timedOut: false });
+}
+
+/** Arm a routine run's time limit as its reply starts, so waiting for
+ *  another reply doesn't count: past it, the reply is stopped and the run
+ *  reported as timed out. */
+function armTimeLimit(taskId: string, get: Getter) {
+  const tracked = routineTasks.get(taskId);
+  if (!tracked) return;
   tracked.timer = setTimeout(() => {
     tracked.timedOut = true;
-    // A running reply settles through `finishRunning`; a waiting one is only
-    // evicted, so settle it here (a no-op once settled).
-    void get()
-      .cancelForSession(sessionId)
-      .finally(() => settleRoutineTask(taskId, "cancelled"));
-  }, run.timeLimitMin * 60_000);
-  routineTasks.set(taskId, tracked);
+    void get().cancelForSession(tracked.sessionId);
+  }, tracked.timeLimitMin * 60_000);
 }
 
 /** Report how a routine run's task ended, once. A cancel the time limit
@@ -1056,6 +1056,11 @@ function chatHistory(messages: Message[], userText: string, images: string[]): C
 const COMPACT_KEEP_TAIL = 4;
 const COMPACT_MIN_TOTAL = 6;
 
+/** What the messages of a chat that every run of a routine adds to may take
+ *  before the older ones are summarised (`shortenForRun`), in tokens: half
+ *  the model's context window, and never more than this. */
+const RUN_MAX_TOKENS = 30_000;
+
 /** Sessions with a `sendUserMessage` in flight but not yet reflected in
  *  `runningTask` / `queue`. The gap between the busy check and the dispatch
  *  spans several awaits (history hydration, web fetch, message persist,
@@ -1261,6 +1266,125 @@ ${transcript}
   if (streamErr) throw new Error(streamErr);
   if (!cleanSummary) throw new Error("Model returned no summary.");
   return cleanSummary;
+}
+
+/** Summarise `toSummarize` into `session`'s system prompt and take those
+ *  messages out of what the model is sent. For the Compact button and for a
+ *  routine's run in a long chat. Resolves to false when the chat was removed
+ *  meanwhile; throws when there's no summary or it couldn't be saved, with
+ *  the chat unchanged. */
+async function compactMessages(
+  session: Session,
+  toSummarize: Message[],
+  get: Getter,
+  set: Setter,
+): Promise<boolean> {
+  const sessionId = session.id;
+  set({ compactingSessionId: sessionId });
+  try {
+    const cleanSummary = await generateSummary(
+      session,
+      toSummarize,
+      extractSummary(session.system_prompt ?? null),
+    );
+
+    // Stash the summary inside `session.system_prompt` using a unique
+    // marker block. Re-compacting strips the previous block first so
+    // the prompt doesn't grow unboundedly. The user can still see and
+    // edit the block in the Parameters panel's "Custom instructions"
+    // textarea, which is intentional — compaction shouldn't be a black
+    // box.
+    //
+    // Read the prompt back off the store rather than reusing the snapshot
+    // taken before `generateSummary`: that call has a three-minute ceiling,
+    // and anything the user typed into Custom instructions while it ran would
+    // otherwise be overwritten by the stale copy. (If the chat was deleted
+    // meanwhile there's nothing left to write to.)
+    const fresh = get().sessions.find((s) => s.id === sessionId);
+    if (!fresh) return false;
+    const existing = fresh.system_prompt ?? "";
+    const stripped = stripSummaryBlock(existing);
+    const block = `${SUMMARY_START_TAG}\n${cleanSummary}\n${SUMMARY_END_TAG}\n\n`;
+    const newPrompt = block + stripped;
+
+    // Persist the system-prompt update straight to the backend rather
+    // than going through `setSessionSystemPrompt` — that action does
+    // its own `set()` for the new prompt, which would land BEFORE the
+    // message deletions below. The UsageBar reads system_prompt and
+    // messages together, so a split update flashes a misleading "bigger
+    // than before" reading for one render. Doing both DB writes here
+    // and then a single combined state update keeps the bar's
+    // re-render aligned with the final state.
+    try {
+      await persistSessionSystemPrompt({ id: sessionId, prompt: newPrompt });
+    } catch (e) {
+      throw new Error(`The summary couldn't be saved: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    // Mark the summarised messages as compacted in the DB. They stay in
+    // the rows table so the user can still scroll back through them —
+    // only the chat-history builder ignores them on the next request.
+    // Failure is non-fatal: the summary is already in place, so a
+    // missed mark just means the next send carries those originals
+    // alongside the summary (extra context, not wrong context).
+    const summarizedIds = toSummarize.map((m) => m.id);
+    const compactedAt = Date.now();
+    try {
+      await markMessagesCompacted({ session_id: sessionId, ids: summarizedIds });
+    } catch (e) {
+      logger.warn("compact: failed to mark messages compacted", e);
+    }
+    // Single, combined state update: the new system_prompt and the
+    // freshly-flagged messages land in one render. The UsageBar /
+    // popover re-render exactly once and see the new (smaller) numbers
+    // without an intermediate "bigger" flash. The popover is left open
+    // on purpose so the user sees the change happen.
+    const flagged = new Set(summarizedIds);
+    set((s) => ({
+      sessions: s.sessions.map((x) =>
+        x.id === sessionId ? { ...x, system_prompt: newPrompt } : x,
+      ),
+      messages: {
+        ...s.messages,
+        [sessionId]: (s.messages[sessionId] ?? []).map((m) =>
+          flagged.has(m.id) && m.compacted_at == null
+            ? { ...m, compacted_at: compactedAt }
+            : m,
+        ),
+      },
+      compactingSessionId: null,
+    }));
+    return true;
+  } finally {
+    set({ compactingSessionId: null });
+  }
+}
+
+/** Before a routine's run in a chat that has grown long: summarise the older
+ *  runs in it and build the request again without them. Here, as the run
+ *  starts, because the summary needs the model to itself. The task comes back
+ *  as it was when the chat is short enough or the summary failed. */
+async function shortenForRun(task: QueueTask, get: Getter, set: Setter): Promise<QueueTask> {
+  const { sessionId } = task;
+  const chat = () => get().sessions.find((s) => s.id === sessionId);
+  const history = () => (get().messages[sessionId] ?? []).filter((m) => m.id !== task.userMsgId);
+  const session = chat();
+  const prompt = (get().messages[sessionId] ?? []).find((m) => m.id === task.userMsgId);
+  if (!session || !prompt || get().compactingSessionId) return task;
+  const sent = history().filter((m) => m.role !== "system" && m.compacted_at == null);
+  if (sent.length < COMPACT_MIN_TOTAL) return task;
+  const { messagesTokens, total } = computeContextUsage(sent, null, task.request.params);
+  if (messagesTokens < Math.min(total / 2, RUN_MAX_TOKENS)) return task;
+  try {
+    await compactMessages(session, sent.slice(0, -COMPACT_KEEP_TAIL), get, set);
+    const shortened = chat();
+    if (!shortened) return task;
+    const { request } = await buildTaskRequest(shortened, sessionId, history(), prompt.content, []);
+    return { ...task, request };
+  } catch (e) {
+    logger.warn("couldn't shorten a routine's chat; its run goes out in full", e);
+    return task;
+  }
 }
 
 /** A chat's own settings (`chatParams`, its `params_json`) with the ones its
@@ -2014,6 +2138,18 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
   const { sessionId } = task;
   const cancels = cancelCount(sessionId);
 
+  if (task.routineRun) {
+    task = await shortenForRun(task, get, set);
+    // That can take minutes: stopped, archived or deleted meanwhile, or the
+    // queue is held now (Private Chat, an erase).
+    if (cancelCount(sessionId) !== cancels) return true;
+    if (queueHeld) {
+      const waiting = task;
+      set((s) => ({ queue: [waiting, ...s.queue] }));
+      return true;
+    }
+  }
+
   // Create the assistant placeholder NOW (not at enqueue time). Keeping
   // the placeholder deferred means a waiting task that gets cancelled
   // leaves no orphan empty assistant row behind.
@@ -2114,6 +2250,7 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
     streamingSessionId: sessionId,
     runningTask: task,
   }));
+  armTimeLimit(task.id, get);
 
   // Re-pin the replacement when the row we regenerated over was pinned.
   // Fire-and-forget: a failed pin is a lost bookmark, not a lost reply, and
@@ -2670,7 +2807,7 @@ async function sendToSession(
     //    deleted, cleared, stopped): the user message stays, as it does
     //    for a cancelled waiter.
       if (cancelCount(sessionId) !== cancels) return null;
-      if (opts?.routineRun) trackRoutineTask(task.id, sessionId, opts.routineRun, get);
+      if (opts?.routineRun) trackRoutineTask(task.id, sessionId, opts.routineRun);
       // "failed" isn't thrown on: the user's turn is saved, and a failed
       // send would put the draft back for a resend that duplicates it.
       if ((await tryDirectStart(task, get, set)) === "busy") {
@@ -3185,9 +3322,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   clearWorkspace: async (sessionId) => {
     await clearSessionWorkspace(sessionId);
+    get().showWorkspace(sessionId, null);
+  },
+
+  showWorkspace: (sessionId, root) => {
     set((s) => ({
       sessions: s.sessions.map((x) =>
-        x.id === sessionId ? { ...x, workspace_root: null } : x,
+        x.id === sessionId ? { ...x, workspace_root: root } : x,
       ),
       workspaceInstructions: { ...s.workspaceInstructions, [sessionId]: null },
     }));
@@ -3927,17 +4068,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
     const toSummarize = visible.slice(0, visible.length - COMPACT_KEEP_TAIL);
 
-    set({ compactingSessionId: sessionId });
-
-    let cleanSummary: string;
     try {
-      cleanSummary = await generateSummary(
-        session,
-        toSummarize,
-        extractSummary(session.system_prompt ?? null),
-      );
+      if (!(await compactMessages(session, toSummarize, get, set))) return;
     } catch (e) {
-      set({ compactingSessionId: null });
       useToastStore.getState().push({
         kind: "error",
         title: "Compaction failed",
@@ -3945,82 +4078,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
       return;
     }
-
-    // Stash the summary inside `session.system_prompt` using a unique
-    // marker block. Re-compacting strips the previous block first so
-    // the prompt doesn't grow unboundedly. The user can still see and
-    // edit the block in the Parameters panel's "Custom instructions"
-    // textarea, which is intentional — compaction shouldn't be a black
-    // box.
-    //
-    // Read the prompt back off the store rather than reusing the snapshot
-    // taken before `generateSummary`: that call has a three-minute ceiling,
-    // and anything the user typed into Custom instructions while it ran would
-    // otherwise be overwritten by the stale copy. (If the chat was deleted
-    // meanwhile there's nothing left to write to.)
-    const fresh = get().sessions.find((s) => s.id === sessionId);
-    if (!fresh) {
-      set({ compactingSessionId: null });
-      return;
-    }
-    const existing = fresh.system_prompt ?? "";
-    const stripped = stripSummaryBlock(existing);
-    const block = `${SUMMARY_START_TAG}\n${cleanSummary}\n${SUMMARY_END_TAG}\n\n`;
-    const newPrompt = block + stripped;
-
-    // Persist the system-prompt update straight to the backend rather
-    // than going through `setSessionSystemPrompt` — that action does
-    // its own `set()` for the new prompt, which would land BEFORE the
-    // message deletions below. The UsageBar reads system_prompt and
-    // messages together, so a split update flashes a misleading "bigger
-    // than before" reading for one render. Doing both DB writes here
-    // and then a single combined state update keeps the bar's
-    // re-render aligned with the final state.
-    try {
-      await persistSessionSystemPrompt({ id: sessionId, prompt: newPrompt });
-    } catch (e) {
-      set({ compactingSessionId: null });
-      useToastStore.getState().push({
-        kind: "error",
-        title: "Couldn't save summary",
-        body: e instanceof Error ? e.message : String(e),
-      });
-      return;
-    }
-
-    // Mark the summarised messages as compacted in the DB. They stay in
-    // the rows table so the user can still scroll back through them —
-    // only the chat-history builder ignores them on the next request.
-    // Failure is non-fatal: the summary is already in place, so a
-    // missed mark just means the next send carries those originals
-    // alongside the summary (extra context, not wrong context).
-    const summarizedIds = toSummarize.map((m) => m.id);
-    const compactedAt = Date.now();
-    try {
-      await markMessagesCompacted({ session_id: sessionId, ids: summarizedIds });
-    } catch (e) {
-      logger.warn("compact: failed to mark messages compacted", e);
-    }
-    // Single, combined state update: the new system_prompt and the
-    // freshly-flagged messages land in one render. The UsageBar /
-    // popover re-render exactly once and see the new (smaller) numbers
-    // without an intermediate "bigger" flash. The popover is left open
-    // on purpose so the user sees the change happen.
-    const flagged = new Set(summarizedIds);
-    set((s) => ({
-      sessions: s.sessions.map((x) =>
-        x.id === sessionId ? { ...x, system_prompt: newPrompt } : x,
-      ),
-      messages: {
-        ...s.messages,
-        [sessionId]: (s.messages[sessionId] ?? []).map((m) =>
-          flagged.has(m.id) && m.compacted_at == null
-            ? { ...m, compacted_at: compactedAt }
-            : m,
-        ),
-      },
-      compactingSessionId: null,
-    }));
 
     useToastStore.getState().push({
       kind: "info",

@@ -285,14 +285,22 @@ export function RoutineEditor() {
     }
   };
 
+  // The backend gave the folder to a "Same chat" routine's chat as well, or
+  // took it away: show that there too.
+  const showFolder = async (id: string, root: string | null) => {
+    setFolder(root);
+    await useRoutineStore.getState().refresh();
+    const saved = useRoutineStore.getState().routines.find((r) => r.id === id);
+    if (saved?.output === "same_chat" && saved.session_id) {
+      useChatStore.getState().showWorkspace(saved.session_id, root);
+    }
+  };
+
   const pickFolder = async () => {
     if (!editing) return;
     try {
       const picked = await pickRoutineFolder(editing.id);
-      if (picked) {
-        setFolder(picked);
-        void useRoutineStore.getState().refresh();
-      }
+      if (picked) void showFolder(editing.id, picked);
     } catch (e) {
       setError({ message: e instanceof Error ? e.message : String(e), tab: "run" });
     }
@@ -302,8 +310,7 @@ export function RoutineEditor() {
     if (!editing) return;
     try {
       await clearRoutineFolder(editing.id);
-      setFolder(null);
-      void useRoutineStore.getState().refresh();
+      void showFolder(editing.id, null);
     } catch (e) {
       setError({ message: e instanceof Error ? e.message : String(e), tab: "run" });
     }
@@ -653,7 +660,7 @@ export function RoutineEditor() {
               <EditorPage value="behaviour">
                 <SettingRow
                   label="Each run"
-                  hint="A new chat each time, filed in a sidebar folder named after the routine, or one chat every run adds to."
+                  hint="A new chat each time, filed in a sidebar folder named after the routine, or one chat every run adds to, with older runs summarised once it gets long."
                 >
                   <Segmented<RoutineOutput>
                     label="Each run"
@@ -709,7 +716,7 @@ export function RoutineEditor() {
                     onChange={(v) => set("notify", v)}
                   />
                 </SettingRow>
-                <EditorField label="Time limit" htmlFor={limitId} hint="A run still going after this is stopped.">
+                <EditorField label="Time limit" htmlFor={limitId} hint="A run still going this long after it started is stopped.">
                   <div className="flex items-center gap-3">
                     <NumberInput
                       id={limitId}

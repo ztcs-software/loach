@@ -554,15 +554,16 @@ export function setRoutineEnabled(id: string, enabled: boolean): Promise<Routine
   return invoke("routine_set_enabled", { id, enabled });
 }
 
-/** Pick the folder a routine's run chats get, in the native picker. Resolves
- *  to the stored path, or null when the user cancels. As with a chat's,
+/** Pick the folder a routine's run chats get, its "Same chat" chat at once,
+ *  in the native picker. Resolves to the stored path, or null when the user
+ *  cancels. As with a chat's,
  *  there's no "set this path" wrapper: see `pickSessionWorkspace`. */
 export function pickRoutineFolder(id: string): Promise<string | null> {
   if (!isTauri) return notInTauri(null);
   return invoke("routine_pick_folder", { id });
 }
 
-/** Take a routine's folder away. */
+/** Take a routine's folder away, and its "Same chat" chat's with it. */
 export function clearRoutineFolder(id: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
   return invoke("routine_clear_folder", { id });

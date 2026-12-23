@@ -4,10 +4,13 @@
 // its time limit, or dropped from the queue before it started.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { ClaimedRoutineRun, Session } from "@/types";
+import type { ClaimedRoutineRun, Message, Session } from "@/types";
 
 const mocks = vi.hoisted(() => ({
-  streams: [] as Array<{ request: { session_id?: string }; onEvent: (ev: unknown) => void }>,
+  streams: [] as Array<{
+    request: { session_id?: string; system_prompt: string | null; messages: { content: string }[] };
+    onEvent: (ev: unknown) => void;
+  }>,
   finished: [] as Array<[string, string, string | undefined]>,
   queueMemoryTurn: vi.fn(),
   queueChatTitle: vi.fn(),
@@ -17,7 +20,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
   return {
     ...actual,
-    startChatStream: vi.fn((request: { stream_id: string; session_id?: string }, onEvent: (ev: unknown) => void) => {
+    startChatStream: vi.fn((request: { stream_id: string } & (typeof mocks.streams)[number]["request"], onEvent: (ev: unknown) => void) => {
       mocks.streams.push({ request, onEvent });
       return Promise.resolve({
         streamId: request.stream_id,
@@ -246,6 +249,21 @@ describe("runRoutine", () => {
     expect(mocks.finished).toEqual([["run-1", "timed_out", "Stopped at the 15-minute time limit."]]);
   });
 
+  it("counts the time limit from the reply's start, not while the run waits", async () => {
+    vi.useFakeTimers();
+    await get().sendUserMessage("hello", []);
+    await get().runRoutine(claimed());
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(get().queue.map((t) => t.sessionId)).toEqual(["sess-R"]);
+    expect(mocks.finished).toEqual([]);
+
+    mocks.streams[0].onEvent({ kind: "done" });
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    expect(get().runningTask?.sessionId).toBe("sess-R");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.finished).toEqual([["run-1", "timed_out", "Stopped at the 15-minute time limit."]]);
+  });
+
   it("reports a run that can't send, and starts no reply", async () => {
     await get().runRoutine(claimed({ model: "" }));
     expect(mocks.streams).toHaveLength(0);
@@ -269,6 +287,86 @@ describe("runRoutine", () => {
     useChatStore.setState({ sessions: [claimed().session], messages: {} } as never);
     await get().newSession();
     expect(get().sessions.some((s) => s.id === "sess-R")).toBe(true);
+  });
+});
+
+describe("a run in a chat that every run adds to", () => {
+  /** Three earlier runs, `chars` a message: at 4 characters a token, 6000
+   *  each is past half of the default 16384-token window. */
+  function earlierRuns(chars: number) {
+    const messages = ["user", "assistant", "user", "assistant", "user", "assistant"].map(
+      (role, i) => ({ id: `m${i}`, session_id: "sess-R", role, content: `${i}${"x".repeat(chars)}` }) as Message,
+    );
+    useChatStore.setState((s) => ({ messages: { ...s.messages, "sess-R": messages } }));
+  }
+  /** What the run sent, each message by its first character. */
+  const sent = () => routineStream().request.messages.map((m) => m.content[0]).join("");
+
+  it("sends a short one as it is", async () => {
+    earlierRuns(400);
+    await get().runRoutine(claimed());
+    expect(mocks.streams).toHaveLength(1);
+    expect(sent()).toBe("012345N");
+  });
+
+  it("summarises the older runs of a long one first, outside the time limit", async () => {
+    earlierRuns(6000);
+    const run = get().runRoutine(claimed());
+    await tick();
+    expect(mocks.streams).toHaveLength(1);
+    expect(mocks.streams[0].request.messages[0].content).toMatch(/^Summarize the conversation/);
+    expect(get().compactingSessionId).toBe("sess-R");
+    expect(chatRunnerIdle()).toBe(false);
+    // A reply asked for meanwhile waits for the model.
+    await get().sendUserMessage("hello", []);
+    expect(get().queue.map((t) => t.sessionId)).toEqual(["sess-A"]);
+
+    mocks.streams[0].onEvent({ kind: "token", delta: "- Rates held" });
+    mocks.streams[0].onEvent({ kind: "done" });
+    await run;
+    expect(get().compactingSessionId).toBeNull();
+    expect(sent()).toBe("2345N");
+    expect(routineStream().request.system_prompt).toContain("- Rates held");
+    expect(get().messages["sess-R"].filter((m) => m.compacted_at != null).map((m) => m.id)).toEqual(["m0", "m1"]);
+  });
+
+  it("goes out in full when the summary fails", async () => {
+    earlierRuns(6000);
+    const run = get().runRoutine(claimed());
+    await tick();
+    mocks.streams[0].onEvent({ kind: "error", message: "out of memory" });
+    await run;
+    expect(sent()).toBe("012345N");
+    expect(get().compactingSessionId).toBeNull();
+  });
+
+  it("doesn't start when it's stopped, or Private Chat opens, during the summary", async () => {
+    earlierRuns(6000);
+    const run = get().runRoutine(claimed());
+    await tick();
+    get().setQueueHeld(true);
+    mocks.streams[0].onEvent({ kind: "token", delta: "- Rates held" });
+    mocks.streams[0].onEvent({ kind: "done" });
+    await run;
+    expect(mocks.streams).toHaveLength(1);
+    expect(get().queue.map((t) => t.sessionId)).toEqual(["sess-R"]);
+    get().setQueueHeld(false);
+    await tick();
+    expect(sent()).toBe("2345N");
+    await get().cancelForSession("sess-R");
+    mocks.streams.length = 0;
+    mocks.finished.length = 0;
+
+    earlierRuns(6000);
+    const stopped = get().runRoutine(claimed());
+    await tick();
+    await get().cancelForSession("sess-R");
+    mocks.streams[0].onEvent({ kind: "token", delta: "- Rates held" });
+    mocks.streams[0].onEvent({ kind: "done" });
+    await stopped;
+    sweepRoutineTasks();
+    expect(mocks.streams).toHaveLength(1);
+    expect(mocks.finished).toEqual([["run-1", "cancelled", "Stopped before the reply started."]]);
   });
 });
 
