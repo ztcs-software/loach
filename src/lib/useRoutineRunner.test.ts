@@ -28,6 +28,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 import { MAX_DEFER_MS, pollRoutines, __testing } from "./useRoutineRunner";
 import { useArenaStore } from "@/stores/arenaStore";
 import { useChatStore, __testing as chatTesting } from "@/stores/chatStore";
+import { useWriterStore } from "@/stores/writerStore";
 
 const runRoutine = vi.fn(async (_run: ClaimedRoutineRun) => {});
 
@@ -70,14 +71,17 @@ describe("pollRoutines", () => {
     expect(mocks.order.slice(1)).toEqual(["claim:false", "claim:true", "claim:false"]);
   });
 
-  it("doesn't claim while Arena or Private Chat has the model", async () => {
+  it("doesn't claim while Arena, Writer or Private Chat has the model", async () => {
     useArenaStore.setState({ running: true });
     await pollRoutines();
     useArenaStore.setState({ running: false });
+    useWriterStore.setState({ asking: "doc" });
+    await pollRoutines();
+    useWriterStore.setState({ asking: null });
     useChatStore.getState().setQueueHeld(true);
     await pollRoutines();
     useChatStore.getState().setQueueHeld(false);
-    expect(mocks.order).toEqual(["reconcile", "claim:false", "claim:false"]);
+    expect(mocks.order).toEqual(["reconcile", "claim:false", "claim:false", "claim:false"]);
     expect(runRoutine).not.toHaveBeenCalled();
   });
 });

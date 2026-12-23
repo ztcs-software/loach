@@ -26,6 +26,7 @@ import {
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
+import { proposalExtensions } from "@/lib/writerProposals";
 import { noteEditorState } from "@/stores/writerStore";
 import { useToastStore } from "@/stores/toastStore";
 
@@ -242,6 +243,7 @@ export function createEditorState(id: string, text: string): EditorState {
       EditorState.phrases.of(searchLabels),
       syntaxHighlighting(highlighting),
       theme,
+      proposalExtensions,
       EditorView.contentAttributes.of({ "aria-label": "Document text" }),
       // A longer one couldn't be saved.
       EditorState.changeFilter.of((tr) => {

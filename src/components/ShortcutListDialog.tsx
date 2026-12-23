@@ -21,7 +21,7 @@ import {
  * theme + background style the user has set — no extra theming work
  * needed for dark/light or solid/aurora.
  *
- * Rows are grouped (Navigation / Chat / Layout / Security / Help) so the user can
+ * Rows are grouped (Navigation / Chat / Writer / Layout / Security / Help) so the user can
  * scan by category instead of memorising the full list. Each row is
  * label + kbd chips; chips are stacked when a binding has multiple
  * accepted keys (e.g. Cmd+Shift+⌫ / Cmd+Shift+⌦ on macOS).
@@ -29,6 +29,7 @@ import {
 const GROUP_ORDER: ShortcutGroup[] = [
   "Navigation",
   "Chat",
+  "Writer",
   "Layout",
   "Security",
   "Help",

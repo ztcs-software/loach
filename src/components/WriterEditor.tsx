@@ -30,10 +30,12 @@ export function WriterEditor({
     });
     noteEditorState(id, view.state);
     viewRef.current = view;
+    opened.view = view;
     view.focus();
     return () => {
       opened.scroll = view.scrollSnapshot();
       viewRef.current = null;
+      opened.view = undefined;
       view.destroy();
     };
   }, [id, viewRef]);

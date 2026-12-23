@@ -34,6 +34,7 @@ export function DefaultModelPicker({
   unpinnedHint = "from Settings",
   allowUnpinned = true,
   id,
+  className,
 }: {
   provider: ProviderId | null;
   model: string | null;
@@ -46,6 +47,7 @@ export function DefaultModelPicker({
   allowUnpinned?: boolean;
   /** The button's id. */
   id?: string;
+  className?: string;
 }) {
   const { groups, loading, refresh } = useProviderModels();
   // As the chat header's model button names it: the connection's name.
@@ -59,7 +61,10 @@ export function DefaultModelPicker({
         <Button
           id={id}
           variant="outline"
-          className="h-11 w-full justify-between gap-2 rounded-xl border-foreground/10 bg-foreground/[0.03] px-4 text-left font-normal hover:bg-foreground/[0.06]"
+          className={cn(
+            "h-11 w-full justify-between gap-2 rounded-xl border-foreground/10 bg-foreground/[0.03] px-4 text-left font-normal hover:bg-foreground/[0.06]",
+            className,
+          )}
         >
           {pinned ? (
             <span className="flex min-w-0 items-center gap-2">

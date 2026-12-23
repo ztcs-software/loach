@@ -141,6 +141,7 @@ import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl, suggeste
 import { useSkillStore } from "./skillStore";
 import { useRoutineStore } from "./routineStore";
 import { useArenaStore } from "./arenaStore";
+import { useWriterStore } from "./writerStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
 import { withPlan } from "@/lib/plan";
@@ -914,7 +915,7 @@ export function parseOverrides(json: string | null): Partial<GenerationParams> {
  *  the model's own) until the panel was opened. Cached after the first
  *  successful call, so later sends don't wait; a failed read resolves to
  *  `{}` rather than throwing, and is asked again next time. */
-async function warmModelDefaults(session: Session): Promise<void> {
+export async function warmModelDefaults(session: Pick<Session, "provider" | "model">): Promise<void> {
   // The model's own settings (Model settings), loaded once for every kind.
   await useModelsStore.getState().ensureModelSettings();
   if (isLocalProvider(session.provider) && session.model) {
@@ -2133,19 +2134,24 @@ function finishRunning(
   // delete, /clear and Private Chat end replies that way too, just as they
   // put the chat away or want the model themselves.
   if (reason !== "done") return;
-  // Nor during an Arena round, whose speeds it would skew: the round's end
-  // starts them (`startParkedCalls`).
-  if (queueHeld || get().queue.length > 0 || sendingSessions.size > 0 || useArenaStore.getState().running) {
+  // Nor during an Arena round, whose speeds it would skew, or while the model
+  // writes in Writer: their end starts them (`startParkedCalls`).
+  if (queueHeld || get().queue.length > 0 || sendingSessions.size > 0 || modelTakenElsewhere()) {
     logger.debug("chat titles and memory extraction deferred — model busy");
     return;
   }
   nameAndRemember(get);
 }
 
+/** Whether an Arena round is running, or a model is writing in Writer. */
+export function modelTakenElsewhere(): boolean {
+  return useArenaStore.getState().running || useWriterStore.getState().asking !== null;
+}
+
 /** Title the parked chats and read the parked turns for facts as an Arena
- *  round ends, unless something else has the model. */
+ *  round or a request in Writer ends, unless something else has the model. */
 export function startParkedCalls(): void {
-  if (chatRunnerIdle()) nameAndRemember(useChatStore.getState);
+  if (chatRunnerIdle() && !modelTakenElsewhere()) nameAndRemember(useChatStore.getState);
 }
 
 /** Title every parked chat, then extract memories from the parked turns. */

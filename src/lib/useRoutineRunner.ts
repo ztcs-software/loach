@@ -2,8 +2,7 @@ import { useEffect } from "react";
 import { logger } from "@/lib/logger";
 import { openRoutineChat } from "@/lib/navigation";
 import { claimDueRoutines, onRoutinesOpen, onWindowHiding, reconcileRoutines } from "@/lib/tauri";
-import { useArenaStore } from "@/stores/arenaStore";
-import { chatRunnerIdle, sweepRoutineTasks, useChatStore } from "@/stores/chatStore";
+import { chatRunnerIdle, modelTakenElsewhere, sweepRoutineTasks, useChatStore } from "@/stores/chatStore";
 import { useRoutineStore } from "@/stores/routineStore";
 
 // The renderer's half of Routines: it asks the backend what's due and starts
@@ -36,7 +35,7 @@ export async function pollRoutines(now: number = Date.now()): Promise<void> {
     reconciled ??= reconcileRoutines().catch((e) => logger.warn("couldn't tidy up routine runs", e));
     await reconciled;
     await sweepRoutineTasks();
-    const idle = chatRunnerIdle() && !useArenaStore.getState().running;
+    const idle = chatRunnerIdle() && !modelTakenElsewhere();
     if (idle) busySince = null;
     else busySince ??= now;
     const claim = idle || now - (busySince ?? now) >= MAX_DEFER_MS;

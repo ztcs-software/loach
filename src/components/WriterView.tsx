@@ -11,6 +11,7 @@ import {
   FileText,
   FileUp,
   History,
+  Info,
   Loader2,
   MoreHorizontal,
   PenLine,
@@ -47,6 +48,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { HtmlPreview, PreviewScripts } from "@/components/HtmlPreview";
 import { Markdown } from "@/components/Markdown";
+import { AboutDocument, AskBar, SelectionMenu, WriterModelPicker } from "@/components/WriterAsk";
 import { WriterEditor } from "@/components/WriterEditor";
 import { saveCodeToFile } from "@/lib/codeExport";
 import { decodeTextBytes, fileToAttachment, hasReadableText, withoutCutNote } from "@/lib/files";
@@ -55,7 +57,7 @@ import { cn, relativeTime } from "@/lib/utils";
 import { CODE_LANGUAGES, documentName, exportName, languageLabel, MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
 import { languageOfFile } from "@/lib/writerExtensions";
 import { useToastStore } from "@/stores/toastStore";
-import { documentText, openedDocument, saveWriter, useWriterStore } from "@/stores/writerStore";
+import { documentContents, openedDocument, saveWriter, useWriterStore } from "@/stores/writerStore";
 import type { WriterDocumentMeta, WriterVersion } from "@/types";
 
 function toastError(title: string, e: unknown) {
@@ -106,15 +108,15 @@ function useDocumentActions(doc: WriterDocumentMeta) {
     },
     duplicate: async () => {
       try {
-        const content = await documentText(doc.id);
-        await useWriterStore.getState().create({ title: `${name} (copy)`, content, language: doc.language });
+        const { text, about } = await documentContents(doc.id);
+        await useWriterStore.getState().create({ title: `${name} (copy)`, content: text, language: doc.language, about });
       } catch (e) {
         toastError("Couldn't duplicate the document", e);
       }
     },
     exportFile: async () => {
       try {
-        await saveCodeToFile(await documentText(doc.id), doc.language, exportName(doc));
+        await saveCodeToFile((await documentContents(doc.id)).text, doc.language, exportName(doc));
       } catch (e) {
         toastError("Couldn't export the document", e);
       }
@@ -172,7 +174,7 @@ function DocumentList() {
       <PageHeader
         icon={PenLine}
         title="Writer"
-        description="Write text or code in an editor of its own. Documents are saved as you type, on this computer, with earlier versions to go back to."
+        description="Write text or code, with a model to help when you ask it to. Documents are saved as you type, on this computer, with earlier versions to go back to."
         actions={<NewDocumentMenu />}
       />
       {loadError ? (
@@ -353,6 +355,7 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
   const view = useRef<EditorView | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   // The page whose scripts may run: another text has them off again.
   const [scriptsFor, setScriptsFor] = useState<string | null>(null);
 
@@ -363,7 +366,7 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(await documentText(doc.id));
+      await navigator.clipboard.writeText((await documentContents(doc.id)).text);
       useToastStore.getState().push({ kind: "info", title: "Copied the document" });
     } catch (e) {
       toastError("Couldn't copy", e);
@@ -413,7 +416,11 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
             </TabsList>
           </Tabs>
         )}
+        <WriterModelPicker />
         <PageMenu label="Document actions">
+          <DropdownMenuItem onSelect={() => setAboutOpen(true)}>
+            <Info className="h-4 w-4" /> About this document
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setVersionsOpen(true)}>
             <History className="h-4 w-4" /> Version history
           </DropdownMenuItem>
@@ -444,6 +451,9 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
       )}
       {preview && isHtml && <HtmlPreview html={text} scripts={scriptsFor === text} />}
 
+      {!preview && <SelectionMenu doc={doc} view={view} />}
+      {!preview && <AskBar doc={doc} view={view} />}
+
       <footer className="flex h-9 shrink-0 items-center justify-between gap-3 px-4 text-2xs tabular-nums text-foreground/50">
         <span>
           {isText ? count(doc.words, "word") : count(doc.lines, "line")} · {count(doc.chars, "character")}
@@ -451,6 +461,7 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
         <LanguageMenu doc={doc} />
       </footer>
 
+      {aboutOpen && <AboutDocument doc={doc} onClose={() => setAboutOpen(false)} />}
       {versionsOpen && <VersionHistory doc={doc} view={view} onClose={() => setVersionsOpen(false)} />}
     </main>
   );
@@ -576,6 +587,8 @@ function VersionHistory({
       selection: { anchor: 0 },
       scrollIntoView: true,
       annotations: isolateHistory.of("full"),
+      // All of it, also a passage a change is proposed for.
+      filter: false,
     });
     onClose();
     if (await saveWriter()) {
@@ -593,8 +606,8 @@ function VersionHistory({
         <DialogHeader className="border-b border-foreground/[0.07] px-6 pb-4 pt-6 pr-14">
           <DialogTitle>Version history</DialogTitle>
           <DialogDescription>
-            Loach keeps the text every ten minutes while you write, and before a version is restored: the newest 50 of
-            each document.
+            Loach keeps the text every ten minutes while you write, before an AI edit and before a version is restored:
+            the newest 50 of each document.
           </DialogDescription>
         </DialogHeader>
         {error && (

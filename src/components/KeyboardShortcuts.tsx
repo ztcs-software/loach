@@ -143,6 +143,12 @@ export function KeyboardShortcuts() {
           return;
         }
 
+        case "ask-writer": {
+          // Its ask bar, while a document is open there.
+          window.dispatchEvent(new CustomEvent("loach:ask-writer"));
+          return;
+        }
+
         case "toggle-sidebar": {
           useUIStore.getState().toggleSidebar();
           return;

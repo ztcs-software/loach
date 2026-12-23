@@ -21,7 +21,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
 import { createDocument, deleteDocument, getDocument, updateDocument } from "@/lib/tauri";
 import type { WriterDocumentMeta, WriterDocumentPatch } from "@/types";
 import { useToastStore } from "./toastStore";
-import { documentText, holdWriter, noteEditorState, openedDocument, saveWriter, useWriterStore } from "./writerStore";
+import { documentContents, holdWriter, noteEditorState, openedDocument, saveWriter, useWriterStore } from "./writerStore";
 
 const meta = (id: string, patch: WriterDocumentPatch = {}): WriterDocumentMeta => ({
   id,
@@ -142,7 +142,7 @@ describe("autosave", () => {
     // database, and the next try saves all of it.
     await useWriterStore.getState().open(id);
     expect(getDocument).not.toHaveBeenCalled();
-    expect(await documentText(id)).toBe("precious");
+    expect((await documentContents(id)).text).toBe("precious");
     expect(await saveWriter()).toBe(true);
     expect(vi.mocked(updateDocument).mock.lastCall).toEqual([id, { title: "Named", content: "precious" }, "restore"]);
     expect(useWriterStore.getState().saveState).toBe("saved");

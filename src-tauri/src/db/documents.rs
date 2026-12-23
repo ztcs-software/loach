@@ -83,6 +83,7 @@ pub struct DocumentPatch {
     pub title: Option<String>,
     pub content: Option<String>,
     pub language: Option<String>,
+    pub instructions: Option<String>,
 }
 
 /// A change to keep the text before it for, however recent the last version
@@ -256,9 +257,20 @@ impl Database {
         if let Some(language) = patch.language {
             document.language = language;
         }
+        if let Some(instructions) = patch.instructions {
+            document.instructions = instructions;
+        }
         tx.execute(
-            "UPDATE documents SET title = ?2, content = ?3, language = ?4, updated_at = ?5 WHERE id = ?1",
-            params![document.id, document.title, document.content, document.language, document.updated_at],
+            "UPDATE documents SET title = ?2, content = ?3, language = ?4, instructions = ?5, updated_at = ?6
+             WHERE id = ?1",
+            params![
+                document.id,
+                document.title,
+                document.content,
+                document.language,
+                document.instructions,
+                document.updated_at
+            ],
         )?;
         tx.commit()?;
         Ok(Some(document.into()))
@@ -342,10 +354,16 @@ mod tests {
         assert!(saved.excerpt.starts_with("# Zażółć"));
 
         // A name alone doesn't count as writing in it.
-        let patch = DocumentPatch { title: Some("Notes".into()), language: Some("text".into()), ..Default::default() };
+        let patch = DocumentPatch {
+            title: Some("Notes".into()),
+            language: Some("text".into()),
+            instructions: Some("For Ola.".into()),
+            ..Default::default()
+        };
         let named = db.update_document(&doc.id, patch, None, 9_000).unwrap().unwrap();
         assert_eq!((named.title.as_str(), named.language.as_str(), named.updated_at), ("Notes", "text", 3_000));
-        assert_eq!(db.get_document(&doc.id).unwrap().unwrap().content, "\n# Zażółć gęślą\n\n- jaźń");
+        let stored = db.get_document(&doc.id).unwrap().unwrap();
+        assert_eq!((stored.content.as_str(), stored.instructions.as_str()), ("\n# Zażółć gęślą\n\n- jaźń", "For Ola."));
         assert_eq!(db.list_documents().unwrap().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), [doc.id.clone(), other.id]);
 
         // A save that arrives after the delete doesn't bring it back.

@@ -35,6 +35,7 @@ export type ShortcutAction =
   | "toggle-sidebar"
   | "toggle-params"
   | "delete-current-chat"
+  | "ask-writer"
   | "lock-now"
   | "show-shortcuts";
 
@@ -42,6 +43,7 @@ export type ShortcutAction =
 export type ShortcutGroup =
   | "Navigation"
   | "Chat"
+  | "Writer"
   | "Layout"
   | "Security"
   | "Help";
@@ -103,6 +105,14 @@ export const SHORTCUTS: ShortcutSpec[] = [
     mod: true,
     shift: true,
     keys: ["Backspace", "Delete"],
+  },
+  // Writer
+  {
+    action: "ask-writer",
+    label: "Ask the model about the selection or at the cursor",
+    group: "Writer",
+    mod: true,
+    keys: ["j"],
   },
   // Layout
   {

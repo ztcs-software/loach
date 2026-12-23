@@ -1,4 +1,5 @@
-import type { EditorState, StateEffect } from "@codemirror/state";
+import type { EditorState, StateEffect, TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { create } from "zustand";
 import { createDocument, deleteDocument, getDocument, listDocuments, updateDocument } from "@/lib/tauri";
 import { logger } from "@/lib/logger";
@@ -20,8 +21,15 @@ const SAVE_EVERY_MS = 2_000;
 export interface OpenedDocument {
   /** The text it was opened with, for the editor's first state. */
   text: string;
+  /** About this document: the user's note, sent with every request. */
+  about: string;
   /** The editor's state, once there has been an editor. */
   state?: EditorState;
+  /** The editor, while it's on the page. */
+  view?: EditorView;
+  /** Called after every change of `state`, and when the document is deleted,
+   *  while a model writes in it. */
+  onChange?: () => void;
   /** Where the editor was scrolled to when it was last taken away. */
   scroll?: StateEffect<unknown>;
   /** The text in the database, as the editor's document. */
@@ -31,7 +39,7 @@ export interface OpenedDocument {
 }
 
 const opened = new Map<string, OpenedDocument>();
-/** New titles and languages not saved yet. */
+/** New titles, languages and notes not saved yet. */
 const renamed = new Map<string, Omit<WriterDocumentPatch, "content">>();
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -45,6 +53,10 @@ let toldOfFailure = false;
 
 export type WriterSaveState = "saved" | "saving" | "failed";
 
+/** What a request would work on: the selected text, or the cursor. `"taken"`:
+ *  the selection is in a passage that waits for the user's decision. */
+export type WriterTarget = "selection" | "cursor" | "taken";
+
 interface WriterState {
   /** The last one written in first. */
   documents: WriterDocumentMeta[];
@@ -52,15 +64,23 @@ interface WriterState {
   /** The document on the page, or null for the list. */
   openId: string | null;
   saveState: WriterSaveState;
+  /** The document a model is writing in (`lib/writerAi`), if any. Here, as
+   *  that comes with the editor, and chats have to know. */
+  asking: string | null;
+  target: WriterTarget;
+  /** Where the editor shows the selection's menu, while it does. */
+  menuHost: HTMLElement | null;
   load: () => Promise<void>;
   /** Show a document. Rejects with a message when it can't be read. */
   open: (id: string) => Promise<void>;
   /** Back to the list. */
   close: () => void;
   /** Make a document and open it. */
-  create: (args: { title?: string; content?: string; language: string }) => Promise<void>;
+  create: (args: { title?: string; content?: string; language: string; about?: string }) => Promise<void>;
   rename: (id: string, title: string) => void;
   setLanguage: (id: string, language: string) => void;
+  /** Set what "About this document" says. The document must be open. */
+  setAbout: (id: string, about: string) => void;
   remove: (id: string) => Promise<void>;
 }
 
@@ -77,7 +97,9 @@ function anyUnsaved(): boolean {
 }
 
 function forget(id: string) {
+  const doc = opened.get(id);
   opened.delete(id);
+  doc?.onChange?.();
   renamed.delete(id);
   useWriterStore.setState((s) => ({
     documents: s.documents.filter((d) => d.id !== id),
@@ -179,6 +201,14 @@ export function openedDocument(id: string): OpenedDocument | undefined {
   return opened.get(id);
 }
 
+/** Change document `id` in its editor, or in the state kept of it while it's
+ *  off the page. */
+export function dispatchTo(id: string, spec: TransactionSpec) {
+  const doc = opened.get(id);
+  if (doc?.view) doc.view.dispatch(spec);
+  else if (doc?.state) noteEditorState(id, doc.state.update(spec).state);
+}
+
 /** The editor's state after every change in it. */
 export function noteEditorState(id: string, state: EditorState) {
   const doc = opened.get(id);
@@ -187,15 +217,16 @@ export function noteEditorState(id: string, state: EditorState) {
   const changed = doc.state && doc.state.doc !== state.doc;
   doc.state = state;
   if (changed) saveSoon();
+  doc.onChange?.();
 }
 
-/** A document's text as it is now, saved or not. */
-export async function documentText(id: string): Promise<string> {
+/** A document's text and its note as they are now, saved or not. */
+export async function documentContents(id: string): Promise<{ text: string; about: string }> {
   const doc = opened.get(id);
-  if (doc) return doc.state?.doc.toString() ?? doc.text;
+  if (doc) return { text: doc.state?.doc.toString() ?? doc.text, about: doc.about };
   const stored = await getDocument(id);
   if (!stored) throw new Error("This document no longer exists.");
-  return stored.content;
+  return { text: stored.content, about: stored.instructions };
 }
 
 export const useWriterStore = create<WriterState>((set) => ({
@@ -203,6 +234,9 @@ export const useWriterStore = create<WriterState>((set) => ({
   loaded: false,
   openId: null,
   saveState: "saved",
+  asking: null,
+  target: "cursor",
+  menuHost: null,
 
   load: async () => {
     await saveWriter();
@@ -218,7 +252,7 @@ export const useWriterStore = create<WriterState>((set) => ({
         forget(id);
         throw new Error("This document no longer exists.");
       }
-      opened.set(id, { text: stored.content });
+      opened.set(id, { text: stored.content, about: stored.instructions });
     }
     set({ openId: id });
   },
@@ -228,10 +262,11 @@ export const useWriterStore = create<WriterState>((set) => ({
     void saveWriter();
   },
 
-  create: async ({ title = "", content = "", language }) => {
+  create: async ({ title = "", content = "", language, about = "" }) => {
     const doc = await createDocument({ title, content, language });
-    opened.set(doc.id, { text: content });
+    opened.set(doc.id, { text: content, about });
     set((s) => ({ documents: [doc, ...s.documents], openId: doc.id }));
+    if (about) useWriterStore.getState().setAbout(doc.id, about);
   },
 
   rename: (id, title) => {
@@ -243,6 +278,14 @@ export const useWriterStore = create<WriterState>((set) => ({
   setLanguage: (id, language) => {
     renamed.set(id, { ...renamed.get(id), language });
     set((s) => ({ documents: s.documents.map((d) => (d.id === id ? { ...d, language } : d)) }));
+    saveSoon();
+  },
+
+  setAbout: (id, about) => {
+    const doc = opened.get(id);
+    if (!doc) return;
+    doc.about = about;
+    renamed.set(id, { ...renamed.get(id), instructions: about });
     saveSoon();
   },
 

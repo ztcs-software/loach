@@ -1122,6 +1122,9 @@ export interface Settings {
    *  whether open slots show suggestions — as JSON. `""` is the default (all
    *  suggestions). Encode/decode via `src/lib/homePills.ts`. */
   home_pills: string;
+  /** The model picked in Writer, as `model:<provider>:<id>`; `""` is the one
+   *  a new chat starts on. */
+  writer_model: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -1182,6 +1185,7 @@ export const DEFAULT_SETTINGS: Settings = {
   library_image_scaling: "",
   recent_commands: "",
   home_pills: "",
+  writer_model: "",
 };
 
 /** Coarse host capacity from the Rust `system_info` command. Read by
@@ -1539,7 +1543,7 @@ export interface WriterDocumentMeta extends Omit<WriterDocument, "content" | "in
 }
 
 /** What a save changes; the rest stays. */
-export type WriterDocumentPatch = Partial<Pick<WriterDocument, "title" | "content" | "language">>;
+export type WriterDocumentPatch = Partial<Pick<WriterDocument, "title" | "content" | "language" | "instructions">>;
 
 /** An earlier version of a document, without its text. */
 export interface WriterVersion {
