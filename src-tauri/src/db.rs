@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 // `parking_lot::Mutex` instead of `std::sync::Mutex` for two reasons:
 //   1. No `PoisonError` to ignore on every lock — a panic inside one
 //      command (e.g. an OOM during a query) shouldn't make every
@@ -2841,6 +2841,7 @@ impl Database {
     ) -> Result<Message> {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().timestamp_millis();
+        let created_at;
         {
             // Insert the message and bump the session's sort timestamp in ONE
             // transaction: a single lock acquisition + a single WAL commit
@@ -2850,10 +2851,11 @@ impl Database {
             // session's updated_at left un-bumped.
             let mut conn = self.conn.lock();
             let tx = conn.transaction()?;
+            created_at = now.max(after_newest(&tx, session_id)?);
             tx.execute(
                 "INSERT INTO messages (id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at)
                  VALUES (?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, NULL, ?6, NULL, 0, NULL)",
-                params![id, session_id, role, content, attachments_json, now],
+                params![id, session_id, role, content, attachments_json, created_at],
             )?;
             tx.execute(
                 "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
@@ -2871,7 +2873,7 @@ impl Database {
             metrics_json: None,
             tool_calls_json: None,
             compacted_at: None,
-            created_at: now,
+            created_at,
             import_group: None,
             import_hidden: false,
             pinned_at: None,
@@ -2896,11 +2898,12 @@ impl Database {
             return Ok(Vec::new());
         }
         let group = Uuid::new_v4().to_string();
-        let base = Utc::now().timestamp_millis();
+        let now = Utc::now().timestamp_millis();
         let mut out = Vec::with_capacity(items.len());
         {
             let mut conn = self.conn.lock();
             let tx = conn.transaction()?;
+            let base = now.max(after_newest(&tx, session_id)?);
             {
                 let mut stmt = tx.prepare(
                     "INSERT INTO messages (id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at)
@@ -2931,7 +2934,7 @@ impl Database {
             // import is one commit, not two (matches append_message).
             tx.execute(
                 "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
-                params![base, session_id],
+                params![now, session_id],
             )?;
             tx.commit()?;
         }
@@ -4724,23 +4727,32 @@ impl Database {
             );
         }
 
+        // From the tables, emptied at the start: a row skipped on its way in,
+        // or dropped just now, isn't there.
+        let mut left_out = d.routines.len() - routines;
+        let mut restored = |table: &str, in_file: usize| -> Result<usize> {
+            let rows: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            left_out += in_file.saturating_sub(rows as usize);
+            Ok(rows as usize)
+        };
         let stats = ImportStats {
-            sessions: d.sessions.len(),
-            folders: d.folders.len(),
-            messages: d.messages.len(),
-            spaces: d.spaces.len(),
-            space_files: d.space_files.len(),
-            space_memories: d.space_memories.len(),
-            global_memories: d.global_memories.len(),
-            snippets: d.snippets.len(),
-            snippet_variables: d.snippet_variables.len(),
-            snippet_fill_values: d.snippet_fill_values.len(),
-            mcp_servers: d.mcp_servers.len(),
+            sessions: restored("sessions", d.sessions.len())?,
+            folders: restored("folders", d.folders.len())?,
+            messages: restored("messages", d.messages.len())?,
+            spaces: restored("spaces", d.spaces.len())?,
+            space_files: restored("space_files", d.space_files.len())?,
+            space_memories: restored("space_memories", d.space_memories.len())?,
+            global_memories: restored("global_memories", d.global_memories.len())?,
+            snippets: restored("snippets", d.snippets.len())?,
+            snippet_variables: restored("snippet_variables", d.snippet_variables.len())?,
+            snippet_fill_values: restored("snippet_fill_values", d.snippet_fill_values.len())?,
+            mcp_servers: restored("mcp_servers", d.mcp_servers.len())?,
             settings: d.settings.len(),
-            library_items: d.library_items.len(),
-            library_datasets: d.library_datasets.len(),
-            agents: d.agents.len(),
+            library_items: restored("library_items", d.library_items.len())?,
+            library_datasets: restored("library_datasets", d.library_datasets.len())?,
+            agents: restored("agents", d.agents.len())?,
             routines,
+            left_out,
             mcp_disabled: Vec::new(),
             mcp_renamed: Vec::new(),
             provider_urls_kept: Vec::new(),
@@ -4843,16 +4855,56 @@ impl Database {
     /// Best effort: a failure doesn't undo what came before it, so it's
     /// logged rather than returned.
     pub fn compact(&self) {
-        let conn = self.conn.lock();
         let run = || -> Result<()> {
-            conn.execute("INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild')", [])?;
-            conn.execute_batch("VACUUM;")?;
-            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+            {
+                let conn = self.conn.lock();
+                conn.execute("INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild')", [])?;
+                conn.execute_batch("VACUUM;")?;
+            }
+            let give_up = Instant::now() + Duration::from_secs(60);
+            while !self.empty_wal()? {
+                if Instant::now() > give_up {
+                    anyhow::bail!("something kept reading the database, so erased text may still be in the file");
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             Ok(())
         };
         if let Err(e) = run() {
             tracing::warn!("couldn't compact the database after a bulk delete: {e:#}");
         }
+    }
+
+    /// Move what the WAL holds into the file, cut the file to its new size
+    /// and empty the WAL. `false` while something is still reading: an export
+    /// keeps the old pages in use, and the checkpoint only says so in its
+    /// result.
+    ///
+    /// The pooled readers are closed first (the next read opens a new one).
+    /// They map the file into memory, and Windows won't cut a mapped file
+    /// short: the erased pages at its end stayed, and SQLite doesn't tell.
+    fn empty_wal(&self) -> Result<bool> {
+        let conn = self.conn.lock();
+        let mut read_pool = self.read_pool.write();
+        let path = self.path.read();
+        let readers = read_pool.state();
+        if readers.connections > readers.idle_connections {
+            return Ok(false);
+        }
+        *read_pool = Database::open(&path)?.read_pool.into_inner();
+        let busy: bool = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        if busy {
+            return Ok(false);
+        }
+        let size: i64 = conn.query_row(
+            "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+            [],
+            |r| r.get(0),
+        )?;
+        if std::fs::metadata(&*path)?.len() > size as u64 {
+            anyhow::bail!("another program has the file open, so erased text may still be in it");
+        }
+        Ok(true)
     }
 
     /// Factory reset: everything `wipe_user_data` does, plus a settings
@@ -4914,6 +4966,18 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// The earliest `created_at` that puts a new message after all of the chat's.
+/// The rows of a large import, a millisecond apart, run past the present: a
+/// message sent within that time sorted into the middle of them.
+fn after_newest(conn: &Connection, session_id: &str) -> rusqlite::Result<i64> {
+    let newest: Option<i64> = conn.query_row(
+        "SELECT MAX(created_at) FROM messages WHERE session_id = ?1",
+        [session_id],
+        |r| r.get(0),
+    )?;
+    Ok(newest.map_or(0, |t| t.saturating_add(1)))
 }
 
 /// Settle the references a restore left dangling — FK enforcement is off
@@ -5205,6 +5269,9 @@ pub struct ImportStats {
     pub library_datasets: usize,
     pub agents: usize,
     pub routines: usize,
+    /// Rows of the file that weren't restored: damaged ones, and those whose
+    /// chat, Space or other parent it doesn't carry.
+    pub left_out: usize,
     /// MCP servers brought back switched off (stdio awaiting consent, hosts
     /// that couldn't be screened). Filled by `import_data_with_dialog`.
     pub mcp_disabled: Vec<String>,
@@ -5636,6 +5703,57 @@ mod tests {
                 "{name} still holds the erased text"
             );
         }
+    }
+
+    /// A read still under way during the erase (an export) kept the erased
+    /// text in the file, and on Windows so did any read before it: the
+    /// pooled connection it left open had the file mapped.
+    #[test]
+    fn compacting_gets_past_the_pooled_readers() {
+        let (db, dir) = fresh_db();
+        let s = db.create_session("c", "ollama", "llama3", None, None).unwrap();
+        db.append_message(&s.id, "user", &"quixotic-marmalade-".repeat(20_000), None).unwrap();
+        assert!(db.empty_wal().unwrap());
+        let file = dir.path().join("loach.db");
+        let before = std::fs::metadata(&file).unwrap().len();
+        assert_eq!(db.list_messages(&s.id).unwrap().len(), 1);
+        let export = db.read_pool.read().get().unwrap();
+        export.execute_batch("BEGIN; SELECT COUNT(*) FROM messages;").unwrap();
+        db.wipe_user_data().unwrap();
+        assert!(!db.empty_wal().unwrap());
+        let export = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            export.execute_batch("ROLLBACK").unwrap();
+        });
+        db.compact();
+        export.join().unwrap();
+
+        let needle = b"quixotic-marmalade-";
+        let bytes = std::fs::read(&file).unwrap();
+        assert!((bytes.len() as u64) < before && !bytes.windows(needle.len()).any(|w| w == needle));
+        assert_eq!(std::fs::metadata(dir.path().join("loach.db-wal")).unwrap().len(), 0);
+        assert!(db.list_messages(&s.id).unwrap().is_empty(), "reads go on");
+    }
+
+    /// A large import's rows run past the present, a millisecond each, and
+    /// the next message sorted into the middle of them.
+    #[test]
+    fn messages_after_a_large_import_come_after_it() {
+        let (db, _dir) = fresh_db();
+        let s = db.create_session("c", "ollama", "llama3", None, None).unwrap();
+        let import = |n: usize| {
+            let rows: Vec<_> = (0..n).map(|i| ("user".to_string(), format!("old {i}"))).collect();
+            db.import_messages(&s.id, &rows, false).unwrap();
+        };
+        import(20_000);
+        let sent = db.append_message(&s.id, "user", "new", None).unwrap();
+        import(1);
+        let listed = db.list_messages(&s.id).unwrap();
+        assert_eq!(listed[20_000].id, sent.id);
+        assert_eq!(listed[20_000].created_at, sent.created_at);
+        assert_eq!(listed[20_001].content, "old 0");
+        // The chat itself is as recent as it is, not days ahead.
+        assert!(db.get_session(&s.id).unwrap().unwrap().updated_at <= Utc::now().timestamp_millis());
     }
 
     /// An unsaved MCP row of either transport, minimal but valid.
@@ -6347,7 +6465,9 @@ mod tests {
         snap.data.sessions.retain(|s| s.id != src.id);
 
         let (db2, _dir2) = fresh_db();
-        db2.restore_snapshot(&snap).expect("restore");
+        let stats = db2.restore_snapshot(&snap).expect("restore");
+        // Counted as restored, not as in the file: a message and a file went.
+        assert_eq!((stats.sessions, stats.messages, stats.space_files, stats.left_out), (1, 1, 0, 2));
         let kept = db2.get_session(&fork.id).unwrap().expect("the fork is kept");
         assert_eq!(kept.space_id, None);
         assert_eq!(kept.folder_id, None);

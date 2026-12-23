@@ -1830,7 +1830,8 @@ mod tests {
             None;
 
         let (db2, _dir2) = fresh_db();
-        db2.restore_snapshot(&snap).expect("restore");
+        let stats = db2.restore_snapshot(&snap).expect("restore");
+        assert_eq!((stats.library_items, stats.left_out), (1, 1));
         let items: Vec<String> = db2.list_library_items(None).unwrap().into_iter().map(|i| i.id).collect();
         assert_eq!(items, vec![a.id.clone()]);
         // The target-less link is skipped, and the one to the skipped item

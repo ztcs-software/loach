@@ -22,6 +22,7 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
   library_datasets: 0,
   agents: 0,
   routines: 0,
+  left_out: 0,
   mcp_disabled: [],
   mcp_renamed: [],
   provider_urls_kept: [],
@@ -33,6 +34,11 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
 describe("importNoticeText", () => {
   it("says nothing when the import changed nothing", () => {
     expect(importNoticeText(stats({}))).toBeNull();
+  });
+
+  it("says how many items were left out", () => {
+    expect(importNoticeText(stats({ left_out: 1 }))).toMatch(/^1 item in the backup wasn't restored: it's damaged, .* it belongs to/);
+    expect(importNoticeText(stats({ left_out: 3 }))).toMatch(/^3 items in the backup weren't restored: they're damaged, .* they belong to/);
   });
 
   it("names the servers that came back off, and where to turn them on", () => {

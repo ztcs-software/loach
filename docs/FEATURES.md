@@ -2300,8 +2300,8 @@ Below it sit the actions:
   A server name that breaks the naming rules is fixed up rather than
   failing the import. A routine this computer doesn't already have on
   arrives switched off (§22.5). Once it has reloaded, Loach lists the
-  servers, connections and routines that came back switched off, and the
-  servers it renamed. Chats get back the skills they
+  servers, connections and routines that came back switched off, the
+  servers it renamed, and how many damaged items it left out. Chats get back the skills they
   had loaded, and skills switched off in the backup stay off; the skill
   folders on disk are left as they are. Requires
   current app-lock credentials when a lock is configured.
@@ -2310,10 +2310,10 @@ Below it sit the actions:
   their sources and memories), the whole Library (texts, files, links and
   datasets), global memories, snippets, snippet variables and saved
   fill-ins, agents, routines, MCP servers and the skills loaded in each chat, but keeps app
-  settings and the stored OpenAI key. Gated on the app-lock credentials,
+  settings and the stored API keys. Gated on the app-lock credentials,
   and on typing `YES`.
 - **Erase & Reset → Factory reset** — the same wipe + clear all settings +
-  remove the OpenAI key and the app lock from the credential store.
+  remove every stored API key and the app lock from the credential store.
   Same `YES` confirmation. Loach then reloads straight into onboarding.
   Irreversible. If something couldn't be removed — a key or the lock because
   the credential store didn't answer, a profile because another program has
@@ -2326,7 +2326,8 @@ folder**.
 
 Both erases, and an import, stop any reply or memory extraction still
 running first, then compact the database file (`VACUUM`), so what was
-deleted or replaced doesn't linger in `loach.db` and the file shrinks.
+deleted or replaced doesn't linger in `loach.db` and the file shrinks. An
+export still being written holds that up until it's done.
 
 ---
 

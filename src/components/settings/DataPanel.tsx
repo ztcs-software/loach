@@ -611,7 +611,7 @@ function EraseDialog({
                 <strong>agents</strong>, <strong>routines</strong>, and{" "}
                 <strong>MCP servers</strong>.
                 Keeps your settings (theme, provider URLs, system prompt) and
-                your stored OpenAI API key.
+                your stored API keys.
                 {profileName && <> Only in the “{profileName}” profile; your other profiles keep theirs.</>}
               </>
             }
@@ -624,8 +624,8 @@ function EraseDialog({
             body={
               <>
                 Everything above, <strong>plus</strong> all app settings, the{" "}
-                <strong>app lock</strong> and your stored{" "}
-                <strong>OpenAI API key</strong>.
+                <strong>app lock</strong> and all your stored{" "}
+                <strong>API keys</strong>.
                 {profileName && <> Every profile but Default is deleted, with all its data and keys.</>}{" "}
                 The app will look like a fresh install; skill folders on disk stay.
               </>
@@ -890,7 +890,7 @@ function ImportConfirm({
             files, links and datasets), memories, snippets, agents, routines,
             MCP servers, and settings with the contents of the file you select next — a backup
             made before the Library existed leaves it empty. Your stored
-            OpenAI API key is not touched. MCP servers come back without
+            API keys aren't touched. MCP servers come back without
             their sign-in headers and environment variables, which a backup
             doesn't carry. A routine this computer doesn't already have on comes
             back switched off.

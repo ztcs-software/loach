@@ -663,7 +663,7 @@ fn kept_encoding_note(enc: TextEncoding) -> String {
 /// another user's file they may only write to, the old file is rewritten in
 /// place after all ([`write_in_place`]). On Windows it gets the old one's ACL
 /// before anything is written to it — see [`copy_dacl`].
-fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);

@@ -1306,15 +1306,15 @@ older version can't restore with its agents, and `'loach/v2'` by 1.6 or
 later, which 1.5 and older can't restore with its Library. Update Loach
 first; newer versions still restore older backups.
 
-### "Remove my data" didn't remove my OpenAI key
+### "Remove my data" didn't remove my API keys
 
-**Problem.** After erasing, your OpenAI key is still configured.
+**Problem.** After erasing, your API keys are still configured.
 
 **Solution.** By design. **Remove my data** (under **Settings → Data →
 Erase & Reset**) removes chats (with the skills loaded in them), folders,
 Spaces (with their sources and memories), your Library, global memories,
 snippets, snippet variables, agents, routines and MCP servers, but keeps app settings and
-your stored API key. To clear settings, the key and the app lock as well,
+your stored API keys. To clear settings, the keys and the app lock as well,
 use **Factory reset** instead.
 
 Neither removes skill folders, which live on disk outside the database

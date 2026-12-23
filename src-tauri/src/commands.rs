@@ -208,10 +208,14 @@ pub async fn fork_session(
     state: State<'_, AppState>,
     args: ForkSessionArgs,
 ) -> Result<Session, String> {
-    state
-        .db
-        .fork_session(&args.source_session_id, args.up_to_message_id.as_deref())
-        .map_err(err)
+    // Reads and rewrites every message with its attachments: on the blocking
+    // pool, as `list_messages`.
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        db.fork_session(&args.source_session_id, args.up_to_message_id.as_deref()).map_err(err)
+    })
+    .await
+    .map_err(|e| format!("fork task panicked: {e}"))?
 }
 
 #[derive(Debug, Deserialize)]
@@ -5164,10 +5168,15 @@ async fn save_bytes_via_dialog(
         .map_err(|e| format!("invalid path returned from dialog: {e}"))?;
 
     let returned_path = path.clone();
-    tokio::task::spawn_blocking(move || std::fs::write(&path, bytes))
-        .await
-        .map_err(|e| format!("save task panicked: {e}"))?
-        .map_err(|e| format!("couldn't write {}: {e}", returned_path.display()))?;
+    tokio::task::spawn_blocking(move || {
+        // Written in place, a file picked to be replaced was lost when the
+        // write then failed. Through a link, the file it leads to.
+        let target = path.canonicalize().unwrap_or(path);
+        crate::tools::fs::replace_file(&target, &bytes)
+    })
+    .await
+    .map_err(|e| format!("save task panicked: {e}"))?
+    .map_err(|e| format!("couldn't write {}: {e}", returned_path.display()))?;
 
     Ok(Some(returned_path.to_string_lossy().to_string()))
 }
@@ -5928,38 +5937,7 @@ pub async fn factory_reset(
     auth: Option<DestructiveAuthArgs>,
 ) -> Result<Vec<String>, String> {
     check_destructive_auth(auth).await?;
-    // Every profile goes, and the app comes back on Default: opened first, so
-    // what follows resets Default's data and keys.
-    if profiles::active_id() != profiles::DEFAULT_ID {
-        open_profile(&state, profiles::DEFAULT_ID).await?;
-    }
-    // The keys go too: every connection's (read before the wipe drops the
-    // rows), the legacy account `openai` keeps, and web search's You.com one.
-    // Each with the name the user knows it by.
-    let mut keys: Vec<(String, String)> = state
-        .db
-        .list_provider_connections()
-        .map_err(err)?
-        .into_iter()
-        .filter(|c| ProviderKind::parse(&c.kind).is_none_or(ProviderKind::takes_key))
-        .map(|c| (c.id, c.name))
-        .collect();
-    if !keys.iter().any(|(id, _)| id == registry::LEGACY_OPENAI_ID) {
-        keys.push((registry::LEGACY_OPENAI_ID.to_string(), "OpenAI".to_string()));
-    }
-    keys.push((crate::tools::web_search::KEY_ID.to_string(), "You.com (web search)".to_string()));
-    // As in `wipe_user_data`: no chat stream writes into the reset database.
-    state.streams.cancel_chats();
-    // Blocking bulk DELETEs, as in `wipe_user_data`.
-    let db = state.db.clone();
-    tokio::task::spawn_blocking(move || {
-        db.wipe_all()?;
-        db.compact();
-        anyhow::Ok(())
-    })
-    .await
-    .map_err(err)?
-    .map_err(err)?;
+    let keys = wipe_default_profile(&state).await?;
     // The engine stays installed, so its connection does too.
     sync_builtin_connection(&state.db, state.engine.is_installed());
     // Same reason as in `wipe_user_data`: the MCP rows are gone, so the
@@ -6005,6 +5983,55 @@ pub async fn factory_reset(
     })
     .await
     .map_err(err)
+}
+
+/// The part of a factory reset that can fail: open Default, as every other
+/// profile goes, and empty its database. Returns the API keys to clear, by id
+/// with the name the user knows each by. On an error the profile open before
+/// is open again: the window still shows it, and new chats and settings went
+/// into Default.
+async fn wipe_default_profile(state: &AppState) -> Result<Vec<(String, String)>, String> {
+    let was_open = profiles::active_id();
+    let wiped = async {
+        if was_open != profiles::DEFAULT_ID {
+            open_profile(state, profiles::DEFAULT_ID).await?;
+        }
+        // Every connection's key (read before the wipe drops the rows), the
+        // legacy account `openai` keeps, and web search's You.com one.
+        let mut keys: Vec<(String, String)> = state
+            .db
+            .list_provider_connections()
+            .map_err(err)?
+            .into_iter()
+            .filter(|c| ProviderKind::parse(&c.kind).is_none_or(ProviderKind::takes_key))
+            .map(|c| (c.id, c.name))
+            .collect();
+        if !keys.iter().any(|(id, _)| id == registry::LEGACY_OPENAI_ID) {
+            keys.push((registry::LEGACY_OPENAI_ID.to_string(), "OpenAI".to_string()));
+        }
+        keys.push((crate::tools::web_search::KEY_ID.to_string(), "You.com (web search)".to_string()));
+        // As in `wipe_user_data`: no chat stream writes into the reset
+        // database.
+        state.streams.cancel_chats();
+        // Blocking bulk DELETEs, as in `wipe_user_data`.
+        let db = state.db.clone();
+        tokio::task::spawn_blocking(move || {
+            db.wipe_all()?;
+            db.compact();
+            anyhow::Ok(())
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+        Ok(keys)
+    }
+    .await;
+    if wiped.is_err() && was_open != profiles::DEFAULT_ID {
+        if let Err(e) = open_profile(state, &was_open).await {
+            tracing::error!("couldn't reopen the profile after a failed factory reset: {e}");
+        }
+    }
+    wiped
 }
 
 /// The API keys a factory reset couldn't clear, by connection name with why,

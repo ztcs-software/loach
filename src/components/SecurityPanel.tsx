@@ -149,7 +149,13 @@ function RemoveConfirm({
   };
 
   return (
-    <div className="space-y-5">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void handleSubmit();
+      }}
+      className="space-y-5"
+    >
       <div className="rounded-2xl border border-destructive/30 bg-destructive/[0.05] p-5 space-y-4">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-destructive/15">
@@ -201,18 +207,21 @@ function RemoveConfirm({
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive"
+        >
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       <div className="flex items-center justify-end gap-2">
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
         <Button
-          onClick={() => void handleSubmit()}
+          type="submit"
           disabled={busy}
           variant="outline"
           className="gap-1.5 rounded-lg text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -221,7 +230,7 @@ function RemoveConfirm({
           {busy ? "Removing…" : "Remove app lock"}
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
 
@@ -566,7 +575,13 @@ function SetupWizard({
   };
 
   return (
-    <div className="space-y-5">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void handleSubmit();
+      }}
+      className="space-y-5"
+    >
       {replacing && (currentUsesPin || currentUsesPassword) && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.04] p-5 space-y-4">
           <div className="flex items-start gap-3">
@@ -762,7 +777,10 @@ function SetupWizard({
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive"
+        >
           <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -773,20 +791,16 @@ function SetupWizard({
           Lost credentials cannot be recovered — only the hint can help.
         </p>
         <div className="flex gap-2">
-          <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button
-            onClick={() => void handleSubmit()}
-            disabled={busy}
-            className="gap-1.5"
-          >
+          <Button type="submit" disabled={busy} className="gap-1.5">
             <Check className="h-4 w-4" />
             {busy ? "Saving…" : "Enable lock"}
           </Button>
         </div>
       </div>
-    </div>
+    </form>
   );
 }
 

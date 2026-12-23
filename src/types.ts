@@ -1459,6 +1459,9 @@ export interface ImportStats {
   library_datasets: number;
   agents: number;
   routines: number;
+  /** Rows of the file that weren't restored: damaged, or their chat, Space or
+   *  other parent isn't in it. */
+  left_out: number;
   /** MCP servers brought back switched off: stdio ones waiting for this
    *  install's consent, and hosts that couldn't be screened. */
   mcp_disabled: string[];

@@ -1,8 +1,8 @@
 // What an import changed on its way in, said to the user after the reload
-// that follows it: MCP servers, connections and routines brought back
-// switched off, servers renamed, and connection URLs kept over the backup's. Without this it reached only
-// the backend's log, and a success line said "Imported 3 MCP servers" while
-// all three came back off.
+// that follows it: items left out, MCP servers, connections and routines
+// brought back switched off, servers renamed, and connection URLs kept over
+// the backup's. Without this it reached only the backend's log, and a success
+// line said "Imported 3 MCP servers" while all three came back off.
 
 import { useToastStore } from "@/stores/toastStore";
 import type { ImportStats } from "@/types";
@@ -13,6 +13,12 @@ const KEY = "loach:import-notice";
 /** The notice for `stats`, or null when the import changed nothing. */
 export function importNoticeText(stats: ImportStats): string | null {
   const lines: string[] = [];
+  const left = stats.left_out;
+  if (left > 0) {
+    lines.push(
+      `${left === 1 ? "1 item in the backup wasn't restored: it's" : `${left} items in the backup weren't restored: they're`} damaged, or the chat, Space or other item ${left === 1 ? "it belongs" : "they belong"} to is missing.`,
+    );
+  }
   const off = stats.mcp_disabled;
   if (off.length > 0) {
     lines.push(

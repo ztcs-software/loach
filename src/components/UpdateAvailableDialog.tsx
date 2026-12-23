@@ -121,7 +121,16 @@ export function UpdateAvailableDialog() {
     >
       {/* Dismissal is already blocked while installing; hide the X too so the
           user isn't clicking a control that does nothing. */}
-      <DialogContent className="max-w-lg" hideClose={installing}>
+      <DialogContent
+        className="max-w-lg outline-none"
+        hideClose={installing}
+        // It opens by itself, perhaps mid-sentence: with a button focused,
+        // the next Space or Enter pressed it. Tab reaches them from here.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Update available</DialogTitle>
           <DialogDescription>
@@ -178,7 +187,7 @@ export function UpdateAvailableDialog() {
             <Button variant="ghost" onClick={() => setState({ kind: "hidden" })}>
               Later
             </Button>
-            <Button onClick={onInstall} className="gap-2" autoFocus>
+            <Button onClick={onInstall} className="gap-2">
               {state.kind === "error" ? (
                 <>
                   <RefreshCw className="h-4 w-4" />

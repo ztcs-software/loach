@@ -138,11 +138,17 @@ function replyTitle(content: string): string {
   return line.length > 70 ? `${line.slice(0, 70).trimEnd()}…` : line;
 }
 
-function parseToolCalls(json: string | null): ToolCallRecord[] {
+/** A message's stored tool calls, without any the cards can't show: one
+ *  damaged record in a restored backup took the whole transcript with it, as
+ *  metrics did (see `parseMetrics`). */
+export function parseToolCalls(json: string | null): ToolCallRecord[] {
   if (!json) return [];
   try {
-    const v = JSON.parse(json);
-    return Array.isArray(v) ? (v as ToolCallRecord[]) : [];
+    const v = JSON.parse(json) as (Partial<ToolCallRecord> | null)[];
+    return v.filter(
+      (c): c is ToolCallRecord =>
+        typeof c?.tool === "string" && (c.result == null || typeof c.result === "string"),
+    );
   } catch {
     return [];
   }
