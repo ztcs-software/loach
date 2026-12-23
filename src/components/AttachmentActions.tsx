@@ -127,7 +127,7 @@ export function AttachmentActions({
           }
         }}
         className={cn(
-          "inline-flex cursor-pointer items-center outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring/40",
+          "inline-flex cursor-pointer items-center outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring",
           openerClass,
         )}
       >

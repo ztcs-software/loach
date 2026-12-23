@@ -319,11 +319,7 @@ function AutoLockCard() {
           checked={lockOnHide}
           onCheckedChange={(next) => void update("lock_on_hide", next)}
           className="shrink-0"
-          aria-label={
-            lockOnHide
-              ? "Don't lock when the window is minimized"
-              : "Lock when the window is minimized"
-          }
+          aria-label="Lock when minimized"
         />
       </div>
 

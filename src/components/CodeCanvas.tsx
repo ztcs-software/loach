@@ -13,6 +13,7 @@ import {
 } from "@/stores/canvasStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useToastStore } from "@/stores/toastStore";
+import { useUIStore } from "@/stores/uiStore";
 import { codeBlocks } from "@/lib/codeBlocks";
 import { openInVscode } from "@/lib/tauri";
 import { saveCodeToFile, defaultFilename } from "@/lib/codeExport";
@@ -67,6 +68,17 @@ export function CodeCanvas() {
   // persisted) to the store on pointer-up so we don't write localStorage on
   // every move.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
+  // Narrowed to what this window has room for beside the chat, also when the
+  // window shrinks or the chat list opens with the canvas up.
+  const chatListOpen = useUIStore((s) => s.sidebarOpen);
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const clamp = (w: number) => clampCanvasWidth(w, windowWidth, chatListOpen);
+  const shownWidth = clamp(dragWidth ?? width);
   // Bumped by the preview's Reload button to remount the frame.
   const [reloadNonce, setReloadNonce] = useState(0);
   // The source whose preview may run its scripts. Previews start with
@@ -163,21 +175,22 @@ export function CodeCanvas() {
   const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startWidth = width;
+    const startWidth = shownWidth;
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     let current = startWidth;
     const onMove = (ev: PointerEvent) => {
       // Canvas hugs the right edge, so dragging the handle left widens it.
-      current = clampCanvasWidth(startWidth + (startX - ev.clientX));
+      current = clamp(startWidth + (startX - ev.clientX));
       setDragWidth(current);
     };
     const onUp = () => {
       handle.removeEventListener("pointermove", onMove);
       handle.removeEventListener("pointerup", onUp);
       handle.removeEventListener("pointercancel", onUp);
-      // Commit once (persists to localStorage); drop the transient width.
-      setWidth(current);
+      // Commit once (persists to localStorage); drop the transient width. A
+      // plain click keeps the stored one, which may be wider than shown.
+      if (current !== startWidth) setWidth(current);
       setDragWidth(null);
     };
     handle.addEventListener("pointermove", onMove);
@@ -196,12 +209,12 @@ export function CodeCanvas() {
     const delta = e.key === "ArrowLeft" ? step : e.key === "ArrowRight" ? -step : 0;
     if (delta === 0) return;
     e.preventDefault();
-    setWidth(width + delta);
+    setWidth(clamp(shownWidth + delta));
   };
 
   return (
     <aside
-      style={{ width: dragWidth ?? width, minWidth: CANVAS_MIN_WIDTH }}
+      style={{ width: shownWidth, minWidth: CANVAS_MIN_WIDTH }}
       className={cn(
         // A card of its own beside the chat's, on the background layer
         // (`.surface-card`), rather than a pane split off it by a line.
@@ -225,9 +238,9 @@ export function CodeCanvas() {
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize canvas"
-        aria-valuenow={dragWidth ?? width}
+        aria-valuenow={shownWidth}
         aria-valuemin={CANVAS_MIN_WIDTH}
-        aria-valuemax={clampCanvasWidth(Number.POSITIVE_INFINITY)}
+        aria-valuemax={clamp(Number.POSITIVE_INFINITY)}
         className="group absolute left-0 top-0 z-30 h-full w-1.5 -translate-x-1/2 cursor-col-resize outline-none"
       >
         <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-primary/40 group-focus-visible:bg-primary/70" />

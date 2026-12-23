@@ -333,7 +333,7 @@ export function LibraryTab() {
                   <div className="truncate text-xs text-foreground/45">{s.note}</div>
                 </div>
                 {active ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-text">
                     <Check className="h-3.5 w-3.5" />
                     In use
                   </span>

@@ -512,11 +512,7 @@ export function InstructionsFallbackToggle() {
         checked={enabled}
         onCheckedChange={(next) => void update("workspace_instructions_fallback", next)}
         className="shrink-0"
-        aria-label={
-          enabled
-            ? "Stop using CLAUDE.md or AGENTS.md as project instructions"
-            : "Use CLAUDE.md or AGENTS.md as project instructions"
-        }
+        aria-label="Use CLAUDE.md or AGENTS.md"
       />
     </div>
   );

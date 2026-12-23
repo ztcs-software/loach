@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import type { RoutineRun, RoutineRunStatus } from "@/types";
 
 const STATUS: Record<RoutineRunStatus, { label: string; icon: LucideIcon; className: string }> = {
-  running: { label: "Running", icon: Loader2, className: "text-primary" },
+  running: { label: "Running", icon: Loader2, className: "text-primary-text" },
   succeeded: { label: "Done", icon: CircleCheck, className: "text-emerald-500" },
   needs_attention: { label: "Needs attention", icon: CircleAlert, className: "text-amber-500" },
   failed: { label: "Failed", icon: CircleX, className: "text-red-400" },

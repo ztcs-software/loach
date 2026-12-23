@@ -49,6 +49,8 @@ const config: Config = {
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
+          // The accent as small copy (see `--primary-text` in globals.css).
+          text: "hsl(var(--primary-text))",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
@@ -176,9 +178,9 @@ const config: Config = {
             "--tw-prose-headings": "hsl(var(--foreground))",
             "--tw-prose-lead": "hsl(var(--foreground) / 0.95)",
             // `--primary-text`, not `--primary`: link copy is small text on
-            // the message background, where the full-strength accent is
-            // 2.4:1 in light mode. The token is the same hue at a lightness
-            // that clears AA, and is aliased back to `--primary` in dark.
+            // the message background, where the full-strength accent falls
+            // short of AA. The token is the accent at a lightness that
+            // clears it, in light and in dark.
             "--tw-prose-links": "hsl(var(--primary-text))",
             "--tw-prose-bold": "hsl(var(--foreground))",
             "--tw-prose-counters": "hsl(var(--muted-foreground))",

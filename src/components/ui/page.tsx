@@ -70,7 +70,7 @@ export function PageHeader({
           <button
             type="button"
             onClick={back.onClick}
-            className="shrink-0 rounded text-foreground/45 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="shrink-0 rounded text-foreground/45 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {back.label}
           </button>

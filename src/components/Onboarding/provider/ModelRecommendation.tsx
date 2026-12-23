@@ -160,7 +160,7 @@ export function ModelCatalog({
           <button
             type="button"
             onClick={jumpToCustomTag}
-            className="mt-1 text-xs text-primary underline underline-offset-2 hover:text-primary/80"
+            className="mt-1 text-xs text-primary-text underline underline-offset-2 hover:text-primary-text/80"
           >
             Have a specific tag in mind?
           </button>
@@ -196,7 +196,7 @@ export function ModelCatalog({
                     toggle(fam.family);
                   }
                 }}
-                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-foreground/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-foreground/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <ChevronDown
@@ -333,7 +333,7 @@ function RecommendationCard({
 
   return (
     <div className="rounded-xl border border-primary/25 bg-primary/[0.05] p-3.5">
-      <div className="flex items-center gap-1.5 eyebrow text-primary">
+      <div className="flex items-center gap-1.5 eyebrow text-primary-text">
         <Sparkles className="h-3 w-3" />
         Recommended for this machine
       </div>

@@ -138,7 +138,7 @@ export function UpdateAvailableDialog() {
           </div>
           <div className="mt-2 flex items-baseline justify-between gap-3">
             <span className="text-sm text-foreground/70">New version</span>
-            <span className="font-mono text-sm font-medium text-primary">
+            <span className="font-mono text-sm font-medium text-primary-text">
               v{info.version}
             </span>
           </div>

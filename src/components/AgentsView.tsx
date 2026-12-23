@@ -378,7 +378,7 @@ function AgentCard({
         type="button"
         onClick={onOpen}
         aria-label={agent.builtIn ? `View agent: ${agent.name}` : `Edit agent: ${agent.name}`}
-        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {/* Centred: the name is one line, which at the top sat 7px above the
           icon's middle. */}
@@ -753,7 +753,7 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
       aria-label={label}
       title="Remove"
       onClick={onClick}
-      className="shrink-0 rounded-md p-1.5 text-foreground/40 opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100 group-focus-within:opacity-100"
+      className="shrink-0 rounded-md p-1.5 text-foreground/40 opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 group-focus-within:opacity-100"
     >
       <X className="h-3.5 w-3.5" />
     </button>
@@ -1744,7 +1744,7 @@ function ToolToggle({
       onClick={() => onToggle(id)}
       title={hint}
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default",
+        "inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
         selected
           ? "border-primary/40 bg-primary/10 text-foreground"
           : "border-foreground/10 bg-foreground/[0.03] pl-3 text-foreground/65 hover:border-foreground/25 hover:text-foreground",
@@ -1931,7 +1931,7 @@ function ToolPicker({
               aria-checked={on}
               onClick={() => onChange(m.all ? null : (value ?? []))}
               className={cn(
-                "flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                "flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on
                   ? "border-primary/45 bg-primary/[0.07]"
                   : "border-foreground/10 bg-foreground/[0.03] hover:bg-foreground/[0.06]",

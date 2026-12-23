@@ -230,7 +230,7 @@ export function ShareDialog() {
                   aria-label={`Share on ${n.label}`}
                   onClick={() => void handleShare(n.id)}
                   className={cn(
-                    "inline-flex h-10 w-10 items-center justify-center rounded-full border border-foreground/10 bg-foreground/[0.06] text-foreground/70 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                    "inline-flex h-10 w-10 items-center justify-center rounded-full border border-foreground/10 bg-foreground/[0.06] text-foreground/70 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     n.hover,
                   )}
                 >

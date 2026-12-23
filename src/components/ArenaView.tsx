@@ -652,7 +652,7 @@ function ArenaComposer() {
               "relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-all duration-200",
               "shadow-[0_6px_24px_-4px_rgb(var(--primary-glow)/0.75)] hover:bg-primary/90",
               "disabled:cursor-not-allowed disabled:bg-foreground/10 disabled:text-foreground/40 disabled:shadow-none",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             )}
           >
             {running ? (

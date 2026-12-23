@@ -2075,7 +2075,8 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
 - **Live updates** — when opened on a reply that's still streaming, the
   canvas keeps mirroring the latest code block as more tokens arrive.
 - **Resizable** — drag the left edge to set the panel width; the choice
-  is remembered.
+  is remembered. In a small window the canvas gives way so the chat keeps
+  its room, and goes back to your width when there's space again.
 - **HTML preview** — for HTML (an `html` code block, or an `.html` /
   `.htm` attachment) a **Code / Preview** switch renders the page, and
   HTML code blocks get a **Preview** button that opens the canvas straight

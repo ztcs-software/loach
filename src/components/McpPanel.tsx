@@ -592,7 +592,7 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
           checked={askEachCall}
           onCheckedChange={setAskEachCall}
           className="shrink-0"
-          aria-label={askEachCall ? "Stop asking before each tool call" : "Ask before each tool call"}
+          aria-label="Ask before each tool call"
         />
       </div>
 

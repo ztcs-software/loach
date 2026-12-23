@@ -57,7 +57,7 @@ const DialogContent = React.forwardRef<
           a clickable X that silently does nothing is worse than no X. */}
       {!hideClose && (
         <DialogPrimitive.Close
-          className="absolute right-4 top-4 rounded-full p-1.5 text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none"
+          className="absolute right-4 top-4 rounded-full p-1.5 text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
         >
           <X className="h-4 w-4" />
           <span className="sr-only">Close</span>

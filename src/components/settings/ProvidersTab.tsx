@@ -324,7 +324,7 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
               checked={c.enabled}
               disabled={busy}
               onCheckedChange={(next) => void persist({ name: c.name, enabled: next })}
-              aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+              aria-label={`Use ${c.name}`}
             />
           </div>
         )}
@@ -540,7 +540,7 @@ function AnthropicCard({ connection: c }: { connection: ProviderConnection }) {
             checked={c.enabled}
             disabled={busy}
             onCheckedChange={(next) => void persist({ enabled: next })}
-            aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+            aria-label={`Use ${c.name}`}
           />
           <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/55" onClick={() => void onRemove()} aria-label={`Remove ${c.name}`}>
             <Trash2 className="h-4 w-4" />
@@ -748,7 +748,7 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
             checked={c.enabled}
             disabled={busy}
             onCheckedChange={(next) => void persist({ name: c.name, base_url: c.base_url, enabled: next })}
-            aria-label={c.enabled ? `Switch ${c.name} off` : `Switch ${c.name} on`}
+            aria-label={`Use ${c.name}`}
           />
           {c.kind !== "ollama" && (
             <Button variant="ghost" size="icon" className="h-8 w-8 text-foreground/55" onClick={() => void onRemove()} aria-label={`Remove ${c.name}`}>
@@ -821,7 +821,7 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
             checked={autoLaunch}
             onCheckedChange={(next) => void updateSetting("ollama_auto_launch", next)}
             className="shrink-0"
-            aria-label={autoLaunch ? "Disable auto-launching Ollama" : "Enable auto-launching Ollama"}
+            aria-label="Auto-launch Ollama"
           />
         </div>
       )}

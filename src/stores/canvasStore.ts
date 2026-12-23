@@ -6,20 +6,31 @@ import { useChatStore } from "@/stores/chatStore";
 const WIDTH_KEY = "loach:canvas-width";
 
 /** Hard limits for the draggable canvas width. The min keeps the header
- *  controls from colliding; the max is computed per-resize against the
- *  viewport so the chat never gets squeezed to nothing. */
+ *  controls from colliding; the max depends on the window
+ *  (`clampCanvasWidth`), so the chat never gets squeezed to nothing. */
 export const CANVAS_MIN_WIDTH = 320;
 
 /** Lower bound of chat width we refuse to cross when sizing the canvas, so
  *  there's always a usable transcript next to it. */
 const CHAT_MIN_WIDTH = 420;
 
-/** Clamp a desired canvas width against the viewport so the chat stays
- *  usable. Exported so the drag handler and the initial read share one rule. */
-export function clampCanvasWidth(width: number): number {
-  const viewport =
-    typeof window !== "undefined" ? window.innerWidth : 1280;
-  const max = Math.max(CANVAS_MIN_WIDTH, viewport - CHAT_MIN_WIDTH);
+/** The rest of the window beside the chat and the canvas: the icon rail
+ *  (72px) and each card's right margin (8px), plus the chat list (256px)
+ *  while it's open. */
+const RAIL_AND_MARGINS = 72 + 8 + 8;
+const CHAT_LIST_WIDTH = 256;
+
+/** The width a canvas set to `width` gets in this window: what leaves the
+ *  chat its minimum, and never less than the canvas's own. Applied when the
+ *  canvas is drawn, not to the stored width, so a canvas narrowed by a small
+ *  window goes back once there's room. */
+export function clampCanvasWidth(
+  width: number,
+  windowWidth: number,
+  chatListOpen: boolean,
+): number {
+  const beside = RAIL_AND_MARGINS + (chatListOpen ? CHAT_LIST_WIDTH : 0);
+  const max = Math.max(CANVAS_MIN_WIDTH, windowWidth - beside - CHAT_MIN_WIDTH);
   return Math.min(max, Math.max(CANVAS_MIN_WIDTH, Math.round(width)));
 }
 
@@ -30,9 +41,9 @@ function initialWidth(): number {
     const saved = window.localStorage.getItem(WIDTH_KEY);
     if (saved) {
       const n = Number(saved);
-      if (Number.isFinite(n)) return clampCanvasWidth(n);
+      if (Number.isFinite(n)) return n;
     }
-    return clampCanvasWidth(window.innerWidth * 0.42);
+    return Math.round(window.innerWidth * 0.42);
   }
   return 560;
 }
@@ -162,10 +173,9 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   setView: (view) => set({ view }),
   close: () => set({ isOpen: false, binding: null }),
   setWidth: (width) => {
-    const clamped = clampCanvasWidth(width);
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(WIDTH_KEY, String(clamped));
+      window.localStorage.setItem(WIDTH_KEY, String(width));
     }
-    set({ width: clamped });
+    set({ width });
   },
 }));

@@ -119,7 +119,6 @@ export function SkillsTab() {
             checked={enabled}
             onCheckedChange={(next) => void update("skills_enabled", next)}
             className="shrink-0"
-            aria-label={enabled ? "Stop using skills" : "Use skills"}
           />
         </SwitchRow>
         <SwitchRow
@@ -136,7 +135,6 @@ export function SkillsTab() {
             disabled={!enabled}
             onCheckedChange={(next) => void update("skill_scripts_enabled", next)}
             className="shrink-0"
-            aria-label={scripts ? "Stop letting skills run scripts" : "Let skills run scripts"}
           />
         </SwitchRow>
       </div>

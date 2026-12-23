@@ -675,7 +675,7 @@ function DatasetCard({
       className={cn(
         "group relative flex h-full cursor-pointer flex-col rounded-2xl border bg-foreground/[0.025]",
         "p-5 transition-colors hover:border-foreground/20 hover:bg-foreground/[0.04]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         selected ? "border-primary/50 bg-primary/[0.05]" : "border-foreground/10",
       )}
     >
@@ -1015,7 +1015,7 @@ function TextCard({
       }}
       className={cn(
         "group relative flex h-full min-h-[168px] cursor-pointer flex-col rounded-2xl border bg-foreground/[0.025] p-5 transition-colors",
-        "hover:border-foreground/20 hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "hover:border-foreground/20 hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         selected ? "border-primary/50 bg-primary/[0.05]" : "border-foreground/10",
       )}
     >
@@ -1094,7 +1094,7 @@ function ItemRow({
       }}
       className={cn(
         "group flex cursor-pointer items-center gap-3 px-4 py-3 transition-colors hover:bg-foreground/[0.04]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         selected && "bg-primary/[0.06]",
       )}
     >

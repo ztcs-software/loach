@@ -84,7 +84,7 @@ export function StepShell({
           "absolute right-5 top-5 z-10 inline-flex h-8 w-8 items-center justify-center",
           "rounded-full text-foreground/55 transition-colors",
           "hover:bg-foreground/[0.08] hover:text-foreground",
-          "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
         <X className="h-4 w-4" />

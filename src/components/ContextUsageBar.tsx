@@ -339,7 +339,7 @@ export function ContextUsageBar() {
         className={cn(
           "group flex w-full items-center gap-2 rounded-full px-2 py-1 text-2xs transition-colors",
           "hover:bg-foreground/[0.05]",
-          "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40",
+          "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
         )}
       >
         <Gauge
@@ -561,7 +561,7 @@ const ContextUsagePopover = ({
           "shadow-[0_4px_18px_-6px_rgb(var(--primary-glow)/0.55)]",
           "hover:bg-primary/90",
           "disabled:bg-primary/40 disabled:text-primary-foreground/70 disabled:cursor-not-allowed disabled:shadow-none",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         )}
       >
         {compacting ? (
@@ -597,7 +597,7 @@ const ContextUsagePopover = ({
               "bg-foreground/[0.08] text-foreground/85",
               "hover:bg-foreground/[0.14] hover:text-foreground",
               "disabled:opacity-50 disabled:cursor-not-allowed",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             )}
           >
             <Maximize2 className="h-3.5 w-3.5" />

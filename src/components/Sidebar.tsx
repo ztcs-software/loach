@@ -253,7 +253,7 @@ function RailItem({
       aria-current={active ? "page" : undefined}
       className={cn(
         "group/rail relative flex w-16 flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         active ? "text-foreground" : "text-foreground/65 hover:text-foreground",
         className,
       )}
@@ -821,7 +821,7 @@ function FolderRow({
         aria-label={`${open ? "Collapse" : "Expand"} folder: ${folder.name} (${count})`}
         className={cn(
           "group/row relative flex items-center rounded-lg px-3 py-2 text-[13px] font-medium text-foreground/75 cursor-pointer transition-colors hover:bg-foreground/[0.07] hover:text-foreground overflow-hidden",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}
         onClick={() => onToggle(folder.id)}
         onKeyDown={(e) => {
@@ -1148,7 +1148,7 @@ const SessionRow = memo(function SessionRowImpl({
         }${generating ? " — generating reply" : unread ? " — unread reply" : ""}`}
         className={cn(
           "group/row relative flex items-center rounded-lg px-3 py-2 text-[13px] text-foreground/75 cursor-pointer transition-colors hover:bg-foreground/[0.07] hover:text-foreground overflow-hidden",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           active && "bg-foreground/[0.10] text-foreground",
           dragging && "opacity-40",
           over && DROP_RING,

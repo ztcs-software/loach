@@ -214,7 +214,7 @@ function SnippetCard({
         type="button"
         onClick={onEdit}
         aria-label={`Edit snippet: ${snippet.title}`}
-        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       {/* Title + actions menu */}
       <header className="flex items-start justify-between gap-2">

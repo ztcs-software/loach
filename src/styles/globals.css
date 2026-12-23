@@ -8,20 +8,24 @@
 
        Accent (`--primary`) is set per background variant, not per
        light/dark. The split is:
-         - Solid (both modes)   → azure (#007FFF)
-         - Aurora gradient (both) → orange (HSL 22 95% 60%)
+         - Solid (both modes)   → azure
+         - Aurora gradient (both) → orange
        The `:root` defaults below pick the *Aurora* (orange) accent because
        the app ships with `background_style = "gradient"` by default; the
        `.bg-solid` block further down swaps it to azure. `--primary-glow`
        is an rgb-triplet companion used by shadow utilities that can't
-       interpolate hsl. */
+       interpolate hsl.
+       `--primary` is mostly a fill under white labels and icons. White on
+       it is 3.5:1 on the orange, 4.3:1 on light Solid's azure and 3.8:1 on
+       dark Solid's: short of AA's 4.5:1 on purpose, since the fills that
+       reach it look too dark. */
     --background: 30 25% 97%;
     --foreground: 230 30% 7%;
     --card: 0 0% 100%;
     --card-foreground: 230 30% 7%;
     --popover: 0 0% 100%;
     --popover-foreground: 230 30% 7%;
-    --primary: 22 95% 60%;
+    --primary: 20 92% 49%;
     --primary-foreground: 0 0% 100%;
     --primary-glow: 255 110 50;
     --secondary: 230 15% 92%;
@@ -39,23 +43,22 @@
     --border: 230 25% 12% / 0.12;
     --input: 230 25% 12% / 0.10;
     /* Same darkening as `--primary-text` below, for the same reason: a
-       focus ring is a contrast affordance, and the 60%-lightness accent
-       tops out around 2.2:1 on the light surfaces even at full opacity —
-       it cannot be a visible indicator there no matter how thick it is.
-       Dark mode keeps the bright accent, which already clears 5:1. */
+       focus ring is a contrast affordance, and a bright accent tops out
+       around 2.2:1 on the light surfaces even at full opacity — it cannot
+       be a visible indicator there no matter how thick it is. Dark mode
+       keeps the bright accent, which already clears 5:1. */
     --ring: 22 95% 38%;
     --radius: 1.25rem;
 
     /* Accent for accent-COLOURED TEXT (prose links, and anywhere the accent
-       carries meaning as small copy rather than as a fill). `--primary` is a
-       60%-lightness saturated hue chosen to read as a button/glow surface;
-       as text on the near-white background it lands at 2.4:1. This is the
-       same hue and saturation dropped to a lightness that clears 4.5:1, so
+       carries meaning as small copy rather than as a fill). `--primary` is
+       chosen to read as a button/glow surface; as text on the near-white
+       background it lands at about 3.3:1. This is the accent dropped to a
+       lightness that clears 4.5:1, so
        links stay recognisably "the accent" without failing AA — on the
        Aurora background's peach band too, where 38% came to about 3.4:1
-       (30% is about 4.8:1). Dark mode re-points it at `--primary` (see
-       `.dark`), where the bright accent already has ~8:1 against the
-       near-black backdrop. */
+       (30% is about 4.8:1). Dark mode brightens it instead (see `.dark`):
+       ~8:1 against the near-black backdrop. */
     --primary-text: 22 95% 30%;
 
     /* Glass tokens flipped per theme */
@@ -136,11 +139,11 @@
     /* Accent is variant-driven (see `:root` note above) — the orange
        defaults below match Aurora Dark; `.bg-solid.dark` overrides them
        with azure further down. */
-    --primary: 22 95% 60%;
+    --primary: 20 92% 49%;
     --primary-foreground: 0 0% 100%;
     --primary-glow: 255 110 50;
-    /* No darkening needed here — the accent already clears 8:1 as text on
-       the near-black backdrop, so link copy keeps the full-strength hue. */
+    /* Brighter than the fill, not darker: 8:1 as text on the near-black
+       backdrop. */
     --primary-text: 22 95% 60%;
     --secondary: 230 20% 14%;
     --secondary-foreground: 0 0% 100%;
@@ -198,13 +201,13 @@
      classes are applied to `<html>` from `settingsStore::applyBackground`
      (alongside the bg div's `app-solid`/`app-mesh`). */
   .bg-solid {
-    --primary: 210 100% 50%;       /* #007FFF — azure */
+    --primary: 210 100% 47%;       /* azure */
     --primary-glow: 0 127 255;
     --ring: 210 100% 42%;
     --prompt-glow: 0 10px 40px -8px rgba(0, 127, 255, 0.20);
-    /* Azure at 50% is 3.8:1 as text on the light background — closer than
-       the orange but still short of AA. Same treatment: drop the lightness
-       only for the text role. */
+    /* The fill's azure is about 4:1 as text on the light background —
+       closer than the orange but still short of AA. Same treatment: drop
+       the lightness only for the text role. */
     --primary-text: 210 100% 42%;
     /* The card is the page's own ground; `--shell` is the layer around it,
        already its own colour, so nothing dims it. */
@@ -240,7 +243,7 @@
   .bg-solid.dark {
     /* Slightly brighter azure for dark Solid so the accent stays legible
        against the near-black background. */
-    --primary: 210 100% 58%;
+    --primary: 210 100% 50%;
     --primary-glow: 36 150 255;
     --ring: 210 100% 58%;
     --prompt-glow: 0 10px 40px -8px rgba(36, 150, 255, 0.30);
@@ -919,11 +922,12 @@ html.font-size-large   { --font-scale: 1.05; }
 /* Light theme: the low tiers lifted further. Over the Aurora background's
    peach band (around rgb(245,200,185)) the values above left /40 at about
    4.3:1 and /30 near 3:1, so hints and metrics went faint. Dark mode keeps
-   the values above, which already read on near-black. */
-html:not(.dark) .text-foreground\/30 { color: hsl(var(--foreground) / 0.58); }
-html:not(.dark) .text-foreground\/35 { color: hsl(var(--foreground) / 0.62); }
-html:not(.dark) .text-foreground\/40 { color: hsl(var(--foreground) / 0.66); }
-html:not(.dark) .text-foreground\/45 { color: hsl(var(--foreground) / 0.70); }
+   the values above, which already read on near-black. `:where` keeps these
+   as weak as the classes they lift, so a `hover:text-…` beside one wins. */
+:where(html:not(.dark)) .text-foreground\/30 { color: hsl(var(--foreground) / 0.58); }
+:where(html:not(.dark)) .text-foreground\/35 { color: hsl(var(--foreground) / 0.62); }
+:where(html:not(.dark)) .text-foreground\/40 { color: hsl(var(--foreground) / 0.66); }
+:where(html:not(.dark)) .text-foreground\/45 { color: hsl(var(--foreground) / 0.70); }
 
 /* =========================================================================
    Contrast lift for destructive menu items in dark mode

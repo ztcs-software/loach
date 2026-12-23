@@ -222,7 +222,7 @@ function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; 
         type="button"
         onClick={() => openEditor({ routine })}
         aria-label={`Edit routine: ${routine.name}`}
-        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       <header className="flex items-center gap-3">
         <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary", !routine.enabled && "opacity-50")}>
@@ -266,7 +266,7 @@ function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; 
         <Switch
           checked={routine.enabled}
           onCheckedChange={setEnabled}
-          aria-label={routine.enabled ? `Switch off ${routine.name}` : `Switch on ${routine.name}`}
+          aria-label={routine.name}
           className="relative"
         />
       </header>
@@ -323,7 +323,7 @@ function TemplateCard({ template }: { template: RoutineTemplate }) {
         type="button"
         onClick={() => openEditor({ routine: null, template })}
         aria-label={`New routine from template: ${template.name}`}
-        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       <header className="flex items-center gap-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-foreground/[0.06] text-foreground/70">

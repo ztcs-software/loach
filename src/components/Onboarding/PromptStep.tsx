@@ -90,7 +90,7 @@ export function PromptStep({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => setValue(EXAMPLE_PROMPT)}
-                className="mt-2 text-xs text-primary hover:underline underline-offset-2"
+                className="mt-2 text-xs text-primary-text hover:underline underline-offset-2"
               >
                 Use this example
               </button>

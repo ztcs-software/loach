@@ -1797,7 +1797,7 @@ function PrimaryButton({
         "hover:bg-primary/90 hover:shadow-[0_8px_28px_-4px_rgb(var(--primary-glow)/0.90)]",
         // Plainly off: a dimmed orange still read as a button to press.
         "disabled:bg-foreground/10 disabled:text-foreground/40 disabled:shadow-none disabled:cursor-not-allowed",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-0",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
       )}
     >
       {/* Crossfading icon stack. Both icons live on top of each other in

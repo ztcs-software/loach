@@ -1144,7 +1144,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
               <AttachmentActions
                 key={`${img.name}-${i}`}
                 attachment={img}
-                className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Thumbnail image={img} />
               </AttachmentActions>
@@ -1224,7 +1224,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
               <AttachmentActions
                 key={`${img.name}-${i}`}
                 attachment={img}
-                className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Thumbnail image={img} />
               </AttachmentActions>
@@ -1289,7 +1289,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                       : "Save this message's attachments"
                   }
                   className={cn(
-                    "inline-flex h-7 w-7 items-center justify-center rounded-full text-foreground/55 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                    "inline-flex h-7 w-7 items-center justify-center rounded-full text-foreground/55 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     userKebabOpen
                       ? "opacity-100"
                       : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",

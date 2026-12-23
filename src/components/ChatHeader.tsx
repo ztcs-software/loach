@@ -740,7 +740,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 }
               }}
               placeholder="Untitled"
-              className="h-9 w-full rounded-md border border-foreground/10 bg-background/60 px-3 text-sm focus:outline-none focus:ring-1 focus:ring-foreground/20"
+              className="h-9 w-full rounded-md border border-foreground/10 bg-background/60 px-3 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
           <div className="mt-3 flex items-center justify-end gap-2">
@@ -796,7 +796,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 "  • Markdown: ## You / ## Assistant / ## System sections\n" +
                 "  • Plain text: imported as one user message"
               }
-              className="h-72 w-full resize-none rounded-md border border-foreground/10 bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground/85 focus:outline-none focus:ring-1 focus:ring-foreground/20"
+              className="h-72 w-full resize-none rounded-md border border-foreground/10 bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground/85 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <div className="mt-2 flex items-center justify-between text-xs text-foreground/55">
               <ImportFormatHint preview={importPreview} />
@@ -879,11 +879,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
                 else showFull();
               }}
               className="shrink-0"
-              aria-label={
-                exportMode === "compacted"
-                  ? "Export full context"
-                  : "Compact context before export"
-              }
+              aria-label="Compact context"
             />
           </div>
           <div className="mt-2">
@@ -891,7 +887,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
               <textarea
                 readOnly
                 value={exportText}
-                className="h-64 w-full resize-none rounded-md border border-foreground/10 bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground/80 focus:outline-none focus:ring-1 focus:ring-foreground/20"
+                className="h-64 w-full resize-none rounded-md border border-foreground/10 bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onFocus={(e) => e.currentTarget.select()}
               />
             ) : exportError ? (

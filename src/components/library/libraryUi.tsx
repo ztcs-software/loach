@@ -260,7 +260,7 @@ export function SelectBox({
       <span
         aria-hidden
         className={cn(
-          "flex h-[18px] w-[18px] items-center justify-center rounded-md border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/40",
+          "flex h-[18px] w-[18px] items-center justify-center rounded-md border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background",
           checked ? "border-primary bg-primary text-primary-foreground" : "border-foreground/25",
         )}
       >

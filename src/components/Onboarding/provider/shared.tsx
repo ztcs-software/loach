@@ -139,14 +139,14 @@ export function ProviderCard({
       disabled={!!disabledReason}
       className={cn(
         "group relative flex flex-col items-start gap-2 rounded-2xl border-2 border-foreground/10 p-4 text-left transition-all",
-        "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         disabledReason
           ? "cursor-not-allowed opacity-60"
           : "hover:border-primary/40 hover:bg-foreground/[0.02] hover:-translate-y-0.5",
       )}
     >
       {recommended && (
-        <span className="absolute right-3 top-3 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium uppercase tracking-wider text-primary">
+        <span className="absolute right-3 top-3 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium uppercase tracking-wider text-primary-text">
           Recommended
         </span>
       )}
@@ -207,7 +207,7 @@ export function PathSwitch<T extends string>({
               onClick={() => onChange(o.id)}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 active
                   ? "bg-foreground/[0.10] text-foreground"
                   : "text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground/85",

@@ -220,7 +220,7 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
             type="button"
             aria-expanded={utilitiesOpen}
             onClick={() => setUtilitiesOpen((v) => !v)}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 border-t border-foreground/[0.06] pt-2.5 text-xs text-foreground/55 transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="mt-3 flex w-full items-center justify-center gap-1.5 border-t border-foreground/[0.06] pt-2.5 text-xs text-foreground/55 transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ChevronDown
               className={cn(
@@ -265,7 +265,7 @@ function PresetPicker({
             onClick={() => onPick(o.id)}
             className={cn(
               "rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
-              "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isActive
                 ? "bg-foreground/[0.10] text-foreground"
                 : "text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground/85",

@@ -82,7 +82,7 @@ export function ThinkToggle({ sessionId }: { sessionId: string | null }) {
       }}
       className={cn(
         "flex h-7 items-center gap-1 rounded-full px-2 text-xs text-foreground/65 transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         supported ? "hover:bg-foreground/10 hover:text-foreground" : "cursor-not-allowed opacity-55",
         on && "font-semibold text-foreground/90",
       )}

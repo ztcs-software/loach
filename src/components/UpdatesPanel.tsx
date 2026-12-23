@@ -197,11 +197,7 @@ export function UpdatesPanel() {
           checked={autoCheck}
           onCheckedChange={(next) => updateSetting("auto_check_updates", next)}
           className="shrink-0"
-          aria-label={
-            autoCheck
-              ? "Disable auto-check for updates"
-              : "Enable auto-check for updates"
-          }
+          aria-label="Auto-check for updates"
         />
       </div>
     </div>

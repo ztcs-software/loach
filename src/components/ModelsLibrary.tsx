@@ -222,7 +222,7 @@ function ModelTile({
       className={cn(
         "group relative flex h-full cursor-pointer flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.025]",
         "p-4 transition-colors hover:border-foreground/20 hover:bg-foreground/[0.04]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       )}
     >
       <header className="flex items-start justify-between gap-2">
@@ -615,7 +615,7 @@ function Recommended({
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                       {host && <FitBadge fit={classifyFit(v, host)} />}
                       {pick?.tag === v.tag && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary-text">
                           <Sparkles className="h-2.5 w-2.5" />
                           Recommended
                         </span>

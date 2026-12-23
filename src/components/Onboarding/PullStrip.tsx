@@ -79,7 +79,7 @@ export function PullStrip() {
               <button
                 type="button"
                 onClick={() => void resumeRun(streamId)}
-                className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-2xs text-primary hover:bg-primary/25"
+                className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-2xs text-primary-text hover:bg-primary/25"
               >
                 Resume
               </button>
@@ -109,7 +109,7 @@ export function PullStrip() {
               onClick={() => void cancelRun(streamId)}
               aria-label={`Stop downloading ${run.target}`}
               title="Stop download"
-              className="shrink-0 rounded-md p-1 text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="shrink-0 rounded-md p-1 text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="h-3.5 w-3.5" />
             </button>

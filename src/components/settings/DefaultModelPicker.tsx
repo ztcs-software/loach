@@ -82,7 +82,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
           type="button"
           className={cn(
             "flex w-full items-center justify-between gap-2 rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2 text-left text-[13px] transition-colors",
-            "hover:bg-foreground/[0.06] focus:outline-none focus:ring-2 focus:ring-primary/40",
+            "hover:bg-foreground/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             className,
           )}
         >
