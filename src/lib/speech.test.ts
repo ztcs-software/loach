@@ -77,6 +77,19 @@ describe("speechChunks", () => {
     expect(pieces.join(" ")).toBe(runOn);
   });
 
+  // No spaces to cut at, and each character takes longer to say.
+  it("splits long Chinese and Japanese paragraphs too", () => {
+    const sentence = "这是一个很长的段落，用来测试朗读功能。";
+    const chunks = speechChunks(sentence.repeat(35));
+    expect(chunks.every((c) => c.endsWith("。") && c.length <= 75)).toBe(true);
+    expect(chunks.join("")).toBe(sentence.repeat(35));
+
+    // Commas only, then nothing at all to cut at.
+    expect(speechChunks("東京から大阪まで、".repeat(20)).every((c) => c.endsWith("、") && c.length <= 75)).toBe(true);
+    const unbroken = speechChunks("あ".repeat(150));
+    expect(unbroken.map((c) => c.length)).toEqual([66, 66, 18]);
+  });
+
   it("keeps underscores inside words", () => {
     expect(speechChunks("Set my_var to __init__.")).toEqual(["Set my_var to init."]);
   });

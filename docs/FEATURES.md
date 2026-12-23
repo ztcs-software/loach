@@ -534,7 +534,8 @@ pending restore.
   the compact one in the renderer; nothing is written to disk — paste it
   wherever you need it. Also reachable as `/export`.
 - **Import context** — paste exported JSON/Markdown or any plain text;
-  it's parsed into messages and appended to the current chat. A **Hide
+  it's parsed into messages and appended to the current chat. Markdown
+  counts as a chat when it has a `## You` or `## Assistant` line. A **Hide
   from transcript** toggle folds the imported messages into a single
   collapsed card instead of showing them inline — either way they're
   still sent to the model. The card's trash button (**Remove imported
@@ -1457,7 +1458,9 @@ context — which helps small local models most. Limits:
 
 **`/delegate <agent> <task>`** hands a task to a sub-agent yourself: it's
 sent as your message, the sub-agent works on it first, and the chat's
-model replies with its answer. Regenerating that reply hands it over
+model replies with its answer. Attached text files, PDFs and Word
+documents go with the task; an image is refused, as a sub-agent is only
+given text. Regenerating that reply hands it over
 again. It needs the same as the model's own delegating, but not other
 tools in the chat. Two sub-agents with one name are offered as *Name* and
 *Name (2)*, to the model and here alike.

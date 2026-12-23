@@ -9,6 +9,7 @@ import type { Message, Session, Space } from "@/types";
 const mocks = vi.hoisted(() => ({
   transcripts: {} as Record<string, Array<{ id: string; content: string }>>,
   prompts: [] as string[],
+  ranOn: [] as string[],
 }));
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
@@ -19,8 +20,12 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
     listGlobalMemories: vi.fn(async () => []),
     listSpaceMemories: vi.fn(async () => []),
     startChatStream: vi.fn(
-      async (request: { stream_id: string; messages: Array<{ content: string }> }, onEvent: (ev: unknown) => void) => {
+      async (
+        request: { stream_id: string; provider: string; model: string; messages: Array<{ content: string }> },
+        onEvent: (ev: unknown) => void,
+      ) => {
         mocks.prompts.push(request.messages[0]!.content);
+        mocks.ranOn.push(`${request.provider}:${request.model}`);
         setTimeout(() => {
           onEvent({ kind: "token", delta: '{"add":[]}' });
           onEvent({ kind: "done" });
@@ -85,6 +90,7 @@ function queue(
 beforeEach(() => {
   saved.clear();
   mocks.prompts = [];
+  mocks.ranOn = [];
   mocks.transcripts = {
     "chat-1": [
       { id: "u1", content: "I live in Gdańsk" },
@@ -104,7 +110,14 @@ describe("the memory queue across a restart", () => {
     queue(before, "chat-1", 1, { kind: "space", spaceId: "on" });
     const stored = saved.get("loach:memory-queue")!;
     expect(JSON.parse(stored)).toEqual([
-      { sessionId: "chat-1", scope: { kind: "space", spaceId: "on" }, userMessageId: "u1", assistantMessageId: "a1" },
+      {
+        sessionId: "chat-1",
+        scope: { kind: "space", spaceId: "on" },
+        provider: "ollama",
+        model: "m",
+        userMessageId: "u1",
+        assistantMessageId: "a1",
+      },
     ]);
     expect(stored).not.toContain("question");
 
@@ -118,6 +131,23 @@ describe("the memory queue across a restart", () => {
     expect(saved.has("loach:memory-queue")).toBe(false);
   });
 
+  // It went to the model the chat was on by then: a local chat's words, to a
+  // cloud one the user had switched it to.
+  it("reads a turn with the model that replied, not the chat's model now", async () => {
+    const before = await launch();
+    queue(before, "chat-1", 1);
+    queue(before, "chat-2", 2);
+    // Stored by a version that didn't keep the model: not guessed at.
+    const [first, { model: _model, ...old }] = JSON.parse(saved.get("loach:memory-queue")!);
+    saved.set("loach:memory-queue", JSON.stringify([first, old]));
+
+    const after = await launch();
+    await after.restoreMemoryTurns((id) => ({ id, provider: "openai", model: "cloud" }) as Session);
+    await after.extractMemories();
+    expect(mocks.ranOn).toEqual(["ollama:m"]);
+    expect(mocks.prompts[0]).toContain("I live in Gdańsk");
+  });
+
   it("drops turns whose chat or messages are gone, or whose memory is off now", async () => {
     const before = await launch();
     queue(before, "chat-1", 1);
@@ -128,7 +158,14 @@ describe("the memory queue across a restart", () => {
     const after = await launch();
     await after.restoreMemoryTurns(findSession);
     expect(JSON.parse(saved.get("loach:memory-queue")!)).toEqual([
-      { sessionId: "chat-1", scope: { kind: "global" }, userMessageId: "u1", assistantMessageId: "a1" },
+      {
+        sessionId: "chat-1",
+        scope: { kind: "global" },
+        provider: "ollama",
+        model: "m",
+        userMessageId: "u1",
+        assistantMessageId: "a1",
+      },
     ]);
     await after.extractMemories();
     expect(mocks.prompts).toHaveLength(1);

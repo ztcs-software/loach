@@ -44,6 +44,7 @@ const EXT_MAP: Record<string, string> = {
   "c++": "cpp",
   cxx: "cpp",
   csharp: "cs",
+  "c#": "cs",
   cs: "cs",
   java: "java",
   kotlin: "kt",

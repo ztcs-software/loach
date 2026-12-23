@@ -8,11 +8,11 @@
  * line scan covers that — and crucially handles the unterminated fence that
  * exists for the whole duration of a streaming code block.
  *
- * Supports both ``` and ~~~ fences, indented fences, and the info string
- * (language) on the opening fence. Closing fences must use the same fence
- * character and be at least as long as the opener (CommonMark), and carry no
- * info string — `openingFence` / `closesFence`, which the streaming
- * renderer's split (`stableSplit`) shares. Nested fences are not handled —
+ * Supports both ``` and ~~~ fences, indented fences and ones on a list
+ * item's own line, and the info string (language) on the opening fence.
+ * Closing fences must use the same fence character and be at least as long
+ * as the opener (CommonMark), and carry no info string — `openingFence` /
+ * `closesFence`, which the streaming renderer's split (`stableSplit`) shares. Nested fences are not handled —
  * vanishingly rare in practice and not worth the complexity for a
  * live-preview helper.
  */
@@ -21,20 +21,23 @@ export interface ExtractedBlock {
   language: string | null;
 }
 
-/** An open fence: its character and how long a run opened it. */
+/** An open fence: its character, how long a run opened it, and how far in —
+ *  its lines are indented as much, and the renderer takes that off. */
 export interface Fence {
   char: string;
   length: number;
+  indent: number;
 }
 
-const OPEN_FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+const OPEN_FENCE = /^(\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*)(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^\s*(`{3,}|~{3,})\s*$/;
 
 /** The fence `line` opens, with its info string, or null. Backticks after a
  *  backtick run make it a code span on one line ("```npm install```"). */
 export function openingFence(line: string): (Fence & { info: string }) | null {
   const m = OPEN_FENCE.exec(line);
-  return m && !(m[1][0] === "`" && m[2].includes("`")) ? { char: m[1][0], length: m[1].length, info: m[2].trim() } : null;
+  if (!m || (m[2][0] === "`" && m[3].includes("`"))) return null;
+  return { char: m[2][0], length: m[2].length, indent: m[1].length, info: m[3].trim() };
 }
 
 /** Does `line` close `open`? Only a run of the same character, at least as
@@ -70,7 +73,7 @@ export function codeBlocks(md: string): ExtractedBlock[] {
       blocks.push({ code: buf.join("\n"), language });
       open = null;
     } else {
-      buf.push(line);
+      buf.push(line.replace(/^\s*/, (space) => space.slice(open!.indent)));
     }
   }
 

@@ -299,11 +299,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   const [attachments, setAttachments] = useState<Attachment[]>(
     () => drafts.get(draftKey)?.attachments ?? [],
   );
-  /** A slash command's text while it runs. It isn't kept as the draft: the
-   *  command has it, even when it moves the composer to another chat (`/new`,
-   *  `/space`) or remounts it (`/clear` empties the chat). State, so the
-   *  draft is written without it before either can happen. */
-  const [runningCommand, setRunningCommand] = useState<string | null>(null);
+  /** A slash command's text while it runs, and the files it sends
+   *  (`/delegate`). They aren't kept as the draft: the command has them, even
+   *  when it moves the composer to another chat (`/new`, `/space`) or
+   *  remounts it (`/clear` empties the chat, a first message fills it).
+   *  State, so the draft is written without them before either can happen. */
+  const [runningCommand, setRunningCommand] = useState<{ text: string; files: Attachment[] } | null>(null);
   // Latest text, for what outlives the render it started in: a command still
   // running, a dictation result.
   const textRef = useRef(text);
@@ -323,8 +324,8 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // below, so a change landing with a switch is filed under its own chat.
   useEffect(() => {
     drafts.set(draftKeyRef.current, {
-      text: text === runningCommand ? "" : text,
-      attachments,
+      text: text === runningCommand?.text ? "" : text,
+      attachments: attachments.filter((a) => !runningCommand?.files.includes(a)),
     });
   }, [text, attachments, runningCommand]);
   // Swap drafts when the composer moves to another chat. Declared before the
@@ -1110,6 +1111,11 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     setListening(false);
   };
 
+  const filesPending = () => {
+    const files = useDraftFiles.getState();
+    return !!files.reading[draftKey]?.length || !!files.read[draftKey]?.length;
+  };
+
   const submit = async () => {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
@@ -1123,10 +1129,15 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       // Its text stays in the box while it runs: a second Enter ran it
       // again (two fetches, two confirmations).
       if (runningCommand !== null) return;
+      // `/delegate` sends the box's files: one still being read would be
+      // left out, as below.
+      const sendsFiles = parseInput(trimmed)?.name === "delegate";
+      if (sendsFiles && filesPending()) return;
+      const files = sendsFiles ? attachments : [];
       const insertSeq = useUIStore.getState().composerInsertSeq;
       const key = draftKey;
-      setRunningCommand(text);
-      const outcome = await dispatchCommand(trimmed, { confirm });
+      setRunningCommand({ text, files });
+      const outcome = await dispatchCommand(trimmed, { confirm, attachments: files });
       setRunningCommand(null);
       if (outcome.kind === "handled") {
         // "Handled" covers the failed-command case too, and that's the
@@ -1149,6 +1160,16 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
           textRef.current === text
         ) {
           setText("");
+        }
+        if (sendsFiles) {
+          if (result.kind === "noop") {
+            setAttachments((curr) => curr.filter((a) => !files.includes(a)));
+          } else if (!mountedRef.current) {
+            // As a send that fails after leaving a Space's page.
+            useUIStore.getState().primeComposer(text, files);
+          } else if (draftKeyRef.current !== key) {
+            drafts.set(key, { text, attachments: files });
+          }
         }
         setError(null);
         setPaletteDismissed(false);
@@ -1192,8 +1213,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
     // queued too — this is belt-and-suspenders.
     if (busyHere) return;
     // A file still being read would be left out: wait for it, or for its ×.
-    const files = useDraftFiles.getState();
-    if (files.reading[draftKey]?.length || files.read[draftKey]?.length) return;
+    if (filesPending()) return;
 
     // Stop dictation before sending so the recogniser doesn't keep writing
     // into the now-empty textarea — and drop what it still delivers: `stop()`

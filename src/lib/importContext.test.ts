@@ -87,21 +87,35 @@ describe("parseImportContext — JSON branch", () => {
 describe("parseImportContext — Markdown branch", () => {
   it("splits on exported ## You / ## Assistant / ## System headers", () => {
     const md = [
+      "## System",
+      "imported instructions",
+      "",
       "## You",
       "first question",
       "",
       "## Assistant",
       "the answer",
-      "",
-      "## System",
-      "imported instructions",
     ].join("\n");
     const out = parseImportContext(md);
     expect(out.format).toBe("markdown");
     expect(out.messages).toEqual([
+      { role: "user", content: "imported instructions" }, // System → user
       { role: "user", content: "first question" },
       { role: "assistant", content: "the answer" },
-      { role: "user", content: "imported instructions" }, // System → user
+    ]);
+  });
+
+  // It lost everything above the heading.
+  it("takes a document with a System heading as text, all of it", () => {
+    const doc = "# Design\n\nWhat it's for.\n\n## System\n\nOne server.";
+    expect(parseImportContext(doc)).toEqual({ format: "plain", messages: [{ role: "user", content: doc }] });
+  });
+
+  it("keeps a System heading inside a reply part of the reply", () => {
+    const out = parseImportContext("## You\nplan?\n\n## Assistant\nHere:\n\n## System\n\nOne server.");
+    expect(out.messages).toEqual([
+      { role: "user", content: "plan?" },
+      { role: "assistant", content: "Here:\n\n## System\n\nOne server." },
     ]);
   });
 

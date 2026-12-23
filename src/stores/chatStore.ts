@@ -2716,13 +2716,30 @@ async function startTask(task: QueueTask, get: Getter, set: Setter): Promise<boo
   return true;
 }
 
+/** Load chat `sessionId`'s transcript unless it's there already. Rows added
+ *  to one that isn't would pass for all of it. Throws a message for the user
+ *  when it can't be read. */
+async function ensureTranscript(get: Getter, set: Setter, sessionId: string): Promise<void> {
+  if (get().messages[sessionId]) return;
+  let msgs: Message[];
+  try {
+    msgs = await listMessages(sessionId);
+  } catch (e) {
+    logger.error("failed to load chat history", e);
+    throw new Error(`Couldn't read this chat's history: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // Same guard as `select`: if the select-triggered load resolved first,
+  // keep what it installed rather than racing it back to a stale list.
+  set((s) => (s.messages[sessionId] ? s : { messages: { ...s.messages, [sessionId]: msgs } }));
+}
+
 /** Send `rawContent` into chat `sessionId`: the turn saved, its request
  *  built, and the reply started or queued behind the running one. Shared by
  *  `sendUserMessage` (the open chat, or a new one) and `runRoutine` (a
  *  routine's chat, which stays in the background). Throws a message for the
  *  composer when the chat can't take a send (no model, a download, a
- *  compaction); resolves to the queued task's id, or null when nothing was
- *  queued (the chat busy or cancelled meanwhile, its history unreadable). */
+ *  compaction, its history unreadable); resolves to the queued task's id, or
+ *  null when nothing was queued (the chat busy or cancelled meanwhile). */
 async function sendToSession(
   get: Getter,
   set: Setter,
@@ -2776,26 +2793,7 @@ async function sendToSession(
   // transcript and silently drop the conversation's context. A freshly
   // created session is already seeded with `[]` in newSession, so this only
   // fetches for existing chats opened-then-sent before their load settled.
-  if (!get().messages[sessionId]) {
-    try {
-      const msgs = await listMessages(sessionId);
-      // Same guard as `select`: if the select-triggered load resolved first,
-      // keep what it installed rather than racing it back to a stale list.
-      set((s) =>
-        s.messages[sessionId]
-          ? s
-          : { messages: { ...s.messages, [sessionId]: msgs } },
-      );
-    } catch (e) {
-      logger.error("failed to load chat history before send", e);
-      useToastStore.getState().push({
-        kind: "error",
-        title: "Couldn't open chat",
-        body: e instanceof Error ? e.message : String(e),
-      });
-      return null;
-    }
-  }
+  await ensureTranscript(get, set, sessionId);
 
   // Hard cap: at most one in-flight task per chat. If this session is
   // already the runner or already has a waiter, drop this submit. The UI
@@ -3802,6 +3800,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   importMessages: async (id, parsed, hidden) => {
     if (parsed.length === 0) return;
+    await ensureTranscript(get, set, id);
     // Rows appended below a reply that is still streaming would push it off
     // the end of the transcript — and with it any approval card it shows,
     // while the backend stays parked on that card.

@@ -9,6 +9,9 @@
 //   - A failed auto-title failed the whole send after the turn was saved, so
 //     the composer put the draft back and a resend duplicated it.
 //   - An open chat deleted elsewhere left the send to throw on its session.
+//   - A history that couldn't be read ended the send without an error, so the
+//     composer had nothing to put the draft back for. An import into such a
+//     chat passed for all of it.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Message, Session } from "@/types";
@@ -19,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   release: null as null | (() => void),
   failAssistantTurn: false,
   failRename: false,
+  history: null as null | (() => Promise<Message[]>),
   deleted: [] as string[],
   streams: 0,
 }));
@@ -28,7 +32,8 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   let seq = 0;
   return {
     ...actual,
-    listMessages: vi.fn(() => Promise.resolve([] as Message[])),
+    listMessages: vi.fn(() => mocks.history?.() ?? Promise.resolve([] as Message[])),
+    importMessages: vi.fn(async () => [{ id: "imported" } as Message]),
     appendMessage: vi.fn((args: { session_id: string; role: string; content: string }) => {
       if (args.role === "assistant" && mocks.failAssistantTurn) {
         return Promise.reject(new Error("database is locked"));
@@ -117,6 +122,7 @@ beforeEach(() => {
     release: null,
     failAssistantTurn: false,
     failRename: false,
+    history: null,
     deleted: [],
     streams: 0,
   });
@@ -212,5 +218,29 @@ describe("sendUserMessage edges", () => {
     expect(active).not.toBe("deleted");
     expect(get().sessions.map((s) => s.id)).toEqual([active]);
     expect(get().runningTask?.sessionId).toBe(active);
+  });
+});
+
+describe("a chat whose history isn't loaded", () => {
+  const imported = [{ role: "user" as const, content: "notes" }];
+  const ids = () => get().messages["sess-A"]?.map((m) => m.id);
+  beforeEach(() => useChatStore.setState({ messages: {} }));
+
+  it("refuses a send when it can't be read", async () => {
+    mocks.history = () => Promise.reject(new Error("disk I/O error"));
+    await expect(get().sendUserMessage("hi", [])).rejects.toThrow("disk I/O error");
+    expect(mocks.streams).toBe(0);
+  });
+
+  it("is loaded before an import is added to it", async () => {
+    mocks.history = async () => [{ id: "older" } as Message];
+    await get().importMessages("sess-A", imported, false);
+    expect(ids()).toEqual(["older", "imported"]);
+  });
+
+  it("takes no import when it can't be read", async () => {
+    mocks.history = () => Promise.reject(new Error("disk I/O error"));
+    await expect(get().importMessages("sess-A", imported, false)).rejects.toThrow("disk I/O error");
+    expect(ids()).toBeUndefined();
   });
 });

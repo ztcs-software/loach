@@ -11,8 +11,9 @@
  *      or, when a user pastes just the messages array, `[...]`. We try
  *      JSON first because the leading character is a strong signal and the
  *      `{}` braces are unambiguous (Markdown never starts with one).
- *   2. **Markdown** — `## You` / `## Assistant` / `## System` headers,
- *      same shape we emit. Detected by a single regex against any line.
+ *   2. **Markdown** — `## You` / `## Assistant` headers, and `## System`
+ *      ahead of them: same shape we emit. Detected by a single regex
+ *      against any line.
  *   3. **Plain text** — anything else becomes one user message containing
  *      the verbatim text. Useful when the user wants to "feed" a transcript,
  *      summary, or article into the model without manually formatting it.
@@ -86,7 +87,9 @@ export function parseImportContext(text: string): ParsedImport {
   // A looser detector here would route header-ish prose like
   // `## Assistant said:` into the markdown branch only for the parser to
   // find nothing, silently falling through to the plain-text path.
-  if (/^##\s+(You|Assistant|System)\s*$/m.test(trimmed)) {
+  // A `## System` heading alone doesn't make a transcript: many a document
+  // has one, and everything above it was dropped.
+  if (/^##\s+(You|Assistant)\s*$/m.test(trimmed)) {
     const messages = parseMarkdownSections(trimmed);
     if (messages.length > 0) {
       return { format: "markdown", messages };
@@ -170,12 +173,16 @@ function parseMarkdownSections(md: string): ImportedMessage[] {
   // Match the section headers our exporter emits: lines that start with
   // `## You`, `## Assistant`, or `## System` and nothing else (we tolerate
   // trailing whitespace). Anything between this header and the next one
-  // is the message body.
+  // is the message body. `## System` only counts ahead of the first turn:
+  // after that it's a heading in a message, which it used to cut in two.
   const headerRe = /^##\s+(You|Assistant|System)\s*$/gm;
   const headers: { role: ImportRole; start: number; end: number }[] = [];
 
+  let started = false;
   let m: RegExpExecArray | null;
   while ((m = headerRe.exec(md)) !== null) {
+    if (m[1] !== "System") started = true;
+    else if (started) continue;
     // `## System` imports as a user turn for the same reason as the JSON
     // branch above: system rows are stripped from chat history, so they'd
     // never reach the model. "You" and "System" both become user turns.

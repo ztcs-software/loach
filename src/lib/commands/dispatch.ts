@@ -45,6 +45,7 @@ import {
   modelUnload,
 } from "@/lib/tauri";
 import type {
+  Attachment,
   GenerationParams,
   MemoryRow,
   Message,
@@ -77,6 +78,8 @@ export interface CommandDeps {
     confirmLabel?: string;
     destructive?: boolean;
   }) => Promise<boolean>;
+  /** The files in the message box, for `/delegate` to send with its task. */
+  attachments?: Attachment[];
 }
 
 /** Entry point. Returns synchronously-resolved promises so the composer
@@ -228,7 +231,7 @@ async function run(
     case "agent":
       return runAgent(rest);
     case "delegate":
-      return runDelegate(rest);
+      return runDelegate(rest, deps.attachments ?? []);
     case "list":
       return runList(rest);
     case "instructions":
@@ -541,7 +544,7 @@ function newChatAgentId(): string | null {
 /** `/delegate <agent> <task>`: send the task as a message, handed first to
  *  that sub-agent — out of the ones this chat's agent may hand tasks to — so
  *  the chat's model replies with its answer. The backend checks it again. */
-async function runDelegate(rest: string): Promise<CommandResult> {
+async function runDelegate(rest: string, attachments: Attachment[]): Promise<CommandResult> {
   if (!useSettingsStore.getState().delegate_enabled) {
     throw new Error("Sub-agents are off. Turn them on in Settings → Tools → Sub-agents.");
   }
@@ -568,6 +571,10 @@ async function runDelegate(rest: string): Promise<CommandResult> {
   }
   const parsed = parseDelegation(rest, delegationNames(subAgents));
   if ("error" in parsed) throw new Error(parsed.error);
+  // A sub-agent is given its task as text: a file's is part of that.
+  if (attachments.some((a) => a.kind === "image")) {
+    throw new Error("Sub-agents can't see images. Remove the image, or send your message without /delegate.");
+  }
   // `sendUserMessage` drops a send to a busy chat without a word, and the
   // composer then cleared the task as though it had gone.
   if (sessionId) {
@@ -579,7 +586,7 @@ async function runDelegate(rest: string): Promise<CommandResult> {
       throw new Error("A reply is still being prepared — wait for it to start.");
     }
   }
-  await useChatStore.getState().sendUserMessage(parsed.task, [], { delegateTo: parsed.agent });
+  await useChatStore.getState().sendUserMessage(parsed.task, attachments, { delegateTo: parsed.agent });
   return { kind: "noop" };
 }
 

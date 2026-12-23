@@ -46,24 +46,37 @@ function inlineText(line: string): string {
  *  usual rate — so a long paragraph is spoken a few sentences at a time. */
 const MAX_CHUNK = 200;
 
+/** How long `text` takes to say, in letters: a Chinese, Japanese or Korean
+ *  character takes about three times as long as one. */
+function spokenLength(text: string): number {
+  const cjk = text.match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/gu);
+  return text.length + 2 * (cjk?.length ?? 0);
+}
+
 /** `text` in pieces of at most [`MAX_CHUNK`] characters, cut between
- *  sentences, or between words inside a sentence too long on its own. */
+ *  sentences, or between words inside a sentence too long on its own.
+ *  Chinese and Japanese put no spaces there: they're cut at their own full
+ *  stops and commas, or anywhere without one. */
 function bySentence(text: string): string[] {
-  if (text.length <= MAX_CHUNK) return [text];
+  if (spokenLength(text) <= MAX_CHUNK) return [text];
   const pieces: string[] = [];
   let current = "";
   const add = (part: string) => {
-    if (current && current.length + 1 + part.length > MAX_CHUNK) {
-      pieces.push(current);
+    if (current && spokenLength(current + part.trimEnd()) > MAX_CHUNK) {
+      pieces.push(current.trim());
       current = "";
     }
-    current = current ? `${current} ${part}` : part;
+    current += part;
   };
-  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
-    if (sentence.length <= MAX_CHUNK) add(sentence);
-    else for (const word of sentence.split(" ")) add(word);
+  for (const sentence of text.split(/(?<=[.!?…] |[。！？])/)) {
+    if (spokenLength(sentence) <= MAX_CHUNK) add(sentence);
+    else
+      for (const words of sentence.split(/(?<=[ ，、；：])/)) {
+        if (spokenLength(words) <= MAX_CHUNK) add(words);
+        else for (const char of words) add(char);
+      }
   }
-  if (current) pieces.push(current);
+  if (current.trim()) pieces.push(current.trim());
   return pieces;
 }
 

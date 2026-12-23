@@ -402,7 +402,8 @@ const MARKDOWN_COMPONENTS: Components = {
     let language = "";
     if (hasProps(child)) {
       const cls = child.props?.className ?? "";
-      const m = /language-(\w+)/.exec(cls);
+      // `c++` and `c#` whole, but only the `html` of `html:index.html`.
+      const m = /language-(\w+(?:\+\+|#)?)/.exec(cls);
       if (m) language = m[1];
     }
     const raw = extractRaw(children);

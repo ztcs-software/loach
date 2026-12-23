@@ -126,15 +126,18 @@ let draining = false;
 let halted = false;
 
 /** localStorage key mirroring the queue, so a restart doesn't lose the turns
- *  waiting in it. References only — the chat, the turn's two messages and the
- *  scope picked at send time; the words are read back from the database by
- *  `restoreMemoryTurns`, never stored here. One per profile
- *  (`profileStorageKey`): another profile's chats aren't in this database. */
+ *  waiting in it. References only — the chat, the turn's two messages, the
+ *  scope picked at send time and the model that replied; the words are read
+ *  back from the database by `restoreMemoryTurns`, never stored here. One per
+ *  profile (`profileStorageKey`): another profile's chats aren't in this
+ *  database. */
 const QUEUE_KEY = "loach:memory-queue";
 
 interface QueuedTurnRef {
   sessionId: string;
   scope: MemoryScope;
+  provider: ProviderId;
+  model: string;
   userMessageId: string;
   assistantMessageId: string;
 }
@@ -143,10 +146,12 @@ interface QueuedTurnRef {
  *  first (it was queued longest), then the parked ones in order. */
 function saveQueue(): void {
   const runs = extracting ? [extracting, ...pendingTurns.values()] : [...pendingTurns.values()];
-  const refs: QueuedTurnRef[] = runs.flatMap(({ sessionId, scope, turns }) =>
+  const refs: QueuedTurnRef[] = runs.flatMap(({ sessionId, scope, provider, model, turns }) =>
     turns.map((t) => ({
       sessionId,
       scope,
+      provider,
+      model,
       userMessageId: t.userMessageId,
       assistantMessageId: t.assistantMessageId,
     })),
@@ -187,11 +192,15 @@ export async function restoreMemoryTurns(
   }
   if (!Array.isArray(saved)) return;
   // Well-formed entries only: one `null` (a hand edit, a partial write)
-  // threw here and lost every queued turn from the last session.
+  // threw here and lost every queued turn from the last session. One without
+  // its model (stored before that was) goes too: the chat may be on a cloud
+  // model by now, which never saw the turn.
   const wellFormed = (r: unknown): r is QueuedTurnRef => {
     const q = r as Partial<QueuedTurnRef> | null;
     return (
       typeof q?.sessionId === "string" &&
+      typeof q.provider === "string" &&
+      typeof q.model === "string" &&
       typeof q.userMessageId === "string" &&
       typeof q.assistantMessageId === "string" &&
       (q.scope?.kind === "global" || (q.scope?.kind === "space" && typeof q.scope.spaceId === "string"))
@@ -211,17 +220,16 @@ export async function restoreMemoryTurns(
 
   const restored = new Map<string, PendingRun>();
   for (const ref of refs) {
-    // Looked up again: the chat may have been deleted during the reads.
-    const session = findSession(ref.sessionId);
     const messages = transcripts.get(ref.sessionId) ?? [];
     const user = messages.find((m) => m.id === ref.userMessageId);
     const reply = messages.find((m) => m.id === ref.assistantMessageId);
-    if (!session || !user || !reply) continue;
+    // The chat looked up again: it may have been deleted during the reads.
+    if (!findSession(ref.sessionId) || !user || !reply) continue;
     const run = {
       scope: ref.scope,
       sessionId: ref.sessionId,
-      provider: session.provider,
-      model: session.model,
+      provider: ref.provider,
+      model: ref.model,
     };
     const key = runKey(run);
     const turn: MemoryTurn = {

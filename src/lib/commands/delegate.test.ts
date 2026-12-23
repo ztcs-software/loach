@@ -4,7 +4,7 @@
 // keeps the text in the box.
 
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import type { Agent, Session } from "@/types";
+import type { Agent, Attachment, Session } from "@/types";
 
 import { dispatch } from "./dispatch";
 import { useAgentStore } from "@/stores/agentStore";
@@ -36,6 +36,20 @@ describe("/delegate", () => {
   it("sends the task, handed to the sub-agent", async () => {
     await dispatch("/delegate Reader find the parser", deps);
     expect(sendUserMessage).toHaveBeenCalledWith("find the parser", [], { delegateTo: "Reader" });
+  });
+
+  // They stayed in the box, and went out with the next message.
+  it("sends the box's files with the task, but no image", async () => {
+    const notes = { kind: "text", name: "notes.md", mime: "text/markdown", data: "hi" } as Attachment;
+    const photo = { kind: "image", name: "a.png", mime: "image/png", data: "AA==" } as Attachment;
+    const refused = await dispatch("/delegate Reader sum it up", { ...deps, attachments: [notes, photo] });
+    expect(refused).toMatchObject({
+      result: { kind: "toast", tone: "error", body: expect.stringContaining("can't see images") },
+    });
+    expect(sendUserMessage).not.toHaveBeenCalled();
+
+    await dispatch("/delegate Reader sum it up", { ...deps, attachments: [notes] });
+    expect(sendUserMessage).toHaveBeenCalledWith("sum it up", [notes], { delegateTo: "Reader" });
   });
 
   // Before there's a chat it was checked against no agent: any sub-agent
