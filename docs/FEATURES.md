@@ -59,7 +59,9 @@ install, and no separate app to keep running.
 - **Running** — the engine accepts connections only from this computer, on
   a port chosen at each start, with keys that change every launch.
   `LEMONADE_*` and `LLAMA_*` environment variables, set for a server of your
-  own, don't reach it. It starts when a chat needs it, unloads models after **Settings → Features →
+  own, don't reach it. Requests to it, to a local Ollama and to any other
+  server on this computer never go through a proxy (`HTTP(S)_PROXY`,
+  `ALL_PROXY` or the system's). It starts when a chat needs it, unloads models after **Settings → Features →
   Keep models loaded**, and switching between it and Ollama unloads the
   other side's models so they don't compete for graphics memory. Nothing is
   loaded into memory while the app lock (§13) is unanswered.
@@ -68,7 +70,11 @@ install, and no separate app to keep running.
   **Stop**, **Restart**, **Open logs**, and **Uninstall** (keeping the models
   for a later reinstall, or deleting them too).
 - **Updates** — the engine version is pinned per Loach release and changes
-  only when Loach updates; the card offers **Update the engine** then.
+  only when Loach updates; the card offers **Update the engine** then. An
+  update that fails says why, and the installed engine keeps working. One
+  that stops at the llama.cpp step leaves the new engine without its build:
+  the card offers **Finish setting up**, and the next message to a built-in
+  model finishes it too.
 - **Shutting down** — quitting Loach stops the engine and the llama.cpp
   processes it started. If Loach itself crashes or is killed, they stop too:
   a job object on Windows, a watchdog pipe on Linux and macOS.

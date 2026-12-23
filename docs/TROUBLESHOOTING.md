@@ -32,9 +32,10 @@ and **Connect a provider instead** is always there.
 - **Not enough disk space** — free up space on that drive. The llama.cpp
   build for an NVIDIA GPU is about 500–640 MB, before any model.
 
-Cancelling partway is safe: nothing is left half-installed. A cancel during
-the llama.cpp step leaves the engine installed, and its card offers
-**Finish setting up**.
+Cancelling partway is safe: nothing is left half-installed. A cancel or a
+failure during the llama.cpp step leaves the engine installed, and its card
+offers **Finish setting up**. After an update, built-in models need that
+step before they reply again.
 
 ### "This computer can't run the built-in engine"
 
@@ -49,7 +50,8 @@ missing:
   (Ubuntu 22.04, Debian 12, RHEL 9 and their derivatives). Use Ollama or an
   API provider there.
 - **OpenSSL 3** — on Fedora 45 and newer, install `openssl3-libs`
-  (`sudo dnf install openssl3-libs`), then press **Install** again.
+  (`sudo dnf install openssl3-libs`), then press **Try again** (or
+  **Install**).
 - **libdrm** — install `libdrm` (`libdrm-amdgpu1` on Debian and Ubuntu).
 
 The built-in engine isn't available on Intel Macs, Windows on ARM or Linux

@@ -1870,18 +1870,22 @@ async fn open_profile(state: &AppState, id: &str) -> Result<(), String> {
     crate::mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;
     crate::mcp::drop_all_sessions();
     state.approvals.revoke_all();
-    // The built-in engine's connection is in every profile exactly while an
-    // engine is installed, as `lib.rs` keeps it in the open one.
-    let row = if state.engine.is_installed() {
-        state.db.ensure_builtin_connection().map(drop)
+    sync_builtin_connection(&state.db, state.engine.is_installed());
+    state.indexer.wake();
+    Ok(())
+}
+
+/// The built-in engine's connection is in every profile exactly while an
+/// engine is installed, as `lib.rs` keeps it in the open one.
+fn sync_builtin_connection(db: &crate::db::Database, installed: bool) {
+    let row = if installed {
+        db.ensure_builtin_connection().map(drop)
     } else {
-        state.db.delete_provider_connection(registry::BUILTIN_ID)
+        db.delete_provider_connection(registry::BUILTIN_ID)
     };
     if let Err(e) = row {
         tracing::warn!("couldn't update the built-in engine's connection: {e:#}");
     }
-    state.indexer.wake();
-    Ok(())
 }
 
 // ---------- security (app lock) ----------
@@ -5920,6 +5924,8 @@ pub async fn factory_reset(
     .await
     .map_err(err)?
     .map_err(err)?;
+    // The engine stays installed, so its connection does too.
+    sync_builtin_connection(&state.db, state.engine.is_installed());
     // Same reason as in `wipe_user_data`: the MCP rows are gone, so the
     // in-process tool catalogue has to go with them.
     crate::mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;

@@ -670,6 +670,26 @@ fn clip_error_body(raw: &[u8]) -> String {
     }
 }
 
+/// The shared client without its proxy, set once at startup (`lib.rs`).
+static LOCAL_HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+pub fn set_local_http(client: reqwest::Client) {
+    let _ = LOCAL_HTTP.set(client);
+}
+
+/// The client to reach `base_url` with: `http`, or for a server on this
+/// computer the one that never uses a proxy. reqwest exempts no address by
+/// itself, so with a proxy set (`HTTP_PROXY`, `ALL_PROXY` or the system's)
+/// requests to the built-in engine or a local Ollama went to the proxy,
+/// prompts included, and usually failed there.
+pub(crate) fn http_for<'a>(http: &'a reqwest::Client, base_url: &str) -> &'a reqwest::Client {
+    if crate::ollama_launch::is_loopback_host(base_url) {
+        LOCAL_HTTP.get().unwrap_or(http)
+    } else {
+        http
+    }
+}
+
 /// Reject a base URL whose host is — or resolves to — a link-local
 /// address. Designed to be a small, defense-in-depth SSRF guard layered
 /// over the shared `AppState.http` client (which is intentionally *not*

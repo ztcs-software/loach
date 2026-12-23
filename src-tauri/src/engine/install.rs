@@ -444,6 +444,13 @@ pub fn write_config(dirs: &Dirs, backend: Option<&str>) -> Result<()> {
     write_atomic(&dirs.config().join("config.json"), body.as_bytes())
 }
 
+/// The llama.cpp build on disk for `backend` (`b12973`), as `lemond` notes it
+/// beside the files it unpacked; `None` where it left no note.
+pub fn llamacpp_build(dirs: &Dirs, backend: &str) -> Option<String> {
+    let note = dirs.cache().join("bin").join("llamacpp").join(backend).join("version.txt");
+    Some(std::fs::read_to_string(note).ok()?.trim().to_string())
+}
+
 /// `engine/current.json`: which unpacked version runs, and the llama.cpp
 /// backend installed for it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -476,6 +483,19 @@ mod tests {
 
     fn asset_for(bytes: &[u8]) -> Asset {
         Asset { name: "engine.zip".into(), size: bytes.len() as u64, sha256: hex(&Sha256::digest(bytes)) }
+    }
+
+    /// What tells a build `lemond` kept from the one Loach asked it for.
+    #[test]
+    fn the_llamacpp_build_on_disk_is_the_one_lemond_noted() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(dir.path().to_path_buf());
+        assert_eq!(llamacpp_build(&dirs, "cuda"), None);
+        let build = dirs.cache().join("bin/llamacpp/cuda");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("version.txt"), "b12000\n").unwrap();
+        assert_eq!(llamacpp_build(&dirs, "cuda").as_deref(), Some("b12000"));
+        assert_eq!(llamacpp_build(&dirs, "vulkan"), None);
     }
 
     #[test]

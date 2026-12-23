@@ -254,19 +254,6 @@ impl InstallProgress {
     }
 }
 
-/// The engine can't run on this system after all: a Linux loader error, or
-/// an antivirus block, at the test start after unpacking (D9).
-#[derive(Debug)]
-struct Unrunnable(String);
-
-impl std::fmt::Display for Unrunnable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Unrunnable {}
-
 struct Inner {
     state: EngineState,
     current: Option<Current>,
@@ -317,6 +304,9 @@ struct Running {
     pid: Option<u32>,
     client: Client,
     exited: watch::Receiver<bool>,
+    /// It has answered. Until then its exit is a failed start, which its
+    /// launch reports; after that, a crash.
+    ready: bool,
     /// Sending kills it; so does dropping it.
     kill: Option<oneshot::Sender<()>>,
 }
@@ -453,10 +443,6 @@ impl Engine {
         (self.emit)(&status);
     }
 
-    async fn is_current(&self, id: u64) -> bool {
-        self.run.lock().await.as_ref().is_some_and(|r| r.id == id)
-    }
-
     // ---------- start / stop ----------
 
     /// Start the installed engine and wait until it answers. Already running
@@ -508,7 +494,7 @@ impl Engine {
         let (exited_tx, mut exited) = watch::channel(false);
         let (kill_tx, kill_rx) = oneshot::channel();
         *self.run.lock().await =
-            Some(Running { id, port, pid, client: client.clone(), exited: exited.clone(), kill: Some(kill_tx) });
+            Some(Running { id, port, pid, client: client.clone(), exited: exited.clone(), ready: false, kill: Some(kill_tx) });
         tokio::spawn(watch_process(self.clone(), id, spawned, exited_tx, kill_rx));
 
         // A stop that came in while this launched found nothing to stop yet,
@@ -518,8 +504,25 @@ impl Engine {
             self.kill_launch(id).await;
             bail!("The engine was stopped while it was starting.");
         }
-        match process::wait_healthy(&client, &mut exited, &output, HEALTH_TIMEOUT).await {
-            Ok(health) if self.is_current(id).await && wanted() => {
+        let result = process::wait_healthy(&client, &mut exited, &output, HEALTH_TIMEOUT).await;
+        // Still this launch's, or taken by a stop. One that exited right
+        // after answering failed to start too.
+        let (current, exited) = {
+            let mut run = self.run.lock().await;
+            let exited = *exited.borrow();
+            let own = run.as_mut().filter(|r| r.id == id);
+            let current = own.is_some();
+            if let Some(r) = own {
+                r.ready = result.is_ok() && !exited;
+            }
+            (current, exited)
+        };
+        if !current || !wanted() {
+            self.kill_launch(id).await;
+            bail!("The engine was stopped while it was starting.");
+        }
+        match result {
+            Ok(health) if !exited => {
                 if let Some(v) = health.version.filter(|v| !version_dir.ends_with(format!("lemonade-{v}"))) {
                     tracing::warn!("the engine in {} reports version {v}", version_dir.display());
                 }
@@ -529,53 +532,39 @@ impl Engine {
                 }
                 Ok(port)
             }
-            Ok(_) => {
-                self.kill_launch(id).await;
-                bail!("The engine was stopped while it was starting.")
-            }
-            Err(e) => {
-                if !self.is_current(id).await {
-                    bail!("The engine was stopped while it was starting.");
-                }
+            failed => {
                 if mode != Launch::Restart {
                     // Reported to the caller, not retried.
                     self.inner.lock().want_running = false;
                 }
                 self.kill_launch(id).await;
-                Err(e)
+                Err(failed.err().unwrap_or_else(|| anyhow!(process::explain_start_failure(&output.text()))))
             }
         }
     }
 
-    /// Kill launch `id` if it's still the running one, leaving it in place
-    /// for [`on_exit`](Self::on_exit), and wait until it has exited.
+    /// Take launch `id` if it's still the running one, kill it, and wait
+    /// until it has exited.
     async fn kill_launch(&self, id: u64) {
-        let exited = {
-            let mut run = self.run.lock().await;
-            match run.as_mut() {
-                Some(r) if r.id == id => {
-                    if let Some(kill) = r.kill.take() {
-                        let _ = kill.send(());
-                    }
-                    Some(r.exited.clone())
-                }
-                _ => None,
-            }
+        let Some(mut running) = self.run.lock().await.take_if(|r| r.id == id) else {
+            return;
         };
-        if let Some(mut exited) = exited {
-            let _ = exited.wait_for(|e| *e).await;
+        if let Some(kill) = running.kill.take() {
+            let _ = kill.send(());
         }
+        let _ = running.exited.wait_for(|e| *e).await;
     }
 
-    /// A launch's process ended, by itself or killed.
+    /// A launch's process ended, by itself or killed. Nothing to do for one
+    /// that never answered: its launch is waiting for it, and reports it.
     async fn on_exit(self: &Arc<Self>, id: u64, error: String) {
         let pid = {
             let mut run = self.run.lock().await;
-            if run.as_ref().map(|r| r.id) != Some(id) {
-                // A stop took it, or a newer launch replaced it.
+            // Not there: a stop took it, or a newer launch replaced it.
+            let Some(running) = run.take_if(|r| r.id == id && r.ready) else {
                 return;
-            }
-            run.take().and_then(|r| r.pid)
+            };
+            running.pid
         };
         if self.inner.lock().want_running {
             tracing::warn!("the engine (pid {pid:?}) stopped unexpectedly: {error}");
@@ -610,8 +599,7 @@ impl Engine {
             }
             match engine.launch(Launch::Restart).await {
                 Ok(_) => tracing::info!("the engine is back after a restart"),
-                // A process that started and failed comes back through
-                // `on_exit`; one that never started has to be counted here.
+                // Counted here alone: `on_exit` leaves a failed start be.
                 Err(e) if engine.run.lock().await.is_none() && !e.to_string().contains("stopped while it was starting") => {
                     engine.after_crash(format!("{e:#}"));
                 }
@@ -698,11 +686,6 @@ impl Engine {
             inner.current.is_some()
         };
         let _ = self.apply(Event::InstallEnded { installed, running });
-        if let Some(Unrunnable(reason)) = result.as_ref().err().and_then(|e| e.downcast_ref::<Unrunnable>()) {
-            if cfg!(target_os = "linux") && !installed {
-                let _ = self.apply(Event::Unsupported(reason.clone()));
-            }
-        }
         result
     }
 
@@ -760,10 +743,10 @@ impl Engine {
         // Gone if that left it empty.
         let _ = tokio::fs::remove_dir(self.dirs.downloads()).await;
         // Does it start at all? On Linux, this is where a missing library
-        // shows (D9).
+        // shows (D9): the install can be tried again once it's there.
         if let Err(reason) = process::test_start(&install::lemond_path(&version_dir)).await {
             let _ = install::remove_dir_if_present(&version_dir);
-            return Err(anyhow!(Unrunnable(reason)));
+            bail!(reason);
         }
 
         // Start the new version, replacing an older one that runs, and
@@ -783,7 +766,10 @@ impl Engine {
             let _ = install::remove_dir_if_present(&version_dir);
             return Err(e);
         }
-        let current = Current { version: m.lemonade.version.clone(), backend, installed_at: chrono::Utc::now().timestamp() };
+        // No backend until the llama.cpp step has run for this version: after
+        // an update an older build is still there, and an update cut short
+        // before that step would pass for a finished one.
+        let current = Current { version: m.lemonade.version.clone(), backend: None, installed_at: chrono::Utc::now().timestamp() };
         current.write(&self.dirs)?;
         self.inner.lock().current = Some(current);
         if let Some(old) = old.filter(|o| o.version != m.lemonade.version) {
@@ -851,6 +837,11 @@ impl Engine {
             })
             .await?;
             online.release().await;
+            // With GitHub out of reach `lemond` keeps an older build, and
+            // calls that done.
+            if let Some(kept) = install::llamacpp_build(&self.dirs, &backend).filter(|b| *b != asset.tag) {
+                bail!("the engine couldn't reach GitHub for llama.cpp {}, and kept {kept}", asset.tag);
+            }
             progress(InstallProgress::bytes(&status, &asset.name, asset.size, asset.size));
         }
         client.set(json!({ "llamacpp": { "backend": backend } })).await?;
@@ -1437,6 +1428,29 @@ mod live {
         let log = seen.clone();
         let engine = Engine::new(root.to_path_buf(), move |s| log.lock().push(s.state.clone())).unwrap();
         (engine, seen)
+    }
+
+    /// An engine that exits by itself while starting (its port taken, an
+    /// antivirus) says why, and isn't started again behind that error. The
+    /// test program stands in for it: it refuses `lemond`'s arguments.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_that_fails_keeps_its_reason_and_is_not_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(dir.path().to_path_buf());
+        let lemond = install::lemond_path(&dirs.version_dir("1.0"));
+        std::fs::create_dir_all(lemond.parent().unwrap()).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), &lemond).unwrap();
+        Current { version: "1.0".into(), backend: None, installed_at: 0 }.write(&dirs).unwrap();
+        let (engine, seen) = new_engine(dir.path());
+        // Whatever this system's glibc.
+        engine.inner.lock().state = S::Stopped;
+
+        let error = engine.start().await.unwrap_err();
+        assert!(error.contains("Unrecognized option"), "{error}");
+        assert_eq!(engine.status().state, S::Failed { error });
+        assert_eq!(seen.lock().len(), 2, "starting, then failed: {:?}", seen.lock());
+        assert!(!engine.inner.lock().want_running, "a restart is on its way");
+        assert!(engine.run.lock().await.is_none());
     }
 
     /// On a failure, print the end of `lemond`'s log before the temp folder

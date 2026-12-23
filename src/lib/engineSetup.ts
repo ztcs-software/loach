@@ -120,7 +120,7 @@ export function installFailure(message: string): { kind: InstallFailureKind; tit
   return {
     kind: "other",
     title: "The install didn't finish",
-    hint: "Try again. The engine's log may say more: Settings → Providers → Open logs.",
+    hint: "Try again. The engine's log may say more.",
   };
 }
 

@@ -308,15 +308,24 @@ pub fn run() {
             //     endpoints, so refusing outright is safe; the MCP and
             //     web-fetch paths already disable redirects on their own
             //     pinned clients (`build_pinned_client`).
-            let http = match reqwest::Client::builder()
-                .user_agent(concat!("Loach/", env!("CARGO_PKG_VERSION")))
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .tcp_keepalive(Some(std::time::Duration::from_secs(30)))
-                .pool_max_idle_per_host(8)
-                .build()
+            let build = |builder: reqwest::ClientBuilder| {
+                builder
+                    .user_agent(concat!("Loach/", env!("CARGO_PKG_VERSION")))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(std::time::Duration::from_secs(10))
+                    .tcp_keepalive(Some(std::time::Duration::from_secs(30)))
+                    .pool_max_idle_per_host(8)
+                    .build()
+            };
+            // The second one is for servers on this computer, which a proxy
+            // has no part in (`providers::http_for`).
+            let http = match build(reqwest::Client::builder())
+                .and_then(|http| Ok((http, build(reqwest::Client::builder().no_proxy())?)))
             {
-                Ok(c) => c,
+                Ok((http, local)) => {
+                    providers::set_local_http(local);
+                    http
+                }
                 Err(e) => fatal_setup_error(
                     handle,
                     "the HTTP client couldn't be initialised (TLS or root certs may be missing)",

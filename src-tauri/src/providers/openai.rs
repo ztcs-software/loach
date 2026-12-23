@@ -87,6 +87,7 @@ pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provi
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let mut req = http.get(url).timeout(ADMIN_TIMEOUT);
     // Gate the bearer on transport safety exactly as the chat-stream path
@@ -379,6 +380,7 @@ pub async fn chat_stream(
     // Cancel Notify is registered upstream in `commands::chat_stream`.
     // See the matching note in providers/ollama.rs::chat_stream.
     let channel = event_channel(&req.stream_id);
+    let http = super::http_for(&http, &req.base_url).clone();
     let tool_ctx = super::ToolCallCtx {
         app: &app,
         channel: &channel,

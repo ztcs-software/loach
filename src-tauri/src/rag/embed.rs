@@ -184,6 +184,7 @@ async fn embed(
             .into());
     }
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
+    let http = crate::providers::http_for(http, &cfg.base_url);
     let base = cfg.base_url.trim_end_matches('/');
     let vectors = if cfg.kind == ProviderKind::OpenAi {
         let mut req = http
@@ -261,7 +262,7 @@ async fn embed_builtin(
         .await
         .map_err(|e| crate::providers::builtin::describe(&e))?;
     let (base, key) = client.openai_base();
-    let resp = http
+    let resp = crate::providers::http_for(http, &base)
         .post(format!("{base}/embeddings"))
         .timeout(timeout)
         .bearer_auth(key)

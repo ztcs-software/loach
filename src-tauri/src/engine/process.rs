@@ -187,6 +187,20 @@ fn sets_up_a_server(name: &OsStr) -> bool {
     name.starts_with("LEMONADE_") || name.starts_with("LLAMA_")
 }
 
+/// The addresses the engine reaches without a proxy: the ones the user
+/// listed, and this computer's own. `lemond` sends every prompt on to its
+/// `llama-server` over loopback, through any proxy the environment sets;
+/// downloads still take it.
+fn no_proxy(listed: Option<&str>) -> String {
+    const LOCAL: &str = "127.0.0.1,localhost,::1";
+    match listed.map(str::trim).filter(|l| !l.is_empty()) {
+        // Everything, but only when it stands alone.
+        Some("*") => "*".into(),
+        Some(listed) => format!("{listed},{LOCAL}"),
+        None => LOCAL.into(),
+    }
+}
+
 pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawned> {
     let mut cmd = tokio::process::Command::new(lemond);
     cmd.args(args(dirs, port))
@@ -199,6 +213,10 @@ pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawn
         cmd.env_remove(name);
     }
     cmd.env("LEMONADE_API_KEY", &keys.api).env("LEMONADE_ADMIN_API_KEY", &keys.admin);
+    // Both spellings are read, the lowercase one first.
+    let listed = std::env::var("no_proxy").or_else(|_| std::env::var("NO_PROXY")).ok();
+    let no_proxy = no_proxy(listed.as_deref());
+    cmd.env("no_proxy", &no_proxy).env("NO_PROXY", &no_proxy);
     #[cfg(windows)]
     {
         // CREATE_NO_WINDOW: a console child of a GUI app otherwise opens a
@@ -423,6 +441,14 @@ mod tests {
         for name in ["PATH", "HOME", "OLLAMA_HOST", "CUDA_VISIBLE_DEVICES"] {
             assert!(!sets_up_a_server(OsStr::new(name)), "{name}");
         }
+    }
+
+    #[test]
+    fn the_engine_reaches_this_computer_without_a_proxy() {
+        assert_eq!(no_proxy(None), "127.0.0.1,localhost,::1");
+        assert_eq!(no_proxy(Some(" ")), "127.0.0.1,localhost,::1");
+        assert_eq!(no_proxy(Some("corp.example")), "corp.example,127.0.0.1,localhost,::1");
+        assert_eq!(no_proxy(Some("*")), "*", "in a list it would no longer mean everything");
     }
 
     /// A stand-in for `lemond`: waits for its watchdog descriptor (the last

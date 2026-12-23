@@ -4,7 +4,7 @@
 // path, the engine card in Settings → Providers and the upgrade card all show
 // this (plan 5, step 1), over the one install `engineStore` runs.
 
-import { AlertCircle, Check, Circle, Download, Loader2, Plug2, RefreshCw, XCircle } from "lucide-react";
+import { AlertCircle, Check, Circle, Download, FolderOpen, Loader2, Plug2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusPanel } from "@/components/StatusPanel";
 import {
@@ -22,8 +22,10 @@ import {
 import { bytesToGb, formatGb, type HostCapacity } from "@/lib/modelChoice";
 import { IS_MAC } from "@/lib/shortcuts";
 import { useHostCapacity } from "@/lib/useHostCapacity";
+import { engineOpenLogs } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useEngineStore, type EngineInstallRun } from "@/stores/engineStore";
+import { useToastStore } from "@/stores/toastStore";
 import type { EnginePlan, EngineStatus } from "@/types";
 
 export function EngineSetup({
@@ -64,7 +66,8 @@ export function EngineSetup({
   if (install?.finished === null || status.state === "installing") {
     return <InstallProgress status={status} run={install} onCancel={() => void cancelInstall()} />;
   }
-  if (install?.finished === "error" && !engineUsable(status)) {
+  // An update that failed too, though the engine it was to replace still runs.
+  if (install?.finished === "error" && (!engineUsable(status) || status.update_available)) {
     const failure = installFailure(install.error ?? "");
     return (
       <StatusPanel tone="warn" icon={<XCircle className="h-4 w-4" />} title={failure.title}>
@@ -73,10 +76,27 @@ export function EngineSetup({
           <p className="mt-1 break-words font-mono text-xs text-foreground/50">{install.error}</p>
         )}
         <div className="mt-2.5 flex flex-wrap gap-2">
-          {failure.kind !== "unsupported" && (
-            <Button size="sm" onClick={() => void startInstall()} className="gap-1.5">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Try again
+          <Button size="sm" onClick={() => void startInstall()} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />
+            Try again
+          </Button>
+          {failure.kind === "other" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void engineOpenLogs().catch((e) =>
+                  useToastStore.getState().push({
+                    kind: "error",
+                    title: "Couldn't open the logs",
+                    body: e instanceof Error ? e.message : String(e),
+                  }),
+                )
+              }
+              className="gap-1.5"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Open logs
             </Button>
           )}
           {connect}

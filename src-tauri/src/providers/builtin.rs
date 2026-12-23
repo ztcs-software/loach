@@ -170,13 +170,15 @@ pub async fn chat_stream(
 
     // Loaded with the chat's context size, raced against Stop. A load Stop
     // gives up on still finishes in the engine; the next send finds it.
+    // Background tasks take the model at whatever size it's loaded; Private
+    // Chat and Arena, without tools too, are chats with a size of their own.
     let max = model_entry(&client, &req.model).await.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
     let ctx = context_size(req.params.num_ctx, max);
     let _in_use = engine.in_use(&req.model);
     let loaded = tokio::select! {
         biased;
         _ = cancel.notified() => None,
-        r = engine.ensure_loaded(&client, &req.model, Some(ctx), req.no_tools) => Some(r),
+        r = engine.ensure_loaded(&client, &req.model, Some(ctx), req.no_tools && !req.private) => Some(r),
     };
     match loaded {
         None => {

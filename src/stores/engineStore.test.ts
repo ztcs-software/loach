@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   engineStatus: vi.fn(),
   enginePlan: vi.fn(),
   engineInstall: vi.fn(),
+  engineInstallCancel: vi.fn(),
 }));
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
@@ -30,13 +31,12 @@ const ready: EngineStatus = {
 /** An install whose events the test sends. */
 function scriptedInstall() {
   let send: (ev: AdminEvent) => void = () => {};
-  const stop = vi.fn(async () => {});
   const unlisten = vi.fn();
-  mocks.engineInstall.mockImplementation(async (streamId: string, onEvent: (ev: AdminEvent) => void) => {
+  mocks.engineInstall.mockImplementation(async (_streamId: string, onEvent: (ev: AdminEvent) => void) => {
     send = onEvent;
-    return { streamId, stop, unlisten };
+    return unlisten;
   });
-  return { send: (ev: AdminEvent) => send(ev), stop, unlisten };
+  return { send: (ev: AdminEvent) => send(ev), unlisten };
 }
 
 beforeEach(() => {
@@ -61,15 +61,26 @@ describe("the engine install", () => {
     await vi.waitFor(() => expect(useEngineStore.getState().status).toEqual(ready));
   });
 
-  it("runs one at a time, and stops through the install's own handle", async () => {
+  it("runs one at a time, and can be cancelled", async () => {
     const install = scriptedInstall();
     await useEngineStore.getState().startInstall();
     await useEngineStore.getState().startInstall();
     expect(mocks.engineInstall).toHaveBeenCalledOnce();
     await useEngineStore.getState().cancelInstall();
-    expect(install.stop).toHaveBeenCalledOnce();
+    expect(mocks.engineInstallCancel).toHaveBeenCalledExactlyOnceWith(mocks.engineInstall.mock.calls[0][0]);
     install.send({ kind: "cancelled" });
     expect(useEngineStore.getState().install?.finished).toBe("cancelled");
+  });
+
+  it("can still be cancelled once a window reload has forgotten it", async () => {
+    scriptedInstall();
+    await useEngineStore.getState().startInstall();
+    const stream = mocks.engineInstall.mock.calls[0][0];
+    vi.resetModules();
+    const reloaded = (await import("./engineStore")).useEngineStore;
+    expect(reloaded.getState().install).toBeNull();
+    await reloaded.getState().cancelInstall();
+    expect(mocks.engineInstallCancel).toHaveBeenCalledExactlyOnceWith(stream);
   });
 
   it("keeps a failure's message, and can be started again after it", async () => {

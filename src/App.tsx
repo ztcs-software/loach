@@ -101,7 +101,7 @@ import { useAgentStore } from "@/stores/agentStore";
 import { agentStarters, findAgent } from "@/lib/agents";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
-import { BUILTIN_ID, OLLAMA_ID, type Snippet } from "@/types";
+import { BUILTIN_ID, OLLAMA_ID, type EngineStatus, type Snippet } from "@/types";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -428,9 +428,7 @@ export default function App() {
   useEffect(() => {
     if (!securityHydrated || !unlocked) return;
     let wasReady: boolean | null = null;
-    void useEngineStore.getState().hydrate();
-    const unlisten = onEngineStatus((status) => {
-      useEngineStore.getState().setStatus(status);
+    const follow = (status: EngineStatus) => {
       // The backend adds or removes the row before it sends the status.
       if (status.state === "installing") return;
       const installed = status.version !== null;
@@ -445,7 +443,20 @@ export default function App() {
         void useModelsStore.getState().refresh();
       }
       wasReady = ready;
+    };
+    const unlisten = onEngineStatus((status) => {
+      useEngineStore.getState().setStatus(status);
+      follow(status);
     });
+    void useEngineStore
+      .getState()
+      .hydrate()
+      .then(() => {
+        const { status } = useEngineStore.getState();
+        // An install or uninstall that ended behind the lock screen told
+        // nobody. (At launch the connections are on their way already.)
+        if (status && useProvidersStore.getState().hydrated) follow(status);
+      });
     return () => {
       void unlisten.then((u) => u());
     };

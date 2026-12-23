@@ -250,16 +250,17 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
   const [busy, setBusy] = useState(false);
   const [storage, setStorage] = useState<{ path: string; bytes: number } | null>(null);
   const usable = engineUsable(status);
+  const onDisk = !!status && status.version !== null;
 
   useEffect(() => {
     if (c) setName(c.name);
   }, [c]);
   useEffect(() => {
-    if (!usable) return;
+    if (!onDisk) return;
     void builtinModelsStorage()
       .then(setStorage)
       .catch(() => setStorage(null));
-  }, [usable]);
+  }, [onDisk]);
 
   const persist = async (fields: { name: string; enabled: boolean }) => {
     if (!c) return;
@@ -332,15 +333,17 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
         Loach's own engine (Lemonade running llama.cpp), on this computer. It starts when a chat needs it.
       </p>
 
-      {!usable || status?.update_available ? (
-        <EngineSetup />
-      ) : (
+      {(!usable || status?.update_available) && <EngineSetup />}
+      {onDisk && status.state !== "installing" && status.state !== "unsupported" && (
         <>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
             <dt className="text-foreground/50">Status</dt>
             <dd className="min-w-0 break-words">{engineState(status)}</dd>
             <dt className="text-foreground/50">Version</dt>
-            <dd>Lemonade {status?.version} · llama.cpp for {backendLabel(status?.backend ?? "")}</dd>
+            <dd>
+              Lemonade {status.version}
+              {status.backend && ` · llama.cpp for ${backendLabel(status.backend)}`}
+            </dd>
             {storage && (
               <>
                 <dt className="text-foreground/50">Models</dt>

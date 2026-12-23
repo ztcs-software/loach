@@ -2117,19 +2117,16 @@ export async function onEngineStatus(cb: (status: EngineStatus) => void): Promis
 export async function engineInstall(
   streamId: string,
   onEvent: (ev: AdminEvent) => void,
-): Promise<{ streamId: string; stop: () => Promise<void>; unlisten: UnlistenFn }> {
-  if (!isTauri) {
-    return { streamId, stop: async () => {}, unlisten: (() => undefined) as UnlistenFn };
-  }
+): Promise<UnlistenFn> {
+  if (!isTauri) return () => undefined;
   const unlisten = await listen<AdminEvent>(`admin://${streamId}`, (payload) => onEvent(payload.payload));
-  const handle = await invokeOrUnlisten<{ stream_id: string }>(unlisten, "engine_install", { streamId });
-  return {
-    streamId: handle.stream_id,
-    stop: async () => {
-      await invoke("engine_install_cancel", { streamId: handle.stream_id });
-    },
-    unlisten,
-  };
+  await invokeOrUnlisten(unlisten, "engine_install", { streamId });
+  return unlisten;
+}
+
+/** Stop the install running under `streamId`, if one is. */
+export async function engineInstallCancel(streamId: string): Promise<void> {
+  if (isTauri) await invoke("engine_install_cancel", { streamId });
 }
 
 /** Start the installed engine; resolves once it answers. */

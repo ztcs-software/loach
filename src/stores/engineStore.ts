@@ -1,11 +1,10 @@
 import { create } from "zustand";
 import { logger } from "@/lib/logger";
-import { engineInstall, enginePlan, engineStatus, makeRequestId } from "@/lib/tauri";
+import { engineInstall, engineInstallCancel, enginePlan, engineStatus } from "@/lib/tauri";
 import type { EnginePlan, EngineStatus } from "@/types";
 
 /** A running or finished engine install, as its progress frames left it. */
 export interface EngineInstallRun {
-  streamId: string;
   /** The backend's words for the step it's on ("Downloading the engine", …). */
   status: string;
   completed?: number;
@@ -35,16 +34,19 @@ interface EngineStoreState {
   cancelInstall: () => Promise<void>;
 }
 
-/** The running install's way to stop, and its event listener's unlisten:
- *  outside the state, which holds only what can be shown. */
-let stopInstall: (() => Promise<void>) | null = null;
+/** The stream every install runs under. Only one runs at a time, so it needs
+ *  no name of its own, and Cancel also reaches one started before the window
+ *  reloaded (a profile switch, a restore), which nothing here remembers. */
+const INSTALL_STREAM = "engine-install";
+
+/** The running install's event listener's unlisten: outside the state, which
+ *  holds only what can be shown. */
 let unlistenInstall: (() => void) | null = null;
 
-/** Let go of a finished install's listener and stop handle. */
+/** Let go of a finished install's listener. */
 function releaseInstall() {
   unlistenInstall?.();
   unlistenInstall = null;
-  stopInstall = null;
 }
 
 export const useEngineStore = create<EngineStoreState>((set, get) => ({
@@ -67,14 +69,13 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   startInstall: async () => {
     if (get().install?.finished === null) return;
-    const streamId = `engine-install-${makeRequestId()}`;
-    set({ install: { streamId, status: "Starting the install", finished: null, error: null } });
+    set({ install: { status: "Starting the install", finished: null, error: null } });
     const update = (patch: Partial<EngineInstallRun>) => {
       const run = get().install;
-      if (run?.streamId === streamId) set({ install: { ...run, ...patch } });
+      if (run) set({ install: { ...run, ...patch } });
     };
     try {
-      const handle = await engineInstall(streamId, (ev) => {
+      unlistenInstall = await engineInstall(INSTALL_STREAM, (ev) => {
         switch (ev.kind) {
           case "progress":
             update({ status: ev.status, completed: ev.completed, total: ev.total });
@@ -100,8 +101,6 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
             .catch(() => {});
         }
       });
-      unlistenInstall = handle.unlisten;
-      stopInstall = handle.stop;
       // It may have ended before `engineInstall` returned.
       if (get().install?.finished) releaseInstall();
     } catch (e) {
@@ -110,6 +109,6 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   },
 
   cancelInstall: async () => {
-    await stopInstall?.();
+    await engineInstallCancel(INSTALL_STREAM);
   },
 }));

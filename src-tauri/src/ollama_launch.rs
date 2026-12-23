@@ -161,7 +161,7 @@ fn ollama_host_env(base_url: &str) -> Option<String> {
 /// makes sense against loopback. `0.0.0.0` / `::` are included because
 /// `ollama serve --host 0.0.0.0` is a common local setup and requests to
 /// them resolve locally.
-fn is_loopback_host(base_url: &str) -> bool {
+pub(crate) fn is_loopback_host(base_url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base_url) else {
         return false;
     };

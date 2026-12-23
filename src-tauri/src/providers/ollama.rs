@@ -96,6 +96,7 @@ pub async fn show_model(
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let url = format!("{}/api/show", base_url.trim_end_matches('/'));
     let body = serde_json::json!({ "name": name });
     let resp = http
@@ -113,6 +114,7 @@ pub async fn delete_model(http: &Client, base_url: &str, name: &str) -> Result<(
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let url = format!("{}/api/delete", base_url.trim_end_matches('/'));
     let body = serde_json::json!({ "name": name });
     let resp = http
@@ -329,6 +331,7 @@ pub async fn pull_model(
     }
     let url = format!("{}/api/pull", base_url.trim_end_matches('/'));
     let body = serde_json::json!({ "name": name, "stream": true });
+    let http = super::http_for(&http, base_url).clone();
     drive_progress_stream(app, registry, stream_id, url, body, http, cancel, Some(pause)).await
 }
 
@@ -381,7 +384,8 @@ pub async fn probe(http: &Client, base_url: &str) -> bool {
     if super::refuse_link_local_host(base_url).await.is_err() {
         return false;
     }
-    http.get(format!("{}/api/tags", base_url.trim_end_matches('/')))
+    super::http_for(http, base_url)
+        .get(format!("{}/api/tags", base_url.trim_end_matches('/')))
         .timeout(PROBE_TIMEOUT)
         .send()
         .await
@@ -393,6 +397,7 @@ pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let resp = http
         .get(url)
@@ -421,6 +426,7 @@ pub async fn unload_model(http: &Client, base_url: &str, model: &str) -> Result<
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
     let body = serde_json::json!({
         "model": model,
@@ -460,6 +466,7 @@ pub async fn running_models(http: &Client, base_url: &str) -> Result<Vec<String>
         name: String,
     }
     super::refuse_link_local_host(base_url).await.map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let ps: Ps = http
         .get(format!("{}/api/ps", base_url.trim_end_matches('/')))
         .timeout(PROBE_TIMEOUT)
@@ -488,6 +495,7 @@ pub async fn preload_model(
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    let http = super::http_for(http, base_url);
     let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
     let mut body = serde_json::json!({
         "model": model,
@@ -604,6 +612,7 @@ pub async fn chat_stream(
     // than re-registering, so cancels arriving during the pre-stream
     // MCP aggregation phase aren't lost.
     let channel = event_channel(&req.stream_id);
+    let http = super::http_for(&http, &req.base_url).clone();
     let tool_ctx = super::ToolCallCtx {
         app: &app,
         channel: &channel,
