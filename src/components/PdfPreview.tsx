@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { keepOpenOnTitleBar } from "@/components/ui/dialog";
+import { DialogFrame, keepOpenOnTitleBar } from "@/components/ui/dialog";
 import { Download, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FilePreview } from "./FilePreview";
+import { FileCard, FilePreview } from "./FilePreview";
 import { openPdf, saveAttachment } from "@/lib/files";
+import { cn } from "@/lib/utils";
 import { useToastStore } from "@/stores/toastStore";
 import type { Attachment } from "@/types";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
@@ -106,46 +107,49 @@ function PdfPreviewBody({ open, onOpenChange, attachment }: PdfPreviewProps) {
     }
   };
 
-  // pdfjs failed to parse the document — fall back to the placeholder so the
-  // user can still save it as a binary blob. We render that branch via the
-  // sibling component so the dialog cleanly unmounts the half-loaded state.
-  if (loadError) {
-    return <FilePreview open={open} onOpenChange={onOpenChange} attachment={attachment} />;
-  }
-
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-x-0 bottom-0 top-9 z-[95] bg-black/75 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <DialogPrimitive.Content
+        <DialogFrame
           aria-describedby={undefined}
           onPointerDownOutside={keepOpenOnTitleBar}
           onClick={(e) => {
             if (e.target === e.currentTarget) onOpenChange(false);
           }}
-          className="fixed inset-x-0 bottom-0 top-9 z-[95] flex flex-col items-center gap-4 p-6 pt-12 outline-none"
+          className={cn(
+            "fixed inset-x-0 bottom-0 top-9 z-[95] flex flex-col items-center gap-4 p-6 outline-none",
+            loadError ? "justify-center" : "pt-12",
+          )}
         >
           <DialogPrimitive.Title className="sr-only">{attachment.name}</DialogPrimitive.Title>
-          <div
-            // Pages live inside a card-shaped scroller so the overlay's
-            // click-outside-to-close behaviour stays available when the user
-            // clicks past the page edges (a wide PDF on a narrow window).
-            // `max-w-4xl` (896px) gives A4 pages roughly their native CSS
-            // width without overflowing typical chat-pane viewports.
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[calc(100vh-12rem)] w-full max-w-4xl flex-col items-center gap-3 overflow-auto rounded-lg p-2"
-          >
-            {!doc ? (
-              <div className="flex items-center gap-2 py-12 text-white/70">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span className="text-sm">Loading PDF…</span>
-              </div>
-            ) : (
-              Array.from({ length: doc.numPages }, (_, i) => (
-                <PdfPage key={i + 1} doc={doc} pageNumber={i + 1} />
-              ))
-            )}
-          </div>
+          {/* pdfjs failed to parse the document: the placeholder, so the user
+              can still save it as a binary blob. In this frame rather than a
+              dialog of its own, which would take the keyboard from here. */}
+          {loadError ? (
+            <FileCard attachment={attachment} />
+          ) : (
+            <div
+              // Pages live inside a card-shaped scroller so the overlay's
+              // click-outside-to-close behaviour stays available when the user
+              // clicks past the page edges (a wide PDF on a narrow window).
+              // `max-w-4xl` (896px) gives A4 pages roughly their native CSS
+              // width without overflowing typical chat-pane viewports.
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[calc(100vh-12rem)] w-full max-w-4xl flex-col items-center gap-3 overflow-auto rounded-lg p-2"
+            >
+              {!doc ? (
+                <div className="flex items-center gap-2 py-12 text-white/70">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span className="text-sm">Loading PDF…</span>
+                </div>
+              ) : (
+                Array.from({ length: doc.numPages }, (_, i) => (
+                  <PdfPage key={i + 1} doc={doc} pageNumber={i + 1} />
+                ))
+              )}
+            </div>
+          )}
           <Button
             onClick={handleSave}
             disabled={saving}
@@ -161,7 +165,7 @@ function PdfPreviewBody({ open, onOpenChange, attachment }: PdfPreviewProps) {
           >
             <X className="h-4 w-4" />
           </DialogPrimitive.Close>
-        </DialogPrimitive.Content>
+        </DialogFrame>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );

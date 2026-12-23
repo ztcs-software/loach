@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { keepOpenOnTitleBar } from "@/components/ui/dialog";
+import { DialogFrame, keepOpenOnTitleBar } from "@/components/ui/dialog";
 import { Download, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { saveBinaryToFile } from "@/lib/tauri";
@@ -57,7 +57,7 @@ export function ImagePreview({ open, onOpenChange, data, mime, name }: ImagePrev
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-x-0 bottom-0 top-9 z-[95] bg-black/75 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-        <DialogPrimitive.Content
+        <DialogFrame
           aria-describedby={undefined}
           onPointerDownOutside={keepOpenOnTitleBar}
           onClick={(e) => {
@@ -99,7 +99,7 @@ export function ImagePreview({ open, onOpenChange, data, mime, name }: ImagePrev
           >
             <X className="h-4 w-4" />
           </DialogPrimitive.Close>
-        </DialogPrimitive.Content>
+        </DialogFrame>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );
