@@ -46,8 +46,6 @@ pub struct Progress {
     pub file: String,
     #[serde(default)]
     pub bytes_downloaded: u64,
-    #[serde(default)]
-    pub bytes_total: u64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -115,8 +113,6 @@ pub struct ModelEntry {
     pub recipe: Option<String>,
     #[serde(default)]
     pub checkpoint: Option<String>,
-    #[serde(default)]
-    pub suggested: bool,
     /// Registered by a pull from Hugging Face (`user.<name>`), not one of
     /// the catalog's.
     #[serde(default)]
@@ -662,7 +658,7 @@ mod tests {
         );
         assert_eq!(
             p,
-            Some(DownloadEvent::Progress(Progress { file: "llama.zip".into(), bytes_downloaded: 512, bytes_total: 1024 }))
+            Some(DownloadEvent::Progress(Progress { file: "llama.zip".into(), bytes_downloaded: 512 }))
         );
         assert_eq!(parse_download_frame("event: complete\ndata: {\"percent\": 100}"), Some(DownloadEvent::Complete));
         assert_eq!(

@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from "vitest";
 import { DEFAULT_PARAMS } from "@/types";
-import { defaultNumCtx, modelContextLength, parseModelParameters } from "./modelParams";
+import { defaultNumCtx, parseModelParameters } from "./modelParams";
 
 describe("parseModelParameters", () => {
   it("maps the keys it knows and drops the rest", () => {
@@ -46,22 +46,5 @@ describe("defaultNumCtx", () => {
     for (const bad of [NaN, 0, -1, 4096.5, 2 ** 32, "32768", undefined]) {
       expect(defaultNumCtx(bad)).toBe(DEFAULT_PARAMS.num_ctx);
     }
-  });
-});
-
-describe("modelContextLength", () => {
-  it("reads the architecture's context_length from model_info", () => {
-    const info = {
-      "general.architecture": "gemma4",
-      "gemma4.context_length": 131072,
-      "gemma4.embedding_length": 2560,
-    };
-    expect(modelContextLength(info)).toBe(131072);
-  });
-
-  it("is undefined when model_info doesn't say", () => {
-    expect(modelContextLength(null)).toBeUndefined();
-    expect(modelContextLength({ "llama.context_length": 8192 })).toBeUndefined();
-    expect(modelContextLength({ "general.architecture": "llama", "llama.context_length": "8192" })).toBeUndefined();
   });
 });

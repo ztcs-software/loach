@@ -65,8 +65,6 @@
     --glass-tint: 255 255 255;
     --glass-surface-a: 0.62;
     --glass-surface-b: 0.42;
-    --glass-border-a: 0.10;
-    --glass-border-b: 0.20;
     --glass-highlight: 0.90;
     --glass-shadow: 0 20px 60px -22px rgba(24, 18, 44, 0.22);
     --prompt-glow: 0 10px 40px -8px rgba(255, 110, 50, 0.18);
@@ -161,8 +159,6 @@
     --glass-tint: 255 255 255;
     --glass-surface-a: 0.09;
     --glass-surface-b: 0.04;
-    --glass-border-a: 0.12;
-    --glass-border-b: 0.22;
     --glass-highlight: 0.14;
     --glass-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.70);
     --prompt-glow: 0 10px 40px -8px rgba(255, 110, 50, 0.28);

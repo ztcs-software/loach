@@ -37,6 +37,21 @@ export function leaveField() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
 
+/** Notes what has the keyboard as a dialog opens, for `DialogContent` to give
+ *  it back. Rendered inside the content, so it looks before a field in there
+ *  takes the focus. */
+function NoteFocus({ cameFrom }: { cameFrom: React.RefObject<Element | null> }) {
+  React.useState(() => {
+    let el = document.activeElement;
+    // A menu's item is gone by the time the dialog closes; the button that
+    // opened the menu isn't.
+    for (let menu; (menu = el?.closest("[role=menu]")); )
+      el = document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
+    cameFrom.current = el;
+  });
+  return null;
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
@@ -44,35 +59,48 @@ const DialogContent = React.forwardRef<
      *  (e.g. mid-install), where a visible-but-inert X is a lie. */
     hideClose?: boolean;
   }
->(({ className, children, hideClose, onPointerDownOutside, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "glass-panel fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl p-6 text-foreground",
-        className,
-      )}
-      onPointerDownOutside={(e) => {
-        keepOpenOnTitleBar(e);
-        onPointerDownOutside?.(e);
-      }}
-      {...props}
-    >
-      {children}
-      {/* `hideClose` is for dialogs that refuse dismissal outright — leaving
-          a clickable X that silently does nothing is worse than no X. */}
-      {!hideClose && (
-        <DialogPrimitive.Close
-          className="absolute right-4 top-4 rounded-full p-1.5 text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
-        >
-          <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
-        </DialogPrimitive.Close>
-      )}
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+>(({ className, children, hideClose, onPointerDownOutside, ...props }, ref) => {
+  const cameFrom = React.useRef<Element | null>(null);
+  return (
+    <DialogPortal>
+      <DialogOverlay />
+      <DialogPrimitive.Content
+        ref={ref}
+        className={cn(
+          "glass-panel fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl p-6 text-foreground",
+          className,
+        )}
+        onPointerDownOutside={(e) => {
+          keepOpenOnTitleBar(e);
+          onPointerDownOutside?.(e);
+        }}
+        // Radix gives the keyboard back only to a `DialogTrigger`, and no dialog
+        // here has one: it was left on the page, outside a dialog still open
+        // underneath. Unless something else has taken it by now.
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (document.activeElement === document.body && cameFrom.current instanceof HTMLElement) {
+            cameFrom.current.focus({ preventScroll: true });
+          }
+        }}
+        {...props}
+      >
+        <NoteFocus cameFrom={cameFrom} />
+        {children}
+        {/* `hideClose` is for dialogs that refuse dismissal outright — leaving
+            a clickable X that silently does nothing is worse than no X. */}
+        {!hideClose && (
+          <DialogPrimitive.Close
+            className="absolute right-4 top-4 rounded-full p-1.5 text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+          >
+            <X className="h-4 w-4" />
+            <span className="sr-only">Close</span>
+          </DialogPrimitive.Close>
+        )}
+      </DialogPrimitive.Content>
+    </DialogPortal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (

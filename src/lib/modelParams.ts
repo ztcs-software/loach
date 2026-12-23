@@ -37,18 +37,6 @@ export function isU32(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff;
 }
 
-/** The context window a model was trained for, from `/api/show`'s
- *  `model_info` (`<general.architecture>.context_length`, e.g.
- *  `gemma4.context_length`); undefined when it doesn't say. */
-export function modelContextLength(
-  info: Record<string, unknown> | null | undefined,
-): number | undefined {
-  const arch = info?.["general.architecture"];
-  if (typeof arch !== "string") return undefined;
-  const n = info?.[`${arch}.context_length`];
-  return isU32(n) && n > 0 ? n : undefined;
-}
-
 /** The window a chat gets when nothing above the app default sets one:
  *  Settings' default context length (`setting`; `DEFAULT_PARAMS.num_ctx`
  *  when that isn't a usable window), capped at the model's maximum when known — a default

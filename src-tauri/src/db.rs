@@ -22,9 +22,10 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// How long a connection waits for a competing writer before returning
-/// SQLITE_BUSY. Nothing prevents a second Loach process opening the same
-/// file, and SQLite defaults to no busy handler at all — so without this a
-/// concurrent write fails instantly, which at boot means `migrate()` errors
+/// SQLITE_BUSY. A second Loach exits at once (the single-instance plugin), but
+/// another program can have the file open, and SQLite defaults to no busy
+/// handler at all — so without this a write that meets its lock fails
+/// instantly, which at boot means `migrate()` errors
 /// into the fatal-setup dialog over a collision that would have cleared in
 /// milliseconds.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -919,9 +920,8 @@ impl Database {
         // opens its first connection.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        // SQLite's default busy handler is *none*: a second Loach process
-        // (nothing stops one — there's no single-instance plugin) writing
-        // concurrently gets SQLITE_BUSY instantly rather than waiting. At
+        // SQLite's default busy handler is *none*: a write that meets another
+        // program's lock gets SQLITE_BUSY instantly rather than waiting. At
         // boot that surfaces as the fatal "migration failed" dialog for what
         // is really a transient collision.
         conn.busy_timeout(BUSY_TIMEOUT)?;

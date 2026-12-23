@@ -101,11 +101,10 @@ export function PersonaChip({
   );
 }
 
-/** A skill loaded in this chat (`/skill`, or the model's `activate_skill`).
- *  Config, not payload: its instructions go with every message until the
+/** A skill loaded in this chat (`/skill`, or the model's `activate_skill`), or
+ *  — `agent` — one its agent preloads, which only the agent's editor can take
+ *  away. Config, not payload: its instructions go with every message until the
  *  chip is removed. */
-/** A skill loaded in the chat, or — `agent` — one its agent preloads,
- *  which only the agent's editor can take away. */
 export function SkillChip({ name, agent, onRemove }: { name: string; agent?: string; onRemove?: () => void }) {
   return (
     <div

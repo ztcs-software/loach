@@ -1,7 +1,7 @@
 //! Speculative model warming at application startup.
 //!
 //! When the user has enabled "preload default model" in settings, the
-//! frontend would normally fire [`crate::commands::ollama_preload_model`]
+//! frontend would normally fire [`crate::commands::model_preload`]
 //! only after the JS bundle parses, React mounts, the security probe
 //! resolves, the settings + chats stores hydrate, and the IPC round-trip
 //! lands. On a cold launch that easily stacks 1–3 s of user-visible
