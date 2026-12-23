@@ -29,11 +29,14 @@ export function ToastHost() {
 
   // Mounted with nothing in it too: an open dialog hides the rest of the app
   // from screen readers, except live regions that were there before it.
+  //
+  // Raised above a composer docked at the bottom: in a small window its Send
+  // and Stop button is in this corner too.
   return (
     <div
       data-toasts
       aria-live="polite"
-      className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col items-end gap-2"
+      className="pointer-events-none fixed bottom-4 right-4 z-[100] flex flex-col items-end gap-2 [body:has([data-docked-composer])_&]:bottom-40"
     >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} onDismiss={() => dismiss(t.id)} />
@@ -63,7 +66,9 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
           resume(toast.id, "focus");
       }}
       className={cn(
-        "pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 text-sm shadow-lg backdrop-blur-md",
+        // Near-solid under the tint: a chip can sit over anything, a page
+        // preview with a white background included.
+        "pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-2xl border bg-popover/95 bg-gradient-to-b px-3.5 py-2.5 text-sm shadow-lg backdrop-blur-md",
         "animate-in slide-in-from-bottom-2 fade-in duration-200",
         // Both tinted variants pair a light-mode-readable tone with the
         // original bright one under `dark:`. They previously carried only
@@ -73,11 +78,11 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
         // foreground` was the wrong token for the error case either way:
         // it's the on-solid-destructive colour, not an on-tint one.
         isMemory &&
-          "border-indigo-400/30 bg-indigo-500/15 text-indigo-700 dark:text-indigo-100",
+          "border-indigo-400/30 from-indigo-500/15 to-indigo-500/15 text-indigo-700 dark:text-indigo-100",
         isError &&
-          "border-destructive/40 bg-destructive/15 text-red-700 dark:text-red-200",
+          "border-destructive/40 from-destructive/15 to-destructive/15 text-red-700 dark:text-red-200",
         !isMemory && !isError &&
-          "border-foreground/15 bg-foreground/[0.06] text-foreground/90",
+          "border-foreground/15 from-foreground/[0.06] to-foreground/[0.06] text-foreground/90",
       )}
     >
       {isMemory && (

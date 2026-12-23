@@ -589,7 +589,7 @@ function ArenaComposer() {
       : "Ask both sides…";
 
   return (
-    <div className="relative px-4 pb-5 pt-3">
+    <div data-docked-composer className="relative px-4 pb-5 pt-3">
       <div className="mx-auto w-full max-w-3xl">
         {(attachments.length > 0 || reading.length > 0) && (
           <div className="mb-3 flex flex-wrap items-center gap-2">

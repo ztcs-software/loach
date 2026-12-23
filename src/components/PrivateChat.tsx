@@ -1135,7 +1135,7 @@ function PrivateChatComposer() {
     // Outer padding matches the regular ChatInput's non-centered mode
     // (`px-4 pb-5 pt-3`) so the composer sits at the same offset from the
     // panel edge as it does in a normal chat.
-    <div className="relative px-4 pb-5 pt-3">
+    <div data-docked-composer className="relative px-4 pb-5 pt-3">
       <div className="mx-auto w-full max-w-3xl">
         {(attachments.length > 0 || reading.length > 0 || activePersona || activeTone) && (
           <div className="mb-3 flex flex-wrap items-center gap-2">

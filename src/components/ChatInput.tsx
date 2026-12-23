@@ -1326,6 +1326,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
 
   return (
     <div
+      data-docked-composer={!centered || undefined}
       className={cn(
         "relative",
         !fill && "px-4",
