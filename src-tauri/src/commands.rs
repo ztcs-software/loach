@@ -4514,6 +4514,66 @@ pub async fn routines_reconcile(state: State<'_, AppState>) -> Result<usize, Str
     state.db.reconcile_routine_runs(chrono::Utc::now().timestamp_millis()).map_err(err)
 }
 
+// ---------- writer ----------
+//
+// The documents of the Writer page and their earlier versions
+// (`db::documents`). The page saves as the user types.
+
+#[tauri::command]
+pub async fn documents_list(state: State<'_, AppState>) -> Result<Vec<crate::db::documents::DocumentMeta>, String> {
+    state.db.list_documents().map_err(err)
+}
+
+#[tauri::command]
+pub async fn document_get(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<crate::db::documents::Document>, String> {
+    state.db.get_document(&id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn document_create(
+    state: State<'_, AppState>,
+    title: String,
+    content: String,
+    language: String,
+) -> Result<crate::db::documents::DocumentMeta, String> {
+    state.db.create_document(&title, content, language, chrono::Utc::now().timestamp_millis()).map_err(err)
+}
+
+/// Save what `patch` holds of a document. `keep` keeps the text it replaces
+/// as a version whatever its age. `None` when the document no longer exists.
+#[tauri::command]
+pub async fn document_update(
+    state: State<'_, AppState>,
+    id: String,
+    patch: crate::db::documents::DocumentPatch,
+    keep: Option<crate::db::documents::KeepVersion>,
+) -> Result<Option<crate::db::documents::DocumentMeta>, String> {
+    state.db.update_document(&id, patch, keep, chrono::Utc::now().timestamp_millis()).map_err(err)
+}
+
+#[tauri::command]
+pub async fn document_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_document(&id).map_err(err)
+}
+
+/// A document's earlier versions, newest first, without their text.
+#[tauri::command]
+pub async fn document_versions(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<crate::db::documents::DocumentVersion>, String> {
+    state.db.document_versions(&id).map_err(err)
+}
+
+/// The text of one version.
+#[tauri::command]
+pub async fn document_version_get(state: State<'_, AppState>, version_id: String) -> Result<Option<String>, String> {
+    state.db.document_version(&version_id).map_err(err)
+}
+
 // ---------- library ----------
 //
 // Items (texts, files, links) stored once and linked into Spaces and chats.

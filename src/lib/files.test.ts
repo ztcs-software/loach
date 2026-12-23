@@ -8,6 +8,7 @@ import type { Attachment } from "@/types";
 import {
   decodeTextBytes,
   endsWithCutNote,
+  withoutCutNote,
   fileToAttachment,
   hasReadableText,
   inlineTextAttachments,
@@ -145,6 +146,8 @@ describe("endsWithCutNote", () => {
     const docx = "x\n\n[…document truncated at 200,000 chars of 310,512 total. Ask the user for specific later sections if you need them.]";
     expect([pdf, docx].map(endsWithCutNote)).toEqual([true, true]);
     expect(["", "whole", `${pdf}\nmore`, "see [1]"].map(endsWithCutNote)).toEqual([false, false, false, false]);
+    expect(withoutCutNote(`${"x".repeat(500)}${pdf.slice(pdf.indexOf("\n\n["))}`)).toBe("x".repeat(500));
+    expect(["", "whole", "see [1]"].map(withoutCutNote)).toEqual(["", "whole", "see [1]"]);
   });
 });
 

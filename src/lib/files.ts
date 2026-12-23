@@ -311,11 +311,18 @@ async function extractPdfText(buf: ArrayBuffer): Promise<ExtractionResult> {
   return { text, truncated };
 }
 
+const CUT_NOTE = /\n\n\[…(document|file) truncated[^\]]*\]$/;
+
 /** Whether `text` ends with the note left where a file was cut on reading it
  *  (here, for a Word file and for a text file): a Space's upload keeps no
  *  other sign of that. */
 export function endsWithCutNote(text: string): boolean {
-  return /\n\n\[…(document|file) truncated[^\]]*\]$/.test(text.slice(-400));
+  return CUT_NOTE.test(text.slice(-400));
+}
+
+/** `text` without that note, which is written for a model. */
+export function withoutCutNote(text: string): string {
+  return text.slice(0, -400) + text.slice(-400).replace(CUT_NOTE, "");
 }
 
 async function extractDocxText(buf: ArrayBuffer): Promise<ExtractionResult> {

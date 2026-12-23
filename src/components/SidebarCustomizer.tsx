@@ -10,6 +10,7 @@ import {
   Layers,
   Library,
   MessagesSquare,
+  PenLine,
   SquareTerminal,
   Swords,
   type LucideIcon,
@@ -36,6 +37,7 @@ export const NAV_ITEMS: Record<NavId, { label: string; icon: LucideIcon; section
   models: { label: "Models", icon: Cpu, section: "models" },
   snippets: { label: "Snippets", icon: SquareTerminal, section: "snippets" },
   arena: { label: "Arena", icon: Swords, section: "arena" },
+  writer: { label: "Writer", icon: PenLine, section: "writer" },
   routines: { label: "Routines", icon: CalendarClock, section: "routines" },
   archive: { label: "Archive", icon: Archive },
 };

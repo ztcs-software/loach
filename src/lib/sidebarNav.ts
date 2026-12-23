@@ -5,10 +5,10 @@
  * localStorage, as the sidebar's other layout state is.
  */
 
-export type NavId = "agents" | "spaces" | "library" | "models" | "snippets" | "arena" | "routines" | "archive";
+export type NavId = "agents" | "spaces" | "library" | "models" | "snippets" | "arena" | "writer" | "routines" | "archive";
 
 /** Every entry that can be moved, in the default order. */
-export const NAV_IDS: readonly NavId[] = ["agents", "spaces", "library", "models", "snippets", "arena", "routines", "archive"];
+export const NAV_IDS: readonly NavId[] = ["agents", "spaces", "library", "models", "snippets", "arena", "writer", "routines", "archive"];
 
 export interface NavLayout {
   /** Every entry, once each, in display order: the rail shows the ones not
@@ -18,7 +18,7 @@ export interface NavLayout {
   more: NavId[];
 }
 
-export const DEFAULT_NAV_LAYOUT: NavLayout = { order: [...NAV_IDS], more: ["snippets", "arena", "routines", "archive"] };
+export const DEFAULT_NAV_LAYOUT: NavLayout = { order: [...NAV_IDS], more: ["snippets", "arena", "writer", "routines", "archive"] };
 
 export const NAV_LAYOUT_KEY = "loach:sidebar-layout";
 

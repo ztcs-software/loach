@@ -44,9 +44,11 @@ window.addEventListener("contextmenu", (e) => {
 // still gets it and opens the in-chat finder where its gates allow — where
 // they don't (Private Chat, a dialog, the lock screen) the toolbar opened.
 // Through `primaryMod`: on macOS Ctrl+F belongs to the text field.
+// Writer's editor has a find of its own on all of these keys.
 window.addEventListener(
   "keydown",
   (e) => {
+    if ((e.target as Element | null)?.closest?.(".cm-editor")) return;
     const k = e.key.toLowerCase();
     if (((e.ctrlKey || e.metaKey) && k === "g") || e.key === "F3") {
       e.preventDefault();

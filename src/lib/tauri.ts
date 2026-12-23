@@ -65,6 +65,10 @@ import type {
   StreamEvent,
   SystemInfo,
   WorkspaceInstructions,
+  WriterDocument,
+  WriterDocumentMeta,
+  WriterDocumentPatch,
+  WriterVersion,
 } from "@/types";
 
 /** `value` with half of a cut emoji (a lone surrogate) in any of its strings
@@ -648,6 +652,55 @@ export function finishRoutineRun(
 export function reconcileRoutines(): Promise<number> {
   if (!isTauri) return notInTauri(0);
   return invoke("routines_reconcile");
+}
+
+// ------------ writer ------------
+
+/** Writer's documents without their text, the last one written in first. */
+export function listDocuments(): Promise<WriterDocumentMeta[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("documents_list");
+}
+
+/** A document with its text, or null once it's deleted. */
+export function getDocument(id: string): Promise<WriterDocument | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("document_get", { id });
+}
+
+export function createDocument(args: { title: string; content: string; language: string }): Promise<WriterDocumentMeta> {
+  if (!isTauri) return Promise.reject(new Error("Writer saves documents only in the Loach app."));
+  return invoke("document_create", args);
+}
+
+/** Save what `patch` holds of a document. The text it replaces is kept as a
+ *  version every ten minutes, and always with `keep`. Resolves to null when
+ *  the document no longer exists. */
+export function updateDocument(
+  id: string,
+  patch: WriterDocumentPatch,
+  keep?: "ai" | "restore",
+): Promise<WriterDocumentMeta | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("document_update", { id, patch, keep: keep ?? null });
+}
+
+/** Delete a document and its versions. */
+export function deleteDocument(id: string): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("document_delete", { id });
+}
+
+/** A document's earlier versions, newest first. */
+export function listDocumentVersions(id: string): Promise<WriterVersion[]> {
+  if (!isTauri) return notInTauri([]);
+  return invoke("document_versions", { id });
+}
+
+/** The text of one version, or null once it's gone. */
+export function getDocumentVersion(versionId: string): Promise<string | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke("document_version_get", { versionId });
 }
 
 // ------------ messages ------------

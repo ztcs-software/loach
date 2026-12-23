@@ -137,6 +137,11 @@ export function StorageTile() {
                     bytes={stats.library_bytes}
                   />
                   <StorageLine
+                    label="Writer"
+                    detail={`${count(stats.documents)} document${stats.documents === 1 ? "" : "s"} · earlier versions`}
+                    bytes={stats.document_bytes}
+                  />
+                  <StorageLine
                     label="Other"
                     detail={`${count(stats.snippets)} snippet${stats.snippets === 1 ? "" : "s"} · ${count(stats.mcp_servers)} MCP server${stats.mcp_servers === 1 ? "" : "s"} · settings`}
                     bytes={stats.other_bytes}

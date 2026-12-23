@@ -22,12 +22,14 @@ import { useEffect, useRef, useState } from "react";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useToastStore } from "@/stores/toastStore";
+import { holdWriter, saveWriter } from "@/stores/writerStore";
 
 type BusyKind = "export" | "import" | "archive-all" | null;
 
 /** Before the data is erased or replaced, hold what would add to it: the
  *  memory extractor (left running, a fact extracted from an erased chat was
- *  saved into the emptied database), and the chat queue, so no reply starts.
+ *  saved into the emptied database), Writer's autosave, and the chat queue,
+ *  so no reply starts.
  *  A reply already streaming runs on until the backend stops it
  *  (`cancel_chats`), once the credentials and the file have passed — stopped
  *  here, a wrong PIN or a closed file picker cut it off for nothing — and
@@ -36,9 +38,11 @@ type BusyKind = "export" | "import" | "archive-all" | null;
  *  off. (Private Chat, the queue's other holder, can't open over Settings.) */
 function holdWritersForReplace(): () => void {
   const resumeMemory = haltMemoryExtraction();
+  const resumeWriter = holdWriter();
   useChatStore.getState().setQueueHeld(true);
   return () => {
     resumeMemory();
+    resumeWriter();
     useChatStore.getState().setQueueHeld(false);
   };
 }
@@ -141,6 +145,7 @@ export function DataPanel() {
     }
     setBusy("export");
     try {
+      await saveWriter();
       // Backend owns the dialog, the snapshot and the write — the export
       // never passes through here.
       const path = await exportDataToFile();
@@ -242,7 +247,7 @@ export function DataPanel() {
         <DataRow
           icon={<Download className="h-4 w-4" />}
           title="Export data"
-          description="Save a full database dump (including chats, spaces, your Library, memories, snippets, agents, routines and settings) to a JSON file. The file isn't encrypted: anyone with it can read your chats, even with the app lock on."
+          description="Save a full database dump (including chats, spaces, your Library, memories, snippets, agents, routines, Writer documents and settings) to a JSON file. The file isn't encrypted: anyone with it can read your chats, even with the app lock on."
           action={
             <Button
               variant="outline"
@@ -429,6 +434,7 @@ function formatImportSummary(s: ImportStats): string {
   if (s.snippets) parts.push(`${s.snippets} snippet${s.snippets === 1 ? "" : "s"}`);
   if (s.agents) parts.push(`${s.agents} agent${s.agents === 1 ? "" : "s"}`);
   if (s.routines) parts.push(`${s.routines} routine${s.routines === 1 ? "" : "s"}`);
+  if (s.documents) parts.push(`${s.documents} document${s.documents === 1 ? "" : "s"}`);
   if (s.library_items)
     parts.push(`${s.library_items} Library item${s.library_items === 1 ? "" : "s"}`);
   if (s.library_datasets)
@@ -531,7 +537,7 @@ function EraseDialog({
     try {
       if (mode === "user-data") {
         await wipeUserData(auth);
-        onDone("All chats, Spaces, Library items, memories, snippets, agents, routines, and MCP servers deleted. Reloading…");
+        onDone("All chats, Spaces, Library items, memories, snippets, agents, routines, Writer documents, and MCP servers deleted. Reloading…");
       } else {
         const notRemoved = await factoryReset(auth);
         // This device's own state too — per-model Thinking defaults, layout,
@@ -608,7 +614,8 @@ function EraseDialog({
                 Delete all <strong>chats</strong>, <strong>spaces</strong>, your{" "}
                 <strong>Library</strong> (texts, files, links and datasets),{" "}
                 <strong>global memories</strong>, <strong>snippets</strong>,{" "}
-                <strong>agents</strong>, <strong>routines</strong>, and{" "}
+                <strong>agents</strong>, <strong>routines</strong>,{" "}
+                <strong>Writer documents</strong>, and{" "}
                 <strong>MCP servers</strong>.
                 Keeps your settings (theme, provider URLs, system prompt) and
                 your stored API keys.
@@ -891,8 +898,9 @@ function ImportConfirm({
           <DialogDescription className="mt-1.5">
             Importing will replace ALL chats, Spaces, your Library (texts,
             files, links and datasets), memories, snippets, agents, routines,
-            MCP servers, and settings with the contents of the file you select next — a backup
-            made before the Library existed leaves it empty. Your stored
+            Writer documents, MCP servers, and settings with the contents of
+            the file you select next — a backup made before the Library or
+            Writer existed leaves them empty. Your stored
             API keys aren't touched. MCP servers come back without
             their sign-in headers and environment variables, which a backup
             doesn't carry. A routine this computer doesn't already have on comes

@@ -22,6 +22,7 @@ const stats = (fields: Partial<ImportStats>): ImportStats => ({
   library_datasets: 0,
   agents: 0,
   routines: 0,
+  documents: 0,
   left_out: 0,
   mcp_disabled: [],
   mcp_renamed: [],

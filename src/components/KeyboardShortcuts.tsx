@@ -67,6 +67,12 @@ export function KeyboardShortcuts() {
       // skip it here so we don't fight that handler for `preventDefault`.
       if (spec.action === "global-search") return;
 
+      // Nor the keys Writer's editor has a use of its own for: Ctrl+F finds
+      // in the document, and Ctrl+/ comments out a line of code.
+      const editor = (e.target as Element | null)?.closest?.(".cm-editor");
+      if (editor && spec.action === "find-in-chat") return;
+      if (editor?.querySelector("[data-code]") && spec.action === "show-shortcuts") return;
+
       // Gate. Read store state directly inside the handler so we never get
       // stale snapshots and don't have to re-bind the listener on every
       // gate-state change.
@@ -121,7 +127,7 @@ export function KeyboardShortcuts() {
           // No-op when no chat is open — the in-chat finder requires
           // messages to search. Mirrors the ChatHeader menu's behaviour.
           const chat = useChatStore.getState();
-          if (!chat.activeSessionId) return;
+          if (!chat.activeSessionId || !chatOnScreen()) return;
           window.dispatchEvent(new CustomEvent("loach:open-chat-search"));
           return;
         }

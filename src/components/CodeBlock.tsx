@@ -5,7 +5,6 @@ import {
   isHtmlLanguage,
   type CanvasView,
 } from "@/stores/canvasStore";
-import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { useMarkdownSource } from "./markdownSource";
 import { useToastStore } from "@/stores/toastStore";
 import { saveCodeToFile, defaultFilename } from "@/lib/codeExport";
@@ -49,11 +48,10 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
   const [copied, setCopied] = useState(false);
   const openCanvas = useCanvasStore((s) => s.open);
   const openCanvasLive = useCanvasStore((s) => s.openLive);
-  // Private Chat renders replies through this same block, but the canvas
-  // belongs to the regular window and outlives the overlay: a private
-  // snippet (or a running HTML preview) opened there would still be on
-  // screen after Private Chat closes. Offer no canvas while it's open.
-  const privateChatOpen = usePrivateChatStore((s) => s.open);
+  // The canvas is offered only in a chat's messages, which have a source: it
+  // opens beside the chat and nowhere else. In Arena or a Writer preview the
+  // button did nothing, and a snippet (or a running HTML preview) opened in
+  // Private Chat would still be on screen after that closes.
   const source = useMarkdownSource();
 
   const lineCount = useMemo(() => {
@@ -125,7 +123,7 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
           {language || "text"}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">
-          {!privateChatOpen && isHtmlLanguage(language) && (
+          {source && isHtmlLanguage(language) && (
             <ToolbarButton
               onClick={() => onOpenCanvas("preview")}
               label="Preview in canvas"
@@ -134,7 +132,7 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
               Preview
             </ToolbarButton>
           )}
-          {!privateChatOpen && (
+          {source && (
             <ToolbarButton
               onClick={() => onOpenCanvas()}
               label="Open in canvas"

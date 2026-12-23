@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { engineStop, isTauri, updaterSupported } from "@/lib/tauri";
+import { saveWriter } from "@/stores/writerStore";
 
 export interface UpdateInfo {
   version: string;
@@ -114,6 +115,8 @@ export async function installPendingUpdate(info: UpdateInfo): Promise<void> {
     // relaunch or the exit hook could. Not running, it's a no-op; a refusal
     // (mid-install, say) doesn't hold the update up.
     await engineStop().catch(() => undefined);
+    // What was typed in Writer while the update downloaded.
+    await saveWriter();
     await pendingUpdate.install();
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();

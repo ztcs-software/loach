@@ -13,6 +13,7 @@ import { DEFAULT_PROFILE_ID, keepUnlockedThroughReload, setActiveProfileId } fro
 import { replyWritesDone, useChatStore } from "@/stores/chatStore";
 import { holdLibraryItems } from "@/stores/libraryStore";
 import { useSecurityStore } from "@/stores/securityStore";
+import { holdWriter, saveWriter } from "@/stores/writerStore";
 
 /**
  * Profiles: separate sets of everything Loach keeps — chats, Spaces,
@@ -66,10 +67,13 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
 
   switchTo: async (id) => {
     if (id === get().activeId) return;
+    // The reload takes what Writer couldn't save.
+    if (!(await saveWriter())) throw new Error("A document in Writer couldn't be saved. Copy its text elsewhere first.");
     // As before a restore: nothing more of this profile's is written — no
     // memory extraction, no queued send, no file of an upload — into the
     // database being swapped.
     const resumeMemory = haltMemoryExtraction();
+    const resumeWriter = holdWriter();
     useChatStore.getState().setQueueHeld(true);
     const resumeLibrary = await holdLibraryItems();
     try {
@@ -81,6 +85,7 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       await profileSwitch(id);
     } catch (e) {
       resumeMemory();
+      resumeWriter();
       resumeLibrary();
       useChatStore.getState().setQueueHeld(false);
       throw e;

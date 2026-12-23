@@ -45,6 +45,9 @@ const ModelsLibrary = lazy(() =>
 const ArenaView = lazy(() =>
   import("@/components/ArenaView").then((m) => ({ default: m.ArenaView })),
 );
+const WriterView = lazy(() =>
+  import("@/components/WriterView").then((m) => ({ default: m.WriterView })),
+);
 const RoutinesView = lazy(() =>
   import("@/components/RoutinesView").then((m) => ({ default: m.RoutinesView })),
 );
@@ -73,6 +76,7 @@ function warmLazyChunks() {
   void import("@/components/ModelSettingsView");
   void import("@/components/ModelsLibrary");
   void import("@/components/ArenaView");
+  void import("@/components/WriterView");
   void import("@/components/RoutinesView");
   void import("@/components/Onboarding");
   void import("@/components/CodeCanvas");
@@ -628,6 +632,12 @@ export default function App() {
             <ErrorBoundary key="arena" name="Arena">
               <Suspense fallback={<ViewLoading />}>
                 <ArenaView />
+              </Suspense>
+            </ErrorBoundary>
+          ) : sidebarTab === "writer" ? (
+            <ErrorBoundary key="writer" name="Writer">
+              <Suspense fallback={<ViewLoading />}>
+                <WriterView />
               </Suspense>
             </ErrorBoundary>
           ) : sidebarTab === "routines" ? (

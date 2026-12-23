@@ -1459,6 +1459,7 @@ export interface ImportStats {
   library_datasets: number;
   agents: number;
   routines: number;
+  documents: number;
   /** Rows of the file that weren't restored: damaged, or their chat, Space or
    *  other parent isn't in it. */
   left_out: number;
@@ -1497,13 +1498,57 @@ export interface StorageStats {
   snippets: number;
   mcp_servers: number;
   library_items: number;
+  documents: number;
 
   message_bytes: number;
   attachment_bytes: number;
   space_bytes: number;
   /** Library bodies plus the retrieval index (chunks + embeddings). */
   library_bytes: number;
+  /** Writer's documents and their earlier versions. */
+  document_bytes: number;
   other_bytes: number;
+}
+
+// ---------------------------------------------------------------------------
+// Writer
+// ---------------------------------------------------------------------------
+
+/** A document of the Writer page, with its text. See
+ *  `src-tauri/src/db/documents.rs`. */
+export interface WriterDocument {
+  id: string;
+  /** Empty until the user names it: `documentName` gives its first line. */
+  title: string;
+  content: string;
+  /** `"markdown"` for text, else the language of a code document. */
+  language: string;
+  instructions: string;
+  created_at: number;
+  /** When the text last changed; a new title doesn't count. */
+  updated_at: number;
+}
+
+/** A document as the list shows it. */
+export interface WriterDocumentMeta extends Omit<WriterDocument, "content" | "instructions"> {
+  /** The start of its text. */
+  excerpt: string;
+  words: number;
+  chars: number;
+  lines: number;
+}
+
+/** What a save changes; the rest stays. */
+export type WriterDocumentPatch = Partial<Pick<WriterDocument, "title" | "content" | "language">>;
+
+/** An earlier version of a document, without its text. */
+export interface WriterVersion {
+  id: string;
+  /** What it was kept before; `"time"` for a change while writing. */
+  reason: "ai" | "restore" | "time";
+  words: number;
+  /** When its text was last changed. */
+  saved_at: number;
 }
 
 // ---------------------------------------------------------------------------

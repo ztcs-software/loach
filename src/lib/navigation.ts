@@ -3,11 +3,18 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore, type SidebarTab } from "@/stores/uiStore";
+import { useWriterStore } from "@/stores/writerStore";
 
 /** Open a section on its own page: App prioritizes viewingSpaceId and
  *  viewingModel over sidebarTab, so those are cleared, and an open dataset
- *  too, so Library lands on its list the way Spaces lands on its grid. */
+ *  too, so Library lands on its list the way Spaces lands on its grid.
+ *  Writer comes back to the document left open, and goes to its list when
+ *  it's on screen already. */
 export function goToSection(tab: SidebarTab) {
+  const covered = useSpaceStore.getState().viewingSpaceId || useModelsStore.getState().viewingModel;
+  if (tab === "writer" && useUIStore.getState().sidebarTab === "writer" && !covered) {
+    useWriterStore.getState().close();
+  }
   useSpaceStore.getState().setViewingSpace(null);
   useModelsStore.getState().setViewingModel(null);
   useLibraryStore.getState().setViewingDataset(null);

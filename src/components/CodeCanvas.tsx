@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Download, Play, RotateCw, Square, X } from "lucide-react";
+import { Check, Copy, Download, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CodeView } from "./CodeView";
-import { HtmlPreview } from "./HtmlPreview";
+import { HtmlPreview, PreviewScripts } from "./HtmlPreview";
 import {
   useCanvasStore,
   clampCanvasWidth,
@@ -18,12 +18,6 @@ import { codeBlocks } from "@/lib/codeBlocks";
 import { openInVscode } from "@/lib/tauri";
 import { saveCodeToFile, defaultFilename } from "@/lib/codeExport";
 import { cn } from "@/lib/utils";
-
-/** WebKit (macOS, Linux) runs the preview frame on the app's own main
- *  thread, so a page that loops forever freezes all of Loach; WebView2 gives
- *  the cross-site frame a process of its own. Said in the Run tooltip. */
-const PREVIEW_SHARES_APP_THREAD =
-  typeof navigator !== "undefined" && !/Windows/i.test(navigator.userAgent);
 
 /**
  * Right-side code canvas — opens via "Open in canvas" on any inline
@@ -318,29 +312,11 @@ export function CodeCanvas() {
           </Tabs>
           {showPreview && (
             <div className="flex min-w-0 items-center gap-1">
-              <span
-                className="truncate text-xs text-foreground/45"
-                title="Previews run sandboxed and offline: scripts, stylesheets, images and fonts from the web don't load, and the page can't reach Loach or your files."
-              >
-                {runScripts ? "Offline sandbox" : "Offline sandbox · scripts off"}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setScriptsFor(runScripts ? null : displayCode)}
+              <PreviewScripts
+                running={runScripts}
+                onToggle={() => setScriptsFor(runScripts ? null : displayCode)}
                 disabled={bindingStreaming}
-                className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
-                title={
-                  runScripts
-                    ? "Show the page with its scripts off"
-                    : PREVIEW_SHARES_APP_THREAD
-                      ? "Run the page's scripts. The preview shares Loach's thread here, so a script that never stops freezes the app until you quit it."
-                      : "Run the page's scripts, still sandboxed and offline."
-                }
-              >
-                {runScripts ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                {runScripts ? "Stop scripts" : "Run scripts"}
-              </Button>
+              />
               <Button
                 variant="ghost"
                 size="sm"

@@ -84,7 +84,7 @@ export const SHORTCUTS: ShortcutSpec[] = [
   // Chat
   {
     action: "find-in-chat",
-    label: "Find in current chat",
+    label: "Find in current chat or document",
     group: "Chat",
     mod: true,
     keys: ["f"],

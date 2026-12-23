@@ -32,6 +32,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod documents;
 pub mod library;
 pub mod routines;
 
@@ -875,6 +876,7 @@ pub struct StorageStats {
     pub mcp_servers: i64,
     #[serde(default)]
     pub library_items: i64,
+    pub documents: i64,
 
     /// Logical text bytes, by area. These ignore page overhead and indexes,
     /// so they sum to less than `db_bytes`.
@@ -885,6 +887,8 @@ pub struct StorageStats {
     /// over Space sources (chunk text + embeddings).
     #[serde(default)]
     pub library_bytes: i64,
+    /// Writer's documents and their earlier versions.
+    pub document_bytes: i64,
     pub other_bytes: i64,
 }
 
@@ -1870,6 +1874,33 @@ impl Database {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN routine_id TEXT;")?;
         }
 
+        // Writer (2.0): documents, and the earlier versions kept of each
+        // (`db::documents`). A version's `saved_at` is when its text was
+        // written, `created_at` when it was kept.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS documents (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT '',
+                language TEXT NOT NULL DEFAULT 'markdown',
+                instructions TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS document_versions (
+                id TEXT PRIMARY KEY,
+                document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                content TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                saved_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_document_versions
+                ON document_versions(document_id, created_at DESC);
+            "#,
+        )?;
+
         Ok(())
     }
 
@@ -2769,6 +2800,7 @@ impl Database {
                 snippets: scalar("SELECT COUNT(*) FROM snippets")?,
                 mcp_servers: scalar("SELECT COUNT(*) FROM mcp_servers")?,
                 library_items: scalar("SELECT COUNT(*) FROM library_items")?,
+                documents: scalar("SELECT COUNT(*) FROM documents")?,
 
                 // The transcript as stored: the reply text plus its reasoning,
                 // tool-call records (results included) and per-turn metrics.
@@ -2801,6 +2833,8 @@ impl Database {
                     "SELECT COALESCE(SUM(LENGTH(CAST(text AS BLOB))
                                        + COALESCE(LENGTH(embedding), 0)), 0) FROM rag_chunks",
                 )?,
+                document_bytes: scalar("SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) FROM documents")?
+                    + scalar("SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) FROM document_versions")?,
                 // Everything else worth counting: prompt text, settings, and
                 // the per-chat metadata. Deliberately not exhaustive over
                 // every column — this is a rough "and the rest" figure, so a
@@ -4307,6 +4341,7 @@ impl Database {
                         r
                     })
                     .collect(),
+                documents: documents::all_documents(),
             },
         };
         serde_json::to_writer_pretty(out, &doc)?;
@@ -4365,6 +4400,8 @@ impl Database {
             DELETE FROM rag_chunks;
             DELETE FROM routine_runs;
             DELETE FROM routines;
+            DELETE FROM document_versions;
+            DELETE FROM documents;
             DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
@@ -4727,6 +4764,7 @@ impl Database {
         library::restore_library(&tx, d)?;
 
         let routines = routines::restore_routines(&tx, &d.routines, Utc::now(), &chrono::Local)?;
+        documents::restore_documents(&tx, &d.documents)?;
 
         let dropped = clear_dangling_refs(&tx)?;
         if dropped > 0 {
@@ -4760,6 +4798,7 @@ impl Database {
             library_datasets: restored("library_datasets", d.library_datasets.len())?,
             agents: restored("agents", d.agents.len())?,
             routines,
+            documents: restored("documents", d.documents.len())?,
             left_out,
             mcp_disabled: Vec::new(),
             mcp_renamed: Vec::new(),
@@ -4828,6 +4867,8 @@ impl Database {
             DELETE FROM rag_chunks;
             DELETE FROM routine_runs;
             DELETE FROM routines;
+            DELETE FROM document_versions;
+            DELETE FROM documents;
             DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
@@ -4943,6 +4984,8 @@ impl Database {
             DELETE FROM rag_chunks;
             DELETE FROM routine_runs;
             DELETE FROM routines;
+            DELETE FROM document_versions;
+            DELETE FROM documents;
             DELETE FROM agent_library_sources;
             DELETE FROM agents;
             DELETE FROM session_skills;
@@ -5037,9 +5080,10 @@ fn clear_dangling_refs(tx: &Connection) -> Result<usize> {
 /// agents, and is there for the same reason: a 1.7 build took a v2 export
 /// with agents in it, wiped everything and restored it without them. v4
 /// (2.0) moved the provider base URLs out of settings into
-/// `provider_connections`, and added model settings and routines: a 1.8 build
-/// would restore a v4 export with its providers back at the defaults, every
-/// connection but two unknown and no routines.
+/// `provider_connections`, and added model settings, routines and Writer's
+/// documents: a 1.8 build would restore a v4 export with its providers back at
+/// the defaults, every connection but two unknown, no routines and no
+/// documents.
 pub const SNAPSHOT_SCHEMA: &str = "loach/v4";
 
 /// Whether this build can restore an export tagged `schema`. Older exports
@@ -5138,6 +5182,7 @@ struct SnapshotDataOut {
     provider_connections: Vec<ProviderConnection>,
     model_settings: Vec<ModelSettings>,
     routines: Vec<routines::Routine>,
+    documents: Streamed<documents::Document>,
 }
 
 const ALL_MESSAGES_SQL: &str = "SELECT id, session_id, role, content, thinking, attachments_json, metrics_json, tool_calls_json, compacted_at, created_at, import_group, import_hidden, pinned_at
@@ -5256,6 +5301,10 @@ pub struct SnapshotData {
     /// predate them.
     #[serde(default)]
     pub routines: Vec<routines::Routine>,
+    /// Writer's documents, without their earlier versions. Empty on exports
+    /// that predate them.
+    #[serde(default)]
+    pub documents: Vec<documents::Document>,
 }
 
 /// Row-count breakdown returned after a successful import.
@@ -5277,6 +5326,7 @@ pub struct ImportStats {
     pub library_datasets: usize,
     pub agents: usize,
     pub routines: usize,
+    pub documents: usize,
     /// Rows of the file that weren't restored: damaged ones, and those whose
     /// chat, Space or other parent it doesn't carry.
     pub left_out: usize,
@@ -6847,6 +6897,9 @@ mod tests {
         let sp = db.create_space("s", "", "").expect("space");
         db.add_space_file(&sp.id, "f.txt", "text/plain", "text", "0123456789", 10, 0)
             .expect("file");
+        let doc = db.create_document("", "źdźbło".into(), "markdown".into(), 0).expect("document");
+        let patch = documents::DocumentPatch { content: Some("new".into()), ..Default::default() };
+        db.update_document(&doc.id, patch, None, 1).expect("save");
 
         let st = db.storage_stats().expect("stats");
         assert_eq!(st.sessions, 1);
@@ -6856,6 +6909,8 @@ mod tests {
         assert_eq!(st.message_bytes, ("źdźbło".len() + "ok".len() + "hmm{}[]".len()) as i64);
         assert_eq!(st.attachment_bytes, 7);
         assert_eq!(st.space_bytes, 10);
+        assert_eq!(st.documents, 1);
+        assert_eq!(st.document_bytes, ("źdźbło".len() + "new".len()) as i64, "its text and the version it replaced");
         // Session title + the two NULL-coalesced columns.
         assert_eq!(st.other_bytes, 1);
     }

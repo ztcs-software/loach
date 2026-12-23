@@ -8,8 +8,8 @@ import { createContext, useContext } from "react";
  * `lastBlockRaw` is the source text of the message's LAST fenced block (the
  * only one that grows mid-stream), taken verbatim — as a `CodeBlock`'s `raw`
  * is — so the two compare apples-to-apples.
- * Null context (the default) means "not inside a streamed message" — e.g. the
- * snippet preview — and `CodeBlock` falls back to a static snapshot.
+ * Null context (the default) means "not inside a chat's message" — e.g. the
+ * snippet preview — and `CodeBlock` offers no canvas.
  */
 export interface MarkdownSource {
   sessionId: string;

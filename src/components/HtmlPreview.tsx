@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Play, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { noteActivity } from "@/lib/autoLock";
 import { sandboxPreviewUrl } from "@/lib/tauri";
 import { useSecurityStore } from "@/stores/securityStore";
@@ -20,6 +22,44 @@ function isFrameMessage(data: unknown, type: string): boolean {
 function justUsed(frame: HTMLIFrameElement | null): boolean {
   const ua = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
   return ua ? ua.isActive : document.activeElement === frame;
+}
+
+/** WebKit (macOS, Linux) runs the preview frame on the app's own main
+ *  thread, so a page that loops forever freezes all of Loach; WebView2 gives
+ *  the cross-site frame a process of its own. Said in the Run tooltip. */
+const PREVIEW_SHARES_APP_THREAD =
+  typeof navigator !== "undefined" && !/Windows/i.test(navigator.userAgent);
+
+/** What an `HtmlPreview` runs in, and the button that lets its page's
+ *  scripts run or stops them. */
+export function PreviewScripts({ running, onToggle, disabled }: { running: boolean; onToggle: () => void; disabled?: boolean }) {
+  return (
+    <>
+      <span
+        className="truncate text-xs text-foreground/45"
+        title="Previews run sandboxed and offline: scripts, stylesheets, images and fonts from the web don't load, and the page can't reach Loach or your files."
+      >
+        {running ? "Offline sandbox" : "Offline sandbox · scripts off"}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onToggle}
+        disabled={disabled}
+        className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+        title={
+          running
+            ? "Show the page with its scripts off"
+            : PREVIEW_SHARES_APP_THREAD
+              ? "Run the page's scripts. The preview shares Loach's thread here, so a script that never stops freezes the app until you quit it."
+              : "Run the page's scripts, still sandboxed and offline."
+        }
+      >
+        {running ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+        {running ? "Stop scripts" : "Run scripts"}
+      </Button>
+    </>
+  );
 }
 
 /** Messages a second a page may send before it's taken for one flooding the

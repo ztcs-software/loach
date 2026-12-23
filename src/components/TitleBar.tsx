@@ -8,6 +8,8 @@ import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSecurityStore } from "@/stores/securityStore";
+import { saveWriter } from "@/stores/writerStore";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useSection } from "@/components/Sidebar";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
 import topBarLogo from "@/assets/loach-icon.png";
@@ -23,6 +25,7 @@ const SEARCH_SHORTCUT = formatShortcut(SHORTCUTS.find((s) => s.action === "globa
 const nativeControls = isTauri && IS_MAC;
 
 export function TitleBar() {
+  const { confirm } = useConfirm();
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
@@ -111,7 +114,23 @@ export function TitleBar() {
     await callWindow("minimize");
   };
   const toggleMax = () => callWindow("toggleMaximize");
-  const close = () => callWindow("close");
+  // Closing quits Loach at once, and what was typed in Writer a moment ago may
+  // not be saved yet.
+  const close = async () => {
+    const security = useSecurityStore.getState();
+    const locked = security.status.configured && !security.unlocked;
+    // The lock screen has no dialogs to ask with.
+    if (!(await saveWriter()) && !locked) {
+      const ok = await confirm({
+        title: "Close without saving?",
+        body: "A document in Writer couldn't be saved. Closing Loach loses its latest changes.",
+        confirmLabel: "Close anyway",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    await callWindow("close");
+  };
 
   // Open Private Chat. Per the "pause regular while private" decision, we
   // first cancel whichever regular chat (if any) is currently streaming so
