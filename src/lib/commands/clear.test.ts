@@ -24,6 +24,12 @@ vi.mock("@/lib/memory", async (importOriginal) => {
   return { ...actual, dropMemoryTurns };
 });
 
+const dropChatTitle = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/autoTitle", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/autoTitle")>();
+  return { ...actual, dropChatTitle };
+});
+
 import { dispatch } from "./dispatch";
 import { useChatStore } from "@/stores/chatStore";
 import { SUMMARY_END_TAG, SUMMARY_START_TAG } from "@/lib/contextUsage";
@@ -62,6 +68,7 @@ describe("/clear", () => {
     expect(useChatStore.getState().messages["chat-1"]).toEqual([]);
     // Turns still waiting for memory extraction go with the messages.
     expect(dropMemoryTurns).toHaveBeenCalledWith("chat-1");
+    expect(dropChatTitle).toHaveBeenCalledWith("chat-1");
   });
 
   it("leaves instructions without a summary alone", async () => {

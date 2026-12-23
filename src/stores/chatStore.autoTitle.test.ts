@@ -38,6 +38,7 @@ vi.mock("@/lib/memory", async (importOriginal) => {
 });
 
 import { cancelChatTitles, placeholderTitle } from "@/lib/autoTitle";
+import { useArenaStore } from "./arenaStore";
 import { useChatStore, __testing } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
 
@@ -121,6 +122,29 @@ describe("naming a chat after its first reply", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(mocks.extractMemories).not.toHaveBeenCalled();
     expect(get().sessions[0].title).toBe(placeholderTitle(FIRST));
+  });
+
+  it("waits for an Arena round to end", async () => {
+    chatTitled(placeholderTitle(FIRST));
+    useArenaStore.setState({ running: true });
+    await reply();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.streams).toHaveLength(1);
+    expect(mocks.extractMemories).not.toHaveBeenCalled();
+    useArenaStore.setState({ running: false });
+    await vi.waitFor(() => expect(mocks.streams).toHaveLength(2));
+  });
+
+  it("doesn't title a chat from the error its first message got", async () => {
+    chatTitled(placeholderTitle(FIRST));
+    const error = { id: "a1", session_id: "c1", role: "assistant", content: "_⚠ Couldn't reach Ollama_" } as Message;
+    const again = { id: "u2", session_id: "c1", role: "user", content: "Try again" } as Message;
+    useChatStore.setState({ messages: { c1: [userTurn, error, again] } });
+    await reply();
+    await vi.waitFor(() => expect(mocks.streams).toHaveLength(2));
+    const prompt = mocks.streams[1].request.messages[0].content;
+    expect(prompt).toContain("Slender loaches glide");
+    expect(prompt).not.toContain("Couldn't reach");
   });
 
   it("asks nothing for a chat the user named", async () => {

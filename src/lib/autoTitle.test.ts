@@ -47,6 +47,7 @@ vi.stubGlobal("window", {
 import {
   cancelChatTitles,
   cleanTitle,
+  dropChatTitle,
   nameChats,
   placeholderTitle,
   queueChatTitle,
@@ -198,6 +199,28 @@ describe("nameChats", () => {
 
     await expect(nameChats(host)).resolves.toBe(true);
     expect(titles.get("chat-1")).toBe("Haiku about Loaches");
+  });
+
+  it("forgets a cleared chat, waiting or being asked about, and no other", async () => {
+    queue();
+    dropChatTitle("chat-1");
+    await nameChats(host);
+    expect(mocks.requests).toHaveLength(0);
+
+    mocks.replies = [null, "Haiku about Loaches"];
+    titles.set("chat-2", PLACEHOLDER);
+    queue();
+    queue("chat-2");
+    const pass = nameChats(host);
+    await vi.waitFor(() => expect(mocks.streams).toHaveLength(1));
+    dropChatTitle("chat-1");
+    await pass;
+    await nameChats(host);
+    expect(mocks.requests).toHaveLength(2);
+    expect([...titles]).toEqual([
+      ["chat-1", PLACEHOLDER],
+      ["chat-2", "Haiku about Loaches"],
+    ]);
   });
 
   it("gives up on a chat after two answers that aren't titles", async () => {

@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     onEvent: (ev: unknown) => void;
   }>,
   finished: [] as Array<[string, string, string | undefined]>,
+  /** How many `finishRoutineRun` calls fail before one is recorded. */
+  finishFailures: 0,
   queueMemoryTurn: vi.fn(),
   queueChatTitle: vi.fn(),
 }));
@@ -29,6 +31,10 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
       });
     }),
     finishRoutineRun: vi.fn((runId: string, status: string, detail?: string) => {
+      if (mocks.finishFailures > 0) {
+        mocks.finishFailures--;
+        return Promise.reject(new Error("database is locked"));
+      }
       mocks.finished.push([runId, status, detail]);
       return Promise.resolve(null);
     }),
@@ -107,6 +113,7 @@ function claimed(over: Partial<Session> = {}): ClaimedRoutineRun {
       ...over,
     }),
     folder: { id: "f1", name: "Morning briefing", created_at: 0, updated_at: 0 },
+    archived: [],
     time_limit_min: 15,
   };
 }
@@ -121,6 +128,7 @@ function routineStream() {
 beforeEach(() => {
   mocks.streams.length = 0;
   mocks.finished.length = 0;
+  mocks.finishFailures = 0;
   mocks.queueMemoryTurn.mockClear();
   mocks.queueChatTitle.mockClear();
   __testing.resetForTests();
@@ -266,8 +274,32 @@ describe("runRoutine", () => {
     expect(mocks.finished).toEqual([["run-1", "timed_out", "Stopped at the 15-minute time limit."]]);
   });
 
+  it("takes the run chats it archived off the list", async () => {
+    useChatStore.setState({ sessions: [session("sess-A"), session("sess-old", { routine_id: "r1" })] });
+    await get().runRoutine({ ...claimed(), archived: ["sess-old"], run: { ...claimed().run, started_at: 5 } });
+    expect(get().sessions.map((s) => [s.id, s.archived_at])).toEqual([
+      ["sess-R", null],
+      ["sess-A", null],
+      ["sess-old", 5],
+    ]);
+  });
+
+  it("saves how a run ended again when the database didn't take it", async () => {
+    mocks.finishFailures = 1;
+    await expect(get().runRoutine(claimed())).resolves.toBeNull();
+    routineStream().onEvent({ kind: "token", delta: "Hi." });
+    routineStream().onEvent({ kind: "done" });
+    await tick();
+    expect(mocks.finished).toEqual([]);
+    await sweepRoutineTasks();
+    await sweepRoutineTasks();
+    expect(mocks.finished).toEqual([["run-1", "succeeded", undefined]]);
+  });
+
   it("reports a run that can't send, and starts no reply", async () => {
-    await get().runRoutine(claimed({ model: "" }));
+    await expect(get().runRoutine(claimed({ model: "" }))).resolves.toBe(
+      "No model selected. Pick one from the model dropdown.",
+    );
     expect(mocks.streams).toHaveLength(0);
     expect(mocks.finished).toEqual([["run-1", "failed", "No model selected. Pick one from the model dropdown."]]);
   });
@@ -289,6 +321,50 @@ describe("runRoutine", () => {
     useChatStore.setState({ sessions: [claimed().session], messages: {} } as never);
     await get().newSession();
     expect(get().sessions.some((s) => s.id === "sess-R")).toBe(true);
+  });
+});
+
+describe("a run whose chat is taken", () => {
+  /** The user's own message in the routine's chat, still being answered. */
+  async function replyingInItsChat() {
+    useChatStore.setState({
+      sessions: [claimed().session],
+      activeSessionId: "sess-R",
+      messages: { "sess-R": [] },
+    } as never);
+    await get().sendUserMessage("And yesterday?", []);
+    expect(get().runningTask?.sessionId).toBe("sess-R");
+  }
+
+  it("waits for its reply, then runs with that reply in its history", async () => {
+    await replyingInItsChat();
+    await expect(get().runRoutine(claimed())).resolves.toBeNull();
+    await sweepRoutineTasks();
+    expect(mocks.streams).toHaveLength(1);
+    expect(mocks.finished).toEqual([]);
+
+    mocks.streams[0].onEvent({ kind: "token", delta: "Quiet." });
+    mocks.streams[0].onEvent({ kind: "done" });
+    await vi.waitFor(() => expect(mocks.streams).toHaveLength(2));
+    const sent = mocks.streams[1].request.messages.map((m) => m.content);
+    expect(sent.slice(0, 2)).toEqual(["And yesterday?", "Quiet."]);
+    expect(sent[2]).toMatch(/^News for /);
+    mocks.streams[1].onEvent({ kind: "done" });
+    await tick();
+    expect(mocks.finished.map(([id]) => id)).toEqual(["run-1"]);
+  });
+
+  it("doesn't run in a chat archived meanwhile", async () => {
+    await replyingInItsChat();
+    await get().runRoutine(claimed());
+    await get().cancelForSession("sess-R");
+    await tick();
+    // A cancel may be an archive's first step: only the sweep decides.
+    expect(mocks.streams).toHaveLength(1);
+    useChatStore.setState((s) => ({ sessions: s.sessions.map((c) => ({ ...c, archived_at: 1 })) }));
+    await sweepRoutineTasks();
+    expect(mocks.streams).toHaveLength(1);
+    expect(mocks.finished).toEqual([["run-1", "cancelled", "Stopped before the reply started."]]);
   });
 });
 

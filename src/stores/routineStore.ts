@@ -33,7 +33,8 @@ interface RoutineState {
   save: (input: RoutineInput) => Promise<Routine>;
   remove: (id: string) => Promise<void>;
   setEnabled: (id: string, enabled: boolean) => Promise<void>;
-  /** Start a run now, in the background like a scheduled one. */
+  /** Start a run now, in the background like a scheduled one. Rejects with
+   *  why when it couldn't start. */
   runNow: (id: string) => Promise<void>;
   /** The open editor, or null. Here rather than in the page so `/routine`
    *  and a chat's routine badge can open it. */
@@ -90,8 +91,9 @@ export const useRoutineStore = create<RoutineState>((set, get) => ({
 
   runNow: async (id) => {
     const claimed = await runRoutineNow(id);
-    await useChatStore.getState().runRoutine(claimed);
+    const failure = await useChatStore.getState().runRoutine(claimed);
     await get().refresh();
+    if (failure) throw new Error(failure);
   },
 
   editor: null,

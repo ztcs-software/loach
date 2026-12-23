@@ -23,6 +23,8 @@ const CATCH_UP_SCAN_CAP: u32 = 10_000;
 
 const INTERRUPTED_DETAIL: &str = "Loach was closed or reloaded during this run.";
 const STILL_RUNNING_DETAIL: &str = "Skipped: the previous run was still going.";
+const ZONE_RAN_LATE_DETAIL: &str = "Ran late: the time zone changed, and the scheduled time had already passed.";
+const ZONE_MISSED_DETAIL: &str = "Missed: the time zone changed, and the scheduled time had already passed.";
 
 /// A saved routine.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -107,6 +109,8 @@ pub struct ClaimedRun {
     pub session: Session,
     /// The sidebar folder `session` is filed in, possibly just created.
     pub folder: Folder,
+    /// The run chats this run archived ([`archive_old_runs`]).
+    pub archived: Vec<String>,
     pub time_limit_min: i64,
     /// The `same_chat` chat had another project folder before this run: what
     /// it was allowed to do there is to be asked again.
@@ -435,17 +439,19 @@ pub(super) fn restore_routines<Tz: TimeZone>(tx: &Transaction, rows: &[Routine],
 
 /// Archive `routine_id`'s run chats past the newest `keep`, leaving pinned
 /// ones and any the user replied in (more than the routine's one prompt).
-fn archive_old_runs(tx: &Transaction, routine_id: &str, keep: i64, now_ms: i64) -> Result<()> {
-    tx.execute(
+/// Returns the ones it archived.
+fn archive_old_runs(tx: &Transaction, routine_id: &str, keep: i64, now_ms: i64) -> Result<Vec<String>> {
+    let mut stmt = tx.prepare(
         "UPDATE sessions SET archived_at = ?1, updated_at = ?1 WHERE id IN (
              SELECT s.id FROM sessions s
              WHERE s.routine_id = ?2 AND s.archived_at IS NULL AND s.pinned_at IS NULL
                AND (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'user') <= 1
              ORDER BY s.created_at DESC, s.rowid DESC
-             LIMIT -1 OFFSET ?3)",
-        params![now_ms, routine_id, keep],
+             LIMIT -1 OFFSET ?3)
+         RETURNING id",
     )?;
-    Ok(())
+    let archived = stmt.query_map(params![now_ms, routine_id, keep], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(archived)
 }
 
 /// Start a run of `r`: its chat (new, or its `same_chat` one as `r` runs it
@@ -495,16 +501,18 @@ where
             session
         }
     };
-    if !same_chat && r.keep_runs > 0 {
-        archive_old_runs(tx, &r.id, r.keep_runs, now_ms)?;
-    }
+    let archived = if !same_chat && r.keep_runs > 0 {
+        archive_old_runs(tx, &r.id, r.keep_runs, now_ms)?
+    } else {
+        Vec::new()
+    };
     let last_success: Option<i64> = tx.query_row(
         "SELECT MAX(started_at) FROM routine_runs
          WHERE routine_id = ?1 AND status IN ('succeeded', 'needs_attention')",
         [&r.id],
         |row| row.get(0),
     )?;
-    let prompt = r.prompt.replace("{{LAST_RUN}}", &routines::last_run_text(last_success.map(at), tz));
+    let prompt = routines::fill_last_run(&r.prompt, &routines::last_run_text(last_success.map(at), tz));
     let run = insert_run(
         tx,
         NewRun {
@@ -517,7 +525,16 @@ where
         },
         now_ms,
     )?;
-    Ok(ClaimedRun { run, routine_name: r.name.clone(), prompt, session, folder, time_limit_min: r.time_limit_min, moved })
+    Ok(ClaimedRun {
+        run,
+        routine_name: r.name.clone(),
+        prompt,
+        session,
+        folder,
+        archived,
+        time_limit_min: r.time_limit_min,
+        moved,
+    })
 }
 
 impl Database {
@@ -679,7 +696,8 @@ impl Database {
     /// `since` (the start of Loach's current unbroken polling) are on time;
     /// earlier ones were missed, and follow the routine's `catch_up`. Also
     /// re-works out the next run of every routine not yet due, so schedule
-    /// edits, a zone change or a daylight-saving switch take effect. One that
+    /// edits, a zone change or a daylight-saving switch take effect; a one-off
+    /// whose time a zone change moved into the past was missed too. One that
     /// can't run ([`missing_part`]) is logged as failed.
     pub fn claim_due_routines<Tz: TimeZone>(
         &self,
@@ -703,9 +721,21 @@ impl Database {
         let mut claim = Claim::default();
         for r in enabled {
             let next = next_ms(&r, now, tz);
-            let due_ms = match r.next_run_at {
-                Some(due) if due <= now_ms => due,
-                _ => {
+            let once = matches!(r.schedule, Schedule::Once { .. });
+            // A one-off with its time still ahead isn't due, whatever was
+            // worked out before the computer moved to this zone: it would run
+            // now and then again.
+            let came_due = r.next_run_at.filter(|due| *due <= now_ms && !(once && next.is_some()));
+            // The time of a one-off that never came due, yet is past in the
+            // zone the computer has moved to.
+            let zone_passed = if once && came_due.is_none() && next.is_none() {
+                next_ms(&r, DateTime::<Utc>::MIN_UTC, tz)
+            } else {
+                None
+            };
+            let due_ms = match came_due.or(zone_passed) {
+                Some(due) => due,
+                None => {
                     if r.next_run_at != next {
                         tx.execute("UPDATE routines SET next_run_at = ?1 WHERE id = ?2", params![next, r.id])?;
                     }
@@ -743,7 +773,7 @@ impl Database {
                 log("scheduled", due_ms, "skipped", STILL_RUNNING_DETAIL)?;
                 continue;
             }
-            if due >= since {
+            if due >= since && zone_passed.is_none() {
                 start("scheduled", due, None)?;
                 continue;
             }
@@ -755,12 +785,16 @@ impl Database {
             let (count, _) = r.schedule.occurrences(before_due, now, anchor, tz, MISSED_COUNT_CAP);
             let window = (now - CATCH_UP_WINDOW).max(before_due);
             let (_, latest) = r.schedule.occurrences(window, now, anchor, tz, CATCH_UP_SCAN_CAP);
+            let missed_text = |ran: bool| match zone_passed {
+                Some(_) => (if ran { ZONE_RAN_LATE_DETAIL } else { ZONE_MISSED_DETAIL }).to_string(),
+                None => routines::missed_text(count, ran),
+            };
             match latest.filter(|_| r.catch_up == "once") {
                 Some(latest) => {
-                    start("catch_up", latest, Some(routines::missed_text(count, true)))?;
+                    start("catch_up", latest, Some(missed_text(true)))?;
                 }
                 None => {
-                    log("scheduled", due_ms, "skipped", &routines::missed_text(count, false))?;
+                    log("scheduled", due_ms, "skipped", &missed_text(false))?;
                 }
             }
         }
@@ -1085,6 +1119,52 @@ mod tests {
     }
 
     #[test]
+    fn a_one_off_whose_time_a_zone_change_skips_past_was_missed() {
+        // Set in New York for 14:00 there, 20:00 in Warsaw.
+        let once = || input(serde_json::json!({ "kind": "once", "at": "2026-12-21T14:00" }));
+        let set_at = waw("2026-12-21 14:00:00");
+        // Then in Warsaw, where 14:00 was two hours ago. Loach was running.
+        let (now, since) = (waw("2026-12-21 16:00:00"), waw("2026-12-21 13:00:00"));
+
+        let (db, _dir) = fresh_db();
+        let r = db.save_routine(once(), set_at, &New_York).unwrap();
+        let claimed = db.claim_due_routines(now, since, &Warsaw).unwrap().runs;
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].run.trigger, "catch_up");
+        assert_eq!(claimed[0].run.scheduled_for, Some(waw("2026-12-21 14:00:00").timestamp_millis()));
+        assert_eq!(claimed[0].run.detail.as_deref(), Some(ZONE_RAN_LATE_DETAIL));
+        let after = db.get_routine(&r.id).unwrap().unwrap();
+        assert_eq!((after.enabled, after.next_run_at), (false, None));
+
+        let (db, _dir) = fresh_db();
+        let r = db.save_routine(RoutineInput { catch_up: "skip".into(), ..once() }, set_at, &New_York).unwrap();
+        assert!(db.claim_due_routines(now, since, &Warsaw).unwrap().runs.is_empty());
+        let after = db.get_routine(&r.id).unwrap().unwrap();
+        assert!(!after.enabled);
+        let run = after.last_run.unwrap();
+        assert_eq!((run.status.as_str(), run.detail.as_deref()), ("skipped", Some(ZONE_MISSED_DETAIL)));
+    }
+
+    #[test]
+    fn a_one_off_waits_for_its_time_in_the_zone_the_computer_moved_to() {
+        let (db, _dir) = fresh_db();
+        // Set in Warsaw for 14:00 there; opened again in New York at 08:30,
+        // half an hour after 14:00 in Warsaw.
+        let once = input(serde_json::json!({ "kind": "once", "at": "2026-12-21T14:00" }));
+        let r = db.save_routine(once, waw("2026-12-20 12:00:00"), &Warsaw).unwrap();
+        let landed = waw("2026-12-21 14:30:00");
+        assert!(db.claim_due_routines(landed, landed, &New_York).unwrap().runs.is_empty());
+        let waiting = db.get_routine(&r.id).unwrap().unwrap();
+        assert_eq!((waiting.enabled, waiting.next_run_at), (true, Some(waw("2026-12-21 20:00:00").timestamp_millis())));
+
+        let claimed = db.claim_due_routines(waw("2026-12-21 20:00:10"), landed, &New_York).unwrap().runs;
+        assert_eq!(claimed.len(), 1);
+        let after = db.get_routine(&r.id).unwrap().unwrap();
+        assert_eq!((after.enabled, after.next_run_at), (false, None));
+        assert_eq!(db.routine_runs(&r.id, 10).unwrap().len(), 1, "once, not in each zone");
+    }
+
+    #[test]
     fn finishing_a_run_records_it_once() {
         let (db, _dir) = fresh_db();
         let r = saved(&db);
@@ -1220,6 +1300,7 @@ mod tests {
         assert!(!archived(&chats[3]));
         let fifth = db.run_routine_now(&r.id, waw("2026-12-20 17:00:00"), &Warsaw).unwrap();
         assert!(archived(&chats[2]), "past the newest two");
+        assert_eq!(fifth.archived, [chats[2].clone()], "the renderer takes it off its list");
         assert!(!archived(&chats[3]));
         assert!(!archived(&fifth.session.id));
     }

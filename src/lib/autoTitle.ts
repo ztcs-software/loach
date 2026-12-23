@@ -124,6 +124,10 @@ const pending = new Map<string, TitleJob>();
 /** Tries that gave nothing usable, by chat (`MAX_TRIES`). */
 const failures = new Map<string, number>();
 
+/** The job a pass is asking the model about, so `dropChatTitle` reaches it as
+ *  well as the parked ones. */
+let naming: TitleJob | null = null;
+
 /** Aborted (and replaced) by `cancelChatTitles`. */
 let titleAbort = new AbortController();
 
@@ -145,12 +149,22 @@ export function cancelChatTitles(): void {
   titleAbort = new AbortController();
 }
 
+/** Forget a chat's title job, one the model is answering included: the words
+ *  it quotes are gone from the chat. */
+export function dropChatTitle(sessionId: string): void {
+  pending.delete(sessionId);
+  if (naming?.sessionId !== sessionId) return;
+  naming = null;
+  cancelChatTitles();
+}
+
 /** Title every parked chat, one at a time. Resolves `false` when a
  *  `cancelChatTitles` stopped the pass — the model is wanted elsewhere, so
  *  nothing else should start on it — else `true`. */
 export function nameChats(host: TitleHost): Promise<boolean> {
   pass ??= runPass(host).finally(() => {
     pass = null;
+    naming = null;
   });
   return pass;
 }
@@ -166,6 +180,7 @@ async function runPass(host: TitleHost): Promise<boolean> {
     if (!useSettingsStore.getState().auto_title_enabled) continue;
     if (host.titleOf(job.sessionId) !== job.placeholder) continue;
 
+    naming = job;
     let raw: string | null;
     try {
       const runner = isLocalProvider(job.provider)
@@ -193,8 +208,8 @@ async function runPass(host: TitleHost): Promise<boolean> {
     }
     if (raw === null) {
       // Cancelled: ask again after the next reply, unless that reply has
-      // already parked a newer job for the chat.
-      if (!pending.has(job.sessionId)) pending.set(job.sessionId, job);
+      // already parked a newer job for the chat, or this one was dropped.
+      if (naming === job && !pending.has(job.sessionId)) pending.set(job.sessionId, job);
       break;
     }
     const title = cleanTitle(raw);
@@ -202,8 +217,9 @@ async function runPass(host: TitleHost): Promise<boolean> {
       failures.set(job.sessionId, (failures.get(job.sessionId) ?? 0) + 1);
       continue;
     }
-    // A rename while the model wrote the title wins; so does a deleted chat.
-    if (host.titleOf(job.sessionId) !== job.placeholder) continue;
+    // A rename while the model wrote the title wins; so does a deleted chat,
+    // or a dropped job.
+    if (naming !== job || host.titleOf(job.sessionId) !== job.placeholder) continue;
     try {
       await host.rename(job.sessionId, title);
     } catch (e) {
@@ -219,4 +235,5 @@ export function resetAutoTitleForTests(): void {
   pending.clear();
   failures.clear();
   pass = null;
+  naming = null;
 }

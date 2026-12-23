@@ -22,6 +22,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
       mocks.status = status;
       return null;
     }),
+    runRoutineNow: vi.fn(async () => claimed({ model: "" })),
     listRoutines: vi.fn(async () => [{ id: "r1", last_run: { status: mocks.status } }] as unknown as Routine[]),
   };
 });
@@ -40,6 +41,17 @@ globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as typeof c
 
 const chat = (id: string, routine_id: string | null) => ({ id, title: id, provider: "ollama", model: "m", routine_id }) as Session;
 
+const claimed = (over: Partial<Session> = {}) =>
+  ({
+    run: { id: "run-1" },
+    routine_name: "R",
+    prompt: "hi",
+    session: { ...chat("c1", "r1"), ...over },
+    folder: { id: "f1", name: "R", created_at: 0, updated_at: 0 },
+    archived: [] as string[],
+    time_limit_min: 15,
+  }) as ClaimedRoutineRun;
+
 beforeEach(() => {
   mocks.onEvent = null;
   mocks.status = "running";
@@ -51,18 +63,15 @@ beforeEach(() => {
 describe("routineStore", () => {
   it("shows how a run ended as soon as it's recorded", async () => {
     await useRoutineStore.getState().load();
-    await useChatStore.getState().runRoutine({
-      run: { id: "run-1" },
-      routine_name: "R",
-      prompt: "hi",
-      session: chat("c1", "r1"),
-      folder: { id: "f1", name: "R", created_at: 0, updated_at: 0 },
-      time_limit_min: 15,
-    } as ClaimedRoutineRun);
+    await useChatStore.getState().runRoutine(claimed());
     expect(useRoutineStore.getState().routines[0]!.last_run!.status).toBe("running");
     mocks.onEvent!({ kind: "token", delta: "Hello." });
     mocks.onEvent!({ kind: "done" });
     await vi.waitFor(() => expect(useRoutineStore.getState().routines[0]!.last_run!.status).toBe("succeeded"));
+  });
+
+  it("says why Run now couldn't start", async () => {
+    await expect(useRoutineStore.getState().runNow("r1")).rejects.toThrow("No model selected.");
   });
 
   it("takes a deleted routine's badge off its chats, and only its own", async () => {

@@ -139,6 +139,7 @@ import { anthropicNumCtx, useModelsStore } from "./modelsStore";
 import { connectionOf, isLocalProvider, kindOf, labelOf, ollamaBaseUrl, suggestedModelFor } from "./providersStore";
 import { useSkillStore } from "./skillStore";
 import { useRoutineStore } from "./routineStore";
+import { useArenaStore } from "./arenaStore";
 import { getFailedPullFor, getLivePullFor, pullPercent } from "@/lib/usePullRuns";
 import { noticeRecord, pausedRecord } from "@/lib/notices";
 import { withPlan } from "@/lib/plan";
@@ -379,9 +380,10 @@ interface ChatState {
   ) => Promise<void>;
   /** Start a routine run the backend claimed: show its chat (made by the
    *  backend) without opening it, and send the prompt into it through the
-   *  normal send path. How the reply ends is reported back
-   *  (`finishRoutineRun`), including a failure to start. */
-  runRoutine: (run: ClaimedRoutineRun) => Promise<void>;
+   *  normal send path, once the chat is free. How the reply ends is reported
+   *  back (`finishRoutineRun`), including a failure to start, which it also
+   *  resolves to (else null). */
+  runRoutine: (run: ClaimedRoutineRun) => Promise<string | null>;
   /** Drop the trailing assistant message in `sessionId` and re-stream a
    *  fresh reply from the same preceding user turn. No-op if the chat is
    *  already busy (running or queued), if the last message isn't an
@@ -446,13 +448,19 @@ let dispatching = false;
  *  something the UI renders. Set via `setQueueHeld`. */
 let queueHeld = false;
 
+/** What a routine run's send carries (`sendToSession`). */
+interface RoutineSend {
+  runId: string;
+  timeLimitMin: number;
+  /** Told why when the run fails. */
+  onFailed: (why: string) => void;
+}
+
 /** A routine run in flight, by its queue task's id (`runRoutine`). Registered
  *  before the task is dispatched, so even a reply that ends at once is
  *  reported; settled exactly once (`settleRoutineTask`). */
-interface RoutineTask {
-  runId: string;
+interface RoutineTask extends RoutineSend {
   sessionId: string;
-  timeLimitMin: number;
   timer: ReturnType<typeof setTimeout> | null;
   /** The time limit stopped it: reported as `timed_out`. */
   timedOut: boolean;
@@ -460,6 +468,14 @@ interface RoutineTask {
   error?: string;
 }
 const routineTasks = new Map<string, RoutineTask>();
+
+/** Runs claimed while their chat was taken (`chatTaken`): a `same_chat`
+ *  routine's, started once it's free. */
+const waitingRuns: ClaimedRoutineRun[] = [];
+
+/** How runs ended that the database didn't take, by run id. A run left
+ *  `running` there blocks its routine, so the sweep saves them again. */
+const unsavedRunEnds = new Map<string, [RoutineFinishStatus, string | undefined]>();
 
 const ROUTINE_CUT_OFF_DETAIL = "The reply was cut off before it finished.";
 const ROUTINE_DROPPED_DETAIL = "Stopped before the reply started.";
@@ -473,8 +489,33 @@ function skippedForApprovalDetail(count: number): string {
     : `${count} actions needed approval and were skipped.`;
 }
 
+/** Record how a routine run ended. */
+async function recordRunEnd(runId: string, status: RoutineFinishStatus, detail?: string): Promise<void> {
+  try {
+    await finishRoutineRun(runId, status, detail);
+    unsavedRunEnds.delete(runId);
+  } catch (e) {
+    unsavedRunEnds.set(runId, [status, detail]);
+    logger.warn("couldn't record how a routine run ended", e);
+    return;
+  }
+  // The Routines page shows it now, not at the poller's next tick.
+  await useRoutineStore.getState().refresh();
+}
+
+/** Whether a chat has a reply running, queued or being prepared, or is being
+ *  compacted: it takes no other send until that's over. */
+function chatTaken(s: ChatState, sessionId: string): boolean {
+  return (
+    s.runningTask?.sessionId === sessionId ||
+    s.queue.some((t) => t.sessionId === sessionId) ||
+    sendingSessions.has(sessionId) ||
+    s.compactingSessionId === sessionId
+  );
+}
+
 /** Track a routine run's task. */
-function trackRoutineTask(taskId: string, sessionId: string, run: { runId: string; timeLimitMin: number }) {
+function trackRoutineTask(taskId: string, sessionId: string, run: RoutineSend) {
   routineTasks.set(taskId, { ...run, sessionId, timer: null, timedOut: false });
 }
 
@@ -500,19 +541,23 @@ function settleRoutineTask(taskId: string, status: RoutineFinishStatus, detail?:
   const timedOut = tracked.timedOut && status === "cancelled";
   const final = timedOut ? "timed_out" : status;
   const text = timedOut ? `Stopped at the ${tracked.timeLimitMin}-minute time limit.` : (detail ?? tracked.error);
-  void finishRoutineRun(tracked.runId, final, text)
-    // The Routines page shows it now, not at the poller's next tick.
-    .then(() => useRoutineStore.getState().refresh())
-    .catch((e) => logger.warn("couldn't record how a routine run ended", e));
+  if (final === "failed") tracked.onFailed(text ?? ROUTINE_NOT_STARTED_DETAIL);
+  void recordRunEnd(tracked.runId, final, text);
 }
 
 /** Settle routine runs whose task left without running or finishing —
  *  evicted from the queue by a cancel, an archive or a delete, or cancelled
- *  while its reply was being created. The routine poller calls this before
- *  each claim. Not while a dispatch is under way: its task is then between
- *  the queue and `runningTask`. */
-export function sweepRoutineTasks(): void {
-  if (dispatching) return;
+ *  while its reply was being created — and start the runs whose chat is free
+ *  now. The routine poller calls this before each claim. Not while a dispatch
+ *  is under way: its task is then between the queue and `runningTask`.
+ *  Resolves once the ends that weren't saved have been tried again. */
+export async function sweepRoutineTasks(): Promise<void> {
+  const unsaved = [...unsavedRunEnds].map(([runId, end]) => recordRunEnd(runId, ...end));
+  if (!dispatching) settleAndStartRuns();
+  await Promise.all(unsaved);
+}
+
+function settleAndStartRuns() {
   const s = useChatStore.getState();
   for (const [taskId, tracked] of routineTasks) {
     const alive =
@@ -521,6 +566,47 @@ export function sweepRoutineTasks(): void {
       sendingSessions.has(tracked.sessionId);
     if (!alive) settleRoutineTask(taskId, "cancelled", ROUTINE_DROPPED_DETAIL);
   }
+  for (const claimed of waitingRuns.splice(0)) {
+    const chat = s.sessions.find((x) => x.id === claimed.session.id);
+    // Deleted or archived while it waited.
+    if (!chat || chat.archived_at) void recordRunEnd(claimed.run.id, "cancelled", ROUTINE_DROPPED_DETAIL);
+    else void startRoutineRun(claimed, useChatStore.getState, useChatStore.setState);
+  }
+}
+
+/** Send a claimed run's prompt into its chat, or hold the run while the chat
+ *  is taken. Resolves to why it couldn't start, or null. */
+async function startRoutineRun(claimed: ClaimedRoutineRun, get: Getter, set: Setter): Promise<string | null> {
+  const { run, session } = claimed;
+  if (chatTaken(get(), session.id)) {
+    waitingRuns.push(claimed);
+    return null;
+  }
+  // As for any send: a title or memory pass gives the model up.
+  cancelChatTitles();
+  cancelMemoryExtraction();
+  // The date placeholders a chat's instructions get; the backend has
+  // filled `{{LAST_RUN}}`.
+  const prompt = substituteTemporalVars(claimed.prompt, temporalVars());
+  let failure: string | null = null;
+  try {
+    const taskId = await sendToSession(get, set, session.id, prompt, [], {
+      routineRun: {
+        runId: run.id,
+        timeLimitMin: claimed.time_limit_min,
+        onFailed: (why) => {
+          failure = why;
+        },
+      },
+    });
+    // Started or queued: its task reports how it ends.
+    if (taskId) return failure;
+  } catch (e) {
+    failure = e instanceof Error ? e.message : String(e);
+  }
+  const why = failure ?? ROUTINE_NOT_STARTED_DETAIL;
+  await recordRunEnd(run.id, "failed", why);
+  return why;
 }
 
 /** Whether a reply could start right now without waiting: nothing running,
@@ -1930,10 +2016,12 @@ function finishRunning(
     if (title === undefined || first < 0) return null;
     const userText = stripInlinedAttachments(messages[first].content);
     if (!wantsTitle(title, userText)) return null;
-    // This reply's text lives in the buffer; the message row may lag it.
+    // This reply's text lives in the buffer; the message row may lag it. An
+    // earlier one that only holds an error says nothing about the chat.
     const reply = messages[first + 1];
-    const replyText =
-      reply?.role === "assistant" && reply.id !== buf.assistantMsgId ? reply.content : buf.content;
+    const earlier =
+      reply?.role === "assistant" && reply.id !== buf.assistantMsgId ? replayableReply(reply.content) : "";
+    const replyText = earlier || buf.content;
     return {
       sessionId: finishedId,
       provider: running.request.provider,
@@ -2002,6 +2090,10 @@ function finishRunning(
     else settleRoutineTask(running.id, "cancelled");
   }
   promoteQueueHead(get, set);
+  // A run waiting for this chat starts now, not at the poller's next sweep.
+  // After a cancel the sweep decides: the chat may be on its way out (an
+  // archive, a delete, /clear).
+  if (waitingRuns.length > 0 && reason !== "cancelled") queueMicrotask(() => void sweepRoutineTasks());
 
   // Fire-and-forget memory extraction. Runs after the queue head has been
   // promoted so the user's next message starts streaming without waiting on
@@ -2019,10 +2111,23 @@ function finishRunning(
   // delete, /clear and Private Chat end replies that way too, just as they
   // put the chat away or want the model themselves.
   if (reason !== "done") return;
-  if (queueHeld || get().queue.length > 0 || sendingSessions.size > 0) {
+  // Nor during an Arena round, whose speeds it would skew: the round's end
+  // starts them (`startParkedCalls`).
+  if (queueHeld || get().queue.length > 0 || sendingSessions.size > 0 || useArenaStore.getState().running) {
     logger.debug("chat titles and memory extraction deferred — model busy");
     return;
   }
+  nameAndRemember(get);
+}
+
+/** Title the parked chats and read the parked turns for facts as an Arena
+ *  round ends, unless something else has the model. */
+export function startParkedCalls(): void {
+  if (chatRunnerIdle()) nameAndRemember(useChatStore.getState);
+}
+
+/** Title every parked chat, then extract memories from the parked turns. */
+function nameAndRemember(get: Getter) {
   const runnerOptions = runnerOptionsFor(get);
   // Titles first: a short call, and one the user sees. A send (or anything
   // else that wants the model) cancels the pass, and then extraction waits
@@ -2618,7 +2723,7 @@ async function sendToSession(
   sessionId: string,
   rawContent: string,
   attachments: Attachment[],
-  opts?: { delegateTo?: string; routineRun?: { runId: string; timeLimitMin: number } },
+  opts?: { delegateTo?: string; routineRun?: RoutineSend },
 ): Promise<string | null> {
   const session = get().sessions.find((s) => s.id === sessionId);
   // Removed while the picked sources above were linked.
@@ -2860,6 +2965,8 @@ function resetForTests() {
     if (tracked.timer) clearTimeout(tracked.timer);
   }
   routineTasks.clear();
+  waitingRuns.length = 0;
+  unsavedRunEnds.clear();
 }
 export const __testing = { startTask, resetForTests, buildTaskRequest, summaryTranscript };
 
@@ -3791,31 +3898,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   runRoutine: async (claimed) => {
     const { run, session, folder } = claimed;
-    // As for any send: a title or memory pass gives the model up.
-    cancelChatTitles();
-    cancelMemoryExtraction();
-    // The backend made the chat, and maybe its folder: list them without
-    // opening the chat, as the user may be busy in another.
+    const archived = new Set(claimed.archived);
+    // The backend made the chat, and maybe its folder, and archived the run
+    // chats past the number to keep: list them so without opening the chat,
+    // as the user may be busy in another.
     set((s) => ({
-      sessions: [session, ...s.sessions.filter((x) => x.id !== session.id)],
+      sessions: [
+        session,
+        ...s.sessions
+          .filter((x) => x.id !== session.id)
+          .map((x) => (archived.has(x.id) ? { ...x, archived_at: run.started_at } : x)),
+      ],
       folders: s.folders.some((f) => f.id === folder.id) ? s.folders : [...s.folders, folder].sort(byFolderName),
     }));
-    // The date placeholders a chat's instructions get; the backend has
-    // filled `{{LAST_RUN}}`.
-    const prompt = substituteTemporalVars(claimed.prompt, temporalVars());
-    let failure: string | null = null;
-    try {
-      const taskId = await sendToSession(get, set, session.id, prompt, [], {
-        routineRun: { runId: run.id, timeLimitMin: claimed.time_limit_min },
-      });
-      // Started or queued: its task reports how it ends.
-      if (taskId) return;
-    } catch (e) {
-      failure = e instanceof Error ? e.message : String(e);
-    }
-    await finishRoutineRun(run.id, "failed", failure ?? ROUTINE_NOT_STARTED_DETAIL).catch((e) =>
-      logger.warn("couldn't record a routine run that didn't start", e),
-    );
+    return startRoutineRun(claimed, get, set);
   },
 
   continueReply: async (sessionId) => {

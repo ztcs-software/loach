@@ -7,7 +7,7 @@ import { resolveImageScaling } from "@/lib/imageScaling";
 import { cancelMemoryExtraction } from "@/lib/memory";
 import { settingsKey } from "@/lib/modelSettings";
 import { CUT_OFF_NOTE, contextFullNote, formatProviderError, replayableReply } from "@/lib/providerErrors";
-import { modelSettingsLayer, resolveTurnParams, useChatStore } from "./chatStore";
+import { modelSettingsLayer, resolveTurnParams, startParkedCalls, useChatStore } from "./chatStore";
 import { useModelsStore } from "./modelsStore";
 import { connectionOf, isLocalProvider, kindOf, labelOf } from "./providersStore";
 import { useSettingsStore } from "./settingsStore";
@@ -57,6 +57,21 @@ export interface ArenaMessage {
   metrics?: MessageMetrics | null;
   /** Milliseconds from the request to the first token (or thinking). */
   firstTokenMs?: number | null;
+  /** A note `content` ends on that tells which provider wrote it, and the one
+   *  shown in its place while the models are hidden. */
+  tellingNote?: { note: string; hidden: string };
+}
+
+const HIDDEN_ERROR_NOTE = "\n\n_⚠ This side's reply failed. Vote or reveal the models to see why._";
+/** `contextFullNote`'s advice differs between local and other providers. */
+const HIDDEN_CONTEXT_NOTE = "\n\n_⚠ Cut off: the context window is full._";
+
+/** A reply as the transcript shows it: with the models `hidden`, without a
+ *  note that would give its side away. */
+export function shownContent({ content, tellingNote }: ArenaMessage, hidden: boolean): string {
+  return hidden && tellingNote && content.endsWith(tellingNote.note)
+    ? content.slice(0, -tellingNote.note.length) + tellingNote.hidden
+    : content;
 }
 
 export interface ArenaSide {
@@ -316,6 +331,10 @@ function runSide(id: ArenaSideId, token: number, request: Omit<ChatRequest, "str
       buf.content += text;
       buf.dirty = true;
     };
+    const appendTelling = (note: string, hidden: string) => {
+      append(note);
+      patchMessage(id, replyId, { tellingNote: { note, hidden } });
+    };
 
     startChatStream({ ...request, stream_id: makeRequestId() }, (ev) => {
       if (roundToken !== token || ended) return;
@@ -333,13 +352,15 @@ function runSide(id: ArenaSideId, token: number, request: Omit<ChatRequest, "str
           metrics: { tokens: ev.tokens, elapsed_ms: ev.elapsed_ms, tokens_per_second: ev.tokens_per_second },
         });
       } else if (ev.kind === "error") {
-        append(`\n\n_⚠ ${friendly(ev.message)}_`);
+        appendTelling(`\n\n_⚠ ${friendly(ev.message)}_`, HIDDEN_ERROR_NOTE);
         end();
       } else if (ev.kind === "done" || ev.kind === "cancelled") {
         // Stopped at a limit: say so, as a chat does. No tools go out from
         // here, so there are none to turn off.
-        if (ev.kind === "done" && ev.cut_off) {
-          append(`\n\n${ev.cut_off === "context" ? contextFullNote({ provider, tools: false }) : CUT_OFF_NOTE}`);
+        if (ev.kind === "done" && ev.cut_off === "context") {
+          appendTelling(`\n\n${contextFullNote({ provider, tools: false })}`, HIDDEN_CONTEXT_NOTE);
+        } else if (ev.kind === "done" && ev.cut_off) {
+          append(`\n\n${CUT_OFF_NOTE}`);
         }
         end();
       }
@@ -361,7 +382,7 @@ function runSide(id: ArenaSideId, token: number, request: Omit<ChatRequest, "str
       .catch((e) => {
         if (roundToken !== token || ended) return;
         logger.error("arena stream failed", e);
-        append(`_⚠ ${friendly(e instanceof Error ? e.message : String(e))}_`);
+        appendTelling(`_⚠ ${friendly(e instanceof Error ? e.message : String(e))}_`, HIDDEN_ERROR_NOTE);
         end();
       });
   });
@@ -543,30 +564,36 @@ export const useArenaStore = create<ArenaState>((set, get) => ({
     useUIStore.getState().setPendingAgent({ id: null });
     const chat = useChatStore.getState();
     const session = await chat.newSession({ provider, model, spaceId: null });
-    const rows: Message[] = [];
-    for (const m of side.messages) {
-      // A reply with nothing in it (a Stop before its first token) has
-      // nothing to carry over.
-      if (m.role === "assistant" && !m.content.trim()) continue;
-      const row = await appendMessage({
-        session_id: session.id,
-        role: m.role,
-        content: m.content,
-        attachments_json: m.attachments?.length ? JSON.stringify(m.attachments) : null,
-      });
-      if (m.role === "assistant" && (m.thinking || m.metrics)) {
-        const thinking = m.thinking || null;
-        const metrics_json = m.metrics ? JSON.stringify(m.metrics) : null;
-        await updateMessage({ id: row.id, session_id: session.id, content: m.content, thinking, metrics_json });
-        rows.push({ ...row, thinking, metrics_json });
-      } else {
-        rows.push(row);
+    try {
+      const rows: Message[] = [];
+      for (const m of side.messages) {
+        // A reply with nothing in it (a Stop before its first token) has
+        // nothing to carry over.
+        if (m.role === "assistant" && !m.content.trim()) continue;
+        const row = await appendMessage({
+          session_id: session.id,
+          role: m.role,
+          content: m.content,
+          attachments_json: m.attachments?.length ? JSON.stringify(m.attachments) : null,
+        });
+        if (m.role === "assistant" && (m.thinking || m.metrics)) {
+          const thinking = m.thinking || null;
+          const metrics_json = m.metrics ? JSON.stringify(m.metrics) : null;
+          await updateMessage({ id: row.id, session_id: session.id, content: m.content, thinking, metrics_json });
+          rows.push({ ...row, thinking, metrics_json });
+        } else {
+          rows.push(row);
+        }
       }
+      useChatStore.setState((s) => ({ messages: { ...s.messages, [session.id]: rows } }));
+      // The side's instructions and parameters become the chat's own.
+      if (side.systemPrompt.trim()) await chat.setSessionSystemPrompt(session.id, side.systemPrompt.trim());
+      if (Object.keys(side.params).length > 0) await chat.setSessionParams(session.id, side.params);
+    } catch (e) {
+      // Part of a conversation would pass for all of it.
+      await chat.remove(session.id).catch((err) => logger.warn("couldn't remove a half-copied chat", err));
+      throw e;
     }
-    useChatStore.setState((s) => ({ messages: { ...s.messages, [session.id]: rows } }));
-    // The side's instructions and parameters become the chat's own.
-    if (side.systemPrompt.trim()) await chat.setSessionSystemPrompt(session.id, side.systemPrompt.trim());
-    if (Object.keys(side.params).length > 0) await chat.setSessionParams(session.id, side.params);
     const first = side.messages.find((m) => m.role === "user");
     // A chat's own first-message title, which the model replaces after the
     // chat's next reply.
@@ -582,3 +609,8 @@ export const useArenaStore = create<ArenaState>((set, get) => ({
     useUIStore.getState().setSidebarTab("chats");
   },
 }));
+
+// However a round ends, the chats and turns that waited for it go next.
+useArenaStore.subscribe((s, prev) => {
+  if (prev.running && !s.running) startParkedCalls();
+});

@@ -36,6 +36,7 @@ import {
   SUMMARY_END_TAG,
   SUMMARY_START_TAG,
 } from "@/lib/contextUsage";
+import { dropChatTitle } from "@/lib/autoTitle";
 import { dropMemoryTurns, type MemoryScope } from "@/lib/memory";
 import {
   clearSessionMessages,
@@ -347,6 +348,8 @@ async function runClear(deps: CommandDeps): Promise<CommandResult> {
   // Turns still waiting for memory extraction would otherwise be read —
   // and their facts saved — after the user wiped them.
   dropMemoryTurns(session.id);
+  // Nor its name asked for from them.
+  dropChatTitle(session.id);
   useChatStore.setState((s) => ({
     messages: { ...s.messages, [session.id]: [] },
     streamingByMessage: Object.fromEntries(

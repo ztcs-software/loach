@@ -25,8 +25,8 @@ let reconciled: Promise<unknown> | null = null;
 let busySince: number | null = null;
 let polling = false;
 
-/** One poll: settle runs whose task left the queue unseen, then ask for
- *  what's due. Claimed only when a reply could start now (or when a busy
+/** One poll: settle runs whose task left the queue unseen (and see to those
+ *  held back, `sweepRoutineTasks`), then ask for what's due. Claimed only when a reply could start now (or when a busy
  *  chat has held runs back for `MAX_DEFER_MS`); otherwise the call is only
  *  the heartbeat. Each claimed run starts in the background. */
 export async function pollRoutines(now: number = Date.now()): Promise<void> {
@@ -35,7 +35,7 @@ export async function pollRoutines(now: number = Date.now()): Promise<void> {
   try {
     reconciled ??= reconcileRoutines().catch((e) => logger.warn("couldn't tidy up routine runs", e));
     await reconciled;
-    sweepRoutineTasks();
+    await sweepRoutineTasks();
     const idle = chatRunnerIdle() && !useArenaStore.getState().running;
     if (idle) busySince = null;
     else busySince ??= now;

@@ -246,6 +246,8 @@ export interface ClaimedRoutineRun {
   session: Session;
   /** The sidebar folder `session` is filed in, possibly just created. */
   folder: Folder;
+  /** Older run chats the backend archived, past the number the routine keeps. */
+  archived: string[];
   time_limit_min: number;
 }
 

@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import {
   modelsHidden,
   roundCount,
+  shownContent,
   takesTurns,
   useArenaStore,
   type ArenaMessage,
@@ -423,6 +424,7 @@ function Reply({
   hidden: boolean;
 }) {
   const busy = streaming || waiting;
+  const content = shownContent(message, hidden);
   const stats = [
     !hidden && message.model,
     message.firstTokenMs != null && `${seconds(message.firstTokenMs)} to first token`,
@@ -436,7 +438,7 @@ function Reply({
       {message.thinking && <ThinkingBlock text={message.thinking} streaming={streaming} />}
       {waiting && afterA ? (
         <p className="text-sm text-foreground/45">Waiting for side A to finish…</p>
-      ) : busy && !message.content && !message.thinking ? (
+      ) : busy && !content && !message.thinking ? (
         <div className="inline-flex items-center gap-1.5 rounded-full bg-foreground/[0.05] px-3 py-2" aria-label="Replying">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-foreground/45" />
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-foreground/45 [animation-delay:160ms]" />
@@ -445,9 +447,9 @@ function Reply({
       ) : streaming ? (
         // The whole reply re-renders every frame while it streams:
         // `StreamingMarkdown` keeps the settled part from re-parsing.
-        <StreamingMarkdown content={message.content} math className="text-md" />
-      ) : message.content ? (
-        <Markdown content={message.content} math className="text-md" />
+        <StreamingMarkdown content={content} math className="text-md" />
+      ) : content ? (
+        <Markdown content={content} math className="text-md" />
       ) : (
         !busy && <p className="text-sm italic text-foreground/45">No reply</p>
       )}

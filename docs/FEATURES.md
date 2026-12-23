@@ -2829,7 +2829,9 @@ routine until you press **Resume**.
 - **Missed runs.** If Loach was closed, the computer asleep or routines
   paused at the scheduled time, the routine runs once when Loach is back,
   however many times it missed. It looks back a week at most. Set **If Loach
-  wasn't running** to **Skip it** to leave missed runs out.
+  wasn't running** to **Skip it** to leave missed runs out. A one-time routine
+  whose time has already passed because you changed time zones counts as
+  missed too.
 - **Closing the window** quits Loach on Windows and Linux, and routines stop.
   **Settings → General → Keep running when closed** hides it in the tray
   instead, and routines keep running. The Routines page offers this too. On

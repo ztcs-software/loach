@@ -16,6 +16,7 @@ pub mod notify;
 pub mod schedule;
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use regex::{NoExpand, Regex};
 use serde::Deserialize;
 
 pub use schedule::Schedule;
@@ -206,6 +207,12 @@ where
     at.map_or_else(|| "never".to_string(), |t| t.with_timezone(tz).format("%a %-d %b %Y, %H:%M").to_string())
 }
 
+/// `prompt` with each `{{LAST_RUN}}` replaced by `text`. Spaces inside the
+/// braces are fine, as in the placeholders the renderer fills.
+pub fn fill_last_run(prompt: &str, text: &str) -> String {
+    Regex::new(r"\{\{\s*LAST_RUN\s*\}\}").expect("valid regex").replace_all(prompt, NoExpand(text)).into_owned()
+}
+
 /// The detail line of a missed-run row or of the catch-up run standing in
 /// for them.
 pub fn missed_text(count: u32, catch_up: bool) -> String {
@@ -321,6 +328,8 @@ mod tests {
         assert_eq!(run_title("Morning briefing", at, &Warsaw), "Morning briefing · Mon 21 Dec, 08:00");
         assert_eq!(last_run_text(Some(at), &Warsaw), "Mon 21 Dec 2026, 08:00");
         assert_eq!(last_run_text(None, &Warsaw), "never");
+        let filled = fill_last_run("{{LAST_RUN}}, {{ LAST_RUN }}, {{LAST_RUNS}}, {{CURRENT_DATE}}", "never");
+        assert_eq!(filled, "never, never, {{LAST_RUNS}}, {{CURRENT_DATE}}");
     }
 
     #[test]

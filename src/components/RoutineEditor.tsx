@@ -872,7 +872,8 @@ const TRIGGERS: Record<RoutineRun["trigger"], string> = {
   manual: "Run now",
 };
 
-/** A routine's runs, newest first, loaded when the page is shown. */
+/** A routine's runs, newest first, loaded when the page is shown and again
+ *  when the routines are: as a run starts or ends, and at each poll. */
 function RunsList({
   routineId,
   active,
@@ -885,17 +886,22 @@ function RunsList({
   const [runs, setRuns] = useState<RoutineRun[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const sessions = useChatStore((s) => s.sessions);
+  const routines = useRoutineStore((s) => s.routines);
 
   useEffect(() => {
     if (!active) return;
     let stale = false;
     listRoutineRuns(routineId, 50)
-      .then((r) => !stale && setRuns(r))
+      .then((r) => {
+        if (stale) return;
+        setRuns(r);
+        setFailed(null);
+      })
       .catch((e) => !stale && setFailed(e instanceof Error ? e.message : String(e)));
     return () => {
       stale = true;
     };
-  }, [routineId, active]);
+  }, [routineId, active, routines]);
 
   if (failed) return <p className="text-[13px] text-destructive">Couldn't list the runs: {failed}</p>;
   if (!runs) return <Loader2 className="h-4 w-4 animate-spin text-foreground/45" />;

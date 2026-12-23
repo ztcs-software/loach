@@ -75,7 +75,8 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
   };
 });
 
-import { modelsHidden, roundCount, useArenaStore, type ArenaSide } from "./arenaStore";
+import { modelsHidden, roundCount, shownContent, useArenaStore, type ArenaSide } from "./arenaStore";
+import { appendMessage } from "@/lib/tauri";
 import { useChatStore } from "./chatStore";
 import { useUIStore } from "./uiStore";
 
@@ -257,7 +258,39 @@ describe("Arena blind mode", () => {
   });
 });
 
+describe("Arena notes in a blind round", () => {
+  it("doesn't tell the sides apart by an error or a full context until they're revealed", async () => {
+    store().setBlind(true);
+    vi.spyOn(Math, "random").mockReturnValue(0.9);
+    const sending = store().send("hi", []);
+    await settle();
+    mocks.streams[0].onEvent({ kind: "token", delta: "part" });
+    mocks.streams[0].onEvent({ kind: "error", message: "HTTP 401 from conn-a" });
+    mocks.streams[1].onEvent({ kind: "done", cut_off: "context" });
+    await sending;
+    expect(shownContent(reply("a")!, true)).toBe(
+      "part\n\n_⚠ This side's reply failed. Vote or reveal the models to see why._",
+    );
+    expect(shownContent(reply("b")!, true)).toBe("\n\n_⚠ Cut off: the context window is full._");
+    expect(shownContent(reply("a")!, false)).toContain("conn-a");
+    expect(shownContent(reply("b")!, false)).toContain("on its server");
+  });
+});
+
 describe("Arena Continue as a chat", () => {
+  it("leaves no part of a chat behind when the copy fails", async () => {
+    const remove = vi.fn(async () => {});
+    useChatStore.setState({ newSession: vi.fn(async () => ({ id: "s1" }) as never), remove });
+    vi.mocked(appendMessage).mockImplementationOnce(async () => {
+      throw new Error("disk full");
+    });
+    useArenaStore.setState((s) => ({
+      sides: { ...s.sides, a: { ...s.sides.a, messages: [{ id: "u1", role: "user", content: "look" }] } },
+    }));
+    await expect(store().continueAsChat("a")).rejects.toThrow("disk full");
+    expect(remove).toHaveBeenCalledWith("s1");
+  });
+
   it("copies the side's turns, model and settings into a new chat and opens it", async () => {
     const newSession = vi.fn(async () => ({ id: "s1" }) as never);
     const setSessionSystemPrompt = vi.fn(async () => {});
