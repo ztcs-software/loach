@@ -16,7 +16,7 @@
 use serde::Serialize;
 
 use super::policy::{
-    hides_text, tidy_name, MAX_DESCRIPTION_CHARS, MAX_INSTRUCTIONS_CHARS, MAX_PARAMS_BYTES, MAX_ROUNDS_LIMIT,
+    hides_text, tidy_line, MAX_DESCRIPTION_CHARS, MAX_INSTRUCTIONS_CHARS, MAX_PARAMS_BYTES, MAX_ROUNDS_LIMIT,
     MAX_SKILLS, MAX_STARTERS, MAX_STARTER_CHARS,
 };
 use crate::db::{Agent, AgentFields};
@@ -180,13 +180,15 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
         skills_json: None,
     };
     let key = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c == '-' || c.is_ascii_lowercase() || c.is_ascii_digit());
+    let mut banned = None;
+    let mut hidden = false;
     for (k, v) in crate::skills::frontmatter_fields(header) {
         let v = v.trim();
+        hidden |= matches!(k.as_str(), "name" | "description" | "starters") && v.chars().any(hides_text);
         match k.as_str() {
-            "name" => fields.name = capped(&tidy_name(v), MAX_NAME_CHARS, "name", &mut notes),
+            "name" => fields.name = capped(&tidy_line(v), MAX_NAME_CHARS, "name", &mut notes),
             "description" => {
-                let line = v.split_whitespace().collect::<Vec<_>>().join(" ");
-                fields.description = capped(&line, MAX_DESCRIPTION_CHARS, "description", &mut notes);
+                fields.description = capped(&tidy_line(v), MAX_DESCRIPTION_CHARS, "description", &mut notes);
             }
             "icon" if key(v) => fields.icon = v.to_string(),
             "model" => match v.split_once('/') {
@@ -203,6 +205,7 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
                 _ => notes.push("Its model settings couldn't be read, so they were left out.".into()),
             },
             "tools" => fields.tools_json = Some(tool_list(v, &mut notes)),
+            "disallowedTools" => banned = Some(v.to_string()),
             "skills" => fields.skills_json = skill_list(v, &mut notes),
             "max_rounds" => match v.parse::<u32>() {
                 Ok(n) if (1..=MAX_ROUNDS_LIMIT).contains(&n) => fields.max_rounds = n,
@@ -213,8 +216,8 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
             "memory" => fields.memory = v != "false",
             "starters" => {
                 let mut starters: Vec<String> = Vec::new();
-                for line in v.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                    let line = capped(line, MAX_STARTER_CHARS, "starter prompt", &mut notes);
+                for line in v.lines().map(tidy_line).filter(|l| !l.is_empty()) {
+                    let line = capped(&line, MAX_STARTER_CHARS, "starter prompt", &mut notes);
                     if !starters.contains(&line) {
                         starters.push(line);
                     }
@@ -230,6 +233,13 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
             _ => {}
         }
     }
+    if hidden {
+        notes.push(
+            "Its name, description or starter prompts contained hidden or text-reordering characters, \
+             which were removed. Check where the file came from before you save it."
+                .into(),
+        );
+    }
     // Claude Code's docs write `skills` as a YAML list, which the header
     // reader skips.
     if fields.skills_json.is_none() {
@@ -240,8 +250,8 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
     // `tools` written that way too. A list the reader skipped must not
     // leave the agent with no list at all, which is every tool: one that
     // can't be read is no tools, and a note says so.
-    let has_tools_key = header.lines().any(|l| l.strip_prefix("tools").is_some_and(|r| r.starts_with(':')));
-    if fields.tools_json.is_none() && has_tools_key {
+    let has_key = |key: &str| header.lines().any(|l| after_key(l, key).is_some());
+    if fields.tools_json.is_none() && has_key("tools") {
         fields.tools_json = Some(match yaml_list(header, "tools") {
             Some(v) => tool_list(&v, &mut notes),
             None => {
@@ -249,6 +259,24 @@ pub fn parse(text: &str, fallback_name: &str) -> Result<ImportedAgent, String> {
                 "[]".into()
             }
         });
+    }
+    // The tools it mustn't have are taken off its list. A file with only
+    // those gives it every other tool, which a list here can't say: no tools,
+    // as above.
+    let banned = banned.or_else(|| yaml_list(header, "disallowedTools"));
+    let names = banned.as_deref().map(listed).unwrap_or_default();
+    if let Some(json) = &mut fields.tools_json {
+        // `Edit(src/**)` bans some uses of a tool; here that's the tool.
+        let ids: Vec<String> = names.iter().filter_map(|n| tool_id(n.split('(').next()?)).collect();
+        let mut kept: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+        kept.retain(|id| !ids.contains(id));
+        *json = serde_json::to_string(&kept).unwrap_or_else(|_| "[]".into());
+    } else if has_key("disallowedTools") && (banned.is_none() || !names.is_empty()) {
+        let which = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
+        notes.push(format!(
+            "It only says which tools it may not use{which}, so it starts with no tools. Tick the ones it may use."
+        ));
+        fields.tools_json = Some("[]".into());
     }
     if fields.name.is_empty() {
         fields.name = capped(fallback_name.trim(), MAX_NAME_CHARS, "name", &mut notes);
@@ -280,11 +308,19 @@ fn skill_list(value: &str, notes: &mut Vec<String>) -> Option<String> {
     (!names.is_empty()).then(|| serde_json::to_string(&names).ok()).flatten()
 }
 
+/// What follows `key:` on `line`, when `line` is that top-level key, quoted
+/// or not.
+fn after_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let (k, rest) = line.split_once(':')?;
+    let named = !k.starts_with([' ', '\t']) && k.trim().trim_matches(['"', '\'']) == key;
+    named.then(|| rest.trim())
+}
+
 /// A top-level `key:` whose value is a YAML block list (`- item` lines), as
 /// one comma-separated value.
 fn yaml_list(header: &str, key: &str) -> Option<String> {
     let mut lines = header.lines();
-    lines.find(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(':')).is_some_and(|r| r.trim().is_empty()))?;
+    lines.find(|l| after_key(l, key).is_some_and(str::is_empty))?;
     let items: Vec<&str> = lines
         .take_while(|l| l.trim().is_empty() || l.starts_with([' ', '\t', '-']))
         .filter_map(|l| l.trim().strip_prefix('-'))
@@ -293,26 +329,38 @@ fn yaml_list(header: &str, key: &str) -> Option<String> {
     (!items.is_empty()).then(|| items.join(", "))
 }
 
-/// A header's `tools` — comma-separated, or a flow list (`[a, b]`) — as a
-/// tool list: Loach's own ids as they are, else Claude Code's tool names
-/// mapped to Loach's — the ones it has no match for are left out, and a
-/// note says which.
-fn tool_list(value: &str, notes: &mut Vec<String>) -> String {
-    let value = value.trim().trim_start_matches('[').trim_end_matches(']');
-    let names: Vec<&str> = value
+/// The tools a header names, comma-separated or in a flow list (`[a, b]`).
+fn listed(value: &str) -> Vec<&str> {
+    value
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
         .split(',')
         .map(|n| n.trim().trim_matches(['"', '\'']))
         .filter(|n| !n.is_empty() && *n != "none")
-        .collect();
+        .collect()
+}
+
+/// The tool-list id of the tool a file calls `name`: one of Loach's own ids,
+/// or a tool of Claude Code's that Loach has.
+fn tool_id(name: &str) -> Option<String> {
+    // The `encode` tool was `base64` up to 1.8.
+    if name == "builtin:base64" {
+        return Some("builtin:encode".into());
+    }
+    if ID_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        return Some(name.to_string());
+    }
+    CLAUDE_CODE_TOOLS.iter().find(|(cc, _)| *cc == name).map(|(_, id)| id.to_string())
+}
+
+/// A header's `tools` as a tool list ([`tool_id`]): the ones Loach has no
+/// match for are left out, and a note says which.
+fn tool_list(value: &str, notes: &mut Vec<String>) -> String {
     let mut ids: Vec<String> = Vec::new();
     let mut missing: Vec<&str> = Vec::new();
-    for name in names {
-        let id = if ID_PREFIXES.iter().any(|p| name.starts_with(p)) {
-            Some(name.to_string())
-        } else {
-            CLAUDE_CODE_TOOLS.iter().find(|(cc, _)| *cc == name).map(|(_, id)| id.to_string())
-        };
-        match id {
+    for name in listed(value) {
+        match tool_id(name) {
             Some(id) if !ids.contains(&id) => ids.push(id),
             Some(_) => {}
             None => missing.push(name),
@@ -432,6 +480,39 @@ mod tests {
         assert!(got.notes.iter().any(|n| n.contains("tool list")), "{:?}", got.notes);
     }
 
+    /// A file that only bans tools imported with every one of them, unsaid.
+    #[test]
+    fn disallowed_tools_never_import_as_allowed() {
+        let tools = |header: &str| {
+            let got = parse(&format!("---\nname: a\n{header}\n---\n"), "x").unwrap();
+            (got.fields.tools_json, got.notes)
+        };
+        for header in [
+            "disallowedTools: Write, Edit",
+            "disallowedTools: [Write, \"Edit\"]",
+            "disallowedTools:\n  - Write\n  - Edit",
+            "\"disallowedTools\":\n- Write\n- Edit",
+        ] {
+            let (json, notes) = tools(header);
+            assert_eq!(json.as_deref(), Some("[]"), "{header}");
+            assert!(notes.iter().any(|n| n.contains("(Write, Edit)")), "{header}: {notes:?}");
+        }
+        assert_eq!(tools("disallowedTools:\n  write: true").0.as_deref(), Some("[]"), "one it can't read");
+        assert_eq!(tools("disallowedTools: []"), (None, vec![]), "nothing banned is still every tool");
+        // With a list of its own, they come off it, without a word.
+        let (json, notes) = tools("tools: Read, Write, Edit\ndisallowedTools: Write, Edit(src/**), Bash");
+        assert_eq!((json.as_deref(), notes), (Some(r#"["builtin:read_file"]"#), vec![]));
+        // A quoted key is the same key.
+        assert_eq!(tools("\"tools\":\n  - Read").0.as_deref(), Some(r#"["builtin:read_file"]"#));
+    }
+
+    #[test]
+    fn a_1_8_files_base64_tool_is_todays_encode() {
+        let got = parse("---\nname: a\ntools: builtin:base64, builtin:encode, builtin:hash\n---\n", "x").unwrap();
+        assert_eq!(got.fields.tools_json.as_deref(), Some(r#"["builtin:encode","builtin:hash"]"#));
+        assert_eq!(got.notes, Vec::<String>::new());
+    }
+
     #[test]
     fn a_claude_code_agents_skills_import_as_preloaded_ones() {
         let skills = |text: &str| parse(text, "x").unwrap().fields.skills_json;
@@ -482,6 +563,26 @@ mod tests {
         assert!(got.notes.iter().any(|n| n.contains("instruction text")), "{:?}", got.notes);
         assert!(got.notes.iter().any(|n| n.contains("model settings")), "{:?}", got.notes);
         assert!(crate::agent::check_fields(got.fields).is_ok(), "what import fills, Save takes");
+    }
+
+    /// A sub-agent's description goes to the model in every chat that offers
+    /// it, and what it hid there showed nowhere.
+    #[test]
+    fn hidden_characters_are_taken_out_of_the_description_and_starters() {
+        let text = "---\nname: a\ndescription: Finds things.\u{E0041}\u{E0042}\nstarters: |\n  Go\u{202E} on\n---\nHi.";
+        let got = parse(text, "x").unwrap();
+        assert_eq!(got.fields.description, "Finds things.");
+        assert_eq!(got.fields.starters_json.as_deref(), Some(r#"["Go on"]"#));
+        assert!(got.notes.iter().any(|n| n.contains("hidden")), "{:?}", got.notes);
+        // Save takes them out too, however they got there.
+        let fields = AgentFields {
+            description: "Finds\u{E0041} things.".into(),
+            starters_json: Some("[\"Go\u{202E} on\"]".into()),
+            ..got.fields
+        };
+        let saved = crate::agent::check_fields(fields).unwrap();
+        assert_eq!(saved.description, "Finds things.");
+        assert_eq!(saved.starters_json.as_deref(), Some(r#"["Go on"]"#));
     }
 
     #[test]

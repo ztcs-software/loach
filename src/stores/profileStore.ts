@@ -10,8 +10,9 @@ import {
 } from "@/lib/tauri";
 import { haltMemoryExtraction } from "@/lib/memory";
 import { DEFAULT_PROFILE_ID, keepUnlockedThroughReload, setActiveProfileId } from "@/lib/profiles";
-import { useChatStore } from "@/stores/chatStore";
+import { replyWritesDone, useChatStore } from "@/stores/chatStore";
 import { holdLibraryItems } from "@/stores/libraryStore";
+import { useSecurityStore } from "@/stores/securityStore";
 
 /**
  * Profiles: separate sets of everything Loach keeps — chats, Spaces,
@@ -67,11 +68,16 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     if (id === get().activeId) return;
     // As before a restore: nothing more of this profile's is written — no
     // memory extraction, no queued send, no file of an upload — into the
-    // database being swapped. The backend stops the chat streams itself.
+    // database being swapped.
     const resumeMemory = haltMemoryExtraction();
     useChatStore.getState().setQueueHeld(true);
     const resumeLibrary = await holdLibraryItems();
     try {
+      // Stopped as by Stop, and saved whole, while its chat is still in the
+      // open database: left to the backend, its last words were lost.
+      const { runningTask, cancelForSession } = useChatStore.getState();
+      if (runningTask) await cancelForSession(runningTask.sessionId);
+      await replyWritesDone();
       await profileSwitch(id);
     } catch (e) {
       resumeMemory();
@@ -79,7 +85,8 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       useChatStore.getState().setQueueHeld(false);
       throw e;
     }
-    keepUnlockedThroughReload();
+    // Not when Loach was locked meanwhile (idle, minimized, the shortcut).
+    if (useSecurityStore.getState().unlocked) keepUnlockedThroughReload();
     window.location.reload();
   },
 }));

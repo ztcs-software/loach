@@ -143,45 +143,44 @@ export function Sidebar() {
             onClick={() => open(id)}
           />
         ))}
-        {more.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <RailItem
-                icon={MoreHorizontal}
-                label="More"
-                active={more.some((id) => NAV_ITEMS[id].section === section)}
-                news={more.some(news)}
-              />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
-              {more.map((id) => {
-                const { icon: Icon, label } = NAV_ITEMS[id];
-                const n = count(id);
-                return (
-                  <DropdownMenuItem key={id} onSelect={() => open(id)} className={MORE_TILE}>
-                    <Icon className="h-5 w-5" />
-                    <span className="leading-none">{label}</span>
-                    {news(id) && <NewsDot className="right-2 top-2" />}
-                    {n !== undefined && (
-                      <span className="absolute right-1.5 top-1.5 text-2xs leading-none tabular-nums text-foreground/45">
-                        {n}
-                      </span>
-                    )}
-                  </DropdownMenuItem>
-                );
-              })}
-              {/* Top right, over the tiles; last in the DOM so the keyboard
-                  reaches the tiles first. */}
-              <DropdownMenuItem
-                onSelect={() => setCustomizing(true)}
-                className="order-first col-span-2 justify-self-end gap-1 px-2 py-1 text-[11px] font-medium text-foreground/55 focus:text-foreground"
-              >
-                <SlidersHorizontal className="h-3 w-3" />
-                Customize
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        {/* There with nothing under it too: it's the way to Customize. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <RailItem
+              icon={MoreHorizontal}
+              label="More"
+              active={more.some((id) => NAV_ITEMS[id].section === section)}
+              news={more.some(news)}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
+            {more.map((id) => {
+              const { icon: Icon, label } = NAV_ITEMS[id];
+              const n = count(id);
+              return (
+                <DropdownMenuItem key={id} onSelect={() => open(id)} className={MORE_TILE}>
+                  <Icon className="h-5 w-5" />
+                  <span className="leading-none">{label}</span>
+                  {news(id) && <NewsDot className="right-2 top-2" />}
+                  {n !== undefined && (
+                    <span className="absolute right-1.5 top-1.5 text-2xs leading-none tabular-nums text-foreground/45">
+                      {n}
+                    </span>
+                  )}
+                </DropdownMenuItem>
+              );
+            })}
+            {/* Top right, over the tiles; last in the DOM so the keyboard
+                reaches the tiles first. */}
+            <DropdownMenuItem
+              onSelect={() => setCustomizing(true)}
+              className="order-first col-span-2 justify-self-end gap-1 px-2 py-1 text-[11px] font-medium text-foreground/55 focus:text-foreground"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              Customize
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </nav>
 
       <div className="flex-1" />
@@ -460,8 +459,8 @@ const DROP_RING = "ring-1 ring-inset ring-primary/50 bg-primary/[0.08]";
 
 /** Which folders are expanded, persisted so they reopen as the user left
  *  them. Stored directly in localStorage rather than in a store: it's one
- *  list of ids that only the sidebar reads. Mirrors ParameterPanel's
- *  `viewMode`. */
+ *  list of ids that only the sidebar reads, every profile's folders in it.
+ *  Mirrors ParameterPanel's `viewMode`. */
 const OPEN_FOLDERS_KEY = "loach:open-folders";
 
 function readOpenFolders(): Set<string> {
@@ -510,12 +509,10 @@ function ChatList() {
 
   const [openFolders, setOpenFolders] = useState<Set<string>>(readOpenFolders);
   useEffect(() => {
-    // Persist only ids that still name a folder. `removeFolder` never took
-    // its id out of this set, so deleted folders accumulated in localStorage
-    // for the lifetime of the install.
-    const live = [...openFolders].filter((id) => folders.some((f) => f.id === id));
-    window.localStorage.setItem(OPEN_FOLDERS_KEY, JSON.stringify(live));
-  }, [openFolders, folders]);
+    // Ids that name no folder here may be another profile's; a deleted
+    // folder's is taken out as it's deleted (`FolderRow`).
+    window.localStorage.setItem(OPEN_FOLDERS_KEY, JSON.stringify([...openFolders]));
+  }, [openFolders]);
 
   const visible = useMemo(
     () => sessions.filter((s) => !s.archived_at),
@@ -921,7 +918,9 @@ function FolderRow({
                     confirmLabel: "Delete folder",
                     destructive: true,
                   });
-                  if (ok) await removeFolder(folder.id);
+                  if (!ok) return;
+                  await removeFolder(folder.id);
+                  if (open) onToggle(folder.id);
                 })()
               }
               className="text-destructive focus:text-destructive"

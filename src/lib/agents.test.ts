@@ -82,12 +82,12 @@ describe("matchAgents", () => {
   const agents = allAgents([saved("a1", "Code Archaeologist"), saved("a2", "Decoder")]);
   const names = (q: string) => matchAgents(q, agents).map((a) => a.name);
   it("ranks a name prefix over a word prefix over a substring", () => {
-    expect(names("code")).toEqual(["Code Reviewer", "Code Archaeologist", "Decoder"]);
+    expect(names("code")).toEqual(["Code Archaeologist", "Code Reviewer", "Decoder"]);
     expect(names("rev")).toEqual(["Code Reviewer"]);
   });
-  it("lists everything, built-ins first, for a bare @", () => {
+  it("lists everything, the user's own first, for a bare @", () => {
     expect(matchAgents("", agents, 50)).toHaveLength(agents.length);
-    expect(matchAgents("", agents, 50)[0]!.builtIn).toBe(true);
+    expect(matchAgents("", agents, 50).slice(0, 3).map((a) => a.builtIn)).toEqual([false, false, true]);
   });
   it("takes hyphens for spaces, so a built-in's old persona id still matches", () => {
     expect(names("code-rev")).toEqual(["Code Reviewer"]);
@@ -118,7 +118,7 @@ describe("an agent's defaults", () => {
 
   it("copies into a new agent named as a copy, a built-in one too", () => {
     const long = { ...saved("a1", "x".repeat(80)), memory: false, tone_id: "direct" };
-    const copy = copyFields(allAgents([long]).at(-1)!);
+    const copy = copyFields(allAgents([long])[0]!);
     expect(copy.name).toHaveLength(80);
     expect(copy.name.endsWith(" (copy)")).toBe(true);
     expect(copy).toMatchObject({ memory: false, tone_id: "direct" });

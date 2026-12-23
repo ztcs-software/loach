@@ -718,6 +718,11 @@ function queueReplyWrite(write: () => Promise<void>): void {
   replyWrites = replyWrites.then(write);
 }
 
+/** Settles once every reply write queued so far has landed. */
+export function replyWritesDone(): Promise<void> {
+  return replyWrites;
+}
+
 /** Save the running reply now, or within `INTERIM_SAVE_MS` (`soon`). */
 function saveReplySoFar(get: Getter, soon = false) {
   if (soon) {

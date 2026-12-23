@@ -248,18 +248,19 @@ pub(crate) fn hides_text(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}')
 }
 
-/// A name on one line, without control characters or the ones that hide
-/// text: it's listed in the `delegate` tool's description, where a line
-/// break in it started an entry of its own.
-pub(crate) fn tidy_name(name: &str) -> String {
+/// `s` on one line, without control characters or the ones that hide text.
+/// For a name, a description — both are listed in the `delegate` tool's
+/// description, where a line break in one started an entry of its own — or
+/// a starter prompt, shown as a chip.
+pub(crate) fn tidy_line(s: &str) -> String {
     let shown: String =
-        name.chars().filter(|c| !hides_text(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        s.chars().filter(|c| !hides_text(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Check and tidy an agent's fields before they're stored.
 pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
-    a.name = tidy_name(&a.name);
+    a.name = tidy_line(&a.name);
     if a.name.is_empty() {
         return Err("An agent needs a name.".into());
     }
@@ -269,8 +270,7 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
     if !is_key(&a.icon) {
         return Err(format!("invalid agent icon `{}`", a.icon));
     }
-    // One line: it's shown on a card and in a tool description.
-    a.description = a.description.split_whitespace().collect::<Vec<_>>().join(" ");
+    a.description = tidy_line(&a.description);
     if a.description.chars().count() > MAX_DESCRIPTION_CHARS {
         return Err(format!("An agent's description can be at most {MAX_DESCRIPTION_CHARS} characters."));
     }
@@ -325,8 +325,7 @@ pub fn check_fields(mut a: AgentFields) -> Result<AgentFields, String> {
             serde_json::from_str(&json).map_err(|e| format!("invalid starter prompts: {e}"))?;
         let mut kept: Vec<String> = Vec::new();
         for starter in raw {
-            // One line each: they're shown as chips.
-            let line = starter.split_whitespace().collect::<Vec<_>>().join(" ");
+            let line = tidy_line(&starter);
             if line.is_empty() || kept.contains(&line) {
                 continue;
             }

@@ -41,6 +41,7 @@ import { profileStorageKey } from "@/lib/profiles";
 import { useChatStore } from "./chatStore";
 import { useLibraryStore } from "./libraryStore";
 import { useProfileStore } from "./profileStore";
+import { useSecurityStore } from "./securityStore";
 
 const WORK = { id: "0b6c5d5e-8f4c-4f4e-9a57-6b0e2f6a3c11", name: "Work" };
 const DEFAULT = { id: "default", name: "Default" };
@@ -69,6 +70,29 @@ describe("profileStore.switchTo", () => {
     expect(mocks.reload).toHaveBeenCalledOnce();
     // Released only by the reload: nothing of the old profile runs again.
     expect(mocks.resumeMemory).not.toHaveBeenCalled();
+  });
+
+  // The backend stopped the reply itself, and what came after the last
+  // interim save was written into the other profile's database.
+  it("stops the running reply, and saves it, before the switch", async () => {
+    const order: string[] = [];
+    const { cancelForSession } = useChatStore.getState();
+    useChatStore.setState({
+      runningTask: { id: "t1", sessionId: "s1" } as never,
+      cancelForSession: async (id) => void order.push(`stop ${id}`),
+    });
+    vi.mocked(profileSwitch).mockImplementationOnce(async () => void order.push("switch"));
+    await useProfileStore.getState().switchTo(WORK.id);
+    expect(order).toEqual(["stop s1", "switch"]);
+    useChatStore.setState({ runningTask: null, cancelForSession });
+  });
+
+  it("reloads locked when Loach was locked during the switch", async () => {
+    vi.mocked(profileSwitch).mockImplementationOnce(async () => useSecurityStore.setState({ unlocked: false }));
+    await useProfileStore.getState().switchTo(WORK.id);
+    expect(mocks.reload).toHaveBeenCalledOnce();
+    expect(mocks.session.size).toBe(0);
+    useSecurityStore.setState({ unlocked: true });
   });
 
   it("lets the writers go again, and stays, when the switch fails", async () => {

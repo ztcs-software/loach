@@ -24,9 +24,9 @@ export function profileStorageKey(base: string): string {
 /** sessionStorage: it survives the reload, and nothing else. */
 const UNLOCKED_KEY = "loach:profile-switch-unlocked";
 
-/** Right before a switch's reload. The switcher is hidden behind the lock
- *  screen, so the app is unlocked, and the one app lock guards every
- *  profile alike: the page after the reload shouldn't ask for it again. */
+/** Right before a switch's reload, with the app unlocked: the one app lock
+ *  guards every profile alike, so the page after the reload shouldn't ask
+ *  for it again. */
 export function keepUnlockedThroughReload(): void {
   try {
     sessionStorage.setItem(UNLOCKED_KEY, "1");

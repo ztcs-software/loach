@@ -267,7 +267,7 @@ fn agent_from_row(r: &rusqlite::Row) -> rusqlite::Result<Agent> {
         model: r.get(5)?,
         params_json: r.get(6)?,
         // The `encode` tool was `base64` up to 1.8. Read here, it covers the
-        // rows, backups and agent files of then alike.
+        // rows and backups of then alike (`agent::file::tool_id`: the files).
         tools_json: r
             .get::<_, Option<String>>(7)?
             .map(|json| json.replace("\"builtin:base64\"", "\"builtin:encode\"")),

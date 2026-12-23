@@ -182,10 +182,10 @@ export function savedAgentView(agent: Agent): AgentView {
 /** Longest description the backend accepts (`MAX_DESCRIPTION_CHARS`). */
 export const MAX_DESCRIPTION_CHARS = 200;
 
-/** Every agent the pickers offer: built-ins first, then saved ones in the
- *  order given (the backend lists them by name). */
+/** Every agent the pickers offer: saved ones first, in the order given (the
+ *  backend lists them by name), then the built-ins. */
 export function allAgents(saved: readonly Agent[]): AgentView[] {
-  return [...BUILT_IN_AGENTS, ...saved.map(savedAgentView)];
+  return [...saved.map(savedAgentView), ...BUILT_IN_AGENTS];
 }
 
 /** The agent `id` names, or null for none — or for an id naming an agent

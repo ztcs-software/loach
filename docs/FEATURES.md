@@ -1247,7 +1247,10 @@ its **⋯** menu has:
   `Glob`, `LS`, `Write`, `Edit`, `MultiEdit`), listed on one line or as a
   YAML list;
   their model and other tools are left out. A tool list Loach can't read
-  imports as no tools, never as every tool.
+  imports as no tools, never as every tool, and so does a file that only
+  names tools it may not use (`disallowedTools`): tick the ones it may.
+  Hidden characters in the name, description or starter prompts are
+  removed, and a note says so.
 
 Deleting an agent sends its chats and Spaces back to no agent — the
 confirmation says how many. Agents aren't available in Private Chat
