@@ -61,7 +61,9 @@ install, and no separate app to keep running.
   `LEMONADE_*` and `LLAMA_*` environment variables, set for a server of your
   own, don't reach it. Requests to it, to a local Ollama and to any other
   server on this computer never go through a proxy (`HTTP(S)_PROXY`,
-  `ALL_PROXY` or the system's). It starts when a chat needs it, unloads models after **Settings → Features →
+  `ALL_PROXY` or the system's). It starts when a chat or the Library needs
+  it (once you've pressed **Stop**, or it gave up after an error, the Library
+  waits for **Start** or a message to a built-in model), unloads models after **Settings → Features →
   Keep models loaded**, and switching between it and Ollama unloads the
   other side's models so they don't compete for graphics memory. Nothing is
   loaded into memory while the app lock (§13) is unanswered.
@@ -395,7 +397,7 @@ Drop any file up to **20 MB** into the composer. Loach handles three flavours:
   as a fenced
   code block. UTF-16 files and legacy Windows code pages (Windows-1250 /
   -1252, picked by the UI language) are decoded, not just UTF-8.
-- **Documents** — **PDF** (text-extracted via `pdfjs-dist`) and **DOCX**
+- **Documents** — **PDF** (text-extracted via `pdfjs-dist`, line by line) and **DOCX**
   (extracted via `mammoth`).
 
 While a file is being read its chip says **Reading**, and the message can't
@@ -925,7 +927,8 @@ before storing it twice.
   starts a new chat with them already attached.
 - Attached sources show as chips above the message box, with ✕ to remove
   one. A chat in a Space also gets the Space's sources (§3.1), shown
-  alongside but managed on the Space's **Sources** tab.
+  alongside but managed on the Space's **Sources** tab, and a chat with an
+  agent the agent's (§7.1), managed in its editor.
 - Forking a chat (§2.6) keeps its sources. Private Chat (§2.8) has none.
 
 ### 4.4 How sources reach the model
@@ -941,7 +944,8 @@ follows it until you pick something else):
   chip says so.
 - **Excerpts** — always search: for each message, the passages most
   relevant to it (and to your previous question, so a short follow-up still
-  finds its subject) are added to that message, up to about a quarter of the
+  finds its subject; a very long message is searched for by its start and
+  its end) are added to that message, up to about a quarter of the
   window (at most about 12,000 tokens). They're picked again for every
   message: they aren't saved into your message or sent again on later
   turns.
@@ -996,9 +1000,11 @@ paused** (the reason on hover) when the model can't be reached. **Settings
 paused**), with the reason and **Retry**. Searches then fall back to
 keywords and the reply's sources chip says so. After a message's search
 couldn't reach the model, the next minute's messages go straight to
-keywords instead of each waiting on it. A passage the model refuses or
-fails on by itself is set aside for keyword search rather than holding up
-the rest.
+keywords instead of each waiting on it. A message waits at most 20 seconds,
+the built-in engine's start and the model's load included. A passage the
+model refuses or fails on by itself is set aside for keyword search rather
+than holding up the rest; a server over its rate limit is asked again a
+minute later instead.
 
 Changing the model, or the server it runs on (the base URL), re-embeds
 every source. **Rebuild** re-embeds everything too, for example after

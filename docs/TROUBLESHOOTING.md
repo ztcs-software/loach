@@ -963,6 +963,10 @@ shows the reason:
 - *error sending request* — Ollama, or the OpenAI-compatible endpoint, isn't
   running or can't be reached. Start it, check the base URL under
   **Settings → Providers**, then click **Retry**.
+- *The built-in engine is stopped*, or *stopped after an error* — the Library
+  doesn't start it again by itself then. Press **Start** on its card in
+  **Settings → Providers**, or message a built-in model.
+- *HTTP 429* — the endpoint's rate limit. Indexing goes on by itself.
 - The endpoint answers but rejects the model — pick one it serves for
   embeddings; a chat model won't do.
 

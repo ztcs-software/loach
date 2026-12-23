@@ -260,6 +260,9 @@ struct Inner {
     /// Whether a crash should bring the engine back: set by a start, cleared
     /// by a stop (and by giving up).
     want_running: bool,
+    /// Stopped with Stop, and not started since — a stopped engine otherwise
+    /// just hasn't been needed yet. See [`Need::Library`].
+    stopped_by_user: bool,
     restarts: RestartPolicy,
 }
 
@@ -273,10 +276,15 @@ pub enum Need {
     /// A model load the user asked for (a send, Load on the Models page):
     /// a missing backend is installed first, which downloads it.
     Backend,
-    /// A model load nobody is watching (the Library's embeddings, the
-    /// startup preload, the typing warm-up): a missing backend is reported,
-    /// not downloaded behind the user's back.
+    /// A model load nobody is watching (the startup preload, the typing
+    /// warm-up): a missing backend is reported, not downloaded behind the
+    /// user's back.
     BackendIfThere,
+    /// The Library's embeddings, the same but for an engine the user stopped
+    /// or that gave up after an error: it stays that way, and searches go by
+    /// keyword meanwhile. The indexer started it again within a second of
+    /// Stop, and once a minute after it gave up.
+    Library,
 }
 
 /// How a model is being used, for the keep-alive timer.
@@ -388,7 +396,7 @@ impl Engine {
             target,
             download: install::download_client()?,
             emit: Box::new(emit),
-            inner: Mutex::new(Inner { state, current, want_running: false, restarts: RestartPolicy::default() }),
+            inner: Mutex::new(Inner { state, current, want_running: false, stopped_by_user: false, restarts: RestartPolicy::default() }),
             run: tokio::sync::Mutex::new(None),
             next_id: AtomicU64::new(1),
             models: Mutex::default(),
@@ -458,6 +466,7 @@ impl Engine {
             } else {
                 inner.state = state;
                 inner.want_running = true;
+                inner.stopped_by_user = false;
                 inner.restarts.reset();
                 Some(self.status_of(&inner))
             }
@@ -614,6 +623,7 @@ impl Engine {
             let mut inner = self.inner.lock();
             next(&inner.state, Event::Stopped)?;
             inner.want_running = false;
+            inner.stopped_by_user = true;
         }
         self.shutdown_process().await;
         let _ = self.apply(Event::Stopped);
@@ -927,7 +937,8 @@ impl Engine {
     }
 
     /// The engine running and answering, started if it's installed and
-    /// stopped (or failed), and with a llama.cpp backend as `need` says.
+    /// stopped (or failed; but see [`Need::Library`]), and with a llama.cpp
+    /// backend as `need` says.
     /// A start runs to the end on its own even if the caller gives up
     /// (racing Stop): a launch dropped halfway would leave `Starting` with
     /// nobody to finish it. `cancel` stops a backend download.
@@ -939,7 +950,10 @@ impl Engine {
     ) -> Result<Client, String> {
         let deadline = Instant::now() + HEALTH_TIMEOUT + Duration::from_secs(20);
         let client = loop {
-            let state = self.inner.lock().state.clone();
+            let (state, stopped_by_user) = {
+                let inner = self.inner.lock();
+                (inner.state.clone(), inner.stopped_by_user)
+            };
             match state {
                 EngineState::Unsupported { reason } => return Err(reason),
                 EngineState::NotInstalled => {
@@ -947,6 +961,12 @@ impl Engine {
                 }
                 EngineState::Installing { .. } => {
                     return Err("The built-in engine is being installed. Try again once it's done.".into())
+                }
+                EngineState::Stopped if need == Need::Library && stopped_by_user => {
+                    return Err("The built-in engine is stopped. Start it in Settings → Providers.".into())
+                }
+                EngineState::Failed { .. } if need == Need::Library => {
+                    return Err("The built-in engine stopped after an error. Start it in Settings → Providers.".into())
                 }
                 EngineState::Stopped | EngineState::Failed { .. } => {
                     let engine = self.clone();
@@ -973,7 +993,7 @@ impl Engine {
         match need {
             Need::Process => Ok(client),
             _ if has_backend => Ok(client),
-            Need::BackendIfThere => Err(
+            Need::BackendIfThere | Need::Library => Err(
                 "The built-in engine's llama.cpp backend isn't set up yet. Send a message to a built-in model, or finish the install in Settings → Providers."
                     .into(),
             ),
@@ -1451,6 +1471,35 @@ mod live {
         assert_eq!(seen.lock().len(), 2, "starting, then failed: {:?}", seen.lock());
         assert!(!engine.inner.lock().want_running, "a restart is on its way");
         assert!(engine.run.lock().await.is_none());
+    }
+
+    /// Indexing and searching the Library started an engine again right
+    /// after Stop, or after it had given up. One that just hasn't been
+    /// needed yet still starts for them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_library_leaves_a_stopped_engine_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs::new(dir.path().to_path_buf());
+        Current { version: "1.0".into(), backend: None, installed_at: 0 }.write(&dirs).unwrap();
+        let (engine, seen) = new_engine(dir.path());
+        let ask = async || engine.ensure_ready(Need::Library, &Notify::new(), &|_| {}).await.err().unwrap();
+
+        engine.inner.lock().state = S::Ready { port: 1 };
+        engine.stop().await.unwrap();
+        assert!(ask().await.contains("engine is stopped"));
+        assert_eq!(engine.status().state, S::Stopped);
+        engine.inner.lock().state = S::Failed { error: "gave up".into() };
+        assert!(ask().await.contains("after an error"));
+        assert!(!seen.lock().contains(&S::Starting), "{:?}", seen.lock());
+
+        // There's no program to start, but it's tried, and so it is by a send.
+        engine.inner.lock().state = S::Stopped;
+        engine.inner.lock().stopped_by_user = false;
+        assert!(ask().await.contains("couldn't start"));
+        engine.inner.lock().state = S::Stopped;
+        engine.inner.lock().stopped_by_user = true;
+        assert!(engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await.err().unwrap().contains("couldn't start"));
+        assert!(!engine.inner.lock().stopped_by_user);
     }
 
     /// On a failure, print the end of `lemond`'s log before the temp folder

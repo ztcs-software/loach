@@ -1269,6 +1269,23 @@ mod tests {
         assert_eq!(db.rag_keyword_search(&only_c, &q, 10).unwrap().len(), 1);
     }
 
+    /// Only a message's first 32 words were searched for: a question under
+    /// pasted text found nothing it was about.
+    #[test]
+    fn a_question_at_the_end_of_a_long_message_is_searched_for() {
+        let (db, _dir) = fresh_db();
+        let lease = text_item(&db, "Lease", "The security deposit is returned within thirty days.");
+        let others: Vec<LibraryItemMeta> =
+            (0..20).map(|i| text_item(&db, "Other", &format!("word{i} word{} in another text", i + 1))).collect();
+        let mut keys = vec![(DOC_LIBRARY, lease.id.as_str())];
+        keys.extend(others.iter().map(|o| (DOC_LIBRARY, o.id.as_str())));
+        let pasted: String = (0..380).map(|i| format!("word{i} ")).collect();
+        let q = crate::rag::build_fts_query(&format!("{pasted} When is the security deposit returned?")).unwrap();
+        let found = db.rag_keyword_search(&scope(&keys), &q, 5).unwrap();
+        let rows = db.rag_chunks_by_ids(&found[..1], &scope(&keys)).unwrap();
+        assert!(rows[0].text.contains("deposit"), "{}", rows[0].text);
+    }
+
     #[test]
     fn editing_rechunks_and_deleting_drops_chunks() {
         let (db, _dir) = fresh_db();

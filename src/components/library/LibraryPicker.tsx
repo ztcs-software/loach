@@ -70,6 +70,7 @@ function PickerBody({
   offDatasetIds = NONE,
   numCtx,
   spaceId = null,
+  agentId = null,
   mode = "auto",
   onConfirm,
   beforeOpenLibrary,
@@ -93,6 +94,8 @@ function PickerBody({
    *  Space with big sources read "Fits in full" — and items arriving through
    *  them show as "In Space" instead of being offered a second time. */
   spaceId?: string | null;
+  /** The chat's agent, whose sources count toward the estimate as well. */
+  agentId?: string | null;
   /** How the chat or Space it's added to uses its sources — the badge says
    *  what that mode will do with the selection. */
   mode?: RetrievalMode;
@@ -135,6 +138,7 @@ function PickerBody({
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const spaceLinks = useLibraryStore((s) => (spaceId ? s.sources[`space:${spaceId}`] : undefined));
   const spaceFiles = useSpaceStore((s) => (spaceId ? s.spaceFiles[spaceId] : undefined));
+  const agentLinks = useLibraryStore((s) => (agentId ? s.sources[`agent:${agentId}`] : undefined));
   const fromSpace = useMemo(() => {
     const links = spaceLinks ?? [];
     return {
@@ -197,7 +201,8 @@ function PickerBody({
       }
       return docs;
     };
-    const attached = new Set<string>([...linkedItems, ...fromSpace.items]);
+    const fromAgent = expandSources(agentLinks ?? [], datasets, items).map((i) => i.id);
+    const attached = new Set<string>([...linkedItems, ...fromSpace.items, ...fromAgent]);
     for (const id of linkedDatasets) datasets.find((d) => d.id === id)?.item_ids.forEach((i) => attached.add(i));
     const itemIds: string[] = [];
     const datasetIds: string[] = [];
@@ -225,7 +230,7 @@ function PickerBody({
       total: sourceTokens([...added, ...textOf(attached), ...fromSpace.uploads]),
       hasAttached: attached.size > 0 || fromSpace.uploads.length > 0,
     };
-  }, [picked, datasets, byId, linkedItems, linkedDatasets, fromSpace]);
+  }, [picked, datasets, items, byId, linkedItems, linkedDatasets, fromSpace, agentLinks]);
 
   const toggle = (key: string) =>
     setPicked((prev) => {

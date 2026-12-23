@@ -28,15 +28,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { findAgent } from "@/lib/agents";
 import { formatTokens } from "@/lib/contextUsage";
 import { SPACE_BYTES_CAP } from "@/lib/files";
 
 /** The cap as the copy says it, from the constant the check uses. */
 const CAP_LABEL = `${SPACE_BYTES_CAP / (1024 * 1024)} MB`;
-import { FULL_TEXT_SHARE, resolveMode, retrievalBudgetTokens, sourceTokens, spaceSourceCount } from "@/lib/sources";
+import { FULL_TEXT_SHARE, retrievalBudgetTokens, sourcesVerdict, sourceTokens, spaceSourceCount } from "@/lib/sources";
 import { cn, formatBytes } from "@/lib/utils";
 import { expandSources, useLibraryStore } from "@/stores/libraryStore";
 import { useModelsStore } from "@/stores/modelsStore";
+import { useAgentStore } from "@/stores/agentStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import {
@@ -81,7 +83,6 @@ export function SpaceSourcesTab({
   onRemoveFile: (fileId: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewing, setPreviewing] = useState<SpaceFile | null>(null);
@@ -99,8 +100,10 @@ export function SpaceSourcesTab({
   const setFileEnabled = useSpaceStore((s) => s.setFileEnabled);
   const setSpaceTab = useSpaceStore((s) => s.setSpaceTab);
   // The window of the model a new chat here starts on, which a chat's send
-  // layers under the Space's.
-  const modelNumCtx = useNewChatModelCtx(space);
+  // layers under the Space's — and the Space's default agent's over both.
+  const savedAgents = useAgentStore((s) => s.agents);
+  const agent = findAgent(space.default_agent_id, savedAgents);
+  const modelNumCtx = useNewChatModelCtx(space, agent);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -124,19 +127,16 @@ export function SpaceSourcesTab({
     return { tokens: sourceTokens(docs), count: spaceSourceCount(files, links, datasets, items) };
   }, [files, links, datasets, items]);
 
-  const numCtx = chatNumCtx(null, space.default_params_json, modelNumCtx);
-  const effective = resolveMode(space.retrieval_mode, tokens, numCtx);
+  const numCtx = chatNumCtx(agent?.params_json, space.default_params_json, modelNumCtx);
+  const verdict = sourcesVerdict(space.retrieval_mode, tokens, numCtx);
   const threshold = Math.round(numCtx * FULL_TEXT_SHARE);
   const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
   const atCap = totalBytes >= SPACE_BYTES_CAP;
 
   const handlePick = async (list: FileList) => {
-    setError(null);
     setBusy(true);
     try {
       await onUpload(list);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -190,9 +190,11 @@ export function SpaceSourcesTab({
               <span>
                 ~{formatTokens(tokens)} tokens in {count} source{count === 1 ? "" : "s"} ·{" "}
                 <span className="font-medium text-foreground/70">
-                  {effective === "full"
+                  {verdict === "full"
                     ? "the model reads them in full"
-                    : `the model gets ~${formatTokens(retrievalBudgetTokens(numCtx))} tokens of the most relevant excerpts per message`}
+                    : verdict === "cut"
+                      ? "too big to read in full, so they're cut to fit"
+                      : `the model gets ~${formatTokens(retrievalBudgetTokens(numCtx))} tokens of the most relevant excerpts per message`}
                 </span>
               </span>
               <span className="tabular-nums">{formatTokens(numCtx)} window</span>
@@ -264,7 +266,6 @@ export function SpaceSourcesTab({
         }}
       />
 
-      {error && <p className="whitespace-pre-line text-xs text-destructive">{error}</p>}
       {filesError && (
         <p className="text-xs text-destructive">
           Couldn't load this Space's uploads: {filesError}{" "}

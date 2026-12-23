@@ -13,6 +13,7 @@ import {
   looksLikeText,
   NO_DOCX_TEXT,
   NO_PDF_TEXT,
+  pdfPageText,
 } from "./files";
 import { computeContextUsage } from "./contextUsage";
 
@@ -71,6 +72,22 @@ describe("hasReadableText", () => {
 // early, and the rest of it read as the user's own words.
 // F3-06: text with an extension nothing lists, and no MIME type (Windows
 // often gives none), was stored as a binary the model couldn't read.
+// What pdf.js gives for a page with a bold run inside a word and three lines.
+describe("pdfPageText", () => {
+  it("keeps a word whole across fonts, and each line on its own", () => {
+    const item = (str: string, hasEOL = false) => ({ str, hasEOL, dir: "ltr", fontName: "f" });
+    const items = [
+      { type: "beginMarkedContent" },
+      item("Un"), item("bold"), item("ed"), item(" "), item("word"), item("", true),
+      item("- milk"), item(" ", true),
+      item("- eggs", true),
+      item("Total"), item("   "), item("12"),
+    ];
+    expect(pdfPageText(items)).toBe("Unbolded word\n- milk\n- eggs\nTotal 12");
+    expect(pdfPageText([])).toBe("");
+  });
+});
+
 describe("looksLikeText", () => {
   const utf8 = (s: string) => new TextEncoder().encode(s);
   it("takes UTF-8 and UTF-16 text, even cut mid-character", () => {

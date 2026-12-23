@@ -83,6 +83,13 @@ impl Indexer {
         self.notify.notify_one();
     }
 
+    /// The built-in engine is up: embed what waited for it, and let the next
+    /// search try it too instead of sitting out the cooldown.
+    pub fn engine_ready(&self) {
+        *self.query_cooldown.lock() = QueryCooldown::default();
+        self.wake();
+    }
+
     pub fn status(&self) -> IndexStatus {
         self.status.lock().clone()
     }
@@ -276,9 +283,11 @@ struct Isolated {
 /// and the rest still get vectors. A refusal sets its input aside at once;
 /// any other failure (a runner that crashes on that input, a vector missing
 /// from the answer) only if `probe`, a trivial input sent right after, goes
-/// through. If that fails too, the server went away or started
-/// rate-limiting: stop, keeping the vectors that went through and setting
-/// nothing aside, so an outage never marks a chunk done. When nothing went
+/// through and the input fails once more. If the probe fails too, the server
+/// went away: stop, keeping the vectors that went through and setting
+/// nothing aside, so an outage never marks a chunk done. The same for a
+/// server that says it's busy, without a probe: a limit on tokens per minute
+/// has room for that when it has none for a chunk. When nothing went
 /// through, `probe` also tells a model that can't embed at all (fail and
 /// retry) from inputs it can't take (set aside).
 async fn isolate_failures<E, EF, P, PF>(
@@ -310,17 +319,25 @@ where
                 out.rows.extend(v.pop().map(|v| (id, v)));
             }
             Err(e) if e.refused => out.set_aside.push(id),
-            Err(e) => match probe().await {
-                Ok(()) => {
+            Err(mut e) => {
+                if !e.busy && probe().await.is_ok() {
                     works = true;
-                    out.set_aside.push(id);
+                    match embed_one(input.clone()).await {
+                        Ok(mut v) => {
+                            out.rows.extend(v.pop().map(|v| (id, v)));
+                            continue;
+                        }
+                        Err(again) if !again.busy => {
+                            out.set_aside.push(id);
+                            continue;
+                        }
+                        Err(again) => e = again,
+                    }
                 }
-                Err(_) => {
-                    out.set_aside.clear();
-                    out.failure = Some(e.message);
-                    return out;
-                }
-            },
+                out.set_aside.clear();
+                out.failure = Some(e.message);
+                return out;
+            }
         }
     }
     if !works {
@@ -358,13 +375,13 @@ mod tests {
         Ok(vec![vec![1.0]])
     }
     fn refused() -> Result<Vec<Vec<f32>>, EmbedError> {
-        Err(EmbedError { message: "HTTP 400: too long".into(), refused: true })
+        Err(EmbedError { message: "HTTP 400: too long".into(), refused: true, busy: false })
     }
     fn outage() -> Result<Vec<Vec<f32>>, EmbedError> {
-        Err(EmbedError { message: "HTTP 429: rate limit".into(), refused: false })
+        Err(EmbedError { message: "HTTP 429: rate limit".into(), refused: false, busy: true })
     }
     fn crash() -> Result<Vec<Vec<f32>>, EmbedError> {
-        Err(EmbedError { message: "HTTP 500: llama runner process has terminated".into(), refused: false })
+        Err(EmbedError { message: "HTTP 500: llama runner process has terminated".into(), refused: false, busy: false })
     }
 
     // Regression: matched by `provider:model` alone, the old server's error
@@ -412,7 +429,7 @@ mod tests {
                 if probe_ok {
                     Ok(())
                 } else {
-                    Err(EmbedError { message: "HTTP 400: model does not support embeddings".into(), refused: true })
+                    Err(EmbedError { message: "HTTP 400: model does not support embeddings".into(), refused: true, busy: false })
                 }
             },
         )
@@ -438,6 +455,24 @@ mod tests {
         assert_eq!(out.rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1], "what went through is kept");
         assert!(out.set_aside.is_empty());
         assert_eq!(out.failure.as_deref(), Some("HTTP 429: rate limit"));
+        // Also when a probe would go through: a limit on tokens has room for
+        // "hello", and 398 of 2,000 chunks were set aside under one.
+        let (out, calls) = run(&[1, 2, 3], outage(), vec![ok(), outage()], true).await;
+        assert_eq!((calls, out.rows.len(), out.set_aside.len()), (2, 1, 0));
+        assert_eq!(out.failure.as_deref(), Some("HTTP 429: rate limit"));
+        let (out, calls) = run(&[7], outage(), vec![], true).await;
+        assert!(calls == 0 && out.set_aside.is_empty() && out.failure.is_some());
+    }
+
+    /// One timeout followed by a good probe set a healthy chunk aside.
+    #[tokio::test]
+    async fn a_passing_failure_is_asked_again() {
+        let (out, _) = run(&[1, 2], crash(), vec![crash(), ok(), ok()], true).await;
+        assert_eq!(out.rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(out.set_aside.is_empty() && out.failure.is_none());
+        // The limit reached on that second try.
+        let (out, _) = run(&[1, 2], crash(), vec![crash(), outage()], true).await;
+        assert!(out.set_aside.is_empty() && out.failure.is_some());
     }
 
     #[tokio::test]
@@ -445,14 +480,14 @@ mod tests {
         // Regression: only refusals were isolated, so an input that crashed
         // the runner failed its batch every minute forever, and nothing
         // after it was ever embedded.
-        let (out, calls) = run(&[1, 2, 3], crash(), vec![ok(), crash(), ok()], true).await;
-        assert_eq!(calls, 3);
+        let (out, calls) = run(&[1, 2, 3], crash(), vec![ok(), crash(), crash(), ok()], true).await;
+        assert_eq!(calls, 4);
         assert_eq!(out.rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1, 3]);
         assert_eq!(out.set_aside, vec![2]);
         assert!(out.failure.is_none());
-        // A batch of one is the same case, without asking twice.
-        let (out, calls) = run(&[7], crash(), vec![], true).await;
-        assert_eq!((out.set_aside, calls), (vec![7], 0));
+        // A batch of one is the same case, already asked once.
+        let (out, calls) = run(&[7], crash(), vec![crash()], true).await;
+        assert_eq!((out.set_aside, calls), (vec![7], 1));
         // Unless the server can't embed anything either: then it's down.
         let (out, _) = run(&[7], crash(), vec![], false).await;
         assert!(out.set_aside.is_empty());

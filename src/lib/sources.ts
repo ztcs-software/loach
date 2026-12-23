@@ -164,17 +164,25 @@ export function buildExcerptBlock(hits: RagHit[], titleOf: (h: RagHit) => string
   return block;
 }
 
+const MAX_QUERY_CHARS = 2000;
+
+/** `s` in at most `max` characters: its start and its end, when it's longer.
+ *  A long message often has its question last. */
+function startAndEnd(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const half = Math.floor(max / 2);
+  // As `cutText`: no half of a surrogate pair at the cut.
+  return `${cutText(s, half)}\n${s.slice(s.length - half + 1).replace(/^[\uDC00-\uDFFF]/, "")}`;
+}
+
 /** What to search for: this message plus the one before it, so a terse
  *  follow-up ("and the second one?") still lands near its subject. */
 export function retrievalQuery(trigger: string, history: Message[]): string {
   const prev = [...history].reverse().find((m) => m.role === "user" && m.compacted_at == null);
-  const parts = [stripInlinedAttachments(trigger)];
-  if (prev) parts.push(stripInlinedAttachments(prev.content));
-  const query = parts
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .join("\n");
-  return cutText(query, 2000);
+  const query = startAndEnd(stripInlinedAttachments(trigger).trim(), MAX_QUERY_CHARS);
+  const room = MAX_QUERY_CHARS - query.length - 1;
+  const before = prev && room > 0 ? startAndEnd(stripInlinedAttachments(prev.content).trim(), room) : "";
+  return [query, before].filter(Boolean).join("\n");
 }
 
 /** Structured payload of a `library_sources` record. */

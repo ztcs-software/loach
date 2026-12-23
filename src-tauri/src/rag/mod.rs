@@ -172,6 +172,9 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// Words of a query searched for by keyword.
+const MAX_QUERY_WORDS: usize = 400;
+
 /// Turn free text into an FTS5 query: its distinct words, each quoted (so
 /// FTS5 operators and punctuation in the input are inert), OR-ed together
 /// and left to BM25 to rank. `None` when there's no word to search for.
@@ -182,7 +185,9 @@ pub fn build_fts_query(query: &str) -> Option<String> {
         .filter(|w| w.chars().count() >= 2)
         .map(|w| w.to_lowercase())
         .filter(|w| seen.insert(w.clone()))
-        .take(32)
+        // About what fits in the longest query a chat sends: at 32, a question
+        // at the end of a long message wasn't searched for.
+        .take(MAX_QUERY_WORDS)
         .map(|w| format!("\"{w}\""))
         .collect();
     if terms.is_empty() {
@@ -582,7 +587,7 @@ mod tests {
     fn a_failed_query_embedding_holds_off_the_next_for_a_while() {
         let cfg = |url: &str| embed::EmbedConfig { provider: "ollama".into(), kind: crate::providers::registry::ProviderKind::Ollama, model: "m".into(), base_url: url.into() };
         let (lan, local) = (cfg("http://lan:11434"), cfg("http://localhost:11434"));
-        let down = embed::EmbedError { message: "error sending request".into(), refused: false };
+        let down = embed::EmbedError { message: "error sending request".into(), refused: false, busy: false };
         let t0 = Instant::now();
         let mut c = QueryCooldown::default();
         assert_eq!(c.active(&lan, t0), None);
@@ -597,7 +602,7 @@ mod tests {
         c.record(&lan, t0, None);
         assert_eq!(c.active(&lan, t0), None);
         c.record(&lan, t0, Some(&down));
-        c.record(&lan, t0, Some(&embed::EmbedError { message: "HTTP 400: too long".into(), refused: true }));
+        c.record(&lan, t0, Some(&embed::EmbedError { message: "HTTP 400: too long".into(), refused: true, busy: false }));
         assert_eq!(c.active(&lan, t0), None);
     }
 

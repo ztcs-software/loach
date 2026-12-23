@@ -201,8 +201,28 @@ describe("prompt blocks", () => {
   it("never cuts the query inside an emoji", () => {
     // Regression: the 2000-unit cut could keep only the first half of a
     // surrogate pair, and the backend then rejected the whole search.
-    const q = retrievalQuery(`${"a".repeat(1999)}🐟 loach`, []);
-    expect(q).toBe("a".repeat(1999));
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (let n = 995; n < 1005; n++) {
+      const q = retrievalQuery(`${"a".repeat(n)}${"🐟".repeat(1000)}${"b".repeat(n)}`, []);
+      expect(q).not.toMatch(lone);
+      expect(q.length).toBeLessThanOrEqual(2000);
+    }
+  });
+
+  // Cut to its first 2,000 characters, a pasted text with the question under
+  // it was searched for without the question.
+  it("keeps both ends of a long message, and of the one before it", () => {
+    const long = `Start. ${"filler ".repeat(1000)}What is the deposit?`;
+    const q = retrievalQuery(long, []);
+    expect(q).toMatch(/^Start\./);
+    expect(q).toMatch(/What is the deposit\?$/);
+    const history = [{ role: "user", content: long, compacted_at: null }] as Message[];
+    const next = retrievalQuery("and when is it due?", history);
+    expect(next).toMatch(/^and when is it due\?\nStart\./);
+    expect(next).toMatch(/What is the deposit\?$/);
+    expect(next.length).toBeLessThanOrEqual(2000);
+    // No room left for the one before.
+    expect(retrievalQuery("b".repeat(2000), history)).toBe("b".repeat(2000));
   });
 
   it("never cuts a source or its label inside an emoji", () => {

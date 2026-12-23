@@ -375,7 +375,7 @@ pub fn run() {
                 // The Library's embeddings may run on it: anything they left
                 // waiting for the engine goes now.
                 if matches!(status.state, engine::EngineState::Ready { .. }) {
-                    wake_indexer.wake();
+                    wake_indexer.engine_ready();
                 }
             }) {
                 Ok(e) => e,

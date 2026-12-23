@@ -227,6 +227,22 @@ interface ExtractionResult {
   truncated: boolean;
 }
 
+/** A page's text from pdf.js's items: pieces of a line, one per font or
+ *  jump, with the spaces between words among them. Joined with spaces, a
+ *  word changing font came apart ("Un bold ed"), and every page was one
+ *  line. */
+export function pdfPageText(items: readonly object[]): string {
+  return (
+    items
+      // Each item either exposes a `str` (TextItem) or is a marker (TextMarkedContent).
+      .map((it) => ("str" in it ? `${it.str}${"hasEOL" in it && it.hasEOL ? "\n" : ""}` : ""))
+      .join("")
+      .replace(/\s+\n/g, "\n")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim()
+  );
+}
+
 async function extractPdfText(buf: ArrayBuffer): Promise<ExtractionResult> {
   // `data` is cloned internally; pass a fresh Uint8Array to avoid
   // "ArrayBuffer detached" when the same buffer is reused.
@@ -256,14 +272,7 @@ async function extractPdfText(buf: ArrayBuffer): Promise<ExtractionResult> {
         continue;
       }
       try {
-        const textContent = await page.getTextContent();
-        // Each item either exposes a `str` (TextItem) or is a marker (TextMarkedContent).
-        const pageText = textContent.items
-          .map((it) => ("str" in it ? it.str : ""))
-          .join(" ")
-          .replace(/\s+\n/g, "\n")
-          .replace(/[ \t]{2,}/g, " ")
-          .trim();
+        const pageText = pdfPageText((await page.getTextContent()).items);
         if (pageText) {
           pages.push(`# Page ${i}\n${pageText}`);
           charsAccum += pageText.length + 16; // +overhead for the "# Page N\n" header

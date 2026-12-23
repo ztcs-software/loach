@@ -42,7 +42,7 @@ import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
 import { openSessionWorkspace } from "@/lib/tauri";
-import { chatRetrievalMode, SOURCES_TOOL } from "@/lib/sources";
+import { agentSourcesId, chatRetrievalMode, SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL } from "@/lib/notices";
 import { ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
 import { AgentPalette, AgentSelector } from "./AgentPicker";
@@ -391,8 +391,10 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   const sourcesSpace = useSpaceStore((s) =>
     sourcesSpaceId ? s.spaces.find((x) => x.id === sourcesSpaceId) : undefined,
   );
-  const chatSources = useChatSources(composerSessionId, sourcesSpaceId);
-  const hasChatSources = chatSources.chips.length > 0 || chatSources.spaceCount > 0;
+  const sourcesAgentId = agentSourcesId({ agent_id: activeAgent?.id ?? null });
+  const chatSources = useChatSources(composerSessionId, sourcesSpaceId, sourcesAgentId);
+  const hasChatSources =
+    chatSources.chips.length > 0 || chatSources.spaceCount > 0 || chatSources.agentCount > 0;
   // Skills loaded in this chat, after those its agent preloads. Shown only
   // while skills are on, and only those still enabled once the catalogue is
   // known: the rest aren't sent.
@@ -433,7 +435,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // assumes for it). Before the chat exists, the window of the model it
   // will start on.
   const sessionModelCtx = useModelNumCtx(activeSession?.provider, activeSession?.model);
-  const newChatModelCtx = useNewChatModelCtx(sourcesSpace);
+  const newChatModelCtx = useNewChatModelCtx(sourcesSpace, activeAgent);
   const composerModelCtx = composerSessionId && activeSession ? sessionModelCtx : newChatModelCtx;
   const libraryItems = useLibraryStore((s) => s.items);
   const libraryDatasets = useLibraryStore((s) => s.datasets);
@@ -1313,7 +1315,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             {chatSkills.map((name) => (
               <SkillChip key={name} name={name} onRemove={() => removeSkill(name)} />
             ))}
-            <ChatSourceChips sessionId={composerSessionId} spaceId={sourcesSpaceId} />
+            <ChatSourceChips sessionId={composerSessionId} spaceId={sourcesSpaceId} agentId={sourcesAgentId} />
             {(preloadedSkills.length > 0 || activeTone || hasChatSources || chatSkills.length > 0) &&
               (attachments.length > 0 || reading.length > 0) && <ChipDivider />}
             {attachments.map((a, i) => (
@@ -1695,11 +1697,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
         linkedItemIds={chatSources.chips.filter((c) => c.kind === "item").map((c) => c.id)}
         linkedDatasetIds={chatSources.chips.filter((c) => c.kind === "dataset").map((c) => c.id)}
         numCtx={chatNumCtx(
-          composerSessionId ? activeSession?.params_json : null,
+          composerSessionId ? activeSession?.params_json : activeAgent?.params_json,
           sourcesSpace?.default_params_json,
           composerModelCtx,
         )}
         spaceId={sourcesSpaceId}
+        agentId={sourcesAgentId}
         mode={
           composerSessionId && activeSession
             ? chatRetrievalMode(activeSession, sourcesSpace?.retrieval_mode)

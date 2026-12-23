@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Check, ChevronDown, Database, FileText, Globe, Image, Layers, NotebookPen } from "lucide-react";
+import { Bot, Check, ChevronDown, Database, FileText, Globe, Image, Layers, NotebookPen } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +13,7 @@ import {
   composerChipClass,
   composerChipIconClass,
 } from "@/components/ComposerChip";
+import { goToAgents } from "@/components/AgentPicker";
 import { formatTokens } from "@/lib/contextUsage";
 import { setSessionRetrievalMode } from "@/lib/tauri";
 import { chatRetrievalMode, estimateChatSources, spaceSourceCount } from "@/lib/sources";
@@ -26,6 +27,7 @@ import { useSpaceStore } from "@/stores/spaceStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import {
+  type Agent,
   DEFAULT_PARAMS,
   type LibraryDataset,
   type LibraryItemMeta,
@@ -63,12 +65,15 @@ interface ChipRef {
   dataset?: LibraryDataset;
 }
 
-/** Everything a chat draws on besides its transcript, for the composer. */
-export function useChatSources(sessionId: string | null, spaceId: string | null) {
+/** Everything a chat draws on besides its transcript, for the composer.
+ *  `agentId` is its agent's (`agentSourcesId`), or the one a new chat here
+ *  starts as. */
+export function useChatSources(sessionId: string | null, spaceId: string | null, agentId: string | null) {
   const items = useLibraryStore((s) => s.items);
   const datasets = useLibraryStore((s) => s.datasets);
   const sessionSources = useLibraryStore((s) => (sessionId ? s.sources[`session:${sessionId}`] : undefined));
   const spaceSources = useLibraryStore((s) => (spaceId ? s.sources[`space:${spaceId}`] : undefined));
+  const agentSources = useLibraryStore((s) => (agentId ? s.sources[`agent:${agentId}`] : undefined));
   // This composer's own picks, keyed like `addPending` keys them.
   const pending = useLibraryStore((s) => s.pending[spaceId ?? ""]);
   const ensureSources = useLibraryStore((s) => s.ensureSources);
@@ -78,10 +83,11 @@ export function useChatSources(sessionId: string | null, spaceId: string | null)
   useEffect(() => {
     if (sessionId) void ensureSources("session", sessionId).catch(() => undefined);
     if (spaceId) void ensureSources("space", spaceId).catch(() => undefined);
+    if (agentId) void ensureSources("agent", agentId).catch(() => undefined);
     if (spaceId && !useSpaceStore.getState().spaceFiles[spaceId]) {
       void loadSpaceFiles(spaceId).catch(() => undefined);
     }
-  }, [sessionId, spaceId, ensureSources, loadSpaceFiles]);
+  }, [sessionId, spaceId, agentId, ensureSources, loadSpaceFiles]);
 
   return useMemo(() => {
     const byId = new Map(items.map((i) => [i.id, i]));
@@ -106,29 +112,33 @@ export function useChatSources(sessionId: string | null, spaceId: string | null)
       pending.itemIds.forEach((id) => push("item", id, null));
     }
     const fromSpace = spaceSourceCount(spaceFiles ?? EMPTY_FILES, spaceSources ?? [], datasets, items);
-    return { chips, spaceCount: fromSpace };
-  }, [items, datasets, sessionSources, spaceSources, spaceFiles, pending, sessionId]);
+    const fromAgent = spaceSourceCount(EMPTY_FILES, agentSources ?? [], datasets, items);
+    return { chips, spaceCount: fromSpace, agentCount: fromAgent };
+  }, [items, datasets, sessionSources, spaceSources, agentSources, spaceFiles, pending, sessionId]);
 }
 
 /**
  * The chat's sources as composer chips — removable Library items and
- * datasets, a summary chip for what the Space brings, and the mode switch.
+ * datasets, summary chips for what the Space and the agent bring, and the
+ * mode switch.
  * Rendered inside the composer's chip row; renders nothing when the chat has
  * no sources.
  */
 export function ChatSourceChips({
   sessionId,
   spaceId,
+  agentId,
 }: {
   sessionId: string | null;
   spaceId: string | null;
+  agentId: string | null;
 }) {
-  const { chips, spaceCount } = useChatSources(sessionId, spaceId);
+  const { chips, spaceCount, agentCount } = useChatSources(sessionId, spaceId, agentId);
   const removeSource = useLibraryStore((s) => s.removeSource);
   const removePending = useLibraryStore((s) => s.removePending);
   const openPreview = useLibraryStore((s) => s.openPreview);
   const setViewingDataset = useLibraryStore((s) => s.setViewingDataset);
-  if (chips.length === 0 && spaceCount === 0) return null;
+  if (chips.length === 0 && spaceCount === 0 && agentCount === 0) return null;
 
   const openDataset = (id: string) => {
     setViewingDataset(id);
@@ -189,6 +199,19 @@ export function ChatSourceChips({
           </span>
         </button>
       )}
+      {agentCount > 0 && (
+        <button
+          type="button"
+          onClick={goToAgents}
+          className={cn(composerChipClass("config"), "hover:bg-primary/15")}
+          title="Sources this chat gets from its agent — manage them on the Agents page"
+        >
+          <Bot className={composerChipIconClass("config")} />
+          <span>
+            {agentCount} agent source{agentCount === 1 ? "" : "s"}
+          </span>
+        </button>
+      )}
       {sessionId && <ModeChip sessionId={sessionId} spaceId={spaceId} />}
     </>
   );
@@ -226,13 +249,15 @@ export function chatNumCtx(
 }
 
 /** The window of the model a new chat starts on — in `space`, or outside
- *  any Space when null — picked the way `newSession` picks it: the Space's
- *  pinned model (both halves set), else the app's default. A Modelfile's
+ *  any Space when null, as `agent` — picked the way `newSession` picks it:
+ *  the agent's model, the Space's pinned one (both halves set), else the
+ *  app's default. A Modelfile's
  *  `num_ctx`, else Settings' default context length (`useModelNumCtx`), or
  *  the one assumed for an OpenAI-compatible model. For sizing sources
  *  before the chat exists. */
 export function useNewChatModelCtx(
   space: Pick<Space, "default_provider" | "default_model"> | null | undefined,
+  agent: Pick<Agent, "provider" | "model"> | null,
 ): number {
   const defaultChoice = useSettingsStore((s) => s.default_model_choice);
   const recentProvider = useSettingsStore((s) => s.default_provider);
@@ -241,8 +266,11 @@ export function useNewChatModelCtx(
   const models = useModelsStore((s) => s.models);
   const connections = useProvidersStore((s) => s.connections);
   const loadModelDefaults = useModelsStore((s) => s.loadModelDefaults);
-  const pinnedProvider = space?.default_provider;
-  const pinnedModel = space?.default_model;
+  const pin =
+    agent?.provider && agent.model
+      ? agent
+      : { provider: space?.default_provider, model: space?.default_model };
+  const { provider: pinnedProvider, model: pinnedModel } = pin;
   const chatModel = useMemo(
     () =>
       pinnedProvider && pinnedModel

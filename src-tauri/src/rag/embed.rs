@@ -26,6 +26,9 @@ pub struct EmbedError {
     /// as opposed to being unreachable, rate-limiting, overloaded or missing
     /// the model — failures that say nothing about the input itself.
     pub refused: bool,
+    /// The server said it can't take it right now (429, 503): it's to be
+    /// asked again later, even if a smaller request would go through.
+    pub busy: bool,
 }
 
 impl std::fmt::Display for EmbedError {
@@ -37,7 +40,7 @@ impl std::fmt::Display for EmbedError {
 /// Transport, decoding and setup failures: never about the input.
 impl From<String> for EmbedError {
     fn from(message: String) -> Self {
-        Self { message, refused: false }
+        Self { message, refused: false, busy: false }
     }
 }
 
@@ -133,10 +136,18 @@ pub fn document_input(cfg: &EmbedConfig, title: &str, text: &str) -> String {
     (prefixes(&cfg.model).0)(title, text)
 }
 
-/// Embed one search query, unit-length.
+/// Embed one search query, unit-length. The time limit covers everything a
+/// send waits for: the built-in engine starting and the model loading took
+/// minutes behind a big chat model's load. Both go on past it (the work has
+/// its own task), so a later message finds them ready.
 pub async fn embed_query(http: &reqwest::Client, cfg: &EmbedConfig, query: &str) -> Result<Vec<f32>, EmbedError> {
     let input = (prefixes(&cfg.model).1)(query);
-    let mut out = embed(http, cfg, &[input], QUERY_TIMEOUT).await?;
+    let (http, cfg) = (http.clone(), cfg.clone());
+    let work = tokio::spawn(async move { embed(&http, &cfg, &[input], QUERY_TIMEOUT).await });
+    let mut out = tokio::time::timeout(QUERY_TIMEOUT, work)
+        .await
+        .map_err(|_| format!("no answer within {} seconds", QUERY_TIMEOUT.as_secs()))?
+        .map_err(|e| e.to_string())??;
     out.pop().ok_or_else(|| "the embedding model returned nothing".to_string().into())
 }
 
@@ -242,9 +253,10 @@ async fn embed(
 
 /// Embed on the built-in engine: its `/v1/embeddings`, at the URL and with
 /// the key of the launch running now (asked of the engine per request, never
-/// kept). The engine is started if it's stopped; llama.cpp isn't downloaded
-/// for this (a send does that), and nothing is loaded before the app lock
-/// is answered: either is reported as a failure, which the indexer retries.
+/// kept). The engine is started if it isn't running, unless the user stopped
+/// it or it gave up; llama.cpp isn't downloaded for this (a send does that),
+/// and nothing is loaded before the app lock is answered: each is reported as
+/// a failure, which the indexer retries.
 async fn embed_builtin(
     http: &reqwest::Client,
     cfg: &EmbedConfig,
@@ -253,7 +265,7 @@ async fn embed_builtin(
 ) -> Result<Vec<Vec<f32>>, EmbedError> {
     let engine = crate::engine::global().ok_or_else(|| "the built-in engine isn't set up".to_string())?;
     let client = engine
-        .ensure_ready(crate::engine::Need::BackendIfThere, &tokio::sync::Notify::new(), &|_| {})
+        .ensure_ready(crate::engine::Need::Library, &tokio::sync::Notify::new(), &|_| {})
         .await?;
     let _in_use = engine.in_use(&cfg.model);
     // Its context size is the engine's choice; a chat's load leaves it be.
@@ -303,9 +315,11 @@ async fn error_body(status: reqwest::StatusCode, resp: reqwest::Response) -> Emb
         .take(200)
         .collect();
     let reason = reason.trim();
+    let refused = is_refusal(status.as_u16(), reason);
     EmbedError {
         message: format!("HTTP {}: {}", status.as_u16(), reason),
-        refused: is_refusal(status.as_u16(), reason),
+        refused,
+        busy: !refused && matches!(status.as_u16(), 429 | 503),
     }
 }
 

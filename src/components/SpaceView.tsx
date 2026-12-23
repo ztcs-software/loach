@@ -343,15 +343,15 @@ export function SpaceView() {
             // Each file on its own, as the Library's `prepareFiles`
             // reads them: one bad file doesn't stop the rest, and a
             // scanned PDF or an empty document — only the shared "no
-            // text" note — isn't stored as a source.
-            const failed: string[] = [];
+            // text" note — isn't stored as a source. Said in a toast, as
+            // there: on the tab it was gone with the tab.
+            const failed = (name: string, body: string) =>
+              useToastStore.getState().push({ kind: "error", title: `Couldn't add ${name}`, body });
             for (const f of Array.from(fileList)) {
               try {
                 const att = await fileToAttachment(f);
                 if (att.kind === "text" && !hasReadableText(att.data)) {
-                  failed.push(
-                    `${f.name}: no readable text${att.data === NO_PDF_TEXT ? " — it may be a scanned PDF" : ""}`,
-                  );
+                  failed(f.name, `No readable text${att.data === NO_PDF_TEXT ? " — it may be a scanned PDF" : ""}.`);
                   continue;
                 }
                 await doAddFile(
@@ -363,10 +363,9 @@ export function SpaceView() {
                   f.size,
                 );
               } catch (e) {
-                failed.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+                failed(f.name, e instanceof Error ? e.message : String(e));
               }
             }
-            if (failed.length > 0) throw new Error(failed.join("\n"));
           }}
           onRemoveFile={async (id) => {
             // An upload lives only in this Space, so removing it is a
