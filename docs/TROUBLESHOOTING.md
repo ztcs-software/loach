@@ -1392,9 +1392,8 @@ skips several things:
 - **System notices**, which aren't conversation.
 
 Two more things to check: the query needs at least **two characters**, and
-message-search case-insensitivity is ASCII-only — a query with accented or
-non-Latin characters matches transcript text at its own case but not across
-cases. Try the exact casing you used.
+accents count — `zolw` doesn't find `żółw` — while upper and lower case
+don't.
 
 If titles crowd out what you want, narrow with the scope dropdown or type
 `in:messages` in the query — scoped to messages, transcript hits get the

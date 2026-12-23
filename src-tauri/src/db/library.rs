@@ -216,13 +216,23 @@ pub(super) fn replace_chunks(conn: &Connection, doc_kind: &str, doc_id: &str, te
         "DELETE FROM rag_chunks WHERE doc_kind = ?1 AND doc_id = ?2",
         params![doc_kind, doc_id],
     )?;
-    let mut stmt = conn.prepare(
-        "INSERT INTO rag_chunks (doc_kind, doc_id, seq, text) VALUES (?1, ?2, ?3, ?4)",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "INSERT INTO rag_chunks (doc_kind, doc_id, seq, text, title) VALUES (?1, ?2, ?3, ?4, {})",
+        doc_title("?1", "?2")
+    ))?;
     for (seq, chunk) in crate::rag::chunk_text(text).iter().enumerate() {
         stmt.execute(params![doc_kind, doc_id, seq as i64, chunk])?;
     }
     Ok(())
+}
+
+/// SQL for the title of the document with the kind and id the SQL `kind` and
+/// `id` give: each chunk keeps it, for the keyword index.
+pub(super) fn doc_title(kind: &str, id: &str) -> String {
+    format!(
+        "COALESCE(CASE {kind} WHEN 'library' THEN (SELECT li.title FROM library_items li WHERE li.id = {id})
+                              ELSE (SELECT sf.name FROM space_files sf WHERE sf.id = {id}) END, '')"
+    )
 }
 
 /// The newest chunk id: chunks written after it's read get higher ones.
@@ -231,7 +241,8 @@ fn last_chunk_id(conn: &Connection) -> Result<i64> {
 }
 
 /// Move chunks with ids up to `last` — one document's, or with `None` every
-/// one — to fresh ids with no embedding, as if just written. Resetting in
+/// one — to fresh ids with no embedding, as if just written, under their
+/// document's title as it now is. Resetting in
 /// place isn't enough: an indexer batch already in flight for the old ids
 /// would store its stale vectors (the old title, the old model) right over
 /// the reset. Ids are `AUTOINCREMENT`, never reused, so those writes now
@@ -242,8 +253,9 @@ pub(super) fn reissue_chunks(conn: &Connection, doc: Option<(&str, &str)>, last:
     let filter = if doc.is_some() { REISSUE_DOC } else { REISSUE_ALL };
     conn.execute(
         &format!(
-            "INSERT INTO rag_chunks (doc_kind, doc_id, seq, text)
-             SELECT doc_kind, doc_id, seq, text FROM rag_chunks WHERE {filter} ORDER BY id"
+            "INSERT INTO rag_chunks (doc_kind, doc_id, seq, text, title)
+             SELECT doc_kind, doc_id, seq, text, {} FROM rag_chunks WHERE {filter} ORDER BY id",
+            doc_title("doc_kind", "doc_id")
         ),
         params![kind, id, last],
     )?;
@@ -571,14 +583,17 @@ impl Database {
         {
             let mut conn = self.conn.lock();
             let tx = conn.transaction()?;
-            let media: Option<String> = tx
+            let hash = content_hash(content);
+            // Whether the text and title it's indexed by stay as they are.
+            let before: Option<(String, bool)> = tx
                 .query_row(
-                    "SELECT media FROM library_items WHERE id = ?1",
-                    params![id],
-                    |r| r.get(0),
+                    "SELECT media, content_hash IS ?2 AND title IS COALESCE(?3, title)
+                       FROM library_items WHERE id = ?1",
+                    params![id, hash, title],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
-            let Some(media) = media else {
+            let Some((media, unchanged)) = before else {
                 return Err(anyhow!("library item not found"));
             };
             if media != "text" {
@@ -596,13 +611,16 @@ impl Database {
                     mime,
                     size,
                     truncated as i64,
-                    content_hash(content),
+                    hash,
                     fetched_at,
                     now,
                     id
                 ],
             )?;
-            replace_chunks(&tx, DOC_LIBRARY, id, content)?;
+            // A page refreshed that hasn't changed keeps its embeddings.
+            if !unchanged {
+                replace_chunks(&tx, DOC_LIBRARY, id, content)?;
+            }
             tx.commit()?;
         }
         self.library_item_meta(id, embed_model)
@@ -1100,7 +1118,8 @@ impl Database {
     }
 
     /// BM25-ranked chunk ids inside `scope` (a JSON array of `kind:id`
-    /// strings), best first. `fts_query` must already be a valid FTS5
+    /// strings), best first, a word in the title counting twice one in the
+    /// text. `fts_query` must already be a valid FTS5
     /// expression (see `rag::build_fts_query`).
     pub fn rag_keyword_search(&self, scope: &str, fts_query: &str, limit: usize) -> Result<Vec<i64>> {
         self.with_read(|conn| {
@@ -1109,7 +1128,7 @@ impl Database {
                    JOIN rag_chunks c ON c.id = rag_chunks_fts.rowid
                   WHERE rag_chunks_fts MATCH ?1
                     AND (c.doc_kind || ':' || c.doc_id) IN (SELECT value FROM json_each(?2))
-                  ORDER BY bm25(rag_chunks_fts) LIMIT ?3",
+                  ORDER BY bm25(rag_chunks_fts, 1.0, 2.0) LIMIT ?3",
             )?;
             let rows = stmt
                 .query_map(params![fts_query, scope, limit as i64], |r| r.get(0))?
@@ -1118,31 +1137,36 @@ impl Database {
         })
     }
 
-    /// `(chunk id, embedding)` for every chunk in `scope` embedded with
-    /// `model`, plus how many chunks in scope exist at all and how many of
-    /// those the indexer hasn't reached yet.
-    pub fn rag_vectors(&self, scope: &str, model: &str) -> Result<(Vec<ChunkVector>, i64, i64)> {
+    /// How many chunks `scope` has, and how many of those the indexer hasn't
+    /// reached yet with `model`.
+    pub fn rag_scope_counts(&self, scope: &str, model: &str) -> Result<(i64, i64)> {
         self.with_read(|conn| {
-            let mut stmt = conn.prepare(&format!(
-                "SELECT id, embedding FROM rag_chunks
-                  WHERE embed_model = ?1 AND embedding IS NOT NULL AND {}",
-                in_scope("?2")
-            ))?;
-            let rows = stmt
-                .query_map(params![model, scope], |r| {
-                    let blob: Vec<u8> = r.get(1)?;
-                    Ok((r.get::<_, i64>(0)?, crate::rag::blob_to_vector(&blob)))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            let (total, pending): (i64, i64) = conn.query_row(
+            Ok(conn.query_row(
                 &format!(
                     "SELECT COUNT(*), COALESCE(SUM(embed_model IS NOT ?2), 0) FROM rag_chunks WHERE {}",
                     in_scope("?1")
                 ),
                 params![scope, model],
                 |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            Ok((rows, total, pending))
+            )?)
+        })
+    }
+
+    /// Hand `each` the id and embedding of every chunk in `scope` embedded
+    /// with `model`, one at a time: together they can take a hundred
+    /// megabytes.
+    pub fn each_rag_vector(&self, scope: &str, model: &str, mut each: impl FnMut(i64, &[f32])) -> Result<()> {
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT id, embedding FROM rag_chunks
+                  WHERE embed_model = ?1 AND embedding IS NOT NULL AND {}",
+                in_scope("?2")
+            ))?;
+            let mut rows = stmt.query(params![model, scope])?;
+            while let Some(r) = rows.next()? {
+                each(r.get(0)?, &crate::rag::blob_to_vector(r.get_ref(1)?.as_blob()?));
+            }
+            Ok(())
         })
     }
 
@@ -1240,6 +1264,16 @@ mod tests {
         .expect("create item")
     }
 
+    impl Database {
+        /// The vectors a search compares, with [`Self::rag_scope_counts`].
+        fn rag_vectors(&self, scope: &str, model: &str) -> Result<(Vec<ChunkVector>, i64, i64)> {
+            let mut vectors = Vec::new();
+            self.each_rag_vector(scope, model, |id, v| vectors.push((id, v.to_vec())))?;
+            let (total, pending) = self.rag_scope_counts(scope, model)?;
+            Ok((vectors, total, pending))
+        }
+    }
+
     fn scope(keys: &[(&str, &str)]) -> String {
         let keys: Vec<String> = keys.iter().map(|(k, id)| format!("{k}:{id}")).collect();
         serde_json::to_string(&keys).unwrap()
@@ -1284,6 +1318,86 @@ mod tests {
         let found = db.rag_keyword_search(&scope(&keys), &q, 5).unwrap();
         let rows = db.rag_chunks_by_ids(&found[..1], &scope(&keys)).unwrap();
         assert!(rows[0].text.contains("deposit"), "{}", rows[0].text);
+    }
+
+    /// Only the text was searched, so a file asked for by name lost to any
+    /// that mentions a word of it.
+    #[test]
+    fn a_document_is_found_by_its_title() {
+        let (db, _dir) = fresh_db();
+        let invoice = text_item(&db, "invoice-march.pdf", "Total due: 1,200 euros for the roof.");
+        let space = db.create_space("S", "", "").unwrap();
+        let upload = db.add_space_file(&space.id, "lease.md", "text/markdown", "text", "Two rooms.", 10, 0).unwrap();
+        let mut keys = vec![(DOC_LIBRARY, invoice.id.clone()), (DOC_SPACE_FILE, upload.id.clone())];
+        for i in 0..8 {
+            keys.push((DOC_LIBRARY, text_item(&db, &format!("Note {i}"), "The parade is in March, bring water.").id));
+        }
+        let s = scope(&keys.iter().map(|(k, id)| (*k, id.as_str())).collect::<Vec<_>>());
+        let first = |q: &str| {
+            let hits = db.rag_keyword_search(&s, &crate::rag::build_fts_query(q).unwrap(), 5).unwrap();
+            hits.first().map(|id| db.rag_chunks_by_ids(&[*id], &s).unwrap()[0].doc_id.clone())
+        };
+        assert_eq!(first("summarise invoice-march.pdf"), Some(invoice.id.clone()));
+        assert_eq!(first("what does the lease say"), Some(upload.id.clone()));
+
+        // A rename moves it to the new name, and a rebuild keeps it there.
+        db.rename_library_item(&invoice.id, "roofing", None).unwrap();
+        assert_eq!(first("invoice"), None);
+        db.clear_rag_embeddings().unwrap();
+        assert_eq!(first("roofing"), Some(invoice.id));
+    }
+
+    /// The index up to 1.8 held only the text. Its embeddings, which may have
+    /// been paid for, stay.
+    #[test]
+    fn an_index_without_titles_gets_them_and_keeps_its_embeddings() {
+        let (db, _dir) = fresh_db();
+        let m = "ollama:m1";
+        let a = text_item(&db, "Budget", "forty thousand euros");
+        db.store_rag_embeddings(m, &in_flight(&db, m)).unwrap();
+        db.conn
+            .lock()
+            .execute_batch(
+                "DROP TRIGGER rag_chunks_ai; DROP TRIGGER rag_chunks_ad; DROP TABLE rag_chunks_fts;
+                 ALTER TABLE rag_chunks DROP COLUMN title;
+                 CREATE VIRTUAL TABLE rag_chunks_fts USING fts5(
+                     text, content = 'rag_chunks', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+                 CREATE TRIGGER rag_chunks_ai AFTER INSERT ON rag_chunks BEGIN
+                     INSERT INTO rag_chunks_fts(rowid, text) VALUES (new.id, new.text);
+                 END;
+                 CREATE TRIGGER rag_chunks_ad AFTER DELETE ON rag_chunks BEGIN
+                     INSERT INTO rag_chunks_fts(rag_chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+                 END;
+                 INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild');",
+            )
+            .unwrap();
+        db.migrate().unwrap();
+
+        let s = scope(&[(DOC_LIBRARY, &a.id)]);
+        let found = |q: &str| db.rag_keyword_search(&s, &crate::rag::build_fts_query(q).unwrap(), 5).unwrap().len();
+        assert_eq!((found("budget"), found("forty")), (1, 1));
+        assert_eq!(db.rag_counts(Some(m)).unwrap(), (1, 1));
+        db.delete_library_items(std::slice::from_ref(&a.id)).unwrap();
+        assert_eq!((found("budget"), found("forty")), (0, 0));
+        db.conn.lock().execute("INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('integrity-check')", []).unwrap();
+    }
+
+    /// Refreshing a page that hadn't changed embedded all of it again.
+    #[test]
+    fn the_same_text_again_keeps_its_embeddings() {
+        let (db, _dir) = fresh_db();
+        let m = "ollama:m1";
+        let a = text_item(&db, "Page", "about otters");
+        db.store_rag_embeddings(m, &in_flight(&db, m)).unwrap();
+        let again = |title, text| {
+            db.replace_library_content(&a.id, title, text, None, 12, false, Some(77), Some(m)).unwrap()
+        };
+        let same = again(None, "about otters");
+        assert_eq!((same.embedded, same.fetched_at), (1, Some(77)));
+        // Another title or text is embedded anew.
+        assert_eq!(again(Some("Otters"), "about otters").embedded, 0);
+        db.store_rag_embeddings(m, &in_flight(&db, m)).unwrap();
+        assert_eq!(again(None, "about badgers").embedded, 0);
     }
 
     #[test]
@@ -1673,7 +1787,7 @@ mod tests {
                 .unwrap();
             stmt.query_map(params![s], |r| r.get(3)).unwrap().collect::<Result<_, _>>().unwrap()
         };
-        assert!(plan.iter().any(|d| d.contains("INDEX idx_rag_chunks_doc (doc_kind=? AND doc_id=?)")), "{plan:?}");
+        assert!(plan.iter().any(|d| d.contains("INDEX idx_rag_chunks_doc") && d.contains("(doc_kind=? AND doc_id=?)")), "{plan:?}");
     }
 
     /// B2-04 / B2-07: the lookups a delete cascade and a rename make go
@@ -1730,13 +1844,13 @@ mod tests {
     #[test]
     fn embedded_counts_are_read_from_an_index() {
         let (db, _dir) = fresh_db();
-        let rag_vectors_count = format!(
+        let scope_counts = format!(
             "SELECT COUNT(*), COALESCE(SUM(embed_model IS NOT ?2), 0) FROM rag_chunks WHERE {}",
             in_scope("?1")
         );
         let cases: [(&str, &[&dyn rusqlite::ToSql]); 4] = [
             (ITEM_META_SELECT, params!["ollama:m1"]),
-            (&rag_vectors_count, params!["[]", "ollama:m1"]),
+            (&scope_counts, params!["[]", "ollama:m1"]),
             // The indexer's per-batch reads (B2-01).
             (PENDING_SELECT, params!["ollama:m1", 16]),
             (COUNTS_SELECT, params!["ollama:m1"]),

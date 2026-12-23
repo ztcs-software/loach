@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import type { Attachment } from "@/types";
 import {
   decodeTextBytes,
+  endsWithCutNote,
   fileToAttachment,
   hasReadableText,
   inlineTextAttachments,
@@ -116,7 +117,18 @@ describe("fileToAttachment", () => {
     const a = await fileToAttachment(new File(["a".repeat(199_999) + "😀".repeat(10)], "long.txt"));
     expect(a.truncated).toBe(true);
     expect(a.data.startsWith("a".repeat(199_999) + "\n\n[…file truncated")).toBe(true);
+    // A Space's upload keeps only the text: its mark is read from the note.
+    expect(endsWithCutNote(a.data)).toBe(true);
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(a.data)).toBe(false);
+  });
+});
+
+describe("endsWithCutNote", () => {
+  it("knows a PDF's and a Word file's note, and nothing else", () => {
+    const pdf = "x\n\n[…document truncated: 12 of 90 pages extracted (≈200,000 chars). Ask the user for specific later sections if you need them.]";
+    const docx = "x\n\n[…document truncated at 200,000 chars of 310,512 total. Ask the user for specific later sections if you need them.]";
+    expect([pdf, docx].map(endsWithCutNote)).toEqual([true, true]);
+    expect(["", "whole", `${pdf}\nmore`, "see [1]"].map(endsWithCutNote)).toEqual([false, false, false, false]);
   });
 });
 

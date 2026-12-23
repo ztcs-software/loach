@@ -3876,6 +3876,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // chat here", and appending to whichever chat was last opened surprised
     // users. No session at all — or an open one that has since been
     // deleted — also means a new one.
+    let picksFor = sessionId;
     if (!sessionId || viewingSpaceId || !state.sessions.some((s) => s.id === sessionId)) {
       const created = await get().newSession();
       sessionId = created.id;
@@ -3884,15 +3885,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // shortcut or "Chat with it" mustn't inherit picks meant for this one.
       // Keyed like the composer that showed them (`ChatInput`'s
       // `sourcesSpaceId` with no chat yet): the Space page it's on, if any.
-      const picked = useLibraryStore.getState().consumePending(viewingSpaceId ?? null);
-      if (picked.itemIds.length > 0 || picked.datasetIds.length > 0) {
-        try {
-          await useLibraryStore.getState().addSources("session", created.id, picked);
-        } catch (e) {
-          logger.warn("couldn't attach the picked Library sources", e);
-        }
-      }
+      picksFor = viewingSpaceId ?? null;
     }
+    // Not sent without them: the reply would miss what it was asked about.
+    // An open chat has some only when an earlier try here failed.
+    await useLibraryStore.getState().attachPending(picksFor, sessionId);
     await sendToSession(get, set, sessionId, rawContent, attachments, opts);
   },
 

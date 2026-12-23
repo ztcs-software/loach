@@ -11,7 +11,7 @@
 //! [`policy`] is what a chat's saved agent allows a turn: its tools and its
 //! round limit.
 
-mod context;
+pub(crate) mod context;
 pub(crate) mod delegate;
 pub(crate) mod file;
 mod history;

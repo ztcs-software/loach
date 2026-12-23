@@ -317,6 +317,33 @@ describe("resolveSources", () => {
     expect(r).toEqual({ systemBlock: "", userBlock: "", images: [], record: null });
   });
 
+  // The choice counted the text alone, so with many short sources their
+  // titles and addresses overflowed the room and the last were left out.
+  it("switches Auto to excerpts when titles and addresses don't fit with the text", async () => {
+    const links = Array.from({ length: 40 }, (_, i) =>
+      meta(`n${i}`, 400, { title: `Article ${i} about something`, url: `https://example.com/articles/${i}/a-longer-address` }),
+    );
+    const source = (id: string, i: number) =>
+      ({ id: `l${i}`, owner_id: "s1", item_id: id, dataset_id: null, enabled: true, position: i, created_at: 0 });
+    const linked = (n: number) =>
+      useLibraryStore.setState({ items: links, sources: { "session:s1": links.slice(0, n).map((l, i) => source(l.id, i)) } });
+    tauri.libraryGetItems.mockImplementation(async (ids) =>
+      ids.map((id) => ({ ...meta(id, 0), content: "y".repeat(400) }) as unknown as LibraryItem),
+    );
+    tauri.ragSearch.mockResolvedValue({ hits: [], method: "keyword", warning: null });
+    const send = async () => {
+      const r = await resolveSources({ session, spaceCtx: null, history: [], trigger: "hi", numCtx: 8192 });
+      return r.record?.arguments as SourcesReport;
+    };
+
+    linked(40);
+    expect((await send()).mode).toBe("retrieval");
+    // As many as fit are all read, none left out or cut.
+    linked(28);
+    const report = await send();
+    expect([report.mode, report.sources.length, report.warning]).toEqual(["full", 28, null]);
+  });
+
   it("puts small sources in the system prompt in full", async () => {
     const r = await resolveSources({ session, spaceCtx: null, history: [], trigger: "hi", numCtx: 8192 });
     expect(r.systemBlock).toContain("Source: `Item a`");

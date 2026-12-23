@@ -310,6 +310,13 @@ async function extractPdfText(buf: ArrayBuffer): Promise<ExtractionResult> {
   return { text, truncated };
 }
 
+/** Whether `text` ends with the note left where a file was cut on reading it
+ *  (here, for a Word file and for a text file): a Space's upload keeps no
+ *  other sign of that. */
+export function endsWithCutNote(text: string): boolean {
+  return /\n\n\[…(document|file) truncated[^\]]*\]$/.test(text.slice(-400));
+}
+
 async function extractDocxText(buf: ArrayBuffer): Promise<ExtractionResult> {
   const mammoth = await import("mammoth/mammoth.browser");
   const { value } = await mammoth.extractRawText({ arrayBuffer: buf });

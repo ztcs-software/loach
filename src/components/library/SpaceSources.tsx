@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { findAgent } from "@/lib/agents";
 import { formatTokens } from "@/lib/contextUsage";
-import { SPACE_BYTES_CAP } from "@/lib/files";
+import { endsWithCutNote, SPACE_BYTES_CAP } from "@/lib/files";
 
 /** The cap as the copy says it, from the constant the check uses. */
 const CAP_LABEL = `${SPACE_BYTES_CAP / (1024 * 1024)} MB`;
@@ -50,7 +50,7 @@ import {
 } from "@/types";
 import { chatNumCtx, MODE_LABELS, useNewChatModelCtx } from "./ChatSources";
 import { LibraryPicker } from "./LibraryPicker";
-import { DatasetIcon, ItemIcon, itemTokens, mixLabel, typeLabel } from "./libraryUi";
+import { DatasetIcon, ItemIcon, itemTokens, mixLabel, TruncatedBadge, typeLabel } from "./libraryUi";
 
 /** Stable stand-in while a Space's links load: a fresh `[]` each render made
  *  the source estimate below recompute on every render. */
@@ -121,7 +121,9 @@ export function SpaceSourcesTab({
   // prices them (chars/4 called CJK text "full text" that a send excerpted).
   const { tokens, count } = useMemo(() => {
     const docs = [
-      ...files.filter((f) => f.enabled && f.kind === "text").map((f) => ({ chars: f.data.length, text: f.data })),
+      ...files
+        .filter((f) => f.enabled && f.kind === "text")
+        .map((f) => ({ chars: f.data.length, text: f.data, title: f.name })),
       ...expandSources(links, datasets, items).filter((it) => it.media === "text"),
     ];
     return { tokens: sourceTokens(docs), count: spaceSourceCount(files, links, datasets, items) };
@@ -310,6 +312,7 @@ export function SpaceSourcesTab({
                 icon={ds ? <DatasetIcon size="sm" /> : <ItemIcon item={it!} size="sm" />}
                 title={ds ? ds.name : it!.title}
                 sub={ds ? `Dataset · ${mixLabel(members)}` : `Library · ${typeLabel(it!)}`}
+                truncated={it?.truncated}
                 tokens={t}
                 onOpen={() => (ds ? openDataset(ds.id) : openPreview(it!.id))}
                 actions={
@@ -339,6 +342,7 @@ export function SpaceSourcesTab({
               }
               title={f.name}
               sub={`Uploaded · ${formatBytes(f.size)}`}
+              truncated={f.kind === "text" && endsWithCutNote(f.data)}
               tokens={
                 f.kind === "text"
                   ? sourceTokens([{ chars: f.data.length, text: f.data }])
@@ -364,6 +368,7 @@ export function SpaceSourcesTab({
                           media: f.kind === "image" ? "image" : "text",
                           content: f.data,
                           size: f.size,
+                          truncated: f.kind === "text" && endsWithCutNote(f.data),
                         })
                       }
                     >
@@ -424,8 +429,9 @@ export function SourceModeSwitch({
   onChange: (mode: RetrievalMode) => void;
 }) {
   return (
+    // Toggle buttons in a group, not a radiogroup: that owes arrow keys.
     <div
-      role="radiogroup"
+      role="group"
       aria-label="How sources reach the model"
       className="inline-flex rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5"
     >
@@ -433,8 +439,7 @@ export function SourceModeSwitch({
         <button
           key={m}
           type="button"
-          role="radio"
-          aria-checked={value === m}
+          aria-pressed={value === m}
           onClick={() => onChange(m)}
           className={cn(
             "rounded-[10px] px-3 py-1 text-xs font-medium transition-colors",
@@ -491,7 +496,8 @@ function UploadPreview({ file, onClose }: { file: SpaceFile; onClose: () => void
           <DialogTitle className="text-base leading-snug [overflow-wrap:anywhere]">{file.name}</DialogTitle>
           <DialogDescription className="mt-1 text-xs">
             Uploaded to this Space · {formatBytes(file.size)} · ~
-            {formatTokens(sourceTokens([{ chars: file.data.length, text: file.data }]))} tokens
+            {formatTokens(sourceTokens([{ chars: file.data.length, text: file.data }]))} tokens{" "}
+            {endsWithCutNote(file.data) && <TruncatedBadge />}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-[200px] flex-1 overflow-y-auto px-6 py-5">
@@ -510,6 +516,7 @@ function SourceRow({
   icon,
   title,
   sub,
+  truncated,
   tokens,
   onOpen,
   actions,
@@ -519,6 +526,7 @@ function SourceRow({
   icon: React.ReactNode;
   title: string;
   sub: string;
+  truncated?: boolean;
   /** Estimated tokens, or a word for a source that isn't text. */
   tokens: number | string;
   onOpen?: () => void;
@@ -547,6 +555,7 @@ function SourceRow({
         <span className="block truncate text-foreground/85">{title}</span>
         <span className="block truncate text-xs text-foreground/45">{sub}</span>
       </button>
+      {truncated && <TruncatedBadge />}
       <span className="shrink-0 text-xs tabular-nums text-foreground/40">
         {typeof tokens === "string" ? tokens : `~${formatTokens(tokens)}`}
       </span>

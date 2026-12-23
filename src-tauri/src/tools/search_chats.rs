@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 use super::{err, ok};
-use crate::db::{ChatHit, Database};
+use crate::agent::context::is_cjk;
+use crate::db::{fold_case, ChatHit, Database};
 use crate::mcp::{McpCallResult, McpToolDef};
 
 pub const TOOL_NAME: &str = "search_chats";
@@ -64,12 +65,14 @@ pub fn tool_def() -> McpToolDef {
 }
 
 /// The words of `query` that are searched for: each of at least three
-/// letters or digits, once (ASCII case folded), at most [`MAX_TERMS`].
+/// letters or digits — or two in Chinese, Japanese or Korean, where most
+/// words are that short — once, in lower case, at most [`MAX_TERMS`].
 fn terms(query: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in query.split(|c: char| !c.is_alphanumeric()) {
-        let word = word.to_ascii_lowercase();
-        if word.chars().count() >= 3 && !out.contains(&word) {
+        let word = fold_case(word);
+        let shortest = if word.chars().any(is_cjk) { 2 } else { 3 };
+        if word.chars().count() >= shortest && !out.contains(&word) {
             out.push(word);
         }
         if out.len() == MAX_TERMS {
@@ -163,8 +166,9 @@ mod tests {
         assert_eq!(terms(&"word ".repeat(3)), vec!["word"]);
         let many: String = (0..20).map(|i| format!("term{i} ")).collect();
         assert_eq!(terms(&many).len(), MAX_TERMS);
-        // Only ASCII is folded, as the search folds it.
-        assert_eq!(terms("Óbuda ZAŻÓŁĆ"), vec!["Óbuda", "zaŻÓŁĆ"]);
+        assert_eq!(terms("Óbuda ZAŻÓŁĆ"), vec!["óbuda", "zażółć"]);
+        // Two characters make a word in Chinese, Japanese and Korean.
+        assert_eq!(terms("数据库 迁移 の go"), vec!["数据库", "迁移"]);
     }
 
     #[test]
@@ -200,6 +204,7 @@ mod tests {
         );
         assert_eq!(hits[0].role, "assistant");
         assert_eq!(db.search_chats(&terms("postgres"), &here.id, 1).unwrap().len(), 1);
+        assert_eq!(db.search_chats(&terms("KRAKÓW"), &here.id, 5).unwrap().len(), 1);
         // LIKE wildcards are literal.
         assert!(db.search_chats(&["%%%".into()], &here.id, 10).unwrap().is_empty());
     }

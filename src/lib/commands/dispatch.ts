@@ -304,13 +304,11 @@ async function runNew(): Promise<CommandResult> {
   const picksFor = composerSessionId() ? undefined : viewingSpaceId;
   const session = await useChatStore.getState().newSession();
   if (picksFor !== undefined) {
-    const picked = useLibraryStore.getState().consumePending(picksFor);
-    if (picked.itemIds.length > 0 || picked.datasetIds.length > 0) {
-      try {
-        await useLibraryStore.getState().addSources("session", session.id, picked);
-      } catch (e) {
-        logger.warn("couldn't attach the picked Library sources", e);
-      }
+    try {
+      await useLibraryStore.getState().attachPending(picksFor, session.id);
+    } catch (e) {
+      // The new chat's composer still shows them, for its first send.
+      logger.warn("couldn't attach the picked Library sources", e);
     }
   }
   // From a Space's page the chat is created in that Space; go to it, or it

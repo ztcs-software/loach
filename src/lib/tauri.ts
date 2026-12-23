@@ -1387,7 +1387,14 @@ export function libraryUpdateText(args: {
   return invoke("library_update_text", args);
 }
 
-export function libraryAddLink(url: string): Promise<LibraryItemMeta> {
+/** A stream id for a page fetch that aborting `signal` stops. */
+function fetchStreamId(signal?: AbortSignal): string {
+  const streamId = makeRequestId();
+  signal?.addEventListener("abort", () => void invoke("admin_cancel", { streamId }), { once: true });
+  return streamId;
+}
+
+export function libraryAddLink(url: string, signal?: AbortSignal): Promise<LibraryItemMeta> {
   if (!isTauri)
     return notInTauri(
       mockLibraryMeta({
@@ -1400,12 +1407,12 @@ export function libraryAddLink(url: string): Promise<LibraryItemMeta> {
         url,
       }),
     );
-  return invoke("library_add_link", { url, profile: activeProfileId() });
+  return invoke("library_add_link", { url, profile: activeProfileId(), streamId: fetchStreamId(signal) });
 }
 
-export function libraryRefreshLink(id: string): Promise<LibraryItemMeta> {
+export function libraryRefreshLink(id: string, signal?: AbortSignal): Promise<LibraryItemMeta> {
   if (!isTauri) return Promise.reject(new Error("library_refresh_link requires the Tauri runtime"));
-  return invoke("library_refresh_link", { id, profile: activeProfileId() });
+  return invoke("library_refresh_link", { id, profile: activeProfileId(), streamId: fetchStreamId(signal) });
 }
 
 export function libraryDeleteItems(ids: string[]): Promise<void> {

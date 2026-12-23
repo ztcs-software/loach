@@ -92,6 +92,7 @@ function SourceEntry({
         {excerpts && excerpts.length > 0 && (
           <button
             type="button"
+            aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="ml-auto shrink-0 text-xs text-foreground/45 hover:text-foreground/70"
           >

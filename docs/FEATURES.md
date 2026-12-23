@@ -980,7 +980,8 @@ that couldn't be reached.
 
 Every text source is split into passages of about 1,200 characters and
 indexed for **keyword search** the moment it's added — no setup, no
-network. Accents are folded, so `gesla` finds `gęślą`. Chinese, Japanese and
+network. Words of a source's title count too, so asking about
+`invoice-march.pdf` finds that file. Accents are folded, so `gesla` finds `gęślą`. Chinese, Japanese and
 Thai text isn't split into words, though, so keyword search rarely matches
 it; use an embedding model for those languages.
 
@@ -1995,9 +1996,9 @@ is offered in Private Chat, and an agent's tool list can leave either out.
   model's replies, in every chat except archived ones and the one asking.
   Words inside an attached file or fetched page don't count. Messages with
   the most of the keywords come first, then the newest, up to 20. Each
-  comes as an excerpt with its chat's title, who wrote it and the date. As
-  in the search palette (§10), case is ignored for unaccented letters
-  only.
+  comes as an excerpt with its chat's title, who wrote it and the date.
+  Case is ignored, and a keyword needs three letters, or two in Chinese,
+  Japanese and Korean.
 
 ---
 
@@ -2037,9 +2038,8 @@ search), system notices, imported turns hidden inside a collapsed card, and
 matches that only occur inside an attachment or fetched-page body the bubble
 doesn't display — jumping to any of those would scroll nowhere or highlight
 nothing. Private Chat never touches the database, so it can't appear here.
-Message-search case-insensitivity is ASCII-only, so a non-ASCII query
-matches transcript text at its own case but not across cases (title
-matching is fully case-folded).
+Case is ignored in every script, in messages and titles alike; accents
+count, so `zolw` doesn't find `żółw`.
 
 **Scoping.** A dropdown beside the input narrows to one kind: *everywhere*
 (the default), *chats*, *messages*, *spaces*, *snippets* or *library*. It

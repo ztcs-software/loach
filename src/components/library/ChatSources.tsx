@@ -58,7 +58,7 @@ interface ChipRef {
   key: string;
   kind: "item" | "dataset";
   id: string;
-  /** Link row id, absent for sources picked before the chat exists. */
+  /** Link row id, absent for sources not attached to a chat yet. */
   sourceId: string | null;
   title: string;
   item?: LibraryItemMeta;
@@ -74,8 +74,9 @@ export function useChatSources(sessionId: string | null, spaceId: string | null,
   const sessionSources = useLibraryStore((s) => (sessionId ? s.sources[`session:${sessionId}`] : undefined));
   const spaceSources = useLibraryStore((s) => (spaceId ? s.sources[`space:${spaceId}`] : undefined));
   const agentSources = useLibraryStore((s) => (agentId ? s.sources[`agent:${agentId}`] : undefined));
-  // This composer's own picks, keyed like `addPending` keys them.
-  const pending = useLibraryStore((s) => s.pending[spaceId ?? ""]);
+  // This composer's own picks, keyed like `addPending` keys them; a chat has
+  // some only when they couldn't be attached to it (see `attachPending`).
+  const pending = useLibraryStore((s) => s.pending[sessionId ?? spaceId ?? ""]);
   const ensureSources = useLibraryStore((s) => s.ensureSources);
   const spaceFiles = useSpaceStore((s) => (spaceId ? s.spaceFiles[spaceId] : undefined));
   const loadSpaceFiles = useSpaceStore((s) => s.loadSpaceFiles);
@@ -107,7 +108,8 @@ export function useChatSources(sessionId: string | null, spaceId: string | null,
         if (src.item_id) push("item", src.item_id, src.id);
         else if (src.dataset_id) push("dataset", src.dataset_id, src.id);
       }
-    } else if (pending) {
+    }
+    if (pending) {
       pending.datasetIds.forEach((id) => push("dataset", id, null));
       pending.itemIds.forEach((id) => push("item", id, null));
     }
@@ -174,7 +176,7 @@ export function ChatSourceChips({
               onClick={() =>
                 c.sourceId && sessionId
                   ? void removeSource("session", sessionId, c.sourceId)
-                  : removePending(c.id, spaceId)
+                  : removePending(c.id, sessionId ?? spaceId)
               }
             />
           </div>

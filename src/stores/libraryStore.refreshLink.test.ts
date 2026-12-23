@@ -36,4 +36,15 @@ describe("refreshLink", () => {
     expect(await useLibraryStore.getState().refreshLink("link-1")).toBe(false);
     expect(useToastStore.getState().toasts.map((t) => t.title)).toContain("Couldn't refresh the link");
   });
+
+  it("says nothing of a refresh the user stopped", async () => {
+    useToastStore.setState({ toasts: [] });
+    const stopped = new AbortController();
+    libraryRefreshLink.mockImplementationOnce(async () => {
+      stopped.abort();
+      throw new Error("Cancelled.");
+    });
+    expect(await useLibraryStore.getState().refreshLink("link-1", stopped.signal)).toBe(false);
+    expect(useToastStore.getState().toasts).toEqual([]);
+  });
 });

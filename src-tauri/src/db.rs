@@ -949,6 +949,7 @@ impl Database {
             // Readers wait for a writer's commit instead of erroring out —
             // same reasoning as the writer connection above.
             let _ = c.busy_timeout(BUSY_TIMEOUT);
+            add_words_shown(c)?;
             // Must run AFTER the perf pragmas. Pragmas like cache_size /
             // mmap_size aren't "writes" so query_only doesn't reject them,
             // but applying them first keeps the call order obvious if a
@@ -1570,7 +1571,8 @@ impl Database {
                 seq INTEGER NOT NULL,
                 text TEXT NOT NULL,
                 embedding BLOB,
-                embed_model TEXT
+                embed_model TEXT,
+                title TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc
                 ON rag_chunks(doc_kind, doc_id, seq);
@@ -1579,18 +1581,38 @@ impl Database {
             -- reach `embed_model`.
             CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc_model
                 ON rag_chunks(doc_kind, doc_id, embed_model);
+            "#,
+        )?;
+        // Up to 1.8 only the text was searched by keyword, never the title:
+        // fill it in for the chunks already there, keeping their embeddings,
+        // and index both.
+        let titled = has_column(&conn, "rag_chunks", "title")?;
+        let tx = conn.unchecked_transaction()?;
+        if !titled {
+            tx.execute_batch(&format!(
+                "ALTER TABLE rag_chunks ADD COLUMN title TEXT NOT NULL DEFAULT '';
+                 UPDATE rag_chunks SET title = {};
+                 DROP TRIGGER IF EXISTS rag_chunks_ai;
+                 DROP TRIGGER IF EXISTS rag_chunks_ad;
+                 DROP TABLE IF EXISTS rag_chunks_fts;",
+                library::doc_title("doc_kind", "doc_id")
+            ))?;
+        }
+        tx.execute_batch(
+            r#"
             CREATE VIRTUAL TABLE IF NOT EXISTS rag_chunks_fts USING fts5(
                 text,
+                title,
                 content = 'rag_chunks',
                 content_rowid = 'id',
                 tokenize = 'unicode61 remove_diacritics 2'
             );
             CREATE TRIGGER IF NOT EXISTS rag_chunks_ai AFTER INSERT ON rag_chunks BEGIN
-                INSERT INTO rag_chunks_fts(rowid, text) VALUES (new.id, new.text);
+                INSERT INTO rag_chunks_fts(rowid, text, title) VALUES (new.id, new.text, new.title);
             END;
             CREATE TRIGGER IF NOT EXISTS rag_chunks_ad AFTER DELETE ON rag_chunks BEGIN
-                INSERT INTO rag_chunks_fts(rag_chunks_fts, rowid, text)
-                    VALUES ('delete', old.id, old.text);
+                INSERT INTO rag_chunks_fts(rag_chunks_fts, rowid, text, title)
+                    VALUES ('delete', old.id, old.text, old.title);
             END;
             CREATE TRIGGER IF NOT EXISTS library_items_rag_ad AFTER DELETE ON library_items BEGIN
                 DELETE FROM rag_chunks WHERE doc_kind = 'library' AND doc_id = old.id;
@@ -1600,6 +1622,10 @@ impl Database {
             END;
             "#,
         )?;
+        if !titled {
+            tx.execute("INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild')", [])?;
+        }
+        tx.commit()?;
 
         // A Library item's character count and preview, stored and read
         // with the rest of its metadata from a covering index
@@ -2576,41 +2602,41 @@ impl Database {
     /// `terms`, for the model's `search_chats` tool: those with the most of
     /// the terms first, then the newest. The rows [`Self::search_messages`]
     /// searches — the user's and the model's turns, in chats that aren't
-    /// archived, imports' hidden turns left out — with the same re-check
-    /// against the displayed text, so a term found only inside an inlined
-    /// attachment or fetched page doesn't count. Terms match as
-    /// `build_snippet` does: ASCII case folded, any other letter as given.
+    /// archived, imports' hidden turns left out — matched against the
+    /// displayed text too, so a term found only inside an inlined attachment
+    /// or fetched page doesn't count.
     pub fn search_chats(&self, terms: &[String], exclude_session: &str, limit: usize) -> Result<Vec<ChatHit>> {
-        let terms: Vec<&String> = terms.iter().filter(|t| !t.is_empty()).collect();
+        let terms: Vec<String> = terms.iter().filter(|t| !t.is_empty()).map(|t| fold_case(t)).collect();
         if terms.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        // Rows matching more of the terms first, as the raw `content` has
-        // them; the re-check below orders by the displayed text.
-        let likes: Vec<String> = (0..terms.len())
-            .map(|i| format!("(m.content LIKE ?{} ESCAPE '\\')", i + 2))
-            .collect();
+        // Materialized, so each message is looked through once, not for the
+        // filter and the order both.
+        let words: Vec<String> = (0..terms.len()).map(|i| format!("?{}", i + 2)).collect();
         let sql = format!(
-            "SELECT m.session_id, s.title, m.role, m.content, m.created_at
-             FROM messages m
-             JOIN sessions s ON s.id = m.session_id
-             WHERE s.archived_at IS NULL
-               AND m.session_id <> ?1
-               AND m.import_hidden = 0
-               AND m.role IN ('user', 'assistant')
-               AND ({})
-             ORDER BY ({}) DESC, m.created_at DESC
-             LIMIT {}",
-            likes.join(" OR "),
-            likes.join(" + "),
-            limit.saturating_mul(5).min(500)
+            "WITH found AS MATERIALIZED (
+                 SELECT m.rowid AS id, words_shown(m.role, m.content, {}) AS words
+                   FROM messages m
+                   JOIN sessions s ON s.id = m.session_id
+                  WHERE s.archived_at IS NULL
+                    AND m.session_id <> ?1
+                    AND m.import_hidden = 0
+                    AND m.role IN ('user', 'assistant'))
+             SELECT m.session_id, s.title, m.role, m.content, m.created_at
+               FROM found
+               JOIN messages m ON m.rowid = found.id
+               JOIN sessions s ON s.id = m.session_id
+              WHERE found.words > 0
+              ORDER BY found.words DESC, m.created_at DESC
+              LIMIT {}",
+            words.join(", "),
+            limit
         );
-        let mut values = vec![exclude_session.to_string()];
-        values.extend(terms.iter().map(|t| format!("%{}%", escape_like(t))));
+        let values = std::iter::once(exclude_session).chain(terms.iter().map(String::as_str));
         let rows = self.with_read(|conn| {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt
-                .query_map(rusqlite::params_from_iter(values.iter()), |r| {
+                .query_map(rusqlite::params_from_iter(values), |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -2623,22 +2649,14 @@ impl Database {
             Ok(rows)
         })?;
 
-        let mut hits: Vec<(usize, ChatHit)> = Vec::new();
-        for (session_id, session_title, role, content, created_at) in rows {
-            let displayed = if role == "user" { strip_inlined_attachments(&content) } else { content.as_str() };
-            let folded = displayed.to_ascii_lowercase();
-            let found: Vec<&&String> = terms.iter().filter(|t| folded.contains(&t.to_ascii_lowercase())).collect();
-            let Some(first) = found.first() else {
-                continue;
-            };
-            let Some(excerpt) = snippet_around(displayed, first, 120, 400) else {
-                continue;
-            };
-            hits.push((found.len(), ChatHit { session_id, session_title, role, created_at, excerpt }));
-        }
-        // Stable: equal counts keep the newest-first order of the query.
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.created_at.cmp(&a.1.created_at)));
-        Ok(hits.into_iter().take(limit).map(|(_, hit)| hit).collect())
+        Ok(rows
+            .into_iter()
+            .filter_map(|(session_id, session_title, role, content, created_at)| {
+                let shown = shown_text(&role, &content);
+                let excerpt = terms.iter().find_map(|t| snippet_around(shown, t, 120, 400))?;
+                Some(ChatHit { session_id, session_title, role, created_at, excerpt })
+            })
+            .collect())
     }
 
     /// Full-text-ish search across every live chat transcript, backing the
@@ -2651,25 +2669,16 @@ impl Database {
     ///     finder skips them: they live inside a collapsed card, so a hit
     ///     there scrolls nowhere
     ///
-    /// The `LIKE` is only a coarse pre-filter. It runs against the raw stored
-    /// `content`, which for user turns still carries the inlined attachment /
-    /// fetched-page bodies the bubble hides; `build_snippet` re-checks against
-    /// the *displayed* text and drops rows that only matched inside one, so a
-    /// result always highlights something once the user jumps to it.
-    ///
-    /// Case-insensitivity comes from SQLite's `LIKE`, which folds ASCII only.
-    /// A non-ASCII query matches at its own case but not across cases — an
-    /// accepted limitation, not worth an ICU build for a local search box.
+    /// Matched against the *displayed* text, not the stored `content`, which
+    /// for user turns still carries the inlined attachment / fetched-page
+    /// bodies the bubble hides, so a result always highlights something once
+    /// the user jumps to it. Case is ignored in every script
+    /// ([`fold_case`]), which SQLite's `LIKE` does for ASCII only.
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<MessageHit>> {
         let needle = query.trim();
         if needle.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let pattern = format!("%{}%", escape_like(needle));
-        // Over-fetch, because attachment-only matches get dropped below and we
-        // still want to fill the page when a query is common inside inlined
-        // documents.
-        let scan_limit = limit.saturating_mul(4) as i64;
 
         let rows = self.with_read(|conn| {
             let mut stmt = conn.prepare(
@@ -2679,12 +2688,12 @@ impl Database {
                  WHERE s.archived_at IS NULL
                    AND m.import_hidden = 0
                    AND m.role IN ('user', 'assistant')
-                   AND m.content LIKE ?1 ESCAPE '\\'
+                   AND words_shown(m.role, m.content, ?1) > 0
                  ORDER BY m.created_at DESC
                  LIMIT ?2",
             )?;
             let rows = stmt
-                .query_map(params![pattern, scan_limit], |r| {
+                .query_map(params![fold_case(needle), limit as i64], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -2698,17 +2707,9 @@ impl Database {
             Ok(rows)
         })?;
 
-        let mut out = Vec::with_capacity(limit);
+        let mut out = Vec::with_capacity(rows.len());
         for (message_id, session_id, role, content, created_at, session_title) in rows {
-            if out.len() >= limit {
-                break;
-            }
-            let displayed = if role == "user" {
-                strip_inlined_attachments(&content)
-            } else {
-                content.as_str()
-            };
-            let Some(snippet) = build_snippet(displayed, needle) else {
+            let Some(snippet) = build_snippet(shown_text(&role, &content), needle) else {
                 continue;
             };
             out.push(MessageHit {
@@ -5228,18 +5229,40 @@ pub struct ImportStats {
 const SNIPPET_LEAD: usize = 40;
 const SNIPPET_LEN: usize = 180;
 
-/// Neutralise the `LIKE` wildcards in a user-typed query so searching for
-/// `100%` or `foo_bar` matches those literals instead of turning into a
-/// match-anything pattern. Pairs with `ESCAPE '\'` in the statement.
-fn escape_like(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
+/// `words_shown(role, content, word, …)` for the transcript searches: how
+/// many of the words, already through [`fold_case`], the message displays.
+fn add_words_shown(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    conn.create_scalar_function("words_shown", -1, flags, |ctx| {
+        let text = fold_case(shown_text(ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?));
+        let mut found = 0;
+        for i in 2..ctx.len() {
+            found += i64::from(text.contains(ctx.get_raw(i).as_str()?));
         }
-        out.push(c);
+        Ok(found)
+    })
+}
+
+/// `s` in lower case, as the transcript searches compare it: one character
+/// for each of its own, so a match's position is the same in `s` — unlike
+/// `str::to_lowercase`, which makes two of 'İ'.
+pub(crate) fn fold_case(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
     }
-    out
+    s.chars()
+        .map(|c| match c {
+            // The 'Σ' that ends a word.
+            'ς' => 'σ',
+            _ => c.to_lowercase().next().unwrap_or(c),
+        })
+        .collect()
+}
+
+/// What a message's bubble displays of its stored `content`.
+fn shown_text<'a>(role: &str, content: &'a str) -> &'a str {
+    if role == "user" { strip_inlined_attachments(content) } else { content }
 }
 
 /// Rust mirror of `stripInlinedAttachments` in `src/lib/files.ts`: cuts a user
@@ -5272,11 +5295,6 @@ fn strip_inlined_attachments(content: &str) -> &str {
 
 /// A one-line excerpt of `text` centred on the first case-insensitive
 /// occurrence of `needle`, or `None` when the needle isn't there at all.
-///
-/// Folds ASCII case only, which is exactly what the `LIKE` prefilter that
-/// selected this row does. That also keeps the fold byte-for-byte the same
-/// length as its input — unlike `str::to_lowercase`, where 'ß' becomes "ss" —
-/// so a match offset in the folded copy is a valid offset into `text`.
 fn build_snippet(text: &str, needle: &str) -> Option<String> {
     snippet_around(text, needle, SNIPPET_LEAD, SNIPPET_LEN)
 }
@@ -5291,13 +5309,12 @@ fn snippet_around(text: &str, needle: &str, lead: usize, len: usize) -> Option<S
     // materialisations (four bytes per character, twice over) and a naive
     // sliding-window compare: this runs on every candidate row of every
     // keystroke's scan, and assistant turns run to tens of kilobytes.
-    let at = text
-        .to_ascii_lowercase()
-        .find(&needle.to_ascii_lowercase())?;
+    let folded = fold_case(text);
+    let at = folded.find(&fold_case(needle))?;
 
-    // Widen to a character window around the hit. `at` is a char boundary
-    // because ASCII folding never touches a multi-byte sequence.
-    let start = text[..at].chars().count().saturating_sub(lead);
+    // Widen to a character window around the hit. Counted in the folded
+    // copy, whose characters are `text`'s one for one.
+    let start = folded[..at].chars().count().saturating_sub(lead);
     let mut out = String::new();
     if start > 0 {
         out.push('…');
@@ -6760,6 +6777,42 @@ mod tests {
         let hits = db.search_messages("summarise", 10).expect("search");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].snippet, "summarise this");
+    }
+
+    /// Only ASCII letters were matched across cases, so "żółw" missed "Żółw".
+    #[test]
+    fn search_messages_ignores_case_in_every_script() {
+        let (db, _dir) = fresh_db();
+        let s = db
+            .create_session("t", "ollama", "llama3", None, None)
+            .expect("session");
+        // 'İ' and 'ẞ' take a different number of bytes in lower case.
+        let content = format!("{}ŻÓŁW w {}", "İẞ".repeat(60), "Ż".repeat(200));
+        db.append_message(&s.id, "assistant", &content, None).expect("a");
+        db.append_message(&s.id, "user", "ΟΔΟΣ, улица", None).expect("b");
+
+        let hits = db.search_messages("żółw", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.starts_with('…') && hits[0].snippet.contains("ŻÓŁW w"), "{}", hits[0].snippet);
+        for q in ["Żółw W", "οδος", "УЛИЦА"] {
+            assert_eq!(db.search_messages(q, 10).expect("search").len(), 1, "{q}");
+        }
+        assert!(db.search_messages("zolw", 10).expect("search").is_empty(), "accents still count");
+    }
+
+    /// Messages that hold the word only in an attached file used up the rows
+    /// looked at, hiding an older one that says it.
+    #[test]
+    fn search_messages_looks_past_matches_in_attachments() {
+        let (db, _dir) = fresh_db();
+        let s = db
+            .create_session("t", "ollama", "llama3", None, None)
+            .expect("session");
+        db.append_message(&s.id, "user", "about otters", None).expect("a");
+        for _ in 0..10 {
+            db.append_message(&s.id, "user", "see this\n\n---\nAttached file `a.txt`:\notters", None).expect("b");
+        }
+        assert_eq!(db.search_messages("otters", 1).expect("search")[0].snippet, "about otters");
     }
 
     /// `%` and `_` are ordinary characters in the search box, not wildcards.

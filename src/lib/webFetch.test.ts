@@ -15,6 +15,19 @@ describe("extractUrls", () => {
     expect(extractUrls("Is it https://example.com/q?")).toEqual(["https://example.com/q"]);
   });
 
+  // The text after the link used to be fetched as part of it.
+  it("ends at Chinese and Japanese punctuation, curly quotes and Markdown's bold", () => {
+    expect(extractUrls("看https://example.com/docs，然后总结（https://example.com/a）。")).toEqual([
+      "https://example.com/docs",
+      "https://example.com/a",
+    ]);
+    expect(extractUrls("“https://example.com/b” or **https://example.com/c**")).toEqual([
+      "https://example.com/b",
+      "https://example.com/c",
+    ]);
+    expect(extractUrls("https://zh.wikipedia.org/wiki/中文")).toEqual(["https://zh.wikipedia.org/wiki/中文"]);
+  });
+
   it("drops a bracket the link sits in", () => {
     expect(extractUrls("(https://example.com)")).toEqual(["https://example.com"]);
     expect(extractUrls("[https://example.com/a]")).toEqual(["https://example.com/a"]);

@@ -8,7 +8,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Message, Session } from "@/types";
 
-const calls = vi.hoisted(() => ({ linked: [] as Array<{ ownerId: string; itemIds: string[] }> }));
+const calls = vi.hoisted(() => ({
+  linked: [] as Array<{ ownerId: string; itemIds: string[] }>,
+  sent: [] as string[],
+  linkError: null as string | null,
+}));
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
@@ -39,16 +43,20 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
       updated_at: 0,
     })),
     libraryAddSources: vi.fn(async (args: { ownerId: string; itemIds: string[] }) => {
+      if (calls.linkError) throw new Error(calls.linkError);
       calls.linked.push({ ownerId: args.ownerId, itemIds: args.itemIds });
       return [];
     }),
-    appendMessage: vi.fn(async (args: { session_id: string; role: string; content: string }) => ({
-      id: `m-${++seq}`,
-      session_id: args.session_id,
-      role: args.role,
-      content: args.content,
-      created_at: seq,
-    })),
+    appendMessage: vi.fn(async (args: { session_id: string; role: string; content: string }) => {
+      if (args.role === "user") calls.sent.push(args.content);
+      return {
+        id: `m-${++seq}`,
+        session_id: args.session_id,
+        role: args.role,
+        content: args.content,
+        created_at: seq,
+      };
+    }),
     startChatStream: vi.fn((request: { stream_id: string }) =>
       Promise.resolve({ streamId: request.stream_id, stop: () => Promise.resolve(), unlisten: () => undefined }),
     ),
@@ -68,7 +76,7 @@ const pick = (itemId: string, spaceId: string | null) =>
   useLibraryStore.getState().addPending({ itemIds: [itemId], datasetIds: [] }, spaceId);
 
 beforeEach(() => {
-  calls.linked = [];
+  Object.assign(calls, { linked: [], sent: [], linkError: null });
   __testing.resetForTests();
   useLibraryStore.setState({
     hydrated: true,
@@ -126,6 +134,24 @@ describe("sources picked before the chat exists", () => {
     useSpaceStore.setState({ viewingSpaceId: "space-B", activeSpaceId: "space-B" });
     await get().sendUserMessage("again", []);
     expect(calls.linked).toEqual([{ ownerId: get().activeSessionId, itemIds: ["for-B"] }]);
+  });
+
+  // The failure was only logged: the message went out without its sources.
+  it("hold the message back when they can't be attached, and go with the next try", async () => {
+    pick("doc", null);
+    calls.linkError = "database is locked";
+    await expect(get().sendUserMessage("hello", [])).rejects.toThrow(
+      "Couldn't attach your Library sources: database is locked",
+    );
+    const chat = get().activeSessionId!;
+    expect(calls.sent).toEqual([]);
+    expect(useLibraryStore.getState().pending).toEqual({ [chat]: { itemIds: ["doc"], datasetIds: [] } });
+
+    calls.linkError = null;
+    await get().sendUserMessage("hello", []);
+    expect(calls.linked).toEqual([{ ownerId: chat, itemIds: ["doc"] }]);
+    expect(calls.sent).toEqual(["hello"]);
+    expect(useLibraryStore.getState().pending).toEqual({});
   });
 
   // One slot used to hold them all: a pick in the plain composer threw away

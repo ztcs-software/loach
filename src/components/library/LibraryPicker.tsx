@@ -146,7 +146,7 @@ function PickerBody({
       datasets: new Set(links.filter((l) => l.enabled && l.dataset_id).map((l) => l.dataset_id!)),
       uploads: (spaceFiles ?? [])
         .filter((f) => f.enabled !== false && f.kind === "text")
-        .map((f) => ({ chars: f.data.length, text: f.data })),
+        .map((f) => ({ chars: f.data.length, text: f.data, title: f.name })),
     };
   }, [spaceLinks, spaceFiles, datasets, items]);
   /** Why a row can't be picked, or null when it can. */

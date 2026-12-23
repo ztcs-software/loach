@@ -199,6 +199,9 @@ export function TextEditorDialog() {
   // The saved text couldn't be read: there's nothing to edit, and saving
   // would overwrite the item with whatever the field holds.
   const [loadFailed, setLoadFailed] = useState(false);
+  // The target the fields hold the text of. As another opens they still hold
+  // the one before, which the draft below would keep under the new one's id.
+  const [seeded, setSeeded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // State lags a render behind, so two quick Ctrl+Enters both saw `saving`
   // false and created the text twice. A ref holds the save synchronously.
@@ -218,15 +221,18 @@ export function TextEditorDialog() {
   useEffect(() => {
     setError(null);
     setLoadFailed(false);
+    setSeeded(null);
     if (!target) return;
     const kept = keptDraft();
     if (kept) {
+      setSeeded(target);
       setTitle(kept.title);
       setBody(kept.body);
       setBaseline(null);
       return;
     }
     if (target === "new") {
+      setSeeded(target);
       setTitle("");
       setBody("");
       setBaseline({ title: "", body: "" });
@@ -246,6 +252,7 @@ export function TextEditorDialog() {
       .then(([full]) => {
         if (stale) return;
         const content = full?.content ?? "";
+        setSeeded(target);
         setBody(content);
         setBaseline({ title: savedTitle, body: content });
       })
@@ -269,9 +276,9 @@ export function TextEditorDialog() {
 
   // Keep the store's copy of the draft current, so it outlives an unmount.
   useEffect(() => {
-    if (!target || loading || loadFailed) return;
+    if (!target || seeded !== target) return;
     useLibraryStore.setState({ editDraft: { target, title, body } });
-  }, [target, title, body, loading, loadFailed]);
+  }, [target, title, body, seeded]);
 
   const save = async () => {
     if (savingRef.current) return;
@@ -385,6 +392,8 @@ export function AddLinkDialog({
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The fetch under way, for `close` to stop.
+  const fetching = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -392,6 +401,13 @@ export function AddLinkDialog({
       setError(null);
     }
   }, [open]);
+
+  const close = () => {
+    fetching.current?.abort();
+    fetching.current = null;
+    setBusy(false);
+    onOpenChange(false);
+  };
 
   const normalized = useMemo(() => {
     const raw = url.trim();
@@ -407,30 +423,36 @@ export function AddLinkDialog({
   const existing = normalized ? items.find((i) => i.kind === "link" && i.url === normalized) : undefined;
 
   const submit = async () => {
-    if (!normalized) return;
+    if (!normalized || fetching.current) return;
+    const { signal } = (fetching.current = new AbortController());
     setBusy(true);
     setError(null);
     try {
       if (existing) {
         // A failed refresh is toasted by the store, not thrown: only a fresh
         // fetch counts, so a failure stays open and out of the dataset.
-        if (!(await refreshLink(existing.id))) return;
+        if (!(await refreshLink(existing.id, signal)) || signal.aborted) return;
         onAdded?.(existing.id);
       } else {
-        const item = await addLink(normalized);
+        const item = await addLink(normalized, signal);
+        if (signal.aborted) return;
         onAdded?.(item.id);
         useToastStore.getState().push({ kind: "info", title: "Link added", body: item.title });
       }
       onOpenChange(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!signal.aborted) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      // Once closed, the dialog is free for another fetch.
+      if (!signal.aborted) {
+        fetching.current = null;
+        setBusy(false);
+      }
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+    <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Add a link</DialogTitle>
@@ -462,7 +484,7 @@ export function AddLinkDialog({
           )}
           {error && <p className="text-xs text-destructive">{error}</p>}
           <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="rounded-lg">
+            <Button type="button" variant="outline" onClick={close} className="rounded-lg">
               Cancel
             </Button>
             <Button type="submit" disabled={!normalized || busy} className="gap-1.5 rounded-lg">
@@ -676,18 +698,22 @@ export function ItemPreviewDialog() {
             <ItemIcon item={item} />
             <div className="min-w-0 flex-1">
               {renaming ? (
-                <Input
-                  value={draftTitle}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  onBlur={() => void commitRename()}
-                  onKeyDown={(e) => {
-                    // The Enter that confirms an IME candidate isn't the rename's.
-                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                    if (e.key === "Enter") void commitRename();
-                  }}
-                  autoFocus
-                  className="h-8"
-                />
+                <>
+                  <DialogTitle className="sr-only">{item.title}</DialogTitle>
+                  <Input
+                    aria-label="Name"
+                    value={draftTitle}
+                    onChange={(e) => setDraftTitle(e.target.value)}
+                    onBlur={() => void commitRename()}
+                    onKeyDown={(e) => {
+                      // The Enter that confirms an IME candidate isn't the rename's.
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                      if (e.key === "Enter") void commitRename();
+                    }}
+                    autoFocus
+                    className="h-8"
+                  />
+                </>
               ) : (
                 <DialogTitle className="group flex items-center gap-2 text-base leading-snug">
                   <span className="min-w-0 [overflow-wrap:anywhere]">{item.title}</span>

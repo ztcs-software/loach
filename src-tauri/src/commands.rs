@@ -4717,8 +4717,19 @@ pub async fn library_update_text(
 
 /// Fetch a page through the SSRF-guarded fetcher and refuse bodies that
 /// aren't text — a PDF or image link decoded as UTF-8 is noise.
-async fn fetch_for_library(url: &str) -> Result<FetchedPage, String> {
-    let page = fetch_url_tool::fetch_capped(url, LIBRARY_MAX_CHARS).await?;
+/// `admin_cancel` with `stream_id` stops it.
+async fn fetch_for_library(
+    streams: &crate::stream::StreamRegistry,
+    stream_id: String,
+    url: &str,
+) -> Result<FetchedPage, String> {
+    let cancel = streams.register(stream_id.clone());
+    let fetched = tokio::select! {
+        page = fetch_url_tool::fetch_capped(url, LIBRARY_MAX_CHARS) => page,
+        _ = cancel.notified() => Err("Cancelled.".to_string()),
+    };
+    streams.finish_own(&stream_id, &cancel);
+    let page = fetched?;
     let ct = page.content_type.to_ascii_lowercase();
     if !is_textual_content_type(&ct) {
         return Err(format!(
@@ -4761,13 +4772,14 @@ pub async fn library_add_link(
     state: State<'_, AppState>,
     url: String,
     profile: String,
+    stream_id: String,
 ) -> Result<LibraryItemMeta, String> {
     let url = strip_url_credentials(url.trim());
     let generation = state.db.generation();
     if profile != profiles::active_id() {
         return Err(LINK_LEFT_BEHIND.into());
     }
-    let page = fetch_for_library(&url).await?;
+    let page = fetch_for_library(&state.streams, stream_id, &url).await?;
     let title = page
         .title
         .as_deref()
@@ -4809,6 +4821,7 @@ pub async fn library_refresh_link(
     state: State<'_, AppState>,
     id: String,
     profile: String,
+    stream_id: String,
 ) -> Result<LibraryItemMeta, String> {
     let generation = state.db.generation();
     if profile != profiles::active_id() {
@@ -4821,7 +4834,7 @@ pub async fn library_refresh_link(
         .pop()
         .ok_or("library item not found")?;
     let url = item.url.filter(|_| item.kind == "link").ok_or("not a link")?;
-    let page = fetch_for_library(&url).await?;
+    let page = fetch_for_library(&state.streams, stream_id, &url).await?;
     let key = embed_model_key(&state);
     let db = state.db.clone();
     let now = chrono::Utc::now().timestamp_millis();

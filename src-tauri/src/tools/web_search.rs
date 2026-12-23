@@ -120,8 +120,10 @@ pub fn is_fetch(def: &McpToolDef) -> bool {
 // `fetch_page` opens these without asking. The guard is exact match: the
 // model can't build a link of its own (one carrying the chat in its query,
 // say) and have it pass. A link from a page or a search result was written
-// by someone who couldn't see the chat, so opening it gives nothing of the
-// chat away. Kept in memory, per chat; it dies with the app.
+// by someone who couldn't see the chat, so it can't carry any of it. Which
+// of a page's links gets opened still tells its author a little: accepted,
+// as asking about each would make reading up on something a chore. Kept in
+// memory, per chat; it dies with the app.
 // ---------------------------------------------------------------------------
 
 /// Chats tracked before the map starts over: a link forgotten only means
@@ -175,7 +177,7 @@ fn normalize(raw: &str) -> Option<String> {
     Some(url.into())
 }
 
-static URL_RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r#"https?://[^\s<>"'`]+"#).expect("valid regex"));
+static URL_RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r#"https?://[^\s<>"'`“”，。、；：！？（）〈〉《》「」『』【】〔〕]+"#).expect("valid regex"));
 
 /// The `http(s)://` links in `text`, without the punctuation that usually
 /// follows one in prose — as `extractUrls` in `src/lib/webFetch.ts` does.
@@ -183,7 +185,7 @@ fn extract_urls(text: &str) -> Vec<String> {
     URL_RE.find_iter(text).map(|m| strip_trailing_punct(m.as_str()).to_string()).collect()
 }
 
-/// `url` without trailing `,.;:!?`, nor a closing bracket it has more of
+/// `url` without trailing `,.;:!?*` (Markdown's bold), nor a closing bracket it has more of
 /// than opening ones (so `(https://x.org/a)` loses the `)` but
 /// `https://en.wikipedia.org/wiki/Rust_(language)` keeps it).
 fn strip_trailing_punct(url: &str) -> &str {
@@ -192,7 +194,7 @@ fn strip_trailing_punct(url: &str) -> &str {
         let Some(c) = s.chars().last() else { return s };
         let unbalanced = |open: char| s.matches(c).count() > s.matches(open).count();
         let cut = match c {
-            ',' | '.' | ';' | ':' | '!' | '?' => true,
+            ',' | '.' | ';' | ':' | '!' | '?' | '*' => true,
             ')' => unbalanced('('),
             ']' => unbalanced('['),
             _ => false,
@@ -550,6 +552,16 @@ mod tests {
 
     /// Only a link that appeared in the chat opens without asking, and only
     /// exactly that link: the model can't add the chat to its query.
+    /// The text after the link was taken for part of it, so the link in the
+    /// chat wasn't recognised, and `fetch_page` asked about it.
+    #[test]
+    fn a_url_ends_at_cjk_punctuation_curly_quotes_and_bold() {
+        assert_eq!(
+            extract_urls("看https://a.org/x，然后（https://b.org/y）。“https://c.org” **https://d.org/z** https://e.org/中文"),
+            ["https://a.org/x", "https://b.org/y", "https://c.org", "https://d.org/z", "https://e.org/中文"]
+        );
+    }
+
     #[test]
     fn fetch_asks_unless_the_link_appeared_in_the_chat() {
         let chat = "test-chat-fetch-approval";

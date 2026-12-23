@@ -152,6 +152,18 @@ export function mixLabel(items: LibraryItemMeta[]): string {
   return parts.length ? parts.join(" · ") : "Empty";
 }
 
+/** Marks a text that was cut to fit. */
+export function TruncatedBadge() {
+  return (
+    <span
+      className="rounded-full bg-amber-500/[0.12] px-1.5 py-px text-2xs font-medium text-amber-700 dark:text-amber-300"
+      title="Only the first part of this item was kept — it hit the 200,000-character limit."
+    >
+      Truncated
+    </span>
+  );
+}
+
 /** Retrieval-index state of one item, as a small inline badge. Silent when
  *  there's nothing to say. */
 export function IndexBadge({ item }: { item: LibraryItemMeta }) {
@@ -159,16 +171,7 @@ export function IndexBadge({ item }: { item: LibraryItemMeta }) {
   // While the embedding model is failing nothing is being indexed: the
   // status pill says why, and a spinner here would spin forever.
   const failing = useLibraryStore((s) => !!s.indexStatus?.error);
-  if (item.truncated) {
-    return (
-      <span
-        className="rounded-full bg-amber-500/[0.12] px-1.5 py-px text-2xs font-medium text-amber-700 dark:text-amber-300"
-        title="Only the first part of this item was kept — it hit the 200,000-character limit."
-      >
-        Truncated
-      </span>
-    );
-  }
+  if (item.truncated) return <TruncatedBadge />;
   if (model && !failing && item.media === "text" && item.chunks > item.embedded) {
     return (
       <span

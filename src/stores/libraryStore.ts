@@ -211,9 +211,11 @@ interface LibraryState {
   updateText: (id: string, title: string, content: string) => Promise<void>;
   /** Store already-prepared files. Returns the new items. */
   addPrepared: (files: PreparedFile[]) => Promise<LibraryItemMeta[]>;
-  addLink: (url: string) => Promise<LibraryItemMeta>;
-  /** False when the refresh failed (a toast already said why). */
-  refreshLink: (id: string) => Promise<boolean>;
+  /** Aborting `signal` stops the fetch, and nothing is added. */
+  addLink: (url: string, signal?: AbortSignal) => Promise<LibraryItemMeta>;
+  /** False when the refresh failed (a toast already said why), or `signal`
+   *  stopped it. */
+  refreshLink: (id: string, signal?: AbortSignal) => Promise<boolean>;
   rename: (id: string, title: string) => Promise<void>;
   /** False when the delete failed (a toast already said why). */
   deleteItems: (ids: string[]) => Promise<boolean>;
@@ -259,9 +261,11 @@ interface LibraryState {
    *  welcome screen) will create. */
   addPending: (sel: { itemIds: string[]; datasetIds: string[] }, spaceId: string | null) => void;
   removePending: (id: string, spaceId: string | null) => void;
-  /** Take (and clear) the sources parked by the composer on `spaceId`'s page
-   *  (null: the welcome screen). Other composers' picks stay theirs. */
-  consumePending: (spaceId: string | null) => { itemIds: string[]; datasetIds: string[] };
+  /** Attach the sources parked under `key` — a Space's page, or null for the
+   *  welcome screen — to the chat its composer created. Other composers'
+   *  picks stay theirs. Throws when it can't, with the picks parked under
+   *  the chat: its composer shows them, and its next send tries again. */
+  attachPending: (key: string | null, sessionId: string) => Promise<void>;
   setViewingDataset: (id: string | null) => void;
 }
 
@@ -389,20 +393,21 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     return added;
   },
 
-  addLink: async (url) => {
-    const item = await libraryAddLink(url);
+  addLink: async (url, signal) => {
+    const item = await libraryAddLink(url, signal);
     set((s) => ({ items: withNew(s.items, [item]) }));
     return item;
   },
 
-  refreshLink: async (id) => {
+  refreshLink: async (id, signal) => {
     try {
-      const item = await libraryRefreshLink(id);
+      const item = await libraryRefreshLink(id, signal);
       dropContent(id);
       set((s) => ({ items: s.items.map((i) => (i.id === id ? item : i)) }));
       useToastStore.getState().push({ kind: "info", title: "Link refreshed" });
       return true;
     } catch (e) {
+      if (signal?.aborted) return false;
       useToastStore.getState().push({
         kind: "error",
         title: "Couldn't refresh the link",
@@ -654,11 +659,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         },
       };
     }),
-  consumePending: (spaceId) => {
-    const { [spaceId ?? ""]: picked, ...others } = get().pending;
-    if (!picked) return { itemIds: [], datasetIds: [] };
+  attachPending: async (key, sessionId) => {
+    const { [key ?? ""]: picked, ...others } = get().pending;
+    if (!picked) return;
     set({ pending: others });
-    return picked;
+    if (picked.itemIds.length === 0 && picked.datasetIds.length === 0) return;
+    try {
+      await get().addSources("session", sessionId, picked);
+    } catch (e) {
+      get().addPending(picked, sessionId);
+      throw new Error(`Couldn't attach your Library sources: ${errorText(e)}`, { cause: e });
+    }
   },
   setViewingDataset: (id) => set({ viewingDatasetId: id }),
 }));

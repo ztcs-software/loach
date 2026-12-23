@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::db::library::{ChunkRow, ChunkVector};
+use crate::db::library::ChunkRow;
 use crate::db::Database;
 
 pub mod embed;
@@ -291,29 +291,44 @@ struct Fused {
     stale: usize,
 }
 
-/// Fuse the keyword ranking (`keyword`, best first) with the [`CANDIDATES`]
-/// `vectors` closest to the query embedding `query`. Both are unit-length,
-/// so closeness is a dot product; equal ones rank by id, as in [`rrf`]. A
-/// zero vector points nowhere, so it ranks nowhere — and a zero or empty
-/// (not embedded) query ranks no vector at all. Vectors of another length
-/// than the query came from another build of the model and can't be
-/// compared: they're left out and counted as `stale`.
-fn fuse(keyword: Vec<i64>, query: &[f32], vectors: &[ChunkVector]) -> Fused {
-    let directed = |v: &[f32]| v.iter().any(|x| *x != 0.0);
-    let mut scored = Vec::new();
-    let mut stale = 0;
-    if directed(query) {
-        for (id, v) in vectors {
-            if v.len() != query.len() {
-                stale += 1;
-            } else if directed(v) {
-                scored.push((*id, dot(query, v)));
-            }
+/// Chunks scored by how close their vectors are to a query's embedding,
+/// added one at a time. Empty (the default) when the query wasn't embedded.
+#[derive(Debug, Default)]
+struct Closest {
+    query: Vec<f32>,
+    scored: Vec<(i64, f32)>,
+    /// Vectors compared, those left out included.
+    seen: usize,
+    /// Vectors of another length than the query: they came from another
+    /// build of the model and can't be compared.
+    stale: usize,
+}
+
+impl Closest {
+    /// Score chunk `id` by its vector. Both are unit-length, so closeness is
+    /// a dot product. A zero vector points nowhere, so it ranks nowhere — and
+    /// a zero query ranks no vector at all.
+    fn add(&mut self, id: i64, v: &[f32]) {
+        let directed = |v: &[f32]| v.iter().any(|x| *x != 0.0);
+        self.seen += 1;
+        if !directed(&self.query) {
+            return;
+        }
+        if v.len() != self.query.len() {
+            self.stale += 1;
+        } else if directed(v) {
+            self.scored.push((id, dot(&self.query, v)));
         }
     }
+}
+
+/// Fuse the keyword ranking (`keyword`, best first) with the [`CANDIDATES`]
+/// `closest` chunks by meaning; equally close ones rank by id, as in [`rrf`].
+fn fuse(keyword: Vec<i64>, closest: Closest) -> Fused {
+    let mut scored = closest.scored;
     scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let semantic: Vec<i64> = scored.into_iter().take(CANDIDATES).map(|(id, _)| id).collect();
-    Fused { used_vectors: !semantic.is_empty(), ranked: rrf(&[keyword, semantic]), stale }
+    Fused { used_vectors: !semantic.is_empty(), ranked: rrf(&[keyword, semantic]), stale: closest.stale }
 }
 
 /// Search `args.docs` for excerpts relevant to `args.query`.
@@ -338,10 +353,9 @@ pub async fn search(
     };
 
     let mut warning = None;
-    // The query's embedding — left empty when the search goes by keyword
-    // alone, which ranks nothing by meaning (see `fuse`) — and the vectors in
-    // scope to compare it with.
-    let (mut query_vector, mut vectors, mut total) = (Vec::new(), Vec::new(), 0);
+    // Left empty when the search goes by keyword alone.
+    let mut closest = Closest::default();
+    let mut total = 0;
     // A message that's only an attachment searches for "": the vectors
     // closest to nothing are arbitrary, and OpenAI-compatible servers refuse
     // empty input, so that's left to the overview below.
@@ -349,19 +363,10 @@ pub async fn search(
     if let Some(cfg) = cfg {
         let (db2, scope2, key) = (db.clone(), scope.clone(), cfg.model_key());
         let pending;
-        (vectors, total, pending) = tokio::task::spawn_blocking(move || db2.rag_vectors(&scope2, &key))
+        (total, pending) = tokio::task::spawn_blocking(move || db2.rag_scope_counts(&scope2, &key))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-        // Chunks the model refused stay unembedded for good, so the warning
-        // follows what the indexer still has to do.
-        if pending > 0 {
-            warning = Some(format!(
-                "Still indexing — {} of {} excerpts searchable by meaning, the rest by keyword.",
-                vectors.len(),
-                total
-            ));
-        }
         // The query embedding sits on the send path, so skip it when it can't
         // pay off: the indexer's last request to this model failed, or the
         // last query embedding with these settings did a moment ago (the
@@ -375,11 +380,22 @@ pub async fn search(
             .or_else(|| indexer.query_cooldown.lock().active(&cfg, Instant::now()).map(str::to_string));
         if let Some(e) = failing {
             warning = Some(format!("Embedding model unavailable ({e}); searched by keyword only."));
-        } else if !vectors.is_empty() {
+        } else if total > pending {
             let result = embed::embed_query(http, &cfg, &args.query).await;
             indexer.query_cooldown.lock().record(&cfg, Instant::now(), result.as_ref().err());
             match result {
-                Ok(q) => query_vector = q,
+                // Only now read the vectors, which are many: a search that
+                // can't compare them doesn't pay for them.
+                Ok(q) => {
+                    let (db2, scope2, key) = (db.clone(), scope.clone(), cfg.model_key());
+                    closest = tokio::task::spawn_blocking(move || {
+                        let mut c = Closest { query: q, ..Default::default() };
+                        db2.each_rag_vector(&scope2, &key, |id, v| c.add(id, v)).map(|()| c)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                }
                 // This query, not the model: too long for the server, say.
                 Err(e) if e.refused => {
                     warning = Some(format!(
@@ -391,9 +407,17 @@ pub async fn search(
                 }
             }
         }
+        // Chunks the model refused stay unembedded for good, so this follows
+        // what the indexer still has to do.
+        if pending > 0 && warning.is_none() {
+            warning = Some(format!(
+                "Still indexing — {} of {total} excerpts searchable by meaning, the rest by keyword.",
+                closest.seen
+            ));
+        }
     }
 
-    let fused = fuse(keyword, &query_vector, &vectors);
+    let fused = fuse(keyword, closest);
     // Vectors of another length came from a different model under the same
     // key (a re-pulled tag): they can't be compared, so say how to fix it
     // rather than quietly searching by keyword.
@@ -537,6 +561,12 @@ mod tests {
         assert_eq!(fused.len(), 4);
     }
 
+    fn fuse(keyword: Vec<i64>, query: &[f32], vectors: &[(i64, Vec<f32>)]) -> Fused {
+        let mut closest = Closest { query: query.to_vec(), ..Default::default() };
+        vectors.iter().for_each(|(id, v)| closest.add(*id, v));
+        super::fuse(keyword, closest)
+    }
+
     fn ids(f: &Fused) -> Vec<i64> {
         f.ranked.iter().map(|r| r.0).collect()
     }
@@ -557,7 +587,7 @@ mod tests {
         assert_eq!(ids(&f), vec![5, 3, 7]);
         // The cut to the closest candidates too, whatever order rows came in.
         let n = CANDIDATES as i64;
-        let same: Vec<ChunkVector> = (0..n + 5).rev().map(|id| (id, vec![1.0, 0.0])).collect();
+        let same: Vec<(i64, Vec<f32>)> = (0..n + 5).rev().map(|id| (id, vec![1.0, 0.0])).collect();
         assert_eq!(ids(&fuse(vec![], &[1.0, 0.0], &same)), (0..n).collect::<Vec<_>>());
     }
 

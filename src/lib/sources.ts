@@ -103,6 +103,11 @@ export interface FullTextDoc {
   text: string;
 }
 
+/** The line naming a full-text source, above its fenced text. */
+function sourceLabel(title: string, url?: string | null): string {
+  return `\nSource: \`${promptLabel(title)}\`${url ? ` (${promptLabel(url, 300)})` : ""}\n`;
+}
+
 /** The system-prompt block for full-text sources, cut to `maxChars` with
  *  the cut said out loud rather than made silently. `included` counts the
  *  docs that made it in, whole or cut; the ones after it didn't fit at all. */
@@ -119,7 +124,7 @@ export function buildFullTextBlock(
   let cut = false;
   let included = 0;
   for (const d of docs) {
-    const head = `\nSource: \`${promptLabel(d.title)}\`${d.url ? ` (${promptLabel(d.url, 300)})` : ""}\n`;
+    const head = sourceLabel(d.title, d.url);
     const room = maxChars - block.length - head.length - 16;
     if (room <= 200) {
       cut = true;
@@ -222,7 +227,7 @@ interface Doc {
   preview?: string;
 }
 
-type Priced = { chars: number; text?: string; preview?: string };
+type Priced = { chars: number; text?: string; preview?: string; title?: string; url?: string | null };
 
 /** `docs`' cost before rounding, each source priced by its own sample. One
  *  ratio over a joined sample was set by whichever sources came first, and
@@ -239,9 +244,12 @@ function exactTokens(docs: Priced[]): number {
 /** What a set of text sources costs in tokens, as the full-text-or-excerpts
  *  decision counts it — the send, the context bar and the Library picker's
  *  badge all go through this, so near the threshold they can't round apart.
- *  `text` (or else `preview`) is a sample of each, to tell its script by. */
+ *  `text` (or else `preview`) is a sample of each, to tell its script by;
+ *  given a `title`, the label and fences around the text count too, which
+ *  many short sources are mostly made of. */
 export function sourceTokens(docs: Priced[]): number {
-  return Math.ceil(exactTokens(docs));
+  const labels = docs.reduce((n, d) => n + (d.title === undefined ? 0 : sourceLabel(d.title, d.url).length + 9), 0);
+  return Math.ceil(exactTokens(docs) + labels / 4);
 }
 
 /** Characters per token across `docs`, weighted by their size — what the
@@ -482,7 +490,8 @@ export async function resolveSources(args: {
     const readable = docs.filter((d) => d.text !== undefined || bodies.has(d.id));
     if (readable.length === 0) return unreadable();
     const full = readable.map((d) => ({ title: d.title, url: d.url, text: d.text ?? bodies.get(d.id) ?? "" }));
-    const maxChars = Math.round(numCtx * (pref === "full" ? FORCED_FULL_SHARE : FULL_TEXT_SHARE) * cpt) + 2000;
+    // Auto chose full text because all of it fits.
+    const maxChars = pref === "full" ? Math.round(numCtx * FORCED_FULL_SHARE * cpt) + 2000 : Infinity;
     const { block, cut, included } = buildFullTextBlock(full, maxChars);
     // Report what the model actually got: a source that didn't fit at all
     // is named as left out, not listed as read.
@@ -598,10 +607,10 @@ export function estimateChatSources(args: {
 }): { tokens: number; mode: "full" | "retrieval" | null; count: number } {
   const { session, spaceFiles, spaceMode, numCtx } = args;
   const lib = useLibraryStore.getState();
-  const docs: { chars: number; text?: string; preview?: string }[] = [];
+  const docs: Priced[] = [];
   for (const f of spaceFiles) {
     if (f.enabled === false || f.kind !== "text") continue;
-    docs.push({ chars: f.data.length, text: f.data });
+    docs.push({ chars: f.data.length, text: f.data, title: f.name });
   }
   const agentId = agentSourcesId(session);
   const lists = [
@@ -613,7 +622,7 @@ export function estimateChatSources(args: {
   for (const item of expandSources(lists.flat(), lib.datasets, lib.items)) {
     if (item.media !== "text" || seen.has(item.id)) continue;
     seen.add(item.id);
-    docs.push({ chars: item.chars, preview: item.preview });
+    docs.push(item);
   }
   if (docs.length === 0) return { tokens: 0, mode: null, count: 0 };
   const pref = chatRetrievalMode(session, spaceMode);

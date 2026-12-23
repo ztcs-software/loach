@@ -34,11 +34,13 @@ export type FetchOutcome =
  * The regex is deliberately loose — anything with a scheme, host, and optional
  * path/query/fragment matches. It trims trailing punctuation that is almost
  * always not part of the URL (e.g. "see https://example.com/foo." should not
- * include the period).
+ * include the period), and stops at Chinese and Japanese punctuation and
+ * curly quotes, which have no space before what follows. `extract_urls` in
+ * `web_search.rs` does the same.
  */
 export function extractUrls(text: string): string[] {
   if (!text) return [];
-  const pattern = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+  const pattern = /\bhttps?:\/\/[^\s<>"'`“”，。、；：！？（）〈〉《》「」『』【】〔〕]+/gi;
   const found = text.match(pattern) ?? [];
   const trimmed = found.map((u) => stripTrailingPunct(u));
   // Dedupe preserving order.
@@ -62,7 +64,7 @@ function stripTrailingPunct(s: string): string {
   let end = s.length;
   while (end > 0) {
     const c = s[end - 1];
-    if (",.;:!?".includes(c)) {
+    if (",.;:!?*".includes(c)) {
       end -= 1;
       continue;
     }
