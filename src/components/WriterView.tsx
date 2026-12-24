@@ -442,7 +442,7 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
   };
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
+    <main className="flex min-w-0 flex-1 flex-col bg-background">
       <header className="flex h-14 shrink-0 items-center gap-2 px-3">
         <Button
           variant="ghost"
