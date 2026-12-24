@@ -2769,8 +2769,9 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
   in the in-chat finder, step through matches.
 - In a Writer document (§23): `Cmd/Ctrl + J` goes to the ask bar, `Cmd/Ctrl +
   Enter` accepts the change at the cursor or goes to the next one, `Esc`
-  discards it or stops the model, `Cmd/Ctrl + F` finds and replaces, and in
-  code `Cmd/Ctrl + /` comments a line out instead of opening the cheat sheet.
+  discards it or stops the model, `Cmd/Ctrl + F` finds and replaces, in text
+  `Cmd/Ctrl + B` and `Cmd/Ctrl + I` make it bold and italic, and in code
+  `Cmd/Ctrl + /` comments a line out instead of opening the cheat sheet.
 
 ---
 
@@ -2940,8 +2941,15 @@ straight into your text: it's shown as a change that you accept or discard.
 - **Text** is Markdown, styled as you type: large headings, real bold, dimmed
   marks. **Code** has highlighting, line numbers and indentation for its
   language, picked at the bottom right.
-- **Find and replace** with `Cmd/Ctrl + F`, undo and redo, word (or line) and
-  character counts, and the system's spell check in text.
+- **The toolbar** above a text has undo and redo, the text style (**Text** or
+  **Heading 1** to **3**), bold, italic, strikethrough, inline code, links,
+  bulleted, numbered and check lists, and quotes. A button shows when it's on
+  at the cursor, and a second press takes the formatting off again. With
+  nothing selected, bold and the like go on the word the cursor is in, or on
+  what you type next. In a code block only undo, redo and quote work, and a
+  code document has only undo and redo.
+- **Find and replace** with `Cmd/Ctrl + F`, word (or line) and character
+  counts, and the system's spell check in text.
 - **Preview** shows Markdown with its math, or an HTML page in the canvas's
   sandbox, with its scripts off until you press **Run scripts** (§11).
 

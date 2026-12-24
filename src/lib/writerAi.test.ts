@@ -148,6 +148,19 @@ describe("a request in Writer", () => {
     expect(state(id).sliceDoc(p.from, p.to)).toBe("Two.");
   });
 
+  it("keeps its passage from being formatted by halves", async () => {
+    const id = await open("One.\n\n[[Two.]]\n\nThree.");
+    askWriter(id, shorten);
+    await settle();
+    const bold = (from: number, to: number) =>
+      dispatchTo(id, { changes: [{ from, insert: "**" }, { from: to, insert: "**" }], userEvent: "format" });
+    // One mark would be in the passage, the other after it.
+    bold(8, 17);
+    expect(text(id)).toBe("One.\n\nTwo.\n\nThree.");
+    bold(12, 17);
+    expect(text(id)).toBe("One.\n\nTwo.\n\n**Three**.");
+  });
+
   it("is stopped when undo takes its passage away", async () => {
     const id = await open("One. |^|");
     dispatchTo(id, { changes: { from: 5, insert: "Two and more." }, selection: { anchor: 5, head: 18 }, userEvent: "input.type" });

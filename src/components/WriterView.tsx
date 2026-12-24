@@ -53,6 +53,7 @@ import { HtmlPreview, PreviewScripts } from "@/components/HtmlPreview";
 import { Markdown } from "@/components/Markdown";
 import { AboutDocument, AskBar, SelectionMenu, WriterModelPicker } from "@/components/WriterAsk";
 import { WriterEditor } from "@/components/WriterEditor";
+import { WriterToolbar } from "@/components/WriterToolbar";
 import { saveCodeToFile } from "@/lib/codeExport";
 import { decodeTextBytes, fileToAttachment, hasReadableText, withoutCutNote } from "@/lib/files";
 import { getDocumentVersion, listDocumentVersions } from "@/lib/tauri";
@@ -500,6 +501,7 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
         </PageMenu>
       </header>
 
+      {!preview && <WriterToolbar isText={isText} view={view} />}
       {/* Hidden rather than gone under the preview, which reads its text. */}
       <WriterEditor id={doc.id} language={doc.language} viewRef={view} className={preview ? "hidden" : undefined} />
       {preview && isText && (

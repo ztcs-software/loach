@@ -27,6 +27,7 @@ import {
 import { tags as t } from "@lezer/highlight";
 import { defaultFilename } from "@/lib/codeExport";
 import { MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
+import { formatKeys, showFormat } from "@/lib/writerFormat";
 import { proposalExtensions } from "@/lib/writerProposals";
 import { noteEditorState } from "@/stores/writerStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -177,6 +178,7 @@ function modeOf(state: EditorState, language: string, support?: LanguageSupport)
   if (language === TEXT_LANGUAGE) {
     return [
       markdown({ base: markdownLanguage, codeLanguages: languages }),
+      keymap.of(formatKeys),
       codeLines,
       placeholder("Start writing…"),
       EditorView.lineWrapping,
@@ -263,7 +265,10 @@ export function createEditorState(id: string, text: string): EditorState {
         });
         return false;
       }),
-      EditorView.updateListener.of((u) => noteEditorState(id, u.state)),
+      EditorView.updateListener.of((u) => {
+        noteEditorState(id, u.state);
+        showFormat(u.state);
+      }),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
     ],
   });

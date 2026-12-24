@@ -62,6 +62,24 @@ export type WriterTarget = "selection" | "cursor" | "taken";
  *  none, or it may have changes the user hasn't decided on. */
 export type WriterSection = "none" | "free" | "taken";
 
+/** What a line of text is: a heading of a level (1 to 6), in a list or a code
+ *  block, or none of these. */
+export type WriterLine = "text" | "bullet" | "number" | "check" | "code" | number;
+
+/** What the toolbar shows: how the text at the cursor is formatted, and
+ *  whether there's something to undo and redo. */
+export interface WriterFormat {
+  undo: boolean;
+  redo: boolean;
+  line: WriterLine;
+  quote: boolean;
+  bold: boolean;
+  italic: boolean;
+  strike: boolean;
+  code: boolean;
+  link: boolean;
+}
+
 interface WriterState {
   /** The last one written in first. */
   documents: WriterDocumentMeta[];
@@ -74,6 +92,7 @@ interface WriterState {
   asking: string | null;
   target: WriterTarget;
   section: WriterSection;
+  format: WriterFormat;
   /** What a model proposes in the document on the page, and the changes no
    *  place was found for. */
   proposals: readonly Proposal[];
@@ -249,6 +268,17 @@ export const useWriterStore = create<WriterState>((set) => ({
   asking: null,
   target: "cursor",
   section: "none",
+  format: {
+    undo: false,
+    redo: false,
+    line: "text",
+    quote: false,
+    bold: false,
+    italic: false,
+    strike: false,
+    code: false,
+    link: false,
+  },
   proposals: [],
   unplaced: [],
   proposalHere: null,

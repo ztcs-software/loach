@@ -343,6 +343,8 @@ const keys = keymap.of([
 
 const lock = EditorState.changeFilter.of((tr) => {
   const held = tr.startState.field(proposals).list.filter((p) => p.to > p.from && p.phase !== "failed" && !open(p));
+  // Marks around a text are put in both or not at all.
+  if (tr.isUserEvent("format")) return !held.some((p) => reachesInto(tr, p));
   return held.length === 0 || [...held].sort((a, b) => a.from - b.from).flatMap((p) => [p.from, p.to]);
 });
 
