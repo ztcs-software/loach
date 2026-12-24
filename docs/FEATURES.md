@@ -303,15 +303,15 @@ transcript of messages.
   when nothing is selected) and **Select all** (highlights just the body
   text — metrics and toggles stay outside the selection).
 - **Per-message action menu** — a `…` button below each bubble exposes the
-  deliberate full-message actions: **Copy message** on every bubble,
-  **Save as Snippet** on user prompts, and **Regenerate** on the *last*
+  deliberate full-message actions: **Copy message**, **Save to Library**
+  (§4), **Open in Writer** (§23.4) and **Save as Snippet** (§5) on every
+  bubble, and **Regenerate** on the *last*
   assistant message (re-sends the preceding user turn and streams a fresh
   answer in place of the previous reply. That one is deleted once the new
   one has written something or used a tool; a regenerate that fails, or that
   you stop, before then brings it back). **Share** (§2.12) is on every
-  bubble; **Pin this response** (§2.11), **Fork from here** (§2.6),
-  **Save to Library** (§4) and **Open in Writer** (§23.4) on assistant
-  replies, and **Save attachment to
+  bubble; **Pin this response** (§2.11) and **Fork from here** (§2.6) on
+  assistant replies, and **Save attachment to
   Library** (**attachments** for several) on user prompts that carry
   readable files — text, PDF, Word, images. A prompt with no text, only
   such attachments, gets just that last item.
@@ -653,7 +653,8 @@ Commands are grouped the way `/help` lists them:
   providers | memories`.
 - **Prompts** — `/instructions [text|clear]` (set or clear the per-chat
   system prompt; on its own it shows the current one), `/snippet <name>`
-  (expand a saved snippet into the composer).
+  (expand a saved snippet into the composer, and switch the chat to the
+  model it pins, if any; on a Space's page that starts a chat there).
 - **Memory & Spaces** — `/remember <fact>`, `/forget <id|query>`,
   `/space <name>` (opens that Space's page, wherever it's typed). On a
   Space's page, or in a chat that belongs to a Space, the memory commands
@@ -926,8 +927,9 @@ before storing it twice.
 - **Delete** asks first and names the datasets, Spaces, agents and chats that
   use the item, directly or through a dataset; it's removed from all of them.
   Deleting a dataset keeps its items.
-- **Save to Library** from elsewhere: a reply's `…` menu saves the reply as a
-  text, a user message's menu saves its attachments, a file uploaded to
+- **Save to Library** from elsewhere: a message's `…` menu saves it as a
+  text, whether it's yours, a reply or an Arena reply (§24), and yours also
+  saves its attachments; a file uploaded to
   a Space can be saved from its `⋯` menu on the Space's **Sources** tab, and
   a Writer document from its own (§23.4).
   Saving something that's already there just says where it is.
@@ -1045,9 +1047,8 @@ They live in the **Snippets** sidebar tab.
   and model so "Run" always starts a chat there.
 - **Run** — opens a fresh chat (with the pinned model if set) and primes the
   composer with the snippet's prompt. The user can edit before sending.
-- **Save a prompt you already sent** — the `…` menu on any of your own
-  messages offers **Save as Snippet**, which prefills the editor with that
-  text.
+- **Save a message** — the `…` menu on any message, yours or a reply,
+  offers **Save as Snippet**, which prefills the editor with that text.
 - **Library view** — tile grid sorted by recency, with the static-variables
   panel (§5.1) above it. The header's description links to the **Prompt
   Gallery** of ready-made prompts on the web.
@@ -1064,8 +1065,9 @@ that get filled in when the snippet is expanded:
 - **Static variables** — reusable key/value pairs defined once in the
   Snippets library (e.g. `{{TEAM_NAME}}` → "Engineering"). They're
   substituted automatically every time a snippet that references them is
-  run. The built-in template variables (`{{USER_NAME}}`,
-  `{{CURRENT_DATE}}`, …; see §16) are reserved and can't be redefined.
+  run, and in a routine's prompt (§22.1). The built-in template variables
+  (`{{USER_NAME}}`, `{{CURRENT_DATE}}`, …; see §16) are reserved and can't be
+  redefined.
 - **Prompt-on-use placeholders** — any `{{PLACEHOLDER}}` left unresolved
   after the static pass opens a small fill-in dialog when you run the
   snippet. Your answers are remembered per snippet for next time.
@@ -2037,22 +2039,26 @@ is offered in Private Chat, and an agent's tool list can leave either out.
 Press **Cmd/Ctrl+K** (or click the title-bar search pill) to open a global
 command palette:
 
-- Cross-searches **chats**, **messages**, **spaces**, **snippets** and the
-  **Library**.
-- Empty query shows recent chats, spaces, snippets and Library items as
-  suggestions.
+- Cross-searches **chats**, **messages**, **spaces**, **snippets**, the
+  **Library**, Writer **documents**, **routines** and **agents**.
+- Empty query shows recent chats, spaces, snippets, Library items and
+  documents as suggestions.
 - Arrow keys to move, Enter to commit, Esc to dismiss (or to clear a
   non-empty query first).
 - Picking a chat opens it. Picking a Space opens its detail view. Picking
-  a Snippet starts a fresh chat with the snippet's prompt primed. Picking
+  a Snippet starts a fresh chat with the snippet's prompt primed, in the
+  Space you're in (its page, or a chat that belongs to it) if any. Picking
   a message opens its chat and jumps to that turn. Picking a Library item
   opens its preview where you are; picking a dataset opens its page in the
-  Library.
+  Library. Picking a document opens it in Writer, and a routine or an agent
+  its editor.
 
 This is the Library's only search (its page has no box of its own):
 datasets match by name and description, items by title, the opening of
 their text (about 280 characters) and a link's address — not by the whole
-body; searching inside sources is what a chat does with them (§4.5). When
+body; searching inside sources is what a chat does with them (§4.5).
+Documents match by title and the start of their text too, routines by name
+and prompt, agents by name and description. When
 many kinds match, the slots are shared out between them so chat titles
 can't push Library hits off the list.
 
@@ -2072,9 +2078,9 @@ Case is ignored in every script, in messages and titles alike; accents
 count, so `zolw` doesn't find `żółw`.
 
 **Scoping.** A dropdown beside the input narrows to one kind: *everywhere*
-(the default), *chats*, *messages*, *spaces*, *snippets* or *library*. It
-works by writing an `in:<scope>` token into the query itself — the token
-*is* the scope, so you can type `in:messages borrow` or `in:library thesis`
+(the default), *chats*, *messages*, *spaces*, *snippets*, *library*,
+*documents*, *routines* or *agents*. It works by writing an `in:<scope>`
+token into the query itself — the token *is* the scope, so you can type `in:messages borrow` or `in:library thesis`
 by hand, or `notes in:spaces` with the token last, and the dropdown label
 follows either way. Clearing the token from the text returns to
 *everywhere*.
@@ -2827,7 +2833,9 @@ has four pages, and a fifth once the routine is saved:
 
 - **Prompt** — the name, the icon and what to send. `{{LAST_RUN}}` becomes
   the date and time of the last successful run, and `{{CURRENT_DATE}}` and
-  `{{CURRENT_TIME}}` the run's own.
+  `{{CURRENT_TIME}}` the run's own. `{{USER_NAME}}` and your snippets' static
+  variables (§5.1) are filled in too. Nobody is there to ask during a run, so
+  a placeholder without a value is sent as written.
 - **Schedule** — at set times (up to twelve a day, on the days you pick),
   every 15 minutes to 24 hours, once, or only by hand. Times are local, and
   stay local when the clocks change or you travel.
@@ -2971,8 +2979,9 @@ Arena round to finish, and routines wait for it.
 
 ### 23.4 Moving text in and out
 
-- **Open in Writer** is in a reply's `…` menu, on its code blocks, in the code
-  canvas (§11) and on a Library text. It makes a new document. The original
+- **Open in Writer** is in a message's `…` menu, an Arena reply's (§24)
+  included, on a reply's code blocks, in the code canvas (§11) and on a Library
+  text. It makes a new document. The original
   stays as it was, and the two aren't linked. Private Chat (§2.8) doesn't have
   it.
 - **Discuss in chat** (`⋯` menu) starts a new chat with the document attached,
@@ -2987,3 +2996,42 @@ Arena round to finish, and routines wait for it.
 
 Exports carry the documents and their notes, not their earlier versions (§14).
 Both erases remove all of it. Each profile has its own documents.
+
+---
+
+## 24. Arena
+
+Two chats side by side under one message box, to compare replies: two models,
+or one model set up two ways. Open it from **More → Arena** in the sidebar.
+
+### 24.1 Comparing
+
+- Pick a model for **A** and one for **B**, then write once: the message, and
+  any files attached to it, goes to both. Each side carries on its own
+  conversation and sees only its own earlier replies.
+- Each side has a **Parameters** tab with its own instructions and generation
+  parameters (§8). Until you change them, they are what a new chat with that
+  model starts on (§6.2).
+- Under each reply are its model, the time to its first token, its length, its
+  speed and how long it took.
+- **Take turns** answers one side at a time, so two local models don't compete
+  for the GPU and their speeds compare. It's on by default when both sides are
+  local.
+- **Blind** shuffles the sides when you send the first message and hides the
+  models until you vote or press **Reveal models**. It can be changed only
+  before a comparison starts.
+- After each round, vote **A is better**, **Tie** or **B is better**; the
+  header keeps the count for this comparison.
+
+What's compared is the model itself: a side gets no custom instructions,
+memory, Library sources, agent or tools.
+
+### 24.2 Keeping what you get
+
+- A reply's `…` menu has **Copy message**, **Save to Library** (§4), **Open in
+  Writer** (§23.4) and **Save as Snippet** (§5).
+- **Continue as a chat**, at the top of each side, copies its conversation,
+  model, instructions and parameters into a new chat. It waits until a blind
+  comparison is revealed.
+- **New comparison** clears both conversations and the votes, and keeps the
+  models and settings. Arena is never saved: closing Loach clears all of it.

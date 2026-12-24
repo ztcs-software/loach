@@ -6,9 +6,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   MessageSquarePlus,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -31,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ArenaParams } from "@/components/ArenaParams";
 import { FileChip, ReadingChip } from "@/components/FileChip";
 import { Markdown, StreamingMarkdown } from "@/components/Markdown";
+import { MessageTextItems } from "@/components/MessageTextItems";
 import { readFiles, type PendingFile } from "@/lib/fileReads";
 import { logger } from "@/lib/logger";
 import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
@@ -453,10 +456,53 @@ function Reply({
       ) : (
         !busy && <p className="text-sm italic text-foreground/45">No reply</p>
       )}
-      {!busy && stats.length > 0 && (
-        <div className="mt-1.5 text-2xs tabular-nums text-foreground/50">{stats.join(" · ")}</div>
+      {!busy && (stats.length > 0 || content) && (
+        <div className="mt-1.5 flex items-center gap-2 text-2xs tabular-nums text-foreground/50">
+          {stats.length > 0 && <span>{stats.join(" · ")}</span>}
+          {content && <ReplyMenu content={content} />}
+        </div>
       )}
     </div>
+  );
+}
+
+/** What a reply can be used for elsewhere, as in a chat. `content` is what the
+ *  transcript shows, so a blind side's model isn't given away. */
+function ReplyMenu({ content }: { content: string }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      useToastStore.getState().push({ kind: "info", title: "Copied the reply" });
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't copy",
+        body: e instanceof Error ? e.message : String(e),
+      });
+    }
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Reply actions"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-[140px]">
+        <DropdownMenuItem
+          onSelect={() => void copy()}
+          className="gap-2.5 px-3 py-2 text-foreground/85 focus:text-foreground"
+        >
+          <Copy className="h-4 w-4 text-foreground/60" />
+          Copy message
+        </DropdownMenuItem>
+        <MessageTextItems text={content} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

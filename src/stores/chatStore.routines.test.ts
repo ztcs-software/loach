@@ -58,6 +58,7 @@ vi.stubGlobal("window", {
 
 import { chatRunnerIdle, sweepRoutineTasks, useChatStore, __testing } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
+import { useSnippetVarStore } from "./snippetVarStore";
 
 globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
   setTimeout(() => cb(0), 0) as unknown as number) as typeof requestAnimationFrame;
@@ -171,6 +172,16 @@ describe("runRoutine", () => {
     expect(get().lastSentId).toBeNull();
     expect(routineStream()).toBeTruthy();
     expect(mocks.finished).toEqual([]);
+  });
+
+  it("fills in the user's snippet variables, and sends one it doesn't know as written", async () => {
+    useSnippetVarStore.setState({
+      variables: [{ id: "v1", key: "TEAM", value: "Platform", description: null, created_at: 0, updated_at: 0 }],
+    });
+    useSettingsStore.setState({ user_name: "Ada" });
+    await get().runRoutine({ ...claimed(), prompt: "{{TEAM}} news for {{USER_NAME}}, about {{TOPIC}}." });
+    const sent = get().messages["sess-R"].find((m) => m.role === "user")!;
+    expect(sent.content).toBe("Platform news for Ada, about {{TOPIC}}.");
   });
 
   it("reports a finished reply, marks its chat unread, and neither remembers nor titles it", async () => {

@@ -178,8 +178,14 @@ export function AgentsView() {
   };
   const openEditor = useAgentStore((s) => s.openEditor);
   // The editor belongs to this page: leaving it closes the editor, which
-  // would otherwise pop up again, reset, on the next visit.
-  useEffect(() => () => useAgentStore.getState().closeEditor(), []);
+  // would otherwise pop up again, reset, on the next visit. Only on really
+  // leaving, as in RoutinesView: search opens it just before the page mounts.
+  useEffect(
+    () => () => {
+      if (useUIStore.getState().sidebarTab !== "agents") useAgentStore.getState().closeEditor();
+    },
+    [],
+  );
   return (
     <Page after={<AgentEditorDialog />}>
       {/* One text for both tabs, and each tab's buttons — the same height —

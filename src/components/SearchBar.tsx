@@ -7,9 +7,12 @@ import {
 } from "react";
 import {
   Search,
+  Bot,
+  CalendarClock,
   MessageSquare,
   Layers,
   Library,
+  PenLine,
   SquareTerminal,
   Quote,
   Check,
@@ -23,26 +26,35 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn, mouseMoved } from "@/lib/utils";
+import { allAgents, type AgentView } from "@/lib/agents";
 import { logger } from "@/lib/logger";
+import { goToSection } from "@/lib/navigation";
 import { matches, modalDialogOpen, SHORTCUTS } from "@/lib/shortcuts";
 import { searchMessages } from "@/lib/tauri";
+import { documentName, languageLabel } from "@/lib/writer";
+import { useAgentStore } from "@/stores/agentStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
+import { useRoutineStore } from "@/stores/routineStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useSecurityStore } from "@/stores/securityStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
+import { useWriterStore } from "@/stores/writerStore";
 import { domainOf, mixLabel, typeLabel } from "@/components/library/libraryUi";
 import { expandAndPrimeSnippet } from "@/lib/runSnippet";
 import type {
   LibraryDataset,
   LibraryItemMeta,
   MessageHit,
+  Routine,
   Session,
   Snippet,
   Space,
+  WriterDocumentMeta,
 } from "@/types";
 
 /**
@@ -60,7 +72,7 @@ import type {
  *
  * Behaviour while open:
  *   - Empty query → "suggestions" mix of recent chats / spaces / snippets /
- *     Library items and datasets
+ *     Library items and datasets / Writer documents
  *   - Typing filters across those stores with case-insensitive substring
  *     match on the most-relevant fields, and searches inside chat transcripts
  *     (both prompts and responses) via the backend — see `messageHits`
@@ -77,15 +89,17 @@ import type {
  * the sidebar:
  *   chat    → select session, flip sidebar to "chats"
  *   space   → open SpaceView, flip sidebar to "spaces"
- *   snippet → open a fresh chat and prime the composer (mirrors
- *             SnippetsLibrary.runSnippet)
+ *   snippet → open a fresh chat, in the Space on screen if there is one,
+ *             and prime the composer (mirrors SnippetsLibrary.runSnippet)
  *   message → select the chat it lives in, then hand ChatCanvas the message
  *             id so it scrolls there and flashes the row
  *   library → an item opens its preview where the user is; a dataset opens
  *             its page in the Library
+ *   document → open it in Writer
+ *   routine, agent → open its editor on its own page
  */
 
-type ResultKind = "chat" | "space" | "snippet" | "message" | "library";
+type ResultKind = "chat" | "space" | "snippet" | "message" | "library" | "document" | "routine" | "agent";
 
 type Result =
   | { kind: "chat"; id: string; label: string; sub?: string; session: Session }
@@ -105,11 +119,24 @@ type Result =
       sub?: string;
       /** Set for a dataset; an item result leaves it undefined. */
       dataset?: LibraryDataset;
-    };
+    }
+  | { kind: "document"; id: string; label: string; sub?: string }
+  | { kind: "routine"; id: string; label: string; sub?: string; routine: Routine }
+  | { kind: "agent"; id: string; label: string; sub?: string; agent: AgentView };
 
 /** What the search is currently pointed at. "everywhere" is the default and
  *  means "no filter"; every other value narrows the list to a single kind. */
-const SCOPES = ["everywhere", "chats", "messages", "spaces", "snippets", "library"] as const;
+const SCOPES = [
+  "everywhere",
+  "chats",
+  "messages",
+  "spaces",
+  "snippets",
+  "library",
+  "documents",
+  "routines",
+  "agents",
+] as const;
 type Scope = (typeof SCOPES)[number];
 
 /** The one result kind each narrowing scope admits. "everywhere" is absent
@@ -120,13 +147,16 @@ const SCOPE_KIND: Record<Exclude<Scope, "everywhere">, ResultKind> = {
   spaces: "space",
   snippets: "snippet",
   library: "library",
+  documents: "document",
+  routines: "routine",
+  agents: "agent",
 };
 
 /** The `in:<scope>` filter, matched as a standalone word anywhere in the query
  *  rather than only at the front — `notes in:messages` is as natural to type as
  *  the other order. `in:everywhere` is deliberately not accepted: "everywhere"
  *  is the *absence* of a filter, spelled by deleting the token. */
-const SCOPE_TOKEN = /(^|\s)(in:(?:chats|messages|spaces|snippets|library))(?=\s|$)/i;
+const SCOPE_TOKEN = /(^|\s)(in:(?:chats|messages|spaces|snippets|library|documents|routines|agents))(?=\s|$)/i;
 
 /** A Library dataset as a result row, sub-lined like its card ("2 texts ·
  *  1 link"). */
@@ -156,6 +186,34 @@ function itemResult(i: LibraryItemMeta): Result {
     label: i.title,
     sub: [typeLabel(i), detail].filter(Boolean).join(" · "),
   };
+}
+
+/** A Writer document as a result row: its language, then the start of its
+ *  text, unless that is what it's called. */
+function documentResult(d: WriterDocumentMeta): Result {
+  return {
+    kind: "document",
+    id: d.id,
+    label: documentName(d),
+    sub: [languageLabel(d.language), d.title.trim() && d.excerpt.trim()].filter(Boolean).join(" · "),
+  };
+}
+
+function routineResult(r: Routine): Result {
+  return { kind: "routine", id: r.id, label: r.name, sub: r.prompt, routine: r };
+}
+
+function agentResult(a: AgentView): Result {
+  return { kind: "agent", id: a.id, label: a.name, sub: a.description || undefined, agent: a };
+}
+
+/** The Space the user is in: the one whose page is open, else that of the
+ *  chat on screen. */
+function spaceOnScreen(): string | null {
+  const viewing = useSpaceStore.getState().viewingSpaceId;
+  if (viewing || useUIStore.getState().sidebarTab !== "chats") return viewing;
+  const { sessions, activeSessionId } = useChatStore.getState();
+  return sessions.find((s) => s.id === activeSessionId)?.space_id ?? null;
 }
 
 interface ParsedQuery {
@@ -251,6 +309,9 @@ export function SearchBar() {
   const snippets = useSnippetStore((s) => s.snippets);
   const libraryItems = useLibraryStore((s) => s.items);
   const datasets = useLibraryStore((s) => s.datasets);
+  const documents = useWriterStore((s) => s.documents);
+  const routines = useRoutineStore((s) => s.routines);
+  const savedAgents = useAgentStore((s) => s.agents);
   const openPreview = useLibraryStore((s) => s.openPreview);
   const setViewingDataset = useLibraryStore((s) => s.setViewingDataset);
   const select = useChatStore((s) => s.selectSession);
@@ -350,6 +411,15 @@ export function SearchBar() {
       window.removeEventListener("loach:focus-search", focus);
     };
   }, []);
+
+  // Documents and routines load with their own pages, which the user may not
+  // have opened yet.
+  useEffect(() => {
+    if (!open) return;
+    for (const store of [useWriterStore.getState(), useRoutineStore.getState()]) {
+      if (!store.loaded) store.load().catch((e) => logger.warn("couldn't list what to search", e));
+    }
+  }, [open]);
 
   // Transcript search. Debounced so a typed word is one round trip, and
   // sequence-guarded so a slow early query can't land on top of a later one
@@ -455,6 +525,11 @@ export function SearchBar() {
         ];
         out.push(...recent.slice(0, room.other));
       }
+      // The last one written in first.
+      if (allows("document")) out.push(...documents.slice(0, room.other).map(documentResult));
+      // Neither list says what was used last, so they wait to be asked for.
+      if (scope === "routines") out.push(...routines.slice(0, room.other).map(routineResult));
+      if (scope === "agents") out.push(...allAgents(savedAgents).slice(0, room.other).map(agentResult));
       return out;
     }
 
@@ -526,6 +601,31 @@ export function SearchBar() {
       }
     }
 
+    // As the Library's items: by name and the start of the text.
+    if (allows("document")) {
+      for (const d of documents) {
+        if (documentName(d).toLowerCase().includes(q) || d.excerpt.toLowerCase().includes(q)) {
+          matches.push(documentResult(d));
+        }
+      }
+    }
+
+    if (allows("routine")) {
+      for (const r of routines) {
+        if (r.name.toLowerCase().includes(q) || r.prompt.toLowerCase().includes(q)) {
+          matches.push(routineResult(r));
+        }
+      }
+    }
+
+    if (allows("agent")) {
+      for (const a of allAgents(savedAgents)) {
+        if (a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)) {
+          matches.push(agentResult(a));
+        }
+      }
+    }
+
     // Transcript hits go last: a chat whose *title* matches is a stronger
     // signal than a phrase buried in one of its turns. They still get a
     // guaranteed block of slots at the bottom, so a query that also matches
@@ -546,7 +646,20 @@ export function SearchBar() {
       ...shareRoom(matches, MAX_RESULTS - Math.min(messages.length, messageRoom)),
       ...messages.slice(0, messageRoom),
     ];
-  }, [terms, scope, sessions, spaces, snippets, libraryItems, datasets, recentSessionIds, messageHits]);
+  }, [
+    terms,
+    scope,
+    sessions,
+    spaces,
+    snippets,
+    libraryItems,
+    datasets,
+    documents,
+    routines,
+    savedAgents,
+    recentSessionIds,
+    messageHits,
+  ]);
 
   // Keep the active row valid whenever the result set changes: back to the
   // top for a new query, but on the same result when the list changes under
@@ -706,14 +819,44 @@ export function SearchBar() {
       return;
     }
 
+    if (r.kind === "document") {
+      setViewingSpace(null);
+      useModelsStore.getState().setViewingModel(null);
+      setSidebarTab("writer");
+      try {
+        await useWriterStore.getState().open(r.id);
+      } catch (e) {
+        useToastStore.getState().push({
+          kind: "error",
+          title: "Couldn't open the document",
+          body: e instanceof Error ? e.message : String(e),
+        });
+      }
+      return;
+    }
+
+    if (r.kind === "routine") {
+      goToSection("routines");
+      useRoutineStore.getState().openEditor({ routine: r.routine });
+      return;
+    }
+
+    if (r.kind === "agent") {
+      goToSection("agents");
+      useAgentStore.getState().openEditor(r.agent);
+      return;
+    }
+
     // snippet — same handler as the Snippets page's "Run" action: the chat
-    // is created once the variables are filled, not before.
+    // is created once the variables are filled, not before. In the Space it
+    // was picked in, as "Run in Space" there does.
+    const spaceId = spaceOnScreen();
     await expandAndPrimeSnippet(r.snippet, async () => {
       setViewingSpace(null);
       useModelsStore.getState().setViewingModel(null);
       setSidebarTab("chats");
       await newSession({
-        spaceId: null,
+        spaceId,
         provider: r.snippet.provider ?? undefined,
         model: r.snippet.model ?? undefined,
       });
@@ -843,13 +986,13 @@ export function SearchBar() {
                   if (mirrorRef.current)
                     mirrorRef.current.scrollLeft = e.currentTarget.scrollLeft;
                 }}
-                placeholder="Search chats, messages, Spaces, snippets, Library…"
+                placeholder="Search chats, messages, Spaces, Library, Writer…"
                 spellCheck={false}
                 // Combobox-over-listbox: ↑/↓ already moved a visual highlight
                 // that existed only as a background colour. `aria-activedescendant`
                 // is what turns that into something announceable, and keeps
                 // real focus in the input so typing never breaks.
-                aria-label="Search chats, messages, Spaces, snippets and the Library"
+                aria-label="Search chats, messages, Spaces, snippets, the Library, Writer documents, routines and agents"
                 role="combobox"
                 aria-expanded={results.length > 0}
                 aria-controls="search-results"
@@ -1006,7 +1149,10 @@ function ResultIcon({ kind }: { kind: ResultKind }) {
   if (kind === "space") return <Layers className={cls} />;
   if (kind === "message") return <Quote className={cls} />;
   if (kind === "library") return <Library className={cls} />;
+  if (kind === "document") return <PenLine className={cls} />;
+  if (kind === "routine") return <CalendarClock className={cls} />;
+  if (kind === "agent") return <Bot className={cls} />;
   return <SquareTerminal className={cls} />;
 }
 
-export const __testing = { parseQuery, followActive, shareRoom };
+export const __testing = { parseQuery, followActive, shareRoom, spaceOnScreen };

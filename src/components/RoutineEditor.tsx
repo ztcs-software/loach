@@ -462,7 +462,7 @@ export function RoutineEditor() {
                   hint={
                     usedFields.length > 0
                       ? "The fields above fill in its blanks when you save."
-                      : "{{LAST_RUN}} becomes the last successful run's date and time; {{CURRENT_DATE}} and {{CURRENT_TIME}} the run's own."
+                      : "{{LAST_RUN}} becomes the last successful run's date and time; {{CURRENT_DATE}} and {{CURRENT_TIME}} the run's own. Your saved snippet variables are filled in too."
                   }
                 >
                   <Textarea

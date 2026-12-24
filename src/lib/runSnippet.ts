@@ -10,6 +10,7 @@
  * fills in prompt-on-use placeholders via the modal).
  */
 
+import { useChatStore } from "@/stores/chatStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -29,6 +30,19 @@ function parseSnippetAttachments(json: string | null): Attachment[] {
     logger.warn("snippet attachments_json was malformed; dropping", e);
     return [];
   }
+}
+
+/** Switch chat `chatId` to the model `snippet` pins, if it pins another one:
+ *  what Run does with a new chat, for a snippet that lands in this one. The
+ *  model stays the snippet's, not the one new chats default to. Resolves to
+ *  whether it switched; the store toasts a switch that couldn't be saved. */
+export async function switchToSnippetModel(snippet: Snippet, chatId: string): Promise<boolean> {
+  const { provider, model } = snippet;
+  const chat = () => useChatStore.getState().sessions.find((s) => s.id === chatId);
+  const before = chat();
+  if (!before || !provider || !model || (before.provider === provider && before.model === model)) return false;
+  await useChatStore.getState().setSessionModel(chatId, provider, model, { remember: false });
+  return chat() !== before;
 }
 
 /**

@@ -32,6 +32,9 @@ export interface PendingFill {
 
 interface SnippetVarState {
   variables: SnippetVariable[];
+  /** They've been read, or couldn't be: routines wait for this, as their
+   *  prompts may name some. */
+  hydrated: boolean;
   /** Per-snippet recall of the values the user typed into the fill-blanks
    *  dialog on the previous run. Hydrated lazily — entries appear here the
    *  first time someone opens the dialog for that snippet. */
@@ -86,6 +89,7 @@ interface SnippetVarState {
 
 export const useSnippetVarStore = create<SnippetVarState>((set, get) => ({
   variables: [],
+  hydrated: false,
   fillValuesBySnippet: {},
   dialogTarget: null,
   draft: null,
@@ -97,9 +101,10 @@ export const useSnippetVarStore = create<SnippetVarState>((set, get) => ({
   hydrate: async () => {
     try {
       const variables = await listSnippetVariables();
-      set({ variables });
+      set({ variables, hydrated: true });
     } catch (e) {
       logger.error("snippet variables hydrate failed", e);
+      set({ hydrated: true });
     }
   },
 

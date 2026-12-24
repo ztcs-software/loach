@@ -100,6 +100,7 @@ import {
   temporalVars,
 } from "@/lib/temporal";
 import { chatImageScaling, resolveSources } from "@/lib/sources";
+import { expandKnownVars } from "@/lib/snippetVars";
 import {
   buildFetchToolRecords,
   extractUrls,
@@ -133,6 +134,7 @@ import {
 } from "@/types";
 import { useAgentStore } from "./agentStore";
 import { useSettingsStore } from "./settingsStore";
+import { useSnippetVarStore } from "./snippetVarStore";
 import { useSpaceStore } from "./spaceStore";
 import { useUIStore } from "./uiStore";
 import { useLibraryStore } from "./libraryStore";
@@ -588,9 +590,14 @@ async function startRoutineRun(claimed: ClaimedRoutineRun, get: Getter, set: Set
   // As for any send: a title or memory pass gives the model up.
   cancelChatTitles();
   cancelMemoryExtraction();
-  // The date placeholders a chat's instructions get; the backend has
-  // filled `{{LAST_RUN}}`.
-  const prompt = substituteTemporalVars(claimed.prompt, temporalVars());
+  // The placeholders a snippet gets, the user's own variables included; the
+  // backend has filled `{{LAST_RUN}}`. Nobody is there to ask for one that
+  // has no value: it's sent as written.
+  const prompt = expandKnownVars(
+    claimed.prompt,
+    useSnippetVarStore.getState().variables,
+    useSettingsStore.getState().user_name ?? "",
+  ).resolved;
   let failure: string | null = null;
   try {
     const taskId = await sendToSession(get, set, session.id, prompt, [], {

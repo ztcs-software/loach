@@ -104,7 +104,7 @@ import { useSnippetStore } from "@/stores/snippetStore";
 import { useAgentStore } from "@/stores/agentStore";
 import { agentStarters, findAgent } from "@/lib/agents";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
-import { expandAndPrimeSnippet } from "@/lib/runSnippet";
+import { expandAndPrimeSnippet, switchToSnippetModel } from "@/lib/runSnippet";
 import { BUILTIN_ID, OLLAMA_ID, type EngineStatus, type Snippet } from "@/types";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
@@ -133,6 +133,7 @@ export default function App() {
   const hydrateAgents = useAgentStore((s) => s.hydrate);
   const hydrateLibrary = useLibraryStore((s) => s.hydrate);
   const hydrateSnippetVars = useSnippetVarStore((s) => s.hydrate);
+  const snippetVarsHydrated = useSnippetVarStore((s) => s.hydrated);
   const hydrateModels = useModelsStore((s) => s.hydrate);
   const hydrateMcp = useMcpStore((s) => s.hydrate);
   const hydrateSecurity = useSecurityStore((s) => s.hydrate);
@@ -222,9 +223,10 @@ export default function App() {
   useAutoLock();
 
   // Routines: ask the backend for due runs and start them, once the chats
-  // and settings a send reads have loaded. Here, above the lock screen, so a
-  // lock re-engaged mid-session doesn't stop them.
-  useRoutineRunner(chatsHydrated && settingsHydrated);
+  // and settings a send reads have loaded, and the snippet variables a
+  // prompt may name. Here, above the lock screen, so a lock re-engaged
+  // mid-session doesn't stop them.
+  useRoutineRunner(chatsHydrated && settingsHydrated && snippetVarsHydrated);
 
   // What an import just changed, from the page before its reload. Only once
   // unlocked: every launch starts locked, and that clears the toasts.
@@ -1069,15 +1071,7 @@ function BuiltinOfferCard() {
  *  prompt is final (a cancelled fill-in changes nothing). */
 function runSnippetPill(snippet: Snippet) {
   void expandAndPrimeSnippet(snippet, async () => {
-    const { sessions, activeSessionId, setSessionModel } = useChatStore.getState();
-    const chat = sessions.find((s) => s.id === activeSessionId);
-    if (
-      chat &&
-      snippet.provider &&
-      snippet.model &&
-      (chat.provider !== snippet.provider || chat.model !== snippet.model)
-    ) {
-      await setSessionModel(chat.id, snippet.provider, snippet.model, { remember: false });
-    }
+    const { activeSessionId } = useChatStore.getState();
+    if (activeSessionId) await switchToSnippetModel(snippet, activeSessionId);
   });
 }

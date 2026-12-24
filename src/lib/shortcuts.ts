@@ -71,7 +71,7 @@ export const SHORTCUTS: ShortcutSpec[] = [
   // Navigation
   {
     action: "global-search",
-    label: "Search chats, messages, Spaces, snippets, Library",
+    label: "Search chats, Spaces, Library, documents and more",
     group: "Navigation",
     mod: true,
     keys: ["k"],

@@ -14,7 +14,6 @@ import {
   Loader2,
   MessageCircleQuestion,
   MoreHorizontal,
-  PenLine,
   Pin,
   PinOff,
   Play,
@@ -31,6 +30,7 @@ import { AttachmentActions } from "./AttachmentActions";
 import { BUILTIN_SERVER_ID, Revealed, workspaceApproval } from "./WorkspaceApproval";
 import { Markdown, StreamingMarkdown } from "./Markdown";
 import { MarkdownSourceProvider } from "./markdownSource";
+import { MessageTextItems } from "./MessageTextItems";
 import { lastCodeBlock } from "@/lib/codeBlocks";
 import {
   DropdownMenu,
@@ -47,13 +47,11 @@ import type {
 } from "@/types";
 import { cn } from "@/lib/utils";
 import { hasReadableText, safeImageMime, stripInlinedAttachments } from "@/lib/files";
-import { openInWriter } from "@/lib/openInWriter";
 import { loadAttachments, parseAttachments } from "@/lib/messageAttachments";
 import { logger } from "@/lib/logger";
-import { Bookmark, BookmarkPlus } from "lucide-react";
+import { BookmarkPlus } from "lucide-react";
 import { useChatStore } from "@/stores/chatStore";
 import { useShareStore } from "@/stores/shareStore";
-import { useSnippetStore } from "@/stores/snippetStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { speechAvailable, useSpeechStore } from "@/stores/speechStore";
@@ -128,16 +126,6 @@ function parseMetrics(json: string | null): MessageMetrics | null {
   } catch {
     return null;
   }
-}
-
-/** A Library title for a saved reply: its first heading or line, trimmed. */
-function replyTitle(content: string): string {
-  const line =
-    content
-      .split("\n")
-      .map((l) => l.replace(/^#+\s*/, "").replace(/[*_`]/g, "").trim())
-      .find((l) => l.length > 0) ?? "Saved reply";
-  return line.length > 70 ? `${line.slice(0, 70).trimEnd()}…` : line;
 }
 
 /** A message's stored tool calls, without any the cards can't show: one
@@ -780,7 +768,6 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
   // item to programmatically select the body text — and only the body, so
   // metrics and the "Show more" toggle stay outside the highlight.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const openSnippetDialog = useSnippetStore((s) => s.openDialog);
   const openShareDialog = useShareStore((s) => s.open);
   const speaking = useSpeechStore((s) => s.speakingId === message.id);
   const speak = useSpeechStore((s) => s.speak);
@@ -1317,9 +1304,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                   // Tell screen-reader users what's behind the kebab —
                   // a generic "Message actions" reads the same for the
                   // user and assistant menus despite their action sets
-                  // differing. This one carries Copy + Share + Save as
-                  // Snippet, which only make sense for the user's own
-                  // message.
+                  // differing.
                   aria-label={
                     displayContent.length > 0
                       ? "Copy, share or save this message"
@@ -1357,15 +1342,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                       <Share2 className="h-4 w-4 text-foreground/60" />
                       Share
                     </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        openSnippetDialog({ seedPrompt: displayContent })
-                      }
-                      className="gap-2.5 px-3 py-2 text-foreground/85 focus:text-foreground"
-                    >
-                      <Bookmark className="h-4 w-4 text-foreground/60" />
-                      Save as Snippet
-                    </DropdownMenuItem>
+                    <MessageTextItems text={displayContent} />
                   </>
                 )}
                 {attachments.some((a) => a.kind !== "file") && (
@@ -1467,9 +1444,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                     )}
                   </DropdownMenuItem>
                 )}
-                {/* Nor these three: they'd share or store what has arrived so
-                    far, and saving the finished reply later made a second
-                    Library item. */}
+                {/* Nor this: it would share what has arrived so far. */}
                 {hasText && (
                   <DropdownMenuItem
                     onSelect={() =>
@@ -1486,37 +1461,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                     Share
                   </DropdownMenuItem>
                 )}
-                {hasText && (
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      void saveToLibrary({
-                        kind: "text",
-                        title: replyTitle(message.content),
-                        mime: "text/markdown",
-                        media: "text",
-                        content: message.content,
-                        size: new TextEncoder().encode(message.content).length,
-                      })
-                    }
-                    disabled={isStreaming}
-                    title={isStreaming ? "Wait for the reply to finish" : undefined}
-                    className="gap-2.5 px-3 py-2 text-foreground/85 focus:text-foreground"
-                  >
-                    <BookmarkPlus className="h-4 w-4 text-foreground/60" />
-                    Save to Library
-                  </DropdownMenuItem>
-                )}
-                {hasText && (
-                  <DropdownMenuItem
-                    onSelect={() => void openInWriter(message.content, "markdown")}
-                    disabled={isStreaming}
-                    title={isStreaming ? "Wait for the reply to finish" : undefined}
-                    className="gap-2.5 px-3 py-2 text-foreground/85 focus:text-foreground"
-                  >
-                    <PenLine className="h-4 w-4 text-foreground/60" />
-                    Open in Writer
-                  </DropdownMenuItem>
-                )}
+                {hasText && <MessageTextItems text={message.content} streaming={isStreaming} />}
                 {/* Not offered for hidden imported rows: they render inside a
                     collapsed card, so a pin chip for one would scroll nowhere
                     when the card is shut. */}

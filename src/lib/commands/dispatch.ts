@@ -10,6 +10,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useSpaceStore } from "@/stores/spaceStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useRoutineStore } from "@/stores/routineStore";
 import { findTemplate } from "@/lib/routineTemplates";
 import { useUIStore, type SettingsTab } from "@/stores/uiStore";
@@ -29,7 +30,7 @@ import {
 import { delegationNames, parseDelegation } from "@/lib/delegation";
 import { useAgentStore } from "@/stores/agentStore";
 import { DEFAULT_TONE_ID, TONES, getTone } from "@/lib/tones";
-import { expandAndPrimeSnippet } from "@/lib/runSnippet";
+import { expandAndPrimeSnippet, switchToSnippetModel } from "@/lib/runSnippet";
 import {
   extractSummary,
   stripSummaryBlock,
@@ -51,6 +52,7 @@ import type {
   Message,
   MessageMetrics,
   ModelInfo,
+  ProviderId,
   Session,
 } from "@/types";
 import { findCommand, modelArgValues, parseInput } from "./parser";
@@ -299,13 +301,19 @@ async function run(
 }
 
 async function runNew(): Promise<CommandResult> {
+  const session = await newChatHere();
+  return ok("New chat", session.title || "Untitled");
+}
+
+/** Start a chat where the composer is: in the Space whose page it's on. */
+async function newChatHere(opts?: { provider: ProviderId; model: string }): Promise<Session> {
   // A composer with no chat of its own (a Space's page) parks its Library
   // picks until a chat exists. This is that chat, so it takes them — the
   // hand-off a send from there makes. Left parked, they attached to some
   // later chat instead.
   const viewingSpaceId = useSpaceStore.getState().viewingSpaceId;
   const picksFor = composerSessionId() ? undefined : viewingSpaceId;
-  const session = await useChatStore.getState().newSession();
+  const session = await useChatStore.getState().newSession(opts);
   if (picksFor !== undefined) {
     try {
       await useLibraryStore.getState().attachPending(picksFor, session.id);
@@ -320,7 +328,7 @@ async function runNew(): Promise<CommandResult> {
     useSpaceStore.setState({ viewingSpaceId: null });
     useUIStore.getState().setSidebarTab("chats");
   }
-  return ok("New chat", session.title || "Untitled");
+  return session;
 }
 
 async function runClear(deps: CommandDeps): Promise<CommandResult> {
@@ -738,7 +746,24 @@ async function runSnippet(rest: string): Promise<CommandResult> {
   // helper opens a modal and resolves later, after the user fills it in.
   // The slash-command toast lands immediately either way — the dialog is
   // its own surface and doesn't need to gate the result here.
-  void expandAndPrimeSnippet(match);
+  void expandAndPrimeSnippet(match, async () => {
+    const { provider, model } = match;
+    if (!provider || !model) return;
+    // As its Run would: with the model it pins. A Space's page has no chat
+    // to switch, so that starts one there.
+    const chatId = composerSessionId();
+    if (!chatId) await newChatHere({ provider, model });
+    else if (await switchToSnippetModel(match, chatId)) {
+      useToastStore.getState().push({ kind: "info", title: "Switched model", body: `${model} (${provider})` });
+    }
+  }).catch((e) => {
+    logger.error("couldn't run a snippet", e);
+    useToastStore.getState().push({
+      kind: "error",
+      title: "Couldn't run the snippet",
+      body: e instanceof Error ? e.message : String(e),
+    });
+  });
   return ok("Loaded snippet", match.title);
 }
 

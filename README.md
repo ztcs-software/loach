@@ -44,12 +44,13 @@ On first launch Loach offers to set up its built-in engine and a model sized for
 - **Tools** - models can call built-in tools - calculate, unit convert, text diff, hash, JSON, PDF generation and more - over several rounds in one reply, keeping a plan checklist in view on longer tasks.
 - **Routines** - send a prompt on a schedule, such as a morning briefing, a web page to watch or a weekly TODO sweep, and find each run in its own chat. They run on your computer while Loach is open, in the tray included, catch up on a run they missed, and never approve a tool call for you.
 - **Writer** - write text or code in an editor that saves as you type, and ask a model to improve a passage, change a section, proofread the whole document or continue where you stopped. Its changes are marked in place for you to accept or discard.
+- **Arena** - send one message to two models side by side, or to one model set up two ways, compare their replies and speed, blind if you like, and carry on with the better one as a chat.
 - **Work in folders** - add a folder to a chat and the model can read, search and edit its files, sandboxed to that folder and asking before every change. Running scripts is opt-in, since a script runs as you, with access to all your files.
 - **MCP and Agent Skills** - connect Model Context Protocol servers over Streamable HTTP or as local stdio processes, and approve each tool call before it runs. Opt-in [Agent Skills](https://agentskills.io) give the model instructions and scripts to load when a task fits.
 - **Code canvas** - open any code block in a wider, resizable view that updates live as the model streams. HTML renders as a live page in an offline sandbox.
 - **Snippets** - save reusable prompts, with variables that fill in when you run them, and start a pre-filled chat in one click.
 - **Private chats** - an ephemeral chat that writes nothing to disk and wipes its transcript the moment you close it.
-- **Search** - search across chats, messages, Spaces, snippets and the Library, plus a browser-style finder inside each chat.
+- **Search** - search across chats, messages, Spaces, snippets, the Library, documents, routines and agents, plus a browser-style finder inside each chat.
 - **Backup and app lock** - back up your content to a JSON file, restore it, or permanently delete your data. An optional PIN or password gates the app's window, not the data on disk - see [Storage and privacy](#-storage-and-privacy).
 
 **Also included:** slash commands, a context-usage bar with compaction, tones, voice dictation and read-aloud, LaTeX math, chat folders, labels and archive, forking, pinned responses, web fetch, sharing a message as an image, themes and in-app updates. The [feature documentation](docs/FEATURES.md) covers all of it in detail.

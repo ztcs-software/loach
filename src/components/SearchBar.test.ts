@@ -7,9 +7,13 @@
 // no type-check would catch.
 
 import { describe, it, expect } from "vitest";
+import type { Session } from "@/types";
+import { useChatStore } from "@/stores/chatStore";
+import { useSpaceStore } from "@/stores/spaceStore";
+import { useUIStore } from "@/stores/uiStore";
 import { __testing } from "./SearchBar";
 
-const { parseQuery, followActive, shareRoom } = __testing;
+const { parseQuery, followActive, shareRoom, spaceOnScreen } = __testing;
 
 describe("parseQuery", () => {
   it("defaults to searching everywhere", () => {
@@ -83,9 +87,34 @@ describe("parseQuery", () => {
     expect(p.terms).toBe("brand");
   });
 
+  it("narrows to Writer documents, routines and agents", () => {
+    for (const scope of ["documents", "routines", "agents"]) {
+      expect(parseQuery(`in:${scope} weekly`)).toMatchObject({ scope, terms: "weekly" });
+    }
+  });
+
   it("does not accept in:everywhere — that scope is the absence of a token", () => {
     expect(parseQuery("in:everywhere alpha").scope).toBe("everywhere");
     expect(parseQuery("in:everywhere alpha").token).toBeNull();
+  });
+});
+
+// A snippet picked in a Space started a chat outside it.
+describe("spaceOnScreen", () => {
+  const at = (viewingSpaceId: string | null, sidebarTab: "chats" | "library" | "spaces") => {
+    useSpaceStore.setState({ viewingSpaceId });
+    useUIStore.setState({ sidebarTab });
+    useChatStore.setState({ sessions: [{ id: "c1", space_id: "space-1" } as Session], activeSessionId: "c1" });
+    return spaceOnScreen();
+  };
+
+  it("is the Space whose page is open, over the open chat's", () => {
+    expect(at("space-2", "spaces")).toBe("space-2");
+  });
+
+  it("is the open chat's Space while the chat is on screen, not behind another page", () => {
+    expect(at(null, "chats")).toBe("space-1");
+    expect(at(null, "library")).toBeNull();
   });
 });
 
