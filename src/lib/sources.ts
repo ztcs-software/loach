@@ -333,12 +333,13 @@ export function agentSourcesId(session: Pick<Session, "agent_id">): string | nul
   return id && !id.startsWith("builtin:") ? id : null;
 }
 
-/** Gather a chat's sources and turn them into prompt material. */
+/** Gather a chat's sources and turn them into prompt material. `trigger`
+ *  null: there's no message yet (`primeChat`), so nothing is searched for. */
 export async function resolveSources(args: {
   session: Session;
   spaceCtx: SpaceContext | null;
   history: Message[];
-  trigger: string;
+  trigger: string | null;
   numCtx: number;
 }): Promise<ResolvedSources> {
   const { session, spaceCtx, history, trigger, numCtx } = args;
@@ -523,6 +524,9 @@ export async function resolveSources(args: {
       ),
     };
   }
+
+  // The excerpts ride on the message itself.
+  if (trigger === null) return { systemBlock: imageBlock, userBlock: "", images, record: null };
 
   const titles = new Map(docs.map((d) => [`${d.kind}:${d.id}`, d.title]));
   try {

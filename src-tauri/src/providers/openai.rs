@@ -455,11 +455,7 @@ pub async fn chat_stream(
     let api_key = req.api_key.clone();
 
     let messages = build_messages(&req, tools_json.is_some());
-    let budget = crate::agent::Budget::new(
-        req.params.num_ctx,
-        req.params.max_tokens,
-        tools_json.as_ref().map_or(0, |t| t.to_string().chars().count()),
-    );
+    let budget = budget(&req, tools_json.as_ref());
     let mut wire = OpenAiWire {
         app: &app,
         http: &http,
@@ -498,6 +494,36 @@ pub async fn chat_stream(
         },
     )
     .await
+}
+
+/// Have the server read `req`'s prompt without answering it (one token, not
+/// kept), so it's in its cache for the send that follows. The same body as a
+/// reply's first round, or the cache wouldn't match.
+pub async fn prime(http: &Client, req: &ChatRequest, dialect: Dialect) -> Result<()> {
+    let tools_json = tools_json(&req.tools);
+    let mut messages = build_messages(req, tools_json.is_some());
+    crate::agent::fit(&mut messages, budget(req, tools_json.as_ref()));
+    let mut body = request_body(&req.model, &with_reasoning(&messages, false), &req.params, tools_json.as_ref(), false, dialect);
+    body["max_tokens"] = json!(1);
+    super::http_for(http, &req.base_url)
+        .post(format!("{}/chat/completions", req.base_url))
+        .bearer_auth(req.api_key.as_deref().unwrap_or_default())
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    Ok(())
+}
+
+/// Tokens the conversation may take of the model's window.
+fn budget(req: &ChatRequest, tools_json: Option<&Value>) -> crate::agent::Budget {
+    crate::agent::Budget::new(
+        req.params.num_ctx,
+        req.params.max_tokens,
+        tools_json.map_or(0, |t| t.to_string().chars().count()),
+    )
 }
 
 /// The tool definitions as `/chat/completions` takes them; `None` for none.

@@ -136,7 +136,7 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: 
             let own = model_settings_params(&db, &provider, &model);
             let num_ctx =
                 own.num_ctx.unwrap_or_else(|| default_num_ctx(settings.get("default_num_ctx").map(String::as_str), None));
-            if let Err(e) = crate::providers::builtin::preload(&http, &db, &engine, &model, Some(num_ctx)).await {
+            if let Err(e) = crate::providers::builtin::preload(&http, &db, &engine, &model, Some(num_ctx), false).await {
                 tracing::debug!("preload: the built-in engine didn't warm {model}: {e}");
             }
             return;

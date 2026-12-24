@@ -33,6 +33,11 @@ import {
 // earlier response can't clobber a newer catalog (or clear `loading` early).
 let refreshSeq = 0;
 
+/** The last listing begun: what it was for, and when it ended (never, while
+ *  it runs). See `ensureListed`. */
+let listing: { connections: unknown; keySet: unknown; onboarded: boolean; at: number } | null = null;
+const LISTING_FRESH_MS = 30_000;
+
 /** Progress snapshot for an in-flight pull. Either field can be zero while
  *  the daemon is still figuring out what to download, so the UI shows an
  *  indeterminate bar until `total` becomes positive. */
@@ -123,6 +128,9 @@ interface ModelsState {
 
   hydrate: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** `refresh`, unless a listing of the same connections and keys is running
+   *  or only just ended: every chat opened mounts a model picker. */
+  ensureListed: () => void;
   setViewingModel: (target: { provider: ProviderId; model: string } | null) => void;
   /** Lazily fetch + parse a model's PARAMETER block AND capabilities. The
    *  returned promise resolves with the parsed defaults; capabilities land
@@ -287,10 +295,24 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     await get().refresh();
   },
 
+  ensureListed: () => {
+    const { connections, keySet } = useProvidersStore.getState();
+    if (
+      listing?.connections === connections &&
+      listing.keySet === keySet &&
+      listing.onboarded === useSettingsStore.getState().onboarding_completed &&
+      Date.now() - listing.at < LISTING_FRESH_MS
+    )
+      return;
+    void get().refresh();
+  },
+
   refresh: async () => {
     const seq = ++refreshSeq;
     set({ loading: true });
     const { connections, keySet } = useProvidersStore.getState();
+    const run = { connections, keySet, onboarded: useSettingsStore.getState().onboarding_completed, at: Infinity };
+    listing = run;
     const ollamaUrl = ollamaBaseUrl();
     // Another Ollama server's Modelfile values and capabilities aren't this
     // one's: the same tag there can be another build (the Rust embedding
@@ -305,47 +327,63 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     }
     cachedFromBase = ollamaUrl;
 
-    // Every connection worth asking (`isListable`), all at once — a slow or
-    // unreachable Ollama (connect timeout) used to hold the cloud list behind
-    // its sequential await. `allSettled` so one failing never rejects the
-    // others.
+    // Every connection worth asking (`isListable`), all at once, each list
+    // shown as it arrives: an unreachable Ollama (connect timeout) used to
+    // hold the others back. Until then a connection keeps the list it had.
     const listed = connections.filter((c) => isListable(c, keySet));
-    const results = await Promise.allSettled(listed.map((c) => providerModels(c.id)));
-
-    // Assembled in connection order (Ollama first). One that failed (Ollama
-    // not running is common) doesn't hide the other lists.
-    const out: ModelInfo[] = [];
-    const reachable: Record<string, boolean> = {};
-    const failed: Record<string, string> = {};
-    results.forEach((r, i) => {
-      const id = listed[i].id;
-      reachable[id] = r.status === "fulfilled";
-      if (r.status === "fulfilled") {
-        out.push(...r.value);
-      } else {
-        failed[id] = r.reason instanceof Error ? r.reason.message : String(r.reason);
-      }
-    });
-
-    // Drop the result if a newer refresh superseded this run — otherwise a
-    // slow earlier listing could overwrite the fresher one (and clear
-    // `loading` while the newer run is still in flight).
-    if (seq === refreshSeq) {
-      // A listing that says what its models can do (the built-in engine's)
-      // fills the details caches at once: no per-model round-trip.
+    // In connection order (Ollama first), without the connections gone since.
+    const kept = (s: ModelsState) => {
+      const of = <T,>(record: Record<string, T>) =>
+        Object.fromEntries(listed.filter((c) => c.id in record).map((c) => [c.id, record[c.id]]));
+      return {
+        models: listed.flatMap((c) => s.models.filter((m) => m.provider === c.id)),
+        reachable: of(s.reachable),
+        failed: of(s.failed),
+      };
+    };
+    // Nothing from a run a newer refresh superseded — otherwise a slow
+    // earlier listing could overwrite the fresher one (and clear `loading`
+    // while the newer run is still in flight).
+    const arrived = (id: ProviderId, models: ModelInfo[], error?: string) => {
+      if (seq !== refreshSeq) return;
       set((s) => {
+        // A listing that says what its models can do (the built-in engine's)
+        // fills the details caches at once: no per-model round-trip.
         const modelDefaults = { ...s.modelDefaults };
         const modelCapabilities = { ...s.modelCapabilities };
         const modelContextMax = { ...s.modelContextMax };
-        for (const m of out) {
+        for (const m of models) {
           if (!m.capabilities) continue;
           modelDefaults[m.id] = modelDefaults[m.id] ?? {};
           modelCapabilities[m.id] = m.capabilities;
           if (m.context_max) modelContextMax[m.id] = m.context_max;
         }
-        return { models: out, reachable, failed, loading: false, modelDefaults, modelCapabilities, modelContextMax };
+        const { [id]: _, ...failed } = s.failed;
+        return {
+          ...kept({
+            ...s,
+            models: [...s.models.filter((m) => m.provider !== id), ...models],
+            reachable: { ...s.reachable, [id]: error === undefined },
+            failed: error === undefined ? failed : { ...failed, [id]: error },
+          }),
+          modelDefaults,
+          modelCapabilities,
+          modelContextMax,
+        };
       });
-    }
+    };
+    await Promise.all(
+      listed.map((c) =>
+        providerModels(c.id).then(
+          (models) => arrived(c.id, models),
+          // One that failed (Ollama not running is common) doesn't hide the
+          // other lists.
+          (e) => arrived(c.id, [], e instanceof Error ? e.message : String(e)),
+        ),
+      ),
+    );
+    run.at = Date.now();
+    if (seq === refreshSeq) set((s) => ({ ...kept(s), loading: false }));
   },
 
   setViewingModel: (target) => set({ viewingModel: target }),

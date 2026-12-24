@@ -11,7 +11,8 @@ import { PLAN_TOOL } from "./plan";
  * or guessed — and a reply paused at the round limit couldn't pick up where
  * it stopped. So each reply's calls go back with it, capped: the latest
  * reply's results nearly whole, older ones cut short, and the oldest not at
- * all. The backend sends them as tool turns, or as text when a request
+ * all — dropped a few at a time, as a local model reads everything after a
+ * change again. The backend sends them as tool turns, or as text when a request
  * offers no tools (`src-tauri/src/agent/history.rs`), and trims older ones
  * further to fit the model's context window.
  */
@@ -24,7 +25,9 @@ export const STORED_RESULT_CHARS = 32 * 1024;
 export const LATEST_RESULT_CHARS = 8000;
 /** What an earlier one sends back of each. */
 export const OLDER_RESULT_CHARS = 600;
-/** How many replies that used tools send them back, newest first. */
+/** How many replies that used tools send them back, newest first. Up to
+ *  twice as many, less one, before the older ones are dropped together: one
+ *  dropped per turn changed the conversation far back on every turn. */
 export const REPLAYED_REPLIES = 4;
 /** Calls one reply sends back at most — the last ones it made. */
 const CALLS_PER_REPLY = 24;
@@ -89,16 +92,15 @@ function replayId(message: number, call: number): string {
   return `h${message.toString(36).padStart(6, "0")}${call.toString(36).padStart(2, "0")}`;
 }
 
-/** The tool calls each of `messages` sends back, by message id: the
- *  {@link REPLAYED_REPLIES} newest replies that made any, the newest with
+/** The tool calls each of `messages` sends back, by message id: the newest
+ *  replies that made any ({@link REPLAYED_REPLIES}), the newest of all with
  *  {@link LATEST_RESULT_CHARS} of each result, the rest with
  *  {@link OLDER_RESULT_CHARS}. Ids are unique across the request. */
 export function replayToolCalls(messages: readonly Message[]): Map<string, HistoryToolCall[]> {
   const out = new Map<string, HistoryToolCall[]>();
-  for (let i = messages.length - 1; i >= 0 && out.size < REPLAYED_REPLIES; i--) {
-    const m = messages[i]!;
-    const calls = callsOf(m).slice(-CALLS_PER_REPLY);
-    if (calls.length === 0) continue;
+  const used = messages.map((m, i) => ({ m, i, calls: callsOf(m).slice(-CALLS_PER_REPLY) })).filter((u) => u.calls.length > 0);
+  const dropped = Math.max(0, Math.floor(used.length / REPLAYED_REPLIES) - 1) * REPLAYED_REPLIES;
+  for (const { m, i, calls } of used.slice(dropped).reverse()) {
     const max = out.size === 0 ? LATEST_RESULT_CHARS : OLDER_RESULT_CHARS;
     out.set(
       m.id,

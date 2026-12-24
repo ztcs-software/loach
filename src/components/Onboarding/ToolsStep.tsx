@@ -14,8 +14,8 @@ import { StepShell } from "./StepShell";
  * Tools with nothing in the product pointing there.
  *
  * The utility tools open pre-set to a recommended selection (everything on
- * except the niche developer five — hash, UUID, encode, IP/CIDR, regex — and
- * Workspace files; see `RECOMMENDED_OFF`), switchable
+ * except the niche developer five — hash, UUID, encode, IP/CIDR, regex — PDF
+ * and Workspace files; see `RECOMMENDED_OFF`), switchable
  * per tool or via the All OFF / Recommended / All ON presets. Because the
  * screen now *shows* a selection, the write rules are:
  *
@@ -44,14 +44,16 @@ type UtilityKey = (typeof UTILITY_TOOLS)[number]["key"];
 /** Off in the recommended preset: the five whose outputs only a developer
  *  asks for, plus the workspace file tools, which switch themselves on the
  *  moment a folder is picked for a chat and so have nothing to gain from
- *  being pre-armed here. Everything else earns its catalogue slot for
- *  general chat. */
+ *  being pre-armed here, and PDF, whose definition alone takes several
+ *  hundred tokens of every message for something asked for now and then.
+ *  Everything else earns its catalogue slot for general chat. */
 const RECOMMENDED_OFF = new Set<UtilityKey>([
   "hash_tool_enabled",
   "uuid_tool_enabled",
   "base64_tool_enabled",
   "ip_tool_enabled",
   "regex_tool_enabled",
+  "pdf_tool_enabled",
   "workspace_tool_enabled",
 ]);
 

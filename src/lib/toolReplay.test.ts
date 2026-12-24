@@ -83,12 +83,15 @@ describe("replayToolCalls", () => {
     expect(texts.join("")).not.toContain("😀");
   });
 
-  it("stops after the newest few replies that used tools", () => {
-    const msgs = Array.from({ length: REPLAYED_REPLIES + 3 }, () => msg("assistant", [call("t", "x")]));
-    const out = replayToolCalls(msgs);
-    expect(out.size).toBe(REPLAYED_REPLIES);
-    expect(out.has(msgs[0]!.id)).toBe(false);
-    expect(out.has(msgs.at(-1)!.id)).toBe(true);
+  // Dropping one with every new reply changed the conversation at a point
+  // that far back each turn, and a local model read all of it again.
+  it("drops the oldest replies' calls a few at a time", () => {
+    const msgs = Array.from({ length: 3 * REPLAYED_REPLIES }, () => msg("assistant", [call("t", "x")]));
+    const sent = msgs.map((_, i) => replayToolCalls(msgs.slice(0, i + 1)));
+    // Up to seven replies: all of them. The eighth drops the first four.
+    expect(sent.map((s) => s.size)).toEqual([1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 4]);
+    expect(sent.at(-1)!.has(msgs.at(-1)!.id)).toBe(true);
+    expect(sent.at(-1)!.has(msgs[7]!.id)).toBe(false);
   });
 
   it("leaves out Loach's own records and calls without a result", () => {

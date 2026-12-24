@@ -410,8 +410,9 @@ runtime memory figures to size against.
   **Solid**. Aurora's heavily blurred gradient and translucent panels are
   heavy on weak GPUs.
 - Long chats mount only their latest 50 messages; **Show earlier
-  messages**, **Search in chat** or jumping to an old pinned response
-  mounts more. Switch to another chat and back to collapse them again.
+  messages** mounts more. **Search in chat** and jumping to an old pinned
+  response mount the messages around it instead. Switch to another chat and
+  back to collapse them again.
 
 ### The first reply takes forever, even on a fast model
 
@@ -423,9 +424,9 @@ launch, turn on **Preload on startup** under **Settings → General → Default
 model** (available when the default model is an Ollama model). Only that
 model is warmed, at the cost of pinning VRAM as soon as Loach opens, and it
 stays loaded only as long as **Keep model loaded** allows (5 minutes by
-default). Loach also starts loading a chat's Ollama model as you begin
-typing, so the load usually overlaps your typing; a prompt pasted and sent
-at once still waits for it.
+default). Loach also starts loading a chat's Ollama or built-in engine model
+as you click into the message box or begin typing, so the load usually
+overlaps your typing; a prompt pasted and sent at once still waits for it.
 
 ### Making Ollama generate faster
 

@@ -7,13 +7,16 @@
 //   - for a built-in model, at Settings' default context length capped at the
 //     model's real maximum, and never with GPU layers (the engine offloads on
 //     its own);
+//   - a built-in model also reads the chat's prompt, the same text its next
+//     send has up to the message being typed;
 //   - never while a reply streams, nor for an OpenAI-compatible chat.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { ProviderConnection, Session } from "@/types";
+import type { Message, ProviderConnection, Session } from "@/types";
 
 const mocks = vi.hoisted(() => ({
   preload: vi.fn<typeof import("@/lib/tauri").modelPreload>(() => Promise.resolve()),
+  prime: vi.fn<typeof import("@/lib/tauri").chatPrime>(() => Promise.resolve()),
   details: vi.fn<typeof import("@/lib/tauri").modelDetails>(() =>
     Promise.reject(new Error("connection refused")),
   ),
@@ -21,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/tauri")>();
-  return { ...actual, modelPreload: mocks.preload, modelDetails: mocks.details };
+  return { ...actual, modelPreload: mocks.preload, chatPrime: mocks.prime, modelDetails: mocks.details };
 });
 
 import { useChatStore, warmModelForTyping, __testing } from "./chatStore";
@@ -47,6 +50,7 @@ describe("warmModelForTyping", () => {
   beforeEach(() => {
     mocks.preload.mockClear();
     mocks.details.mockClear();
+    mocks.prime.mockClear();
     __testing.resetForTests();
     // The Ollama connection's server, wherever it is, and the built-in engine.
     useProvidersStore.setState({
@@ -117,6 +121,47 @@ describe("warmModelForTyping", () => {
     expect(mocks.preload).toHaveBeenCalledWith("builtin", "Qwen3-0.6B-GGUF", 40960, undefined, undefined);
     // Its details came from the listing: nothing asked for them.
     expect(mocks.details).not.toHaveBeenCalled();
+  });
+
+  describe("with a built-in chat open", () => {
+    const session = chat({ provider: "builtin", model: "Gemma", system_prompt: "Be brief.", params_json: null });
+    const said = (id: string, role: Message["role"], content: string) =>
+      ({ id, session_id: "c1", role, content, created_at: 0 }) as Message;
+    beforeEach(() => {
+      useModelsStore.setState({ modelDefaults: { Gemma: {} }, modelCapabilities: { Gemma: [] } });
+      useChatStore.setState({
+        sessions: [session],
+        messages: { c1: [said("m1", "user", "Hello"), said("m2", "assistant", "Hi!")] },
+      });
+    });
+
+    it("reads the prompt the next send will have, once until the chat grows", async () => {
+      await warmModelForTyping("c1");
+      await warmModelForTyping("c1");
+      expect(mocks.preload).not.toHaveBeenCalled();
+      expect(mocks.prime).toHaveBeenCalledTimes(1);
+      const primed = mocks.prime.mock.calls[0]![0];
+      const history = useChatStore.getState().messages.c1!;
+      const { request } = await __testing.buildTaskRequest(session, "c1", history, "And now?", []);
+      expect(primed).toMatchObject({ session_id: "c1", prime: { images: false } });
+      expect(primed.system_prompt).toBe(request.system_prompt);
+      expect(primed.params).toEqual(request.params);
+      expect(primed.messages.slice(0, -1)).toEqual(request.messages.slice(0, -1));
+      expect(primed.messages.at(-1)!.role).toBe("user");
+
+      useChatStore.setState({ messages: { c1: [...history, said("m3", "user", "And now?"), said("m4", "assistant", "Now.")] } });
+      await warmModelForTyping("c1");
+      expect(mocks.prime).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks for the vision part once an image is attached, without sending it", async () => {
+      await warmModelForTyping("c1");
+      await warmModelForTyping("c1", true);
+      expect(mocks.prime).toHaveBeenCalledTimes(2);
+      const primed = mocks.prime.mock.calls[1]![0];
+      expect(primed.prime).toEqual({ images: true });
+      expect(primed.messages.flatMap((m) => m.images)).toEqual([]);
+    });
   });
 
   it("does nothing while a reply streams", async () => {

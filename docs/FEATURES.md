@@ -67,6 +67,13 @@ install, and no separate app to keep running.
   Keep models loaded**, and switching between it and Ollama unloads the
   other side's models so they don't compete for graphics memory. Nothing is
   loaded into memory while the app lock (§13) is unanswered.
+- **Speed** — clicking into the message box, typing or attaching an image
+  loads the chat's model and has it read the conversation so far, so a send
+  waits only for its own message to be read. Text a model copies from the
+  prompt (a proofread, an edited file) is guessed ahead and checked, which
+  makes it several times faster; the model still picks every word. A vision
+  model loads without its image part, which takes extra graphics memory,
+  until a chat has an image: the first image loads the model again.
 - **The engine card** — status (running, stopped, failed), the Lemonade
   version and llama.cpp build, the models folder and its size, **Start**,
   **Stop**, **Restart**, **Open logs**, and **Uninstall** (keeping the models
@@ -854,8 +861,10 @@ rewrite or remove them, only avoid repeating them.
   where it was, with its original date.
 
 Memories are silently injected into the system prompt of every chat inside
-the Space as a `--- Space memory ---` bulleted list. Cancel / error turns
-never trigger extraction, since the assistant text is incomplete.
+the Space as a `--- Space memory ---` bulleted list. A fact saved while a
+chat is open goes with your latest message there instead, so a local model
+doesn't have to read the whole chat again. Cancel / error turns never
+trigger extraction, since the assistant text is incomplete.
 
 ### 3.4 Global Memory
 
@@ -2382,7 +2391,8 @@ still leaves the app in a consistent state.
    which before
    this screen existed were discover-by-accident in Settings. The
    utilities open on a **Recommended** preset — everything on except the
-   five only a developer asks for (hash, UUID, encode, IP/CIDR, regex) and
+   five only a developer asks for (hash, UUID, encode, IP/CIDR, regex),
+   PDF, whose description is long enough to slow every message down, and
    Workspace files, which switches itself on when a chat gets a folder
    (§9.4) — and **All OFF / Recommended / All ON** buttons flip the set at
    once.

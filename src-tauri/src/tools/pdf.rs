@@ -71,22 +71,11 @@ const MAX_PAGES: usize = 200;
 const MAX_TABLE_COLS: usize = 16;
 
 pub fn tool_description() -> &'static str {
-    "Create a PDF from a structured spec. Use this to produce a \
-     downloadable document instead of a long markdown block in chat — the \
-     user gets a real file they can save, print, or forward. \
-     Render `pages: [{blocks: [...]}]` to a PDF. Block types: \
-     `heading` (with `level` 1–3 and `text`), \
-     `paragraph` (with `text` — word-wrapped at the right margin), \
-     `bullet_list` (with `items: [string]`), \
-     `numbered_list` (with `items: [string]`), \
-     `horizontal_rule` (no fields), \
-     `page_break` (force the next block onto a new page), \
-     `table` (with `headers: [string]` and `rows: [[string]]` — equal \
-     column widths, no cell-wrap so keep cells short, at most 16 columns). \
-     `title` is optional and becomes the filename (sanitised). \
-     Unicode text (Latin, accents, common symbols) renders fine; glyphs \
-     the bundled font lacks (e.g. Cyrillic, Greek, CJK, emoji) are \
-     replaced with `?`, and the result says how many were."
+    "Create a PDF the user can download, from `pages: [{blocks: [...]}]`. \
+     Use this when they ask for a PDF or a document to save or print. Text \
+     wraps; a table's cells don't, so keep them short, with at most 16 \
+     columns. Latin script only: other glyphs (Cyrillic, Greek, CJK, emoji) \
+     come out as `?`, and the result says how many."
 }
 
 pub fn input_schema() -> Value {
@@ -182,17 +171,17 @@ pub fn input_schema() -> Value {
             },
             "title": {
                 "type": "string",
-                "description": "Optional document title — used as the attachment filename (sanitised; `.pdf` suffix is added)."
+                "description": "Optional. Becomes the file's name."
             },
             "pages": {
                 "type": "array",
-                "description": "For `create`. Each page has `blocks`; a new page is started for each entry.",
+                "description": "One entry per page.",
                 "items": {
                     "type": "object",
                     "properties": {
                         "blocks": {
                             "type": "array",
-                            "description": "Ordered list of block objects. Every block MUST include a `type` field — one of: `heading`, `paragraph`, `bullet_list`, `numbered_list`, `horizontal_rule`, `page_break`, `table`.",
+                            "description": "In order. Every block MUST include its `type`.",
                             "items": block_schema
                         }
                     },

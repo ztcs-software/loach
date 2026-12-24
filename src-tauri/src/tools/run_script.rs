@@ -63,11 +63,9 @@ pub fn tool_def(has_workspace: bool) -> McpToolDef {
             "Run a script on the user's computer, which runs {os}, and get back its exit code \
              and output. {what} Python, bash, Node.js and PowerShell are supported, as installed \
              on the computer. `args` reach the script exactly as given, with no shell in \
-             between, so don't quote them and don't use pipes or redirection. {place} It has no \
-             terminal and can't ask questions: give it everything through `args` or `stdin`. \
-             Whatever it starts is stopped when it ends, so it can't leave a server or an app \
-             running. The user sees the code or command and approves every run. It gets {} \
-             seconds.",
+             between: no quoting, pipes or redirection. {place} It can't ask questions, and \
+             whatever it starts is stopped when it ends. The user approves every run. It gets \
+             {} seconds.",
             script::TIMEOUT.as_secs()
         )),
         input_schema: input_schema(has_workspace),

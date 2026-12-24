@@ -173,7 +173,20 @@ impl Loaded {
     pub fn is_llm(&self) -> bool {
         self.kind.as_deref().is_none_or(|k| k == "llm")
     }
+
+    /// Whether it was loaded without its vision projector ([`NO_PROJECTOR`]
+    /// among its arguments), so it can't be sent an image.
+    pub fn without_projector(&self) -> bool {
+        self.recipe_options
+            .as_ref()
+            .and_then(|o| o.get("llamacpp_args")?.as_str())
+            .is_some_and(|args| args.split_whitespace().any(|a| a == NO_PROJECTOR))
+    }
 }
+
+/// `llama-server`'s flag to leave a vision model's projector out, the one
+/// projector flag Lemonade takes in a load's `llamacpp_args`.
+pub const NO_PROJECTOR: &str = "--no-mmproj";
 
 /// One download job (`GET /v1/downloads`).
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
@@ -309,9 +322,11 @@ impl Client {
     }
 
     /// A request to `path` with this launch's key: the admin key for
-    /// `/internal/*`, which the API key doesn't open.
+    /// `/internal/*`, which the API key doesn't open, and for a load, whose
+    /// `llamacpp_args` Lemonade takes with that key only.
     pub fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
-        let key = if path.starts_with("/internal/") { &self.admin_key } else { &self.api_key };
+        let admin = path.starts_with("/internal/") || path == "/v1/load";
+        let key = if admin { &self.admin_key } else { &self.api_key };
         self.http.request(method, format!("{}{path}", self.base)).bearer_auth(key)
     }
 
@@ -420,12 +435,17 @@ impl Client {
         serde_json::from_value(list).context("the built-in engine's health check didn't parse")
     }
 
-    /// Load `model`, with `ctx_size` tokens of context when given. Loading
-    /// a model that's loaded with the same options does nothing.
-    pub async fn load(&self, model: &str, ctx_size: Option<u32>) -> Result<()> {
+    /// Load `model`, with `ctx_size` tokens of context when given, and
+    /// `args` for its `llama-server` beside the config's own, which Lemonade
+    /// merges in. Loading a model that's loaded with the same options does
+    /// nothing.
+    pub async fn load(&self, model: &str, ctx_size: Option<u32>, args: &str) -> Result<()> {
         let mut body = json!({ "model_name": model });
         if let Some(n) = ctx_size {
             body["ctx_size"] = json!(n);
+        }
+        if !args.is_empty() {
+            body["llamacpp_args"] = json!(args);
         }
         // A big model off a slow disk takes a while; bounded, so a wedged
         // engine can't hold a send forever.

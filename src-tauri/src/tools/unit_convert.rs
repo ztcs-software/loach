@@ -233,33 +233,28 @@ const CASED_UNITS: &[Unit] = &[
 ];
 
 pub fn tool_description() -> &'static str {
-    "Convert a numeric value from one unit to another. Use this rather \
-     than guessing a conversion factor — your answer will drift for \
-     anything beyond `km ↔ mi` or `kg ↔ lb`. Supported categories: \
+    "Convert a value from one unit to another, of the same category. Use \
+     this rather than recalling a conversion factor. Units: \
      length (m, cm, mm, km, in, ft, yd, mi, nmi, furlong, ly, au, pc), \
      mass (kg, g, mg, t, lb, oz, stone, short_ton, long_ton, troy_oz, carat), \
-     volume (L, mL, m3, gal, qt, pt, cup, fl_oz, tsp, tbsp — US by default; \
-     suffix `_us`/`_uk` for clarity on gal, qt, pt, cup and fl_oz, e.g. \
-     `pt_uk` for the imperial pint), \
+     volume (L, mL, m3, gal, qt, pt, cup, fl_oz, tsp, tbsp — US ones; add \
+     `_uk` to gal, qt, pt, cup or fl_oz for the imperial), \
      speed (m/s, km/h, mph, knot, ft/s), \
      time (s, ms, us, ns, min, h, day, week), \
      area (m2, cm2, km2, ft2, in2, yd2, mi2, acre, hectare), \
      energy (J, kJ, cal, kcal, Wh, kWh, BTU), \
      pressure (Pa, kPa, MPa, bar, psi, atm, mmHg, torr), \
-     temperature (C, F, K — `°C` works too). Names are case-insensitive, \
-     except a capital `M` for mega against a small `m` for milli (`ML` is \
-     megalitres, `mL` millilitres; `MPa` and `mPa`), and `Cal`: the food \
-     Calorie, a kcal, where `cal` is the small calorie. Plurals (`kilograms`, `hours`) work. Both units must belong to \
-     the same category."
+     temperature (C, F, K). Case matters only for mega against milli \
+     (`MPa`, `mPa`) and for `Cal`, the food Calorie (a kcal), against `cal`."
 }
 
 pub fn input_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "value": { "type": "number", "description": "Numeric value to convert." },
-            "from": { "type": "string", "description": "Source unit (case-insensitive)." },
-            "to": { "type": "string", "description": "Target unit (case-insensitive). Must share a category with `from`." }
+            "value": { "type": "number", "description": "The value to convert." },
+            "from": { "type": "string", "description": "Its unit." },
+            "to": { "type": "string", "description": "The unit to convert to." }
         },
         "required": ["value", "from", "to"],
         "additionalProperties": false

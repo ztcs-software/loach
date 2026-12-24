@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ChevronDown, ChevronUp, Hourglass, Import, Pin, Search, ShieldAlert, Sparkles, Trash2, Zap, X } from "lucide-react";
 import { MessageItem } from "./Message";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,14 @@ function displayedText(m: Message): string {
  *  windowing bounds that to the last screenful-plus. Counted in render items
  *  (a folded import batch is one item), which is what actually mounts. */
 const WINDOW_SIZE = 50;
+
+/** How many of those mount in the first frame, enough to fill the view; the
+ *  rest follow without holding anything up. */
+const FIRST_ROWS = 12;
+
+/** How many rows mount on each side of one the user jumps to that isn't
+ *  (Find, a pinned reply, a search hit). */
+const ROWS_AROUND = 12;
 
 /** A transcript row to render: either a single normal message or a *hidden*
  *  imported batch (a run of rows sharing one `import_group`) folded into one
@@ -219,11 +227,43 @@ export function ChatCanvas() {
   // Transcript windowing (see WINDOW_SIZE). Only the last `visibleCount` render
   // items mount on open; `visibleCount` only ever GROWS within a session view
   // (so revealing older rows never re-collapses and jolts the scroll) and
-  // resets on chat switch via the effect below. `prependAnchor` lets the layout
-  // effect keep the viewport pinned when a reveal prepends rows above the fold.
-  const [visibleCount, setVisibleCount] = useState(WINDOW_SIZE);
+  // resets on chat switch via the effect below. `prependAnchor`, how far the
+  // view is from the bottom before a reveal prepends rows above the fold, lets
+  // the layout effect keep it there.
+  const [visibleCount, setVisibleCount] = useState(FIRST_ROWS);
+  // The rows mounted instead after a jump far up: those around its target.
+  const [range, setRange] = useState<{ start: number; end: number } | null>(null);
+  const inRange = useRef(false);
   const speakingId = useSpeechStore((s) => s.speakingId);
-  const prependAnchor = useRef<{ height: number; top: number } | null>(null);
+  const prependAnchor = useRef<number | null>(null);
+
+  // Items keep their original `index` / `startIndex` (computed against the
+  // full `messages` array), so the compaction-divider placement and `isLast`
+  // checks below stay correct on the slice. A reply being read aloud stays in
+  // it: unmounted, it stopped reading as new messages pushed it out (its Stop
+  // is on the row).
+  const speakingAt = speakingId
+    ? renderItems.findIndex((it) => it.kind === "message" && it.message.id === speakingId)
+    : -1;
+  let windowStart = range ? range.start : Math.max(0, renderItems.length - visibleCount);
+  let windowEnd = range ? range.end : renderItems.length;
+  if (speakingAt !== -1) {
+    windowStart = Math.min(windowStart, speakingAt);
+    windowEnd = Math.max(windowEnd, speakingAt + 1);
+  }
+  /** Mount the message `id` and the rows around it, if it isn't. All of a
+   *  long chat at once took seconds. */
+  const mountRow = (id: string) => {
+    const at = renderItems.findIndex((it) => it.kind === "message" && it.message.id === id);
+    if (at === -1 || (at >= windowStart && at < windowEnd)) return;
+    const start = Math.max(0, at - ROWS_AROUND);
+    const end = at + ROWS_AROUND + 1;
+    const tail = Math.max(visibleCount, WINDOW_SIZE);
+    if (end >= renderItems.length - tail) {
+      setRange(null);
+      setVisibleCount(Math.max(tail, renderItems.length - start));
+    } else setRange({ start, end });
+  };
 
   // ---------------- Search-in-chat ----------------
   // A browser-style "find on page" overlay scoped to the current chat's
@@ -317,6 +357,14 @@ export function ChatCanvas() {
   // neither scroll away nor follow the reply — and re-highlighted every
   // matched message each time. These only change when the match does.
   const currentMatchId = matchIds[matchCursor] ?? null;
+  // Its row mounted as it changes, in this same render: the two effects
+  // reach it through its DOM ref.
+  const [mountedMatch, setMountedMatch] = useState<string | null>(null);
+  const match = searchOpen ? currentMatchId : null;
+  if (match !== mountedMatch) {
+    setMountedMatch(match);
+    if (match) mountRow(match);
+  }
   const matchKey = matchIds.join("\n");
   // The streaming bubble is always the last message in the streaming session.
   const streamingMsgId =
@@ -397,7 +445,7 @@ export function ChatCanvas() {
       highlightTextNodes(el, q, id === currentMatchId);
       hasMarksRef.current = true;
     }
-  }, [searchOpen, searchQuery, matchKey, currentMatchId, streamingMsgId]);
+  }, [searchOpen, searchQuery, matchKey, currentMatchId, streamingMsgId, windowStart, windowEnd]);
 
   const closeSearch = () => {
     setSearchOpen(false);
@@ -450,7 +498,9 @@ export function ChatCanvas() {
     if (!el) return;
     const onScroll = () => {
       const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (!jumped.current) stickToBottom.current = distance < 80;
+      if (prependAnchor.current !== null) prependAnchor.current = distance;
+      // The end of a range isn't the end of the chat.
+      if (!jumped.current) stickToBottom.current = distance < 80 && !inRange.current;
       // Only show the button when there's a meaningful chunk above the
       // fold; the same 200px threshold ChatGPT uses keeps tiny scroll
       // jitter (e.g. mid-token reflow) from flashing the chip on/off.
@@ -485,6 +535,7 @@ export function ChatCanvas() {
     if (!lastSentId || messages.at(-1)?.id !== lastSentId) return;
     jumped.current = false;
     stickToBottom.current = true;
+    setRange(null);
   }, [messages, lastSentId]);
 
   useEffect(() => {
@@ -522,7 +573,8 @@ export function ChatCanvas() {
   const [windowedSessionId, setWindowedSessionId] = useState(sessionId);
   if (windowedSessionId !== sessionId) {
     setWindowedSessionId(sessionId);
-    setVisibleCount(WINDOW_SIZE);
+    setVisibleCount(FIRST_ROWS);
+    setRange(null);
     // A chat opens at its tail. `stickToBottom` is otherwise only ever
     // written by the scroll handler, so without this the incoming chat
     // inherited whatever the outgoing one was left at: scroll up in chat A,
@@ -534,45 +586,56 @@ export function ChatCanvas() {
     jumped.current = false;
   }
 
-  // Searching needs every matching row mounted: jump-to-match and the inline
-  // highlighter both reach messages through per-message DOM refs, which only
-  // exist for mounted rows. Expand fully while the finder is open. The
-  // expansion sticks (visibleCount only grows) so closing search never
-  // re-collapses the list and yanks the scroll position.
-  useEffect(() => {
-    if (searchOpen) setVisibleCount(Number.MAX_SAFE_INTEGER);
-  }, [searchOpen]);
+  const anchorView = () => {
+    const el = scrollerRef.current;
+    prependAnchor.current = el && el.scrollHeight - el.scrollTop - el.clientHeight;
+  };
 
-  // After a reveal prepends older rows above the fold, shift scrollTop by the
-  // height those rows added so the rows the user was reading stay put.
+  // The rest of the window after the first rows, in a transition: parsing a
+  // code-heavy chat's replies takes a while, and the chat is already there.
+  useEffect(() => {
+    anchorView();
+    startTransition(() => setVisibleCount((c) => Math.max(c, WINDOW_SIZE)));
+  }, [sessionId]);
+
+  // After a reveal prepends older rows above the fold, the same distance from
+  // the bottom keeps the rows the user was reading in place — also where the
+  // browser has already moved the view for them.
   useLayoutEffect(() => {
-    const anchor = prependAnchor.current;
-    if (!anchor) return;
+    const distance = prependAnchor.current;
     prependAnchor.current = null;
     const el = scrollerRef.current;
-    if (!el) return;
-    el.scrollTop = anchor.top + (el.scrollHeight - anchor.height);
-  }, [visibleCount]);
+    if (el && distance !== null) el.scrollTop = el.scrollHeight - el.clientHeight - distance;
+  }, [visibleCount, range]);
+
+  // Back from a range to the end of the chat.
+  useLayoutEffect(() => {
+    inRange.current = range !== null;
+    const el = scrollerRef.current;
+    if (el && !range && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [range]);
 
   const scrollToBottom = () => {
     const el = scrollerRef.current;
     if (!el) return;
+    stickToBottom.current = true;
+    jumped.current = false;
+    setShowScrollButton(false);
+    if (range) return setRange(null);
     el.scrollTo({
       top: el.scrollHeight,
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
-    stickToBottom.current = true;
-    jumped.current = false;
-    setShowScrollButton(false);
   };
 
   // ---------------- Jump to a pinned response ----------------
   // Clicking a chip in the pinned bar scrolls its response into view and
-  // flashes a highlight on it for a second. The row may sit above the
-  // mounted window, so the click only records the target and expands the
-  // window; the effect below does the scrolling once the row has mounted
+  // flashes a highlight on it for a second. The row may sit outside the
+  // mounted window, so the click only records the target and this render
+  // mounts it; the effect below does the scrolling once the row has mounted
   // and registered its ref.
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  if (jumpTarget) mountRow(jumpTarget);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const highlightTimer = useRef<number | null>(null);
 
@@ -584,17 +647,7 @@ export function ChatCanvas() {
   );
 
   // Stable, so the memoised pinned chips skip the re-render each flush.
-  const jumpToMessage = useCallback((id: string) => {
-    // Only reach past the window when the target actually sits above it.
-    // Expanding unconditionally would mount (and markdown-parse) the whole
-    // transcript on every chip click — and because `visibleCount` only ever
-    // grows, a single click on a chip pointing at a *visible* response would
-    // permanently disable windowing for this chat.
-    if (!messageRefs.current.has(id)) setVisibleCount(Number.MAX_SAFE_INTEGER);
-    // Both updates batch into one render, so the effect below runs after any
-    // revealed rows have committed their refs.
-    setJumpTarget(id);
-  }, []);
+  const jumpToMessage = useCallback((id: string) => setJumpTarget(id), []);
 
   // Deliberately no cleanup function: clearing `jumpTarget` re-runs this
   // effect immediately, and a cleanup would cancel the highlight timer we
@@ -640,9 +693,17 @@ export function ChatCanvas() {
   // Reveal the next batch of older rows. Snapshot the scroller geometry first
   // so the layout effect above can re-anchor once the prepended rows mount.
   const showEarlierMessages = () => {
-    const el = scrollerRef.current;
-    if (el) prependAnchor.current = { height: el.scrollHeight, top: el.scrollTop };
-    setVisibleCount((c) => c + WINDOW_SIZE);
+    anchorView();
+    if (range) setRange({ ...range, start: Math.max(0, windowStart - WINDOW_SIZE) });
+    else setVisibleCount((c) => c + WINDOW_SIZE);
+  };
+
+  // And after a range, the next batch of newer ones, to the end of the chat.
+  const showLaterMessages = () => {
+    const end = windowEnd + WINDOW_SIZE;
+    if (end < renderItems.length) return setRange({ start: windowStart, end });
+    setVisibleCount(renderItems.length - windowStart);
+    setRange(null);
   };
 
   // Unreachable in practice — App only mounts ChatCanvas once a session
@@ -651,25 +712,13 @@ export function ChatCanvas() {
   // duplicate welcome screen that used to live here.
   if (!sessionId) return null;
 
-  // Only the trailing window mounts. Items keep their original `index` /
-  // `startIndex` (computed against the full `messages` array), so the
-  // compaction-divider placement and `isLast` checks below stay correct on the
-  // slice. `hiddenBefore` is how many messages sit above the window. A reply
-  // being read aloud stays in it: unmounted, it stopped reading as new
-  // messages pushed it out (its Stop is on the row).
-  const speakingAt = speakingId
-    ? renderItems.findIndex((it) => it.kind === "message" && it.message.id === speakingId)
-    : -1;
-  const windowStart = Math.max(0, renderItems.length - visibleCount);
-  const visibleItems = renderItems.slice(
-    speakingAt === -1 ? windowStart : Math.min(windowStart, speakingAt),
-  );
-  const firstVisible = visibleItems[0];
-  const hiddenBefore = firstVisible
-    ? firstVisible.kind === "message"
-      ? firstVisible.index
-      : firstVisible.startIndex
-    : 0;
+  // Only the window mounts. `hiddenBefore` and `hiddenAfter` are how many
+  // messages sit above and below it.
+  const visibleItems = renderItems.slice(windowStart, windowEnd);
+  const firstIndex = (item: RenderItem | undefined, none: number) =>
+    !item ? none : item.kind === "message" ? item.index : item.startIndex;
+  const hiddenBefore = firstIndex(visibleItems[0], 0);
+  const hiddenAfter = messages.length - firstIndex(renderItems[windowEnd], messages.length);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -776,6 +825,21 @@ export function ChatCanvas() {
                 </div>
               );
             })}
+            {hiddenAfter > 0 && (
+              <div className="flex justify-center py-4">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={showLaterMessages}
+                  className="h-7 gap-1.5 rounded-full bg-foreground/[0.04] px-3 text-xs font-medium text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+                  title="Reveal newer messages in this chat"
+                >
+                  <ChevronDown className="h-3 w-3" />
+                  Show later messages ({hiddenAfter})
+                </Button>
+              </div>
+            )}
             {/* Edge case: every message is compacted (no active tail).
                 Show the marker at the very bottom so the user still sees
                 "compaction happened here". */}
@@ -863,7 +927,7 @@ export function ChatCanvas() {
             scrolled meaningfully up (~200px) — close to ChatGPT's behaviour.
             Pinned to the bottom-center so it stays out of the way of message
             actions on the right edge of bubbles. */}
-        {showScrollButton && (
+        {(showScrollButton || hiddenAfter > 0) && (
           <button
             type="button"
             onClick={scrollToBottom}

@@ -45,36 +45,20 @@ const NAIVE_FORMATS: &[&str] = &[
 ];
 
 pub fn tool_description() -> &'static str {
-    "Parse, format, and do arithmetic on dates, times, and timezones. \
-     Use this rather than computing weekdays, DST shifts, or business-day \
-     counts yourself — chrono is exact and DST-aware. Operations: \
-     `now` (current datetime in a timezone), \
-     `parse` (normalize a datetime string to RFC 3339), \
-     `format` (render a datetime with a strftime pattern), \
-     `add` (add or subtract a unit — use negative amount to subtract; \
-     calendar units `years`, `months`, `weeks`, `days`, `business_days` \
-     preserve wall-clock time across DST boundaries — a result in a \
-     repeated DST hour takes the earlier one, one in a skipped hour is an \
-     error; duration units `hours`, `minutes`, `seconds` preserve absolute \
-     elapsed time and may shift the wall clock across DST), \
-     `diff` (whole units elapsed between two datetimes, negative when `to` \
-     is earlier; `years` / `months` count a period once the same day of \
-     the month comes round, or the last day of a shorter month — Jan 31 → \
-     Feb 28 is 1 month, Jan 15 → Feb 14 is 0 — and `days` / `weeks` count \
-     wall-clock days, like `add`), \
-     `tz_convert` (convert a datetime to the target `timezone`, DST-aware; \
-     an input without offset is read in `source_timezone`, default UTC), \
-     `weekday` (weekday name for a date), \
-     `business_days_from` (N business days forward or back from a date, \
-     skipping Saturday and Sunday — does not account for holidays). \
-     Datetime strings must be RFC 3339 (`2026-05-25T14:30:00Z`, \
-     `2026-05-25T14:30:00+02:00`), ISO-8601 without offset \
-     (`2026-05-25T14:30:00` — interpreted in `timezone`, default UTC; for \
-     `tz_convert`, in `source_timezone`), or date \
-     only (`2026-05-25`). Timezones are IANA names like \
-     `Europe/Warsaw` or `America/New_York`. Units for add/diff: \
-     `years`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds`, \
-     `business_days`."
+    "Date, time and timezone maths. Use this rather than working out \
+     weekdays, DST shifts or business days yourself. Operations: \
+     `now`; \
+     `parse` (to RFC 3339); \
+     `format` (with a strftime pattern); \
+     `add` (`amount` of a `unit`, negative to subtract: days and longer keep \
+     the time of day across DST, hours and shorter are exact elapsed time); \
+     `diff` (whole units from `from` to `to`, negative when `to` is earlier); \
+     `tz_convert` (to `timezone`); \
+     `weekday`; \
+     `business_days_from` (`amount` working days from a date, Saturdays and \
+     Sundays skipped, holidays not). \
+     Datetimes are RFC 3339 (`2026-05-25T14:30:00+02:00`), the same without \
+     an offset, or a date alone."
 }
 
 pub fn input_schema() -> Value {
@@ -89,18 +73,18 @@ pub fn input_schema() -> Value {
                 ],
                 "description": "Which operation to perform."
             },
-            "input": { "type": "string", "description": "Datetime string. Used by parse, format, add, tz_convert, weekday, business_days_from." },
-            "from": { "type": "string", "description": "Source datetime for `diff`." },
-            "to": { "type": "string", "description": "Target datetime for `diff`." },
-            "timezone": { "type": "string", "description": "IANA timezone. For `now`, `parse`, `format`, `weekday`, `add`: the display tz and the tz a naïve input is interpreted in. For `tz_convert`: the target tz. When it's absent, `format`, `add`, `diff`, `weekday` and `business_days_from` read an input that carries an offset (`+01:00`) on that offset, and everything else is UTC." },
-            "source_timezone": { "type": "string", "description": "IANA timezone a naïve `input` is interpreted in for `tz_convert`. Defaults to UTC; ignored when `input` carries an offset." },
+            "input": { "type": "string", "description": "The datetime, for every operation but `now` and `diff`." },
+            "from": { "type": "string", "description": "For `diff`." },
+            "to": { "type": "string", "description": "For `diff`." },
+            "timezone": { "type": "string", "description": "IANA name, e.g. `Europe/Warsaw`: the timezone of the result, and of an input without an offset. Default: the input's own offset, else UTC (`parse`: always UTC)." },
+            "source_timezone": { "type": "string", "description": "For `tz_convert`: the timezone of an `input` without an offset. Default UTC." },
             "unit": {
                 "type": "string",
                 "enum": ["years", "months", "weeks", "days", "hours", "minutes", "seconds", "business_days"],
-                "description": "Unit for `add` and `diff`."
+                "description": "For `add` and `diff`."
             },
-            "amount": { "type": "integer", "description": "Amount for `add` and `business_days_from`. Negative subtracts / goes backward." },
-            "format": { "type": "string", "description": "strftime pattern for `format` (e.g. `%Y-%m-%d %H:%M`, `%A`, `%B %-d, %Y`)." }
+            "amount": { "type": "integer", "description": "For `add` and `business_days_from`. Negative goes back." },
+            "format": { "type": "string", "description": "For `format`, e.g. `%A, %B %-d, %Y`." }
         },
         "required": ["op"],
         "additionalProperties": false

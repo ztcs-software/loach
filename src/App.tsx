@@ -217,6 +217,18 @@ export default function App() {
     };
   }, []);
 
+  // Marks the page while the user is in another program: the background's
+  // drift stops then (globals.css).
+  useEffect(() => {
+    const mark = () => document.documentElement.toggleAttribute("data-unfocused", !document.hasFocus());
+    window.addEventListener("focus", mark);
+    window.addEventListener("blur", mark);
+    return () => {
+      window.removeEventListener("focus", mark);
+      window.removeEventListener("blur", mark);
+    };
+  }, []);
+
   // Re-lock triggers (idle timeout / minimize). Self-gating: does nothing
   // until a lock is configured AND the user has opted into a trigger, so
   // it costs nothing for the installs that never set a lock up.

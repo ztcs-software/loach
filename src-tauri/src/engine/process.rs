@@ -26,7 +26,8 @@ use crate::mcp::stdio::ProcessTree;
 const RESERVED_PORTS: [u16; 2] = [13305, 11434];
 
 /// This launch's keys: `LEMONADE_API_KEY` for `/v1/*`, the admin key for
-/// `/internal/*`. Made fresh for every launch and held only in memory.
+/// `/internal/*` and for `/v1/load`, whose `llamacpp_args` need it. Made
+/// fresh for every launch and held only in memory.
 #[derive(Clone)]
 pub struct Keys {
     pub api: String,

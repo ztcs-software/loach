@@ -2140,7 +2140,9 @@ pub async fn model_preload(
 ) -> Result<(), String> {
     let endpoint = local_endpoint(&state, &provider)?;
     match endpoint.kind {
-        ProviderKind::Builtin => providers::builtin::preload(&state.http, &state.db, &state.engine, &model, num_ctx).await,
+        ProviderKind::Builtin => providers::builtin::preload(&state.http, &state.db, &state.engine, &model, num_ctx, false)
+            .await
+            .map(drop),
         _ => {
             providers::builtin::hand_over(&state.http, &state.db, &state.engine, ProviderKind::Ollama).await;
             let keep_alive = state
@@ -3904,6 +3906,7 @@ pub async fn chat_stream(
     // hit an empty registry and was silently lost — the chat then ran to
     // completion anyway. Registering here closes that window.
     let cancel = registry.register_chat(stream_id.clone());
+    providers::builtin::make_way(request.prime.is_some().then_some(&cancel));
 
     tauri::async_runtime::spawn(async move {
         let channel = crate::stream::event_channel(&request.stream_id);
@@ -3921,6 +3924,11 @@ pub async fn chat_stream(
             }
         };
         request.base_url = endpoint.base_url.clone();
+        // Only the built-in engine is asked to read a prompt ahead.
+        if request.prime.is_some() && endpoint.kind != ProviderKind::Builtin {
+            registry.finish_own(&request.stream_id, &cancel);
+            return;
+        }
 
         // A routine run nobody is watching: its approval rule, from the run's
         // row by the id the renderer named, and only for a run still running
@@ -4254,6 +4262,12 @@ pub async fn chat_stream(
         let (on_panic_app, on_panic_registry, on_panic_cancel) = (app.clone(), registry.clone(), cancel.clone());
         let (on_panic_id, on_panic_channel) = (request.stream_id.clone(), channel.clone());
         let res = std::panic::AssertUnwindSafe(async move { match endpoint.kind {
+            ProviderKind::Builtin if request.prime.is_some() => {
+                let id = request.stream_id.clone();
+                let read = providers::builtin::prime(http, db, &cancel, request, engine).await;
+                registry.finish_own(&id, &cancel);
+                read
+            }
             ProviderKind::Builtin => {
                 providers::builtin::chat_stream(app, http, registry, db, cancel, approvals, request, engine)
                     .await

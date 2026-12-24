@@ -269,7 +269,7 @@ async fn embed_builtin(
     let _in_use = engine.in_use(&cfg.model);
     // Its context size is the engine's choice; a chat's load leaves it be.
     engine
-        .ensure_loaded(&client, &cfg.model, None, true)
+        .ensure_loaded(&client, &cfg.model, None, true, "", false)
         .await
         .map_err(|e| crate::providers::builtin::describe(&e))?;
     let (base, key) = client.openai_base();

@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AttachmentActions } from "./AttachmentActions";
 import { BUILTIN_SERVER_ID, Revealed, workspaceApproval } from "./WorkspaceApproval";
-import { Markdown, StreamingMarkdown } from "./Markdown";
+import { Markdown, refersAcrossBlocks, StreamingMarkdown } from "./Markdown";
 import { MarkdownSourceProvider } from "./markdownSource";
 import { MessageTextItems } from "./MessageTextItems";
 import { lastCodeBlock } from "@/lib/codeBlocks";
@@ -768,6 +768,9 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
   // item to programmatically select the body text — and only the body, so
   // metrics and the "Show more" toggle stay outside the highlight.
   const bodyRef = useRef<HTMLDivElement>(null);
+  // Streamed in here, so its text is already drawn block by block.
+  const [streamed, setStreamed] = useState(false);
+  if (isStreaming && !streamed) setStreamed(true);
   const openShareDialog = useShareStore((s) => s.open);
   const speaking = useSpeechStore((s) => s.speakingId === message.id);
   const speak = useSpeechStore((s) => s.speak);
@@ -1224,11 +1227,10 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
           <div ref={bodyRef} data-search-root className={cn(isStreaming && "reply-in")}>
             <MarkdownSourceProvider value={markdownSource}>
               {/* While streaming, only the trailing block re-parses per flush
-                  (and skips highlighting) — completed blocks render once. Once
-                  done, fall back to the plain whole-message render so the
-                  settled view (and its full highlighting) is unchanged. */}
-              {isStreaming ? (
-                <StreamingMarkdown content={message.content} math className="text-md" />
+                  (and skips highlighting) — completed blocks render once, and
+                  stay once it's done. */}
+              {isStreaming || (streamed && !refersAcrossBlocks(message.content)) ? (
+                <StreamingMarkdown content={message.content} math className="text-md" settled={!isStreaming} />
               ) : (
                 <Markdown content={message.content} math className="text-md" />
               )}

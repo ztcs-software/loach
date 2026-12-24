@@ -1932,6 +1932,14 @@ export async function startChatStream(
   };
 }
 
+/** Have the built-in engine load a chat's model and read its prompt before
+ *  the send (`providers::builtin::prime`). Nothing comes back, and any other
+ *  request stops it. */
+export async function chatPrime(request: ChatRequest): Promise<void> {
+  if (!isTauri) return;
+  await invoke("chat_stream", { request });
+}
+
 /** Stop every chat stream the backend is still running. Called once at
  *  startup: after a window reload nothing is listening to a stream begun
  *  before it, and one left alone would carry on unseen — through its

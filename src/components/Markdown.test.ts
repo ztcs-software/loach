@@ -12,10 +12,31 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { describe, it, expect } from "vitest";
-import { __testing, stableBlocks, stableSplit } from "./Markdown";
+import { __testing, Markdown, refersAcrossBlocks, stableBlocks, stableSplit, StreamingMarkdown } from "./Markdown";
 
 const { texReplace, rehypeTexFallback, shouldOpenExternally, misleadingHost, rehypeHighlightCapped, remarkMaxDepth, MAX_DEPTH } =
   __testing;
+
+// A finished reply keeps the blocks it was streamed in, so together they have
+// to be what the whole message renders as.
+describe("a settled StreamingMarkdown", () => {
+  const html = (settled: boolean, content: string) =>
+    renderToStaticMarkup(settled ? createElement(StreamingMarkdown, { content, settled }) : createElement(Markdown, { content })).replace(/\n/g, "");
+
+  it.each([
+    ["prose, code and a table", "# T\n\nOne **b**.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd."],
+    ["a loose list ending in an indented paragraph", "Steps:\n\n1. One\n\n2. Two\n\n   More on two."],
+    ["a quote after a list", "- a\n- b\n\n> q\n\nlast"],
+  ])("renders %s as Markdown does", (_, content) => {
+    expect(html(true, content)).toBe(html(false, content));
+  });
+
+  it("leaves a reply whose blocks refer to each other to Markdown", () => {
+    expect(refersAcrossBlocks("See [the docs][1].\n\n[1]: https://example.com")).toBe(true);
+    expect(refersAcrossBlocks("A claim.[^1]\n\n[^1]: The source.")).toBe(true);
+    expect(refersAcrossBlocks("An [ordinary](https://example.com) link: fine.")).toBe(false);
+  });
+});
 
 // UX-04: a link whose text is one address and whose target is another.
 describe("misleadingHost", () => {

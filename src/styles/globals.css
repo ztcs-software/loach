@@ -382,6 +382,12 @@
   .app-mesh[data-live] .app-mesh-drift::before {
     animation-play-state: running;
   }
+  /* Held still while the user is in another program (App sets the mark): it
+     takes GPU time a model may be loading with. */
+  :root[data-unfocused] .app-mesh .app-mesh-drift,
+  :root[data-unfocused] .app-mesh .app-mesh-drift::before {
+    animation-play-state: paused;
+  }
 
   /* Where the drift settles once the chat has its first message (the mesh's
      `data-settled`): the same colours rearranged, dark at the top and warm

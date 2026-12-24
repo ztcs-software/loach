@@ -22,7 +22,7 @@ use tokio::sync::Notify;
 use super::registry::ProviderKind;
 use super::{ChatRequest, ModelInfo};
 use crate::db::Database;
-use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, ModelEntry, Variants, USER_PREFIX};
+use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, ModelEntry, Variants, NO_PROJECTOR, USER_PREFIX};
 use crate::engine::{gguf, Engine, InstallProgress, Need, CANCELLED};
 use crate::stream::{admin_channel, event_channel, AdminEvent, StreamEvent, StreamRegistry};
 
@@ -183,13 +183,15 @@ pub async fn chat_stream(
         }
         m = model_entry(&client, &req.model) => m,
     };
+    let images = req.messages.iter().any(|m| !m.images.is_empty());
+    let args = server_args(entry.as_ref(), images);
     let max = entry.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
     let ctx = context_size(req.params.num_ctx, max);
     let _in_use = engine.in_use(&req.model);
     let loaded = tokio::select! {
         biased;
         _ = cancel.notified() => None,
-        r = engine.ensure_loaded(&client, &req.model, Some(ctx), req.no_tools && !req.private) => Some(r),
+        r = engine.ensure_loaded(&client, &req.model, Some(ctx), req.no_tools && !req.private, &args, images) => Some(r),
     };
     match loaded {
         None => {
@@ -211,6 +213,62 @@ pub async fn chat_stream(
     req.api_key = Some(key);
     super::openai::chat_stream(app.clone(), http, registry.clone(), db, cancel.clone(), approvals, req, super::openai::Dialect::Lemonade)
         .await
+}
+
+/// What a chat model's `llama-server` starts with, beside the arguments the
+/// engine's config gives every model (`install::config`):
+///
+/// - `ngram-simple` speculation: words already in the prompt are guessed
+///   ahead and checked in one go, so text the model copies (a proofread, an
+///   edited file) comes several times faster. The model still picks every
+///   word, and it guesses nothing where there's nothing to copy. A model
+///   with drafting of its own (`mtp`, `dflash`) keeps that, which Lemonade
+///   switches on only while no `--spec-type` is given.
+/// - No vision projector until there's an image to send: it takes a gigabyte
+///   of VRAM and a third of the load. Only for a model known to have one.
+fn server_args(entry: Option<&ModelEntry>, images: bool) -> String {
+    let has = |label: &str| entry.is_some_and(|m| m.labels.iter().any(|l| l == label));
+    let mut args = Vec::new();
+    if !has("mtp") && !has("dflash") {
+        args.push("--spec-type ngram-simple");
+    }
+    if has("vision") && !images {
+        args.push(NO_PROJECTOR);
+    }
+    args.join(" ")
+}
+
+/// The prompt being read ahead, if one is: its stream's cancel handle.
+static PRIMING: parking_lot::Mutex<Option<Arc<Notify>>> = parking_lot::Mutex::new(None);
+
+/// A request has come in: a prompt still being read ahead makes way for it —
+/// for another one to read ahead, when `cancel` is that one's handle. What
+/// was read of it stays in the engine's cache.
+pub fn make_way(cancel: Option<&Arc<Notify>>) {
+    if let Some(earlier) = std::mem::replace(&mut *PRIMING.lock(), cancel.cloned()) {
+        earlier.notify_one();
+    }
+}
+
+/// Get ready for a chat's next send: load its model, sized as the send will
+/// have it, and have it read the prompt (`req`, built as the send's is, with
+/// a stand-in for the message still being typed). The engine keeps what it
+/// has read, so the send only waits for its own message to be. Stops for any
+/// other request (`make_way`), once the model is loaded.
+pub async fn prime(http: reqwest::Client, db: Arc<Database>, cancel: &Notify, mut req: ChatRequest, engine: Arc<Engine>) -> Result<()> {
+    let images = req.prime.is_some_and(|p| p.images);
+    let (client, ctx) =
+        preload(&http, &db, &engine, &req.model, req.params.num_ctx, images).await.map_err(anyhow::Error::msg)?;
+    let _in_use = engine.in_use(&req.model);
+    req.params.num_ctx = Some(ctx);
+    let (base_url, key) = client.openai_base();
+    req.base_url = base_url;
+    req.api_key = Some(key);
+    tokio::select! {
+        biased;
+        _ = cancel.notified() => Ok(()),
+        r = super::openai::prime(&http, &req, super::openai::Dialect::Lemonade) => r,
+    }
 }
 
 // ---------- models ----------
@@ -282,16 +340,26 @@ pub async fn model_details(engine: &Arc<Engine>, model: &str) -> Result<super::M
 }
 
 /// Load `model` ahead of a send (startup preload, typing warm-up), sized
-/// like the send will be. Never downloads llama.cpp: a backend that isn't
-/// there is the send's to install, where the user sees it.
-pub async fn preload(http: &reqwest::Client, db: &Database, engine: &Arc<Engine>, model: &str, num_ctx: Option<u32>) -> Result<(), String> {
+/// like the send will be, and for one with `images` when it will have some.
+/// Never downloads llama.cpp: a backend that isn't there is the send's to
+/// install, where the user sees it. Returns the engine's client and the
+/// context size asked for.
+pub async fn preload(
+    http: &reqwest::Client,
+    db: &Database,
+    engine: &Arc<Engine>,
+    model: &str,
+    num_ctx: Option<u32>,
+    images: bool,
+) -> Result<(Client, u32), String> {
     let client = engine.ensure_ready(Need::BackendIfThere, &Notify::new(), &|_| {}).await?;
     hand_over(http, db, engine, ProviderKind::Builtin).await;
-    let max = model_entry(&client, model).await.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
-    engine
-        .ensure_loaded(&client, model, Some(context_size(num_ctx, max)), false)
-        .await
-        .map_err(|e| describe(&e))
+    let entry = model_entry(&client, model).await;
+    let args = server_args(entry.as_ref(), images);
+    let max = entry.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
+    let ctx = context_size(num_ctx, max);
+    engine.ensure_loaded(&client, model, Some(ctx), false, &args, images).await.map_err(|e| describe(&e))?;
+    Ok((client, ctx))
 }
 
 /// Unload `model` (one that isn't loaded is fine).
@@ -798,6 +866,39 @@ mod tests {
         assert_eq!(context_size(None, None), super::super::ollama::DEFAULT_NUM_CTX);
         assert_eq!(context_size(Some(0), Some(4096)), 4096);
         assert_eq!(context_size(Some(4096), Some(0)), 4096, "an unknown maximum caps nothing");
+    }
+
+    #[test]
+    fn a_model_starts_without_its_projector_until_theres_an_image() {
+        let model = |labels: &[&str]| -> ModelEntry { serde_json::from_value(serde_json::json!({ "id": "m", "labels": labels })).unwrap() };
+        let vision = model(&["vision", "tool-calling"]);
+        assert_eq!(server_args(Some(&vision), false), "--spec-type ngram-simple --no-mmproj");
+        assert_eq!(server_args(Some(&vision), true), "--spec-type ngram-simple");
+        assert_eq!(server_args(Some(&model(&[])), false), "--spec-type ngram-simple");
+        // A model Lemonade gives drafting of its own keeps it.
+        assert_eq!(server_args(Some(&model(&["mtp"])), false), "");
+        assert_eq!(server_args(Some(&model(&["vision", "mtp"])), false), "--no-mmproj");
+        // Not listed: whether it has a projector isn't known.
+        assert_eq!(server_args(None, false), "--spec-type ngram-simple");
+
+        let loaded = |args: &str| -> crate::engine::client::Loaded {
+            serde_json::from_value(serde_json::json!({ "model_name": "m", "recipe_options": { "llamacpp_args": args } })).unwrap()
+        };
+        assert!(loaded("--cors-origins localhost --no-mmproj --parallel 1").without_projector());
+        assert!(!loaded("--cors-origins localhost --parallel 1").without_projector());
+        assert!(!loaded("--no-mmproj-offload").without_projector());
+    }
+
+    #[test]
+    fn a_prompt_read_ahead_makes_way_for_the_next_request() {
+        use futures_util::FutureExt as _;
+        let (first, second) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        make_way(Some(&first));
+        make_way(Some(&second));
+        assert!(first.notified().now_or_never().is_some(), "another chat's prompt replaces it");
+        assert!(second.notified().now_or_never().is_none());
+        make_way(None);
+        assert!(second.notified().now_or_never().is_some(), "a send stops it");
     }
 
     #[test]

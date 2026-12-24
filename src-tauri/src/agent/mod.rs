@@ -34,7 +34,7 @@ use crate::providers::{
 };
 use crate::stream::{CutOff, StreamEvent, StreamRegistry, SubTextTo};
 
-pub(crate) use context::Budget;
+pub(crate) use context::{fit, Budget};
 pub(crate) use delegate::Delegation;
 pub(crate) use history::replay;
 pub use policy::{check_fields, check_ref, screen_skills, Policy, BUILTIN_PREFIX, MAX_ROUNDS_LIMIT};
@@ -298,7 +298,7 @@ fn drive<'a, W: Wire>(
             let last = turn + 1 >= limit;
             // Later rounds carry every tool result so far; keep the history
             // inside the model's window before each one.
-            context::fit(&mut messages, r.budget);
+            fit(&mut messages, r.budget);
             // The last round goes without tools, and a model not told so kept
             // planning its next call — in its thinking — and ended without a
             // word for the user. Said for this round only: the note isn't

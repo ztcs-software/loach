@@ -22,9 +22,10 @@ export interface ProviderModelGroup {
  *
  * Read from `modelsStore`, which lists each connection that's worth asking
  * (`isListable`: Ollama, a key, or a server of the user's own — local ones
- * like llama-server or LM Studio take no key). Refreshes it once the settings
+ * like llama-server or LM Studio take no key). Lists them once the settings
  * and connections load, whenever a connection or key changes, and once more
- * when onboarding finishes. The store's monotonic refresh id drops a
+ * when onboarding finishes, unless that was only just done (`ensureListed`).
+ * The store's monotonic refresh id drops a
  * superseded listing on the floor, so two pickers refreshing at once can't
  * land the older list last.
  *
@@ -43,6 +44,7 @@ export function useProviderModels() {
   const reachable = useModelsStore((s) => s.reachable);
   const loading = useModelsStore((s) => s.loading);
   const refresh = useModelsStore((s) => s.refresh);
+  const ensureListed = useModelsStore((s) => s.ensureListed);
 
   // `onboardingCompleted` is a dependency even though it's not an input to the
   // listing: it's the signal that the world may have changed underneath us.
@@ -52,8 +54,8 @@ export function useProviderModels() {
   // "Start Ollama" for a daemon onboarding had just started.
   useEffect(() => {
     if (!settingsHydrated || !providersHydrated) return;
-    void refresh();
-  }, [settingsHydrated, providersHydrated, refresh, onboardingCompleted, connections, keySet]);
+    ensureListed();
+  }, [settingsHydrated, providersHydrated, ensureListed, onboardingCompleted, connections, keySet]);
 
   const groups = useMemo<ProviderModelGroup[]>(
     () =>

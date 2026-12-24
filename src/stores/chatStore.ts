@@ -25,6 +25,7 @@ import {
   listMessages,
   listSessions,
   sessionMessageCounts,
+  chatPrime,
   makeRequestId,
   markMessagesCompacted,
   modelPreload,
@@ -111,6 +112,7 @@ import {
 import {
   DEFAULT_PARAMS,
   OPENAI_COMPAT_NUM_CTX,
+  BUILTIN_ID,
   type Attachment,
   type ChatLabel,
   type ChatMessageIn,
@@ -1085,8 +1087,12 @@ const TYPING_WARM_INTERVAL_MS = 60_000;
  *  options) the send will carry, so it isn't loaded twice; a model that's
  *  already resident makes this a no-op. Skipped while a reply streams: the
  *  warmed model would wait for it and then evict the one the reply's memory
- *  extraction runs on. */
-export async function warmModelForTyping(sessionId: string): Promise<void> {
+ *  extraction runs on.
+ *
+ *  The built-in engine also reads the chat's prompt meanwhile (`primeChat`).
+ *  `images`: the message will carry some, for which it loads the model with
+ *  its vision part. */
+export async function warmModelForTyping(sessionId: string, images = false): Promise<void> {
   const state = useChatStore.getState();
   if (state.isStreaming) return;
   const session = state.sessions.find((s) => s.id === sessionId);
@@ -1095,7 +1101,16 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   const where = session.provider === "ollama" ? ollamaBaseUrl() : session.provider;
   const sized = () => {
     const { num_ctx, num_gpu, num_thread } = readSessionParams(session);
-    return { num_ctx, num_gpu, num_thread, key: JSON.stringify([where, session.model, num_ctx, num_gpu, num_thread]) };
+    const prompt =
+      session.provider === BUILTIN_ID
+        ? [sessionId, state.messages[sessionId]?.at(-1)?.id, session.system_prompt, session.agent_id, images]
+        : [];
+    return {
+      num_ctx,
+      num_gpu,
+      num_thread,
+      key: JSON.stringify([where, session.model, num_ctx, num_gpu, num_thread, ...prompt]),
+    };
   };
   const recent = (key: string) =>
     lastTypingWarm?.key === key && Date.now() - lastTypingWarm.at < TYPING_WARM_INTERVAL_MS;
@@ -1107,7 +1122,51 @@ export async function warmModelForTyping(sessionId: string): Promise<void> {
   const { num_ctx, num_gpu, num_thread, key } = sized();
   if (recent(key)) return;
   lastTypingWarm = { key, at: Date.now() };
+  // A transcript still loading: only the model can be got ready.
+  if (session.provider === BUILTIN_ID && state.messages[sessionId]) {
+    await primeChat(session, images).catch((e) => logger.warn("couldn't read the prompt ahead", e));
+    return;
+  }
   await modelPreload(session.provider, session.model, num_ctx, num_gpu, num_thread).catch(() => {});
+}
+
+/** Have the built-in engine read a chat's prompt — system prompt, tools and
+ *  history, built as its next send builds them — while the user is still
+ *  writing the message. */
+async function primeChat(session: Session, images: boolean): Promise<void> {
+  const history = useChatStore.getState().messages[session.id] ?? [];
+  const { request } = await buildTaskRequest(session, session.id, history, null, []);
+  // Sent meanwhile: the reply is reading that prompt itself.
+  if (sendingSessions.has(session.id) || useChatStore.getState().isStreaming) return;
+  const last = request.messages[request.messages.length - 1];
+  await chatPrime({
+    ...request,
+    // Some chat templates refuse a conversation with no user message in it.
+    messages: [...request.messages.slice(0, -1), { ...last, content: "…", images: [] }],
+    stream_id: makeRequestId(),
+    session_id: session.id,
+    prime: { images: images || last.images.length > 0 },
+  });
+}
+
+/** The facts each chat's system prompt opened with, by chat and scope. */
+const promptFacts = new Map<string, string[]>();
+
+/** Splits `facts`, what memory holds now, into those for a chat's system
+ *  prompt and those for its latest message. The system prompt keeps the
+ *  facts the chat opened with: memory grows after replies, and a local model
+ *  reads the whole conversation again after any change there. One that was
+ *  corrected or removed since does change it — the old one mustn't stay — and
+ *  so does one with a link: a link in the user's message is one `fetch_page`
+ *  opens without asking. */
+function steadyFacts(key: string, facts: string[]): { opening: string[]; added: string[] } {
+  const opening = promptFacts.get(key);
+  const added = facts.filter((f) => !opening?.includes(f));
+  if (!opening || opening.some((f) => !facts.includes(f)) || added.some((f) => f.includes("://"))) {
+    promptFacts.set(key, facts);
+    return { opening: facts, added: [] };
+  }
+  return { opening, added };
 }
 
 /** What Continue sends after a reply paused at the round limit. */
@@ -1510,12 +1569,13 @@ function withAgentParams(chatParams: string | null, agent: AgentView | null): Ge
  * turn — the function appends the trigger as the trailing user turn so
  * `images` is attached only to that one entry. The trigger's image
  * attachments are scaled here, as the chat's image scaling says.
+ * `triggerContent` is null while there's no message yet (`primeChat`).
  */
 async function buildTaskRequest(
   session: Session,
   sessionId: string,
   history: Message[],
-  triggerContent: string,
+  triggerContent: string | null,
   triggerAttachments: Attachment[],
 ): Promise<{ request: QueueTask["request"]; preToolCalls: ToolCallRecord[]; memory: boolean }> {
   const settings = useSettingsStore.getState();
@@ -1577,15 +1637,18 @@ async function buildTaskRequest(
   // setting for injection as well as writes — an app-wide "off" that kept
   // whispering old facts into every prompt would be a surprise.
   let globalBlock = "";
+  const addedFacts: string[] = [];
   if (settings.global_memory_enabled) {
     try {
       const rows = selectMemoriesForPrompt(
         await useGlobalMemoryStore.getState().ensureLoaded(),
       );
-      if (rows.length > 0) {
+      const { opening, added } = steadyFacts(sessionId, rows.map((m) => m.content));
+      addedFacts.push(...added);
+      if (opening.length > 0) {
         globalBlock = "--- Global memory ---\n";
         globalBlock += "Facts to remember about the user in every chat:\n";
-        for (const m of rows) globalBlock += `- ${m.content}\n`;
+        for (const fact of opening) globalBlock += `- ${fact}\n`;
       }
     } catch (e) {
       logger.warn("Failed to load global memory", e);
@@ -1598,15 +1661,19 @@ async function buildTaskRequest(
     let memoryBlock = "";
     // Same cap as the extractor sees, so every fact in the prompt is one
     // the extractor can still correct or retire.
-    const promptMemories = selectMemoriesForPrompt(ctx.memories);
-    if (promptMemories.length > 0) {
+    const { opening, added } = steadyFacts(
+      `${sessionId}/${session.space_id}`,
+      selectMemoriesForPrompt(ctx.memories).map((m) => m.content),
+    );
+    addedFacts.push(...added);
+    if (opening.length > 0) {
       memoryBlock = "--- Space memory ---\n";
       memoryBlock +=
         "Facts to remember about the user across chats in this space" +
         (globalBlock ? " (these win over global memory when they conflict)" : "") +
         ":\n";
-      for (const m of promptMemories) {
-        memoryBlock += `- ${m.content}\n`;
+      for (const fact of opening) {
+        memoryBlock += `- ${fact}\n`;
       }
     }
     // Space instructions replace the per-chat prompt, but a compaction
@@ -1647,7 +1714,7 @@ async function buildTaskRequest(
   //    `{{USER_NAME}}` or `{{CURRENT_DATE}}` inside one is text, not a
   //    placeholder (templated, a source got rewritten — and one with
   //    `{{CURRENT_…}}` in it also dropped the chat's date line).
-  // 3. The memory blocks last: the extractor rewrites them after replies,
+  // 3. The memory blocks last: a correction rewrites them (`steadyFacts`),
   //    and a local model re-reads everything after a change, so the
   //    sources sit before them and stay in its prompt cache.
   let effectiveSystemPrompt: string | null =
@@ -1694,8 +1761,15 @@ async function buildTaskRequest(
 
   // Retrieved excerpts ride on this turn only: they're picked for this
   // message, and keeping them out of the system prompt leaves its cached
-  // prefix intact from one turn to the next.
-  const chatMessages = chatHistory(history, triggerContent + sources.userBlock, [
+  // prefix intact from one turn to the next. So do the facts learned since
+  // the chat opened.
+  const newFacts =
+    addedFacts.length > 0 && agent?.memory !== false
+      ? withUserName(
+          `\n\n--- Memory ---\nFacts about the user learned since this chat began:\n${addedFacts.map((f) => `- ${f}\n`).join("")}`,
+        )
+      : "";
+  const chatMessages = chatHistory(history, (triggerContent ?? "") + sources.userBlock + newFacts, [
     ...triggerImages,
     ...sources.images,
   ]);
@@ -2848,6 +2922,7 @@ async function sendToSession(
   const cancels = cancelCount(sessionId);
   try {
 
+    // 1. Persist user message.
     let inlinedContent = inlineTextAttachments(rawContent, attachments);
     const attachmentsJson = JSON.stringify(
       attachments.map((a) => ({
@@ -2874,28 +2949,9 @@ async function sendToSession(
     // chip UX the calculator and MCP tools get. Without that, web fetch
     // was the only "tool" that ran silently — no indication in the UI
     // that the user's prompt had been augmented with page content.
-    let fetchOutcomes: FetchOutcome[] = [];
-    {
-      const s = useSettingsStore.getState();
-      if (s.web_fetch_enabled) {
-        const urls = extractUrls(rawContent);
-        if (urls.length > 0) {
-          try {
-            fetchOutcomes = await fetchAll(urls);
-            inlinedContent = inlineFetchedPages(inlinedContent, fetchOutcomes);
-          } catch (e) {
-            // fetchAll itself never throws, but be defensive — a thrown
-            // exception here would eat the whole submit, and we'd rather
-            // send the prompt without the fetched context than not at all.
-            logger.warn("web fetch step failed", e);
-          }
-        }
-      }
-    }
-    const fetchToolRecords =
-      fetchOutcomes.length > 0 ? buildFetchToolRecords(fetchOutcomes) : [];
-
-    // 1. Persist user message.
+    //
+    // The message is saved and shown first: held back until its links had
+    // loaded, a send looked lost for as long as they took.
     const userMsg = await appendMessage({
       session_id: sessionId,
       role: "user",
@@ -2910,6 +2966,35 @@ async function sendToSession(
       sessions: movedUp(s.sessions, userMsg),
       ...(opts?.routineRun ? {} : { lastSentId: userMsg.id }),
     }));
+    let fetchOutcomes: FetchOutcome[] = [];
+    {
+      const s = useSettingsStore.getState();
+      if (s.web_fetch_enabled) {
+        const urls = extractUrls(rawContent);
+        if (urls.length > 0) {
+          try {
+            fetchOutcomes = await fetchAll(urls);
+            inlinedContent = inlineFetchedPages(inlinedContent, fetchOutcomes);
+            await updateMessage({ id: userMsg.id, session_id: sessionId, content: inlinedContent });
+            set((s) => ({
+              messages: {
+                ...s.messages,
+                [sessionId]: (s.messages[sessionId] ?? []).map((m) =>
+                  m.id === userMsg.id ? { ...m, content: inlinedContent } : m,
+                ),
+              },
+            }));
+          } catch (e) {
+            // fetchAll itself never throws, but be defensive — a thrown
+            // exception here would eat the whole submit, and we'd rather
+            // send the prompt without the fetched context than not at all.
+            logger.warn("web fetch step failed", e);
+          }
+        }
+      }
+    }
+    const fetchToolRecords =
+      fetchOutcomes.length > 0 ? buildFetchToolRecords(fetchOutcomes) : [];
 
     // Auto-title from first user message.
     await maybeAutoTitle(get, (p) => set(p), sessionId, rawContent);
@@ -2995,6 +3080,7 @@ function resetForTests() {
   stopSavingReplySoFar();
   replyWrites = Promise.resolve();
   lastTypingWarm = null;
+  promptFacts.clear();
   resetAutoTitleForTests();
   for (const tracked of routineTasks.values()) {
     if (tracked.timer) clearTimeout(tracked.timer);
@@ -3167,9 +3253,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   hydrate: async () => {
     try {
-      const [sessions, folders] = await Promise.all([
+      const [sessions, folders, counts] = await Promise.all([
         listSessions(),
         listFolders(),
+        sessionMessageCounts(),
       ]);
       set({ sessions, folders, loadError: null });
 
@@ -3186,7 +3273,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // chat corpus. Transcripts now load lazily: the landing session via
       // `selectSession` below, every other session on first open or first send
       // (see the guard in `sendUserMessage`).
-      const counts = await sessionMessageCounts();
       const emptySessions: Session[] = await untouched(
         sessions.filter((s) => !s.archived_at && (counts[s.id] ?? 0) === 0),
       );
@@ -3199,8 +3285,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // recently-touched empty chat. If that ORDER BY ever changes,
       // revisit this loop — the "keep most recent" invariant breaks
       // silently otherwise.
-      for (let i = 1; i < emptySessions.length; i++) {
-        await deleteSession(emptySessions[i].id);
+      // Not waited for: the chat below opens without them either way.
+      for (const spare of emptySessions.slice(1)) {
+        void deleteSession(spare.id).catch((e) => logger.warn("couldn't remove an empty chat", e));
       }
       if (emptySessions.length > 1) {
         const remaining = sessions.filter(

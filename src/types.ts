@@ -794,6 +794,10 @@ export interface ChatRequest {
   /** The routine run this turn is: the backend reads the run's approval
    *  rule by it. An id, never the rule itself. */
   routine_run?: string;
+  /** Not a turn but one ahead of time: the built-in engine loads the model
+   *  and reads the prompt, and answers nothing (`chatPrime`). `images`: the
+   *  send will carry some, which aren't sent ahead. */
+  prime?: { images: boolean };
 }
 
 /** A task the user hands a sub-agent: the agent by name, and the task. */

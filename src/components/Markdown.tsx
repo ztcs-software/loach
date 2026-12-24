@@ -1,4 +1,4 @@
-import { Component, memo, useEffect, useId, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { Component, memo, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -692,21 +692,28 @@ export function stableBlocks(prefix: string): string[] {
 // re-parsed per flush; completed blocks render once through the memoised
 // `MarkdownBody`, and the live tail skips syntax highlighting. Both halves
 // render inside ONE prose container so block spacing across the split matches a
-// single document. Once streaming ends, callers swap back to `Markdown`, which
-// re-renders the whole message with highlighting — so the settled view is
-// identical to what it was before this optimisation.
+// single document. Once streaming ends (`settled`) the tail gets its
+// highlighting too and the blocks stay as they are, rather than the whole
+// reply being parsed again — unless one block can refer to another
+// (`refersAcrossBlocks`), which only `Markdown` renders right.
 export const StreamingMarkdown = memo(function StreamingMarkdown({
   content,
   className,
   math: allowMath = false,
-}: MarkdownProps) {
+  settled = false,
+}: MarkdownProps & { settled?: boolean }) {
   // Normalise before splitting, not per-half: `normalizeMath` promotes a
   // single-line `$$…$$` into a three-line block, which moves where the safe
   // split boundaries are.
   const { math, source } = useMathPipeline(content, allowMath);
-  const splitAt = useMemo(() => stableSplit(source), [source]);
+  // Settled, the tail is the last whole block: a list item's last paragraph
+  // on its own would be drawn outside its list.
+  const splitAt = useMemo(
+    () => (settled ? source.length - (stableBlocks(source).at(-1)?.length ?? 0) : stableSplit(source)),
+    [source, settled],
+  );
   const stable = source.slice(0, splitAt);
-  const tail = source.slice(splitAt);
+  const tail = useSteadyTail(source.slice(splitAt), settled);
   // Keyed by position: a completed block keeps its index and its text, so
   // its memoised body skips the re-parse when the prefix grows past it.
   const blocks = useMemo(() => stableBlocks(stable), [stable]);
@@ -719,11 +726,39 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
         </PlainTextOnError>
       ))}
       <PlainTextOnError content={tail}>
-        <MarkdownBody content={tail} highlight={false} math={math} idPrefix={idPrefix} />
+        <MarkdownBody content={tail} highlight={settled} math={math} idPrefix={idPrefix} />
       </PlainTextOnError>
     </div>
   );
 });
+
+/** A growing block longer than this is drawn a few times a second only: a
+ *  long table or list is one block, parsed again whole each time. */
+const LONG_TAIL_CHARS = 4000;
+const LONG_TAIL_MS = 150;
+
+/** `tail` as the live block shows it (see `LONG_TAIL_CHARS`). */
+function useSteadyTail(tail: string, settled: boolean): string {
+  const [shown, setShown] = useState({ text: tail, at: 0 });
+  const behind = tail !== shown.text;
+  const now = Date.now();
+  if (behind && (settled || tail.length < LONG_TAIL_CHARS || !tail.startsWith(shown.text) || now - shown.at >= LONG_TAIL_MS)) {
+    setShown({ text: tail, at: now });
+  }
+  // The last of it, when nothing more comes to draw it.
+  useEffect(() => {
+    if (!behind) return;
+    const timer = setTimeout(() => setShown({ text: tail, at: Date.now() }), LONG_TAIL_MS);
+    return () => clearTimeout(timer);
+  }, [behind, tail]);
+  return shown.text;
+}
+
+/** Whether `content` defines a link or a footnote, which a block other than
+ *  its own may use. */
+export function refersAcrossBlocks(content: string): boolean {
+  return /^ {0,3}(?:> ?)*\[[^\]]+\]:/m.test(content);
+}
 
 // Exposed for unit tests only (`Markdown.test.ts`). These are the security-
 // sensitive pure helpers behind H5 (TeX fallback must never touch code) and

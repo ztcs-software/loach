@@ -1069,9 +1069,20 @@ impl Engine {
     /// Load `model` with `ctx_size` unless it's loaded with it already (or
     /// with the size `lemond` gave the same request before). `any_size`:
     /// a background task (memory extraction, compaction) takes the model as
-    /// it's loaded, whatever its size, rather than reload it. Nothing loads
-    /// while an app lock is unanswered (`security::model_loads_allowed`).
-    pub async fn ensure_loaded(&self, client: &Client, model: &str, ctx_size: Option<u32>, any_size: bool) -> Result<()> {
+    /// it's loaded, whatever its size, rather than reload it. `args`: what
+    /// its `llama-server` starts with (`builtin::server_args`), and `images`:
+    /// whether it's about to be sent one, for which a model loaded without
+    /// its vision projector is loaded again. Nothing loads while an app lock
+    /// is unanswered (`security::model_loads_allowed`).
+    pub async fn ensure_loaded(
+        &self,
+        client: &Client,
+        model: &str,
+        ctx_size: Option<u32>,
+        any_size: bool,
+        args: &str,
+        images: bool,
+    ) -> Result<()> {
         if !crate::security::model_loads_allowed() {
             bail!("Unlock Loach first: nothing is loaded while the app lock is up.");
         }
@@ -1086,12 +1097,12 @@ impl Engine {
                 }
                 (Some(_), None) => false,
             };
-            if fits {
+            if fits && !(images && now.without_projector()) {
                 self.touch(model);
                 return Ok(());
             }
         }
-        client.load(model, ctx_size).await?;
+        client.load(model, ctx_size, args).await?;
         self.touch(model);
         if let Some(want) = ctx_size {
             let have = client.loaded().await.ok().and_then(|l| l.into_iter().find(|l| l.model_name == model)?.ctx_size());

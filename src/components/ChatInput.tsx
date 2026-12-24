@@ -351,6 +351,12 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       if (error) setError(error);
     }
   }, [read, draftKey]);
+  // An image needs the model's vision part, which the built-in engine loads
+  // only then: started as the image comes in, not once it's sent.
+  const hasImage = attachments.some((a) => a.kind === "image");
+  useEffect(() => {
+    if (hasImage && composerSessionId) void warmModelForTyping(composerSessionId, true);
+  }, [hasImage, composerSessionId]);
   const [dragging, setDragging] = useState(false);
   // Guards the menu item while the native dialog is up. The dialog is modal
   // to the window, so a second click can't realistically land — but the
@@ -1473,8 +1479,13 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
-              if (composerSessionId) void warmModelForTyping(composerSessionId);
+              if (composerSessionId) void warmModelForTyping(composerSessionId, hasImage);
               useMcpStore.getState().warmTools();
+            }}
+            // A click in the box, not its focus: opening a chat focuses it,
+            // and looking through old chats would load each one's model.
+            onPointerDown={() => {
+              if (composerSessionId) void warmModelForTyping(composerSessionId, hasImage);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={(e) => {

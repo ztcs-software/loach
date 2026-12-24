@@ -1130,6 +1130,20 @@ pub struct ChatRequest {
     /// never by the renderer.
     #[serde(skip)]
     pub unattended: Option<crate::routines::Unattended>,
+    /// Not a turn but one ahead of time (`builtin::prime`): the chat as its
+    /// next send will have it, for the built-in engine to load the model and
+    /// read the prompt while the user is still typing. Nothing is answered,
+    /// and no tool runs.
+    #[serde(default)]
+    pub prime: Option<Prime>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
+pub struct Prime {
+    /// The send will carry images, which aren't sent ahead: the model needs
+    /// its vision part loaded.
+    #[serde(default)]
+    pub images: bool,
 }
 
 /// Template values for a prompt the backend builds — a sub-agent's — from
