@@ -54,12 +54,13 @@ import { Markdown } from "@/components/Markdown";
 import { AboutDocument, AskBar, SelectionMenu, WriterModelPicker } from "@/components/WriterAsk";
 import { WriterEditor } from "@/components/WriterEditor";
 import { WriterToolbar } from "@/components/WriterToolbar";
+import { dropChatTitle } from "@/lib/autoTitle";
 import { saveCodeToFile } from "@/lib/codeExport";
 import { decodeTextBytes, fileToAttachment, hasReadableText, withoutCutNote } from "@/lib/files";
 import { getDocumentVersion, listDocumentVersions } from "@/lib/tauri";
 import { cn, relativeTime } from "@/lib/utils";
 import { CODE_LANGUAGES, documentName, exportName, languageLabel, MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
-import { askWriter } from "@/lib/writerAi";
+import { askWriter, titleDocument } from "@/lib/writerAi";
 import { languageOfFile } from "@/lib/writerExtensions";
 import { PROOFREAD } from "@/lib/writerPrompts";
 import { useChatStore } from "@/stores/chatStore";
@@ -359,15 +360,42 @@ function count(n: number, one: string): string {
 // An open document
 // ---------------------------------------------------------------------------
 
+/** An open document without a title gets one from the model once its text has
+ *  been left alone this long and there's this much of it; a shorter one when
+ *  the user leaves it. */
+const TITLE_AFTER_MS = 5_000;
+const TITLE_FROM_CHARS = 200;
+
 function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
   const actions = useDocumentActions(doc);
   const view = useRef<EditorView | null>(null);
+  const titleField = useRef<HTMLInputElement>(null);
   const [previewing, setPreviewing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const asking = useWriterStore((s) => s.asking);
   // The page whose scripts may run: another text has them off again.
   const [scriptsFor, setScriptsFor] = useState<string | null>(null);
+
+  // `doc` is a new object after every save.
+  useEffect(() => {
+    if (doc.title.trim() || doc.chars < TITLE_FROM_CHARS) return;
+    const timer = setTimeout(() => {
+      // Not while the user is about to type one.
+      if (document.activeElement !== titleField.current) titleDocument(doc.id);
+    }, TITLE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [doc]);
+  useEffect(
+    () => () => {
+      // Once its editor is really gone: in development React also runs this as
+      // the page opens.
+      setTimeout(() => {
+        if (!openedDocument(doc.id)?.view) titleDocument(doc.id);
+      });
+    },
+    [doc.id],
+  );
 
   const isText = doc.language === TEXT_LANGUAGE;
   const isHtml = doc.language === "html";
@@ -431,7 +459,9 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
           <ChevronLeft />
         </Button>
         <input
+          ref={titleField}
           value={doc.title}
+          onFocus={() => dropChatTitle(doc.id)}
           onChange={(e) => useWriterStore.getState().rename(doc.id, e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;

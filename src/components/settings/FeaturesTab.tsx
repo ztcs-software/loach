@@ -168,13 +168,16 @@ export function FeaturesTab() {
                     <div className="min-w-0">
                       <Label htmlFor="setting-auto-title" className="flex items-center gap-1.5">
                         <PenLine className="h-3.5 w-3.5 text-foreground/60" />
-                        Name chats automatically
+                        Name chats and documents automatically
                       </Label>
                       <p className="mt-1 text-xs text-foreground/50">
                         After a new chat's first reply, the same model gives
                         the chat a short title in a quick background request.
                         Until then it's named after your first message. A
-                        title you set yourself is never replaced.
+                        Writer document without a title gets one from Writer's
+                        model once you pause or leave it; a cloud model names
+                        only documents you've asked it about. A title you set
+                        yourself is never replaced.
                       </p>
                     </div>
                     <Switch id="setting-auto-title"
@@ -183,7 +186,7 @@ export function FeaturesTab() {
                         settings.update("auto_title_enabled", next)
                       }
                       className="shrink-0"
-                      aria-label="Name chats automatically"
+                      aria-label="Name chats and documents automatically"
                     />
                   </div>
                 </div>

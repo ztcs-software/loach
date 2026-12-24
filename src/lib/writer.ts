@@ -55,6 +55,14 @@ export function documentName(doc: Pick<WriterDocumentMeta, "title" | "excerpt" |
   return line.trim().slice(0, 80).toWellFormed() || "Untitled";
 }
 
+/** Whether the first line is a good enough title: a text's main heading, or all
+ *  there is. */
+export function namesItself(text: string, language: string): boolean {
+  const written = text.trim();
+  if (language === TEXT_LANGUAGE && /^#[ \t]+\S/.test(written)) return true;
+  return !written.includes("\n") && written.length <= 80;
+}
+
 /** The name an export suggests: the document's, with its extension. */
 export function exportName(doc: Pick<WriterDocumentMeta, "title" | "excerpt" | "language">): string {
   // Not the characters a file name can't have on Windows.

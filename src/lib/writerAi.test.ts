@@ -42,6 +42,7 @@ vi.stubGlobal("window", globalThis);
 vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
 vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
 
+import { dropChatTitle, resetAutoTitleForTests } from "@/lib/autoTitle";
 import { useArenaStore } from "@/stores/arenaStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useProvidersStore } from "@/stores/providersStore";
@@ -49,7 +50,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { updateDocument } from "@/lib/tauri";
 import { dispatchTo, noteEditorState, openedDocument, saveWriter, useWriterStore } from "@/stores/writerStore";
 import type { ProviderConnection } from "@/types";
-import { askWriter, retryProposal, stopWriter } from "./writerAi";
+import { askWriter, retryProposal, stopWriter, titleDocument } from "./writerAi";
 import { createEditorState } from "./writerExtensions";
 import { PROOFREAD, TEXT_ACTIONS } from "./writerPrompts";
 import { acceptProposals, dropProposals, proposals } from "./writerProposals";
@@ -502,5 +503,86 @@ describe("proofreading", () => {
     await answer(2, "NONE");
     expect(streams).toHaveLength(3);
     expect(list(id)).toMatchObject([{ text: "2." }]);
+  });
+});
+
+describe("a document's title", () => {
+  const LETTER = "Dear Anna,\n\nthank you for the weekend in Gdynia.|^|";
+  const titleOf = (id: string) => useWriterStore.getState().documents.find((d) => d.id === id)?.title;
+
+  beforeEach(() => {
+    resetAutoTitleForTests();
+    useSettingsStore.setState({ writer_model: "model:ollama:m", auto_title_enabled: true });
+  });
+  afterEach(resetAutoTitleForTests);
+
+  it("comes from Writer's model, read from the document's text", async () => {
+    const id = await open(LETTER);
+    titleDocument(id);
+    await settle();
+    expect(streams[0].request).toMatchObject({ provider: "ollama", model: "m", no_tools: true });
+    expect(streams[0].request.messages[0].content).toContain("<document>\nDear Anna,");
+    await answer(0, '"Weekend in Gdynia".');
+    expect(titleOf(id)).toBe("Weekend in Gdynia");
+    await saveWriter();
+    expect(updateDocument).toHaveBeenCalledWith(id, { title: "Weekend in Gdynia" }, undefined);
+    expect(text(id)).toBe(LETTER.replace("|^|", ""));
+  });
+
+  it("isn't asked for when there is one, the text starts with its own, or the setting is off", async () => {
+    const named = await open(LETTER);
+    useWriterStore.getState().rename(named, "To Anna");
+    titleDocument(named);
+    titleDocument(await open("# Gdynia\n\nThank you for the weekend.|^|"));
+    titleDocument(await open("|^|"));
+    useSettingsStore.setState({ auto_title_enabled: false });
+    titleDocument(await open(LETTER));
+    await settle();
+    expect(streams).toHaveLength(0);
+  });
+
+  it("isn't asked of a cloud model that hasn't been sent the document", async () => {
+    useSettingsStore.setState({ writer_model: "model:cloud:m" });
+    const id = await open("Dear Anna,\n\n[[thank you for the weekend in Gdynia.]]");
+    titleDocument(id);
+    await settle();
+    expect(streams).toHaveLength(0);
+
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, "Thanks for Gdynia.");
+    titleDocument(id);
+    await settle();
+    await answer(1, "Weekend in Gdynia");
+    expect(titleOf(id)).toBe("Weekend in Gdynia");
+  });
+
+  it("waits for a request in Writer to end", async () => {
+    const id = await open("Dear Anna,\n\n[[thank you for the weekend in Gdynia.]]");
+    askWriter(id, shorten);
+    await settle();
+    titleDocument(id);
+    await settle();
+    expect(streams).toHaveLength(1);
+    await answer(0, "Thanks for Gdynia.");
+    expect(streams).toHaveLength(2);
+    expect(streams[1].request.messages[0].content).toContain("<document>");
+  });
+
+  it("is the user's when they type one, or are about to, while the model writes", async () => {
+    const id = await open(LETTER);
+    titleDocument(id);
+    await settle();
+    useWriterStore.getState().rename(id, "To Anna");
+    await answer(0, "Weekend in Gdynia");
+    expect(titleOf(id)).toBe("To Anna");
+
+    useWriterStore.getState().rename(id, "");
+    titleDocument(id);
+    await settle();
+    dropChatTitle(id);
+    await settle();
+    expect(streams[1].stopped).toBe(true);
+    expect(titleOf(id)).toBe("");
   });
 });

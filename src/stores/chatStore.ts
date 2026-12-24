@@ -65,6 +65,7 @@ import {
   placeholderTitle,
   queueChatTitle,
   resetAutoTitleForTests,
+  titlePrompt,
   wantsTitle,
   type TitleJob,
 } from "@/lib/autoTitle";
@@ -2127,12 +2128,11 @@ function finishRunning(
       reply?.role === "assistant" && reply.id !== buf.assistantMsgId ? replayableReply(reply.content) : "";
     const replyText = earlier || buf.content;
     return {
-      sessionId: finishedId,
+      id: finishedId,
       provider: running.request.provider,
       model: running.request.model,
       placeholder: title,
-      userText,
-      replyText,
+      prompt: titlePrompt(userText, replyText),
     };
   })();
 
@@ -2229,22 +2229,25 @@ export function modelTakenElsewhere(): boolean {
   return useArenaStore.getState().running || useWriterStore.getState().asking !== null;
 }
 
-/** Title the parked chats and read the parked turns for facts as an Arena
- *  round or a request in Writer ends, unless something else has the model. */
+/** Title the parked chats and documents and read the parked turns for facts:
+ *  as an Arena round or a request in Writer ends, or a document wants a title.
+ *  Not while something else has the model. */
 export function startParkedCalls(): void {
   if (chatRunnerIdle() && !modelTakenElsewhere()) nameAndRemember(useChatStore.getState);
 }
 
-/** Title every parked chat, then extract memories from the parked turns. */
+/** Title every parked chat and document, then extract memories from the parked
+ *  turns. */
 function nameAndRemember(get: Getter) {
   const runnerOptions = runnerOptionsFor(get);
+  const chatOf = (id: string) => get().sessions.find((s) => s.id === id);
   // Titles first: a short call, and one the user sees. A send (or anything
   // else that wants the model) cancels the pass, and then extraction waits
   // for the next idle moment too.
   void nameChats({
     runnerOptions,
-    titleOf: (id) => get().sessions.find((s) => s.id === id)?.title,
-    rename: (id, title) => get().rename(id, title),
+    titleOf: (id) => (chatOf(id) ?? documentOf(id))?.title,
+    rename: async (id, title) => (chatOf(id) ? get().rename(id, title) : useWriterStore.getState().rename(id, title)),
   })
     .then((finished) => (finished ? extractMemories(runnerOptions) : undefined))
     .catch((e) => {
@@ -2252,17 +2255,24 @@ function nameAndRemember(get: Getter) {
     });
 }
 
+/** A document in Writer. */
+function documentOf(id: string) {
+  return useWriterStore.getState().documents.find((d) => d.id === id);
+}
+
 /** Runner options for a background call (a title, a memory extraction) to
  *  `model` on `provider` for a chat: sized the way a send in the chat to that
  *  model would be — the model the reply ran on, which the chat may have
- *  switched from — so the local server keeps the model it loaded. */
+ *  switched from — so the local server keeps the model it loaded. For a
+ *  document, as a request in Writer. */
 function runnerOptionsFor(get: Getter) {
-  return async (sessionId: string, model: string, provider: ProviderId): Promise<RunnerOptions> => {
-    const chat = get().sessions.find((s) => s.id === sessionId);
-    if (!chat) return {};
-    const session: Session = { ...chat, provider, model };
-    await warmModelDefaults(session);
-    const { num_ctx, num_gpu, num_thread } = readSessionParams(session);
+  return async (id: string, model: string, provider: ProviderId): Promise<RunnerOptions> => {
+    const chat = get().sessions.find((s) => s.id === id);
+    if (!chat && !documentOf(id)) return {};
+    await warmModelDefaults({ provider, model });
+    const { num_ctx, num_gpu, num_thread } = chat
+      ? readSessionParams({ ...chat, provider, model })
+      : resolveTurnParams(provider, model, {}, {});
     return { num_ctx, num_gpu, num_thread };
   };
 }

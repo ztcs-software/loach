@@ -34,7 +34,8 @@ const EXCERPT_CHARS: usize = 300;
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Document {
     pub id: String,
-    /// Empty until the user names it; the page then shows its first line.
+    /// Empty until the user or the model names it; the page then shows its
+    /// first line.
     pub title: String,
     pub content: String,
     /// `"markdown"` for text, else the language of a code document.

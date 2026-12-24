@@ -52,6 +52,7 @@ import {
   placeholderTitle,
   queueChatTitle,
   resetAutoTitleForTests,
+  titlePrompt,
   wantsTitle,
   type TitleHost,
 } from "./autoTitle";
@@ -70,12 +71,11 @@ const host: TitleHost = {
 
 function queue(sessionId = "chat-1", provider: ProviderId = "ollama") {
   queueChatTitle({
-    sessionId,
+    id: sessionId,
     provider,
     model: "gemma3n:e4b",
     placeholder: PLACEHOLDER,
-    userText: FIRST,
-    replyText: "Slender loaches glide…",
+    prompt: titlePrompt(FIRST, "Slender loaches glide…"),
   });
 }
 

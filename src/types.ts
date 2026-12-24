@@ -968,8 +968,8 @@ export interface Settings {
   global_memory_enabled: boolean;
   /** When true, a chat still wearing its first message as its title is
    *  named by the model once a reply ends with the model idle — one short
-   *  background request (`src/lib/autoTitle.ts`). A title the user set is
-   *  never replaced. On by default. */
+   *  background request (`src/lib/autoTitle.ts`). So is a document in Writer
+   *  without a title. A title the user set is never replaced. On by default. */
   auto_title_enabled: boolean;
   /** When true, URLs detected in the user's prompt are fetched and their
    *  plain-text content is inlined into the outgoing message. Requires a
@@ -1526,7 +1526,8 @@ export interface StorageStats {
  *  `src-tauri/src/db/documents.rs`. */
 export interface WriterDocument {
   id: string;
-  /** Empty until the user names it: `documentName` gives its first line. */
+  /** Empty until the user or the model names it: `documentName` gives its
+   *  first line. */
   title: string;
   content: string;
   /** `"markdown"` for text, else the language of a code document. */

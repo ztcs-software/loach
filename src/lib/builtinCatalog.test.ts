@@ -44,7 +44,7 @@ describe("fit on the reference machine", () => {
   const tier = (tag: string) => classifyFit(BUILTIN_VARIANTS.find((v) => v.tag === tag)!, host).tier;
 
   it("classifies the catalog sensibly", () => {
-    expect(tier("Qwen3.5-4B-GGUF")).toBe("comfortable");
+    expect(tier("Qwen3.5-4B-MTP-GGUF")).toBe("comfortable");
     expect(tier("Qwen3-0.6B-GGUF")).toBe("comfortable");
     // Dense models past the card spill into RAM; small-active MoE are built to.
     expect(tier("Qwen3.5-27B-GGUF")).toBe("offload");
@@ -55,7 +55,7 @@ describe("fit on the reference machine", () => {
   it("recommends the largest comfortable model, and the smallest on a small machine", () => {
     const pick = recommendVariant(BUILTIN_VARIANTS, host);
     expect(pick && classifyFit(pick, host).tier).toBe("comfortable");
-    expect(pick?.tag).toBe("Qwen3.5-4B-GGUF");
+    expect(pick?.tag).toBe("Qwen3.5-4B-MTP-GGUF");
     const tiny: HostCapacity = { totalRamBytes: 4 * 1024 ** 3, freeDiskBytes: null, vramBytes: null };
     expect(recommendVariant(BUILTIN_VARIANTS, tiny)?.tag).toBe("Qwen3-0.6B-GGUF");
   });

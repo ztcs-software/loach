@@ -43,11 +43,13 @@ export const BUILTIN_CATALOG: BuiltinFamily[] = [
   {
     family: "Qwen 3.5",
     // Reasons by default without a `reasoning` label (like Gemma 4 and
-    // Qwen 3.6): its Thinking switch comes from its chat template.
+    // Qwen 3.6): its Thinking switch comes from its chat template. The 4B is
+    // the MTP build: the same model, which also guesses its next words and
+    // checks them, 16-42% faster at prose and twice as fast at rewrites.
     variants: [
       v("Qwen3.5-0.8B-GGUF", "0.8B", 0.764),
       v("Qwen3.5-2B-GGUF", "2B", 2.01),
-      v("Qwen3.5-4B-GGUF", "4B", 3.58),
+      v("Qwen3.5-4B-MTP-GGUF", "4B", 3.66),
       v("Qwen3.5-9B-GGUF", "9B", 6.88),
       v("Qwen3.5-27B-GGUF", "27B", 18.5),
       v("Qwen3.5-35B-A3B-GGUF", "35B (MoE)", 23.1, { moe: true }),

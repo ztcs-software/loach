@@ -1,12 +1,13 @@
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { cancelChatTitles } from "@/lib/autoTitle";
+import { cancelChatTitles, documentTitlePrompt, queueChatTitle } from "@/lib/autoTitle";
 import { logger } from "@/lib/logger";
 import { cancelMemoryExtraction } from "@/lib/memory";
 import { decodeModelChoice } from "@/lib/modelChoice";
 import { thinkingOff } from "@/lib/oneShot";
 import { formatProviderError } from "@/lib/providerErrors";
 import { makeRequestId, modelPreload, startChatStream } from "@/lib/tauri";
+import { namesItself } from "@/lib/writer";
 import { cleanReply, looksCut, placeEdits, readEdits, withSpacesOf } from "@/lib/writerEdits";
 import {
   editsPrompt,
@@ -56,6 +57,10 @@ import type { ChatRequest, GenerationParams, ProviderId } from "@/types";
 /** What each request was, for Try again. */
 const asks = new Map<string, WriterAsk>();
 
+/** Which connection has been sent which document since Loach started, as
+ *  "connection document". */
+const sent = new Set<string>();
+
 /** The request under way. */
 let running: AbortController | null = null;
 
@@ -84,6 +89,23 @@ export async function warmWriterModel(): Promise<void> {
   await warmModelDefaults({ provider, model });
   const { num_ctx, num_gpu, num_thread } = resolveTurnParams(provider, model, {}, {});
   await modelPreload(provider, model, num_ctx, num_gpu, num_thread).catch(() => {});
+}
+
+/** Have the model give document `id` a title if it needs one, in the
+ *  background and once nothing else wants the model, as a chat gets its own.
+ *  A cloud model names only what it has been sent before: a text the user
+ *  asked nothing about doesn't leave the computer for a title. */
+export function titleDocument(id: string): void {
+  const doc = useWriterStore.getState().documents.find((d) => d.id === id);
+  const text = openedDocument(id)?.state?.sliceDoc(0, 2_000);
+  if (!doc || !text || doc.title.trim() || namesItself(text, doc.language)) return;
+  const { provider, model } = writerModel();
+  if (!model || !useSettingsStore.getState().auto_title_enabled) return;
+  if (!isLocalProvider(provider) && !sent.has(`${provider} ${id}`)) return;
+  if (!queueChatTitle({ id, provider, model, placeholder: doc.title, prompt: documentTitlePrompt(text) })) return;
+  // It goes again after the title.
+  cancelMemoryExtraction();
+  startParkedCalls();
 }
 
 /** Whether a chat or an Arena round is writing with a local model: a second
@@ -255,8 +277,9 @@ async function work(docId: string, id: string): Promise<void> {
       ...resolveTurnParams(provider, model, {}, ask.temperature === undefined ? {} : { temperature: ask.temperature }),
       ...thinkingOff(provider, model),
     };
-    const send: Work["send"] = ({ system, user }, onText) =>
-      stream(
+    const send: Work["send"] = ({ system, user }, onText) => {
+      sent.add(`${provider} ${docId}`);
+      return stream(
         {
           provider,
           model,
@@ -269,6 +292,7 @@ async function work(docId: string, id: string): Promise<void> {
         signal,
         onText,
       );
+    };
     const language = useWriterStore.getState().documents.find((d) => d.id === docId)?.language ?? "text";
     const goOn = (next: string | null) => (current = next);
     const job = { docId, ask, language, params, signal, now, say, send, turn, goOn };

@@ -2938,8 +2938,15 @@ straight into your text: it's shown as a change that you accept or discard.
   changed.
 - Documents are **saved as you type**. The top of the page says **Saved**, or
   **Not saved** with a way to try again.
-- A document is called what its first line says until you give it a title.
-  The list shows the last one written in first, and searches by title. It can
+- A document is called what its first line says until it has a title. Give it
+  one yourself, or the model does: once you pause with a few sentences
+  written, or leave the document. A text that starts with a main heading
+  (`# …`) keeps that as its name. A title you set is never replaced. A
+  model that isn't Ollama's or the built-in engine's names only documents
+  you've asked it about since Loach started, so nothing is sent to a cloud
+  provider just for a title. **Settings → Features → Name chats and documents
+  automatically** turns this off.
+- The list shows the last one written in first, and searches by title. It can
   also rename, duplicate, export and delete a document.
 - **Version history** (`⋯` menu) keeps a copy of the text before every change
   of the model's that you accept, and every 10 minutes while you write. The

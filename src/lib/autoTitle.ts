@@ -14,6 +14,10 @@ import type { ProviderId } from "@/types";
 // same runner options (no reload), no thinking, a small token cap — and the
 // placeholder is swapped for it. Any send cancels the call; the chat is asked
 // again after the next reply.
+//
+// A document in Writer without a title waits in the same line (`titleDocument`
+// in `lib/writerAi`): its placeholder is the empty title, shown as its first
+// line.
 
 /** Longest title kept from the model. */
 const MAX_TITLE_CHARS = 60;
@@ -36,6 +40,10 @@ const TITLE_TIMEOUT_MS = 60_000;
 const TITLE_SYSTEM_PROMPT =
   "You name conversations. Reply with a short title for the conversation below: 2 to 6 words that say what it is about. " +
   "Write it in the same language as the user's message. No quotes, no emoji, no punctuation at the end, nothing but the title.";
+
+const DOCUMENT_SYSTEM_PROMPT =
+  "You name documents. Reply with a short title for the document below: 2 to 6 words that say what it is about. " +
+  "Write it in the same language as the document. No quotes, no emoji, no punctuation at the end, nothing but the title.";
 
 /** The title a chat takes the moment its first message is sent: that
  *  message, cut short. Also how a chat still wearing it is told from one the
@@ -80,48 +88,67 @@ export function cleanTitle(raw: string): string | null {
   return title.length > MAX_TITLE_CHARS ? cutText(title, MAX_TITLE_CHARS).trimEnd() + "…" : title;
 }
 
-/** Turn text as the prompt quotes it, its `<user>`/`<assistant>` tags
- *  defused so a turn can't close its own block. */
+/** Text as the prompt quotes it, its `<user>`, `<assistant>` and `<document>`
+ *  tags defused so it can't close its own block. */
 function quoted(text: string): string {
-  return text.replace(/<(\/?)(user|assistant)>/gi, "‹$1$2›");
+  return text.replace(/<(\/?)(user|assistant|document)>/gi, "‹$1$2›");
+}
+
+interface TitlePrompt {
+  system: string;
+  user: string;
 }
 
 /** The prompt a title is asked for with: the chat's first exchange, clipped
  *  — the start of a reply says what it's about. */
-export function titlePrompt(userText: string, replyText: string): string {
-  return (
-    `<user>\n${quoted(clip(userText, 1000))}\n</user>\n\n` +
-    `<assistant>\n${quoted(clip(replyText, 500))}\n</assistant>\n\n` +
-    "Write the title now, in the language of the user's message: only the title."
-  );
+export function titlePrompt(userText: string, replyText: string): TitlePrompt {
+  return {
+    system: TITLE_SYSTEM_PROMPT,
+    user:
+      `<user>\n${quoted(clip(userText, 1000))}\n</user>\n\n` +
+      `<assistant>\n${quoted(clip(replyText, 500))}\n</assistant>\n\n` +
+      "Write the title now, in the language of the user's message: only the title.",
+  };
 }
 
-/** A chat waiting for its title. */
+/** The same for a document: from its start. */
+export function documentTitlePrompt(text: string): TitlePrompt {
+  return {
+    system: DOCUMENT_SYSTEM_PROMPT,
+    user:
+      `<document>\n${quoted(clip(text, 1500))}\n</document>\n\n` +
+      "Write the title now, in the language of the document: only the title.",
+  };
+}
+
+/** A chat, or a document in Writer, waiting for its title. */
 export interface TitleJob {
-  sessionId: string;
-  /** The connection and model that wrote the reply, still loaded. */
+  /** The chat's id, or the document's. */
+  id: string;
+  /** The connection and model that wrote the reply, still loaded; for a
+   *  document, Writer's. */
   provider: ProviderId;
   model: string;
   /** The title being replaced. Compared again before the swap: a rename
    *  since wins. */
   placeholder: string;
-  userText: string;
-  replyText: string;
+  prompt: TitlePrompt;
 }
 
-/** What naming needs from the chat store, which imports this module. */
+/** What naming needs from the chat store, which imports this module. Each
+ *  takes a chat's id or a document's. */
 export interface TitleHost {
   /** Runner options sized like a send in the chat (see `RunnerOptions`). */
-  runnerOptions: (sessionId: string, model: string, provider: ProviderId) => Promise<RunnerOptions>;
-  /** The chat's title now; `undefined` once it's gone. */
-  titleOf: (sessionId: string) => string | undefined;
-  rename: (sessionId: string, title: string) => Promise<void>;
+  runnerOptions: (id: string, model: string, provider: ProviderId) => Promise<RunnerOptions>;
+  /** Its title now; `undefined` once it's gone. */
+  titleOf: (id: string) => string | undefined;
+  rename: (id: string, title: string) => Promise<void>;
 }
 
-/** Chats waiting for a title, in the order they asked. */
+/** Chats and documents waiting for a title, in the order they asked. */
 const pending = new Map<string, TitleJob>();
 
-/** Tries that gave nothing usable, by chat (`MAX_TRIES`). */
+/** Tries that gave nothing usable, by job id (`MAX_TRIES`). */
 const failures = new Map<string, number>();
 
 /** The job a pass is asking the model about, so `dropChatTitle` reaches it as
@@ -135,11 +162,12 @@ let titleAbort = new AbortController();
  *  another that competes for the model. */
 let pass: Promise<boolean> | null = null;
 
-/** Park a chat until `nameChats` next runs. A newer job for the same chat
- *  replaces the older. */
-export function queueChatTitle(job: TitleJob): void {
-  if ((failures.get(job.sessionId) ?? 0) >= MAX_TRIES) return;
-  pending.set(job.sessionId, job);
+/** Park a chat or a document until `nameChats` next runs. A newer job for the
+ *  same one replaces the older. `false` when it's no longer asked about. */
+export function queueChatTitle(job: TitleJob): boolean {
+  if ((failures.get(job.id) ?? 0) >= MAX_TRIES) return false;
+  pending.set(job.id, job);
+  return true;
 }
 
 /** Stop a title call under way, and the pass it's in: something else wants
@@ -149,16 +177,17 @@ export function cancelChatTitles(): void {
   titleAbort = new AbortController();
 }
 
-/** Forget a chat's title job, one the model is answering included: the words
- *  it quotes are gone from the chat. */
-export function dropChatTitle(sessionId: string): void {
-  pending.delete(sessionId);
-  if (naming?.sessionId !== sessionId) return;
+/** Forget the title job of a chat or a document, one the model is answering
+ *  included: the words it quotes are gone from the chat, or the user is about
+ *  to name the document. */
+export function dropChatTitle(id: string): void {
+  pending.delete(id);
+  if (naming?.id !== id) return;
   naming = null;
   cancelChatTitles();
 }
 
-/** Title every parked chat, one at a time. Resolves `false` when a
+/** Title every parked chat and document, one at a time. Resolves `false` when a
  *  `cancelChatTitles` stopped the pass — the model is wanted elsewhere, so
  *  nothing else should start on it — else `true`. */
 export function nameChats(host: TitleHost): Promise<boolean> {
@@ -175,23 +204,23 @@ async function runPass(host: TitleHost): Promise<boolean> {
     const next = pending.values().next();
     if (next.done) break;
     const job = next.value;
-    pending.delete(job.sessionId);
+    pending.delete(job.id);
     // Switched off since the reply, or renamed (or deleted) meanwhile.
     if (!useSettingsStore.getState().auto_title_enabled) continue;
-    if (host.titleOf(job.sessionId) !== job.placeholder) continue;
+    if (host.titleOf(job.id) !== job.placeholder) continue;
 
     naming = job;
     let raw: string | null;
     try {
       const runner = isLocalProvider(job.provider)
-        ? await host.runnerOptions(job.sessionId, job.model, job.provider)
+        ? await host.runnerOptions(job.id, job.model, job.provider)
         : {};
       raw = await runOneShot(
         {
           provider: job.provider,
           model: job.model,
-          system_prompt: TITLE_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: titlePrompt(job.userText, job.replyText), images: [] }],
+          system_prompt: job.prompt.system,
+          messages: [{ role: "user", content: job.prompt.user, images: [] }],
           params: {
             ...runner,
             max_tokens: oneShotCap(job.provider, 40, 2000),
@@ -203,27 +232,27 @@ async function runPass(host: TitleHost): Promise<boolean> {
         { signal, timeoutMs: TITLE_TIMEOUT_MS, what: "chat title" },
       );
     } catch (e) {
-      logger.warn("couldn't name the chat", e);
+      logger.warn("couldn't name the chat or document", e);
       raw = "";
     }
     if (raw === null) {
       // Cancelled: ask again after the next reply, unless that reply has
       // already parked a newer job for the chat, or this one was dropped.
-      if (naming === job && !pending.has(job.sessionId)) pending.set(job.sessionId, job);
+      if (naming === job && !pending.has(job.id)) pending.set(job.id, job);
       break;
     }
     const title = cleanTitle(raw);
     if (!title) {
-      failures.set(job.sessionId, (failures.get(job.sessionId) ?? 0) + 1);
+      failures.set(job.id, (failures.get(job.id) ?? 0) + 1);
       continue;
     }
     // A rename while the model wrote the title wins; so does a deleted chat,
     // or a dropped job.
-    if (naming !== job || host.titleOf(job.sessionId) !== job.placeholder) continue;
+    if (naming !== job || host.titleOf(job.id) !== job.placeholder) continue;
     try {
-      await host.rename(job.sessionId, title);
+      await host.rename(job.id, title);
     } catch (e) {
-      logger.warn("couldn't save the chat's title", e);
+      logger.warn("couldn't save the title", e);
     }
   }
   return !signal.aborted;
