@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Copy, Download, Eye, PanelRight } from "lucide-react";
+import { Check, Copy, Download, Eye, PanelRight, PenLine } from "lucide-react";
 import {
   useCanvasStore,
   isHtmlLanguage,
@@ -8,6 +8,7 @@ import {
 import { useMarkdownSource } from "./markdownSource";
 import { useToastStore } from "@/stores/toastStore";
 import { saveCodeToFile, defaultFilename } from "@/lib/codeExport";
+import { openInWriter } from "@/lib/openInWriter";
 import { cn } from "@/lib/utils";
 
 interface CodeBlockProps {
@@ -33,7 +34,7 @@ interface CodeBlockProps {
  * Layout: a left gutter of line numbers + the highlighted source.
  *
  *   ┌──────────────────────────────────────────────┐
- *   │ python                       Open · Export · Copy│  ← toolbar
+ *   │ python              Open · Writer · Export · Copy│  ← toolbar
  *   ├─────┬────────────────────────────────────────┤
  *   │  1  │ # comment                              │
  *   │  2  │ print("Hello, world!")                 │
@@ -51,7 +52,8 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
   // The canvas is offered only in a chat's messages, which have a source: it
   // opens beside the chat and nowhere else. In Arena or a Writer preview the
   // button did nothing, and a snippet (or a running HTML preview) opened in
-  // Private Chat would still be on screen after that closes.
+  // Private Chat would still be on screen after that closes. Writer keeps
+  // what it opens, so it's offered in the same places.
   const source = useMarkdownSource();
 
   const lineCount = useMemo(() => {
@@ -83,15 +85,17 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
     void saveCodeToFile(raw, language, defaultFilename(language));
   };
 
+  // This block is the one still streaming — i.e. the last fenced block of a
+  // message that's actively generating.
+  const isStreamingTail =
+    source?.streaming &&
+    source.lastBlockRaw != null &&
+    raw.trimEnd() === source.lastBlockRaw.trimEnd();
+
   const onOpenCanvas = (view: CanvasView = "code") => {
-    // Bind the canvas live only when this block is the one still streaming —
-    // i.e. the last fenced block of a message that's actively generating.
-    // Earlier blocks are already complete, so a static snapshot is correct
-    // (and avoids the canvas jumping to a different, growing block).
-    const isStreamingTail =
-      source?.streaming &&
-      source.lastBlockRaw != null &&
-      raw.trimEnd() === source.lastBlockRaw.trimEnd();
+    // Bind the canvas live only when this block still grows. Earlier blocks
+    // are already complete, so a static snapshot is correct (and avoids the
+    // canvas jumping to a different, growing block).
     if (isStreamingTail && source) {
       openCanvasLive({
         sessionId: source.sessionId,
@@ -115,14 +119,15 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
     >
       <div
         className={cn(
-          "flex items-center justify-between gap-2 px-3 py-1.5",
+          // The buttons wrap where the chat is narrow, as beside the canvas.
+          "flex flex-wrap items-center justify-between gap-x-2 px-3 py-1.5",
           "border-b border-foreground/[0.08] bg-foreground/[0.04]",
         )}
       >
         <span className="text-2xs font-mono uppercase tracking-wider text-muted-foreground">
           {language || "text"}
         </span>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex flex-wrap items-center gap-0.5">
           {source && isHtmlLanguage(language) && (
             <ToolbarButton
               onClick={() => onOpenCanvas("preview")}
@@ -139,6 +144,15 @@ export function CodeBlock({ className, children, raw, language }: CodeBlockProps
               icon={<PanelRight className="h-3 w-3" />}
             >
               Open
+            </ToolbarButton>
+          )}
+          {source && !isStreamingTail && (
+            <ToolbarButton
+              onClick={() => void openInWriter(raw, language)}
+              label="Open in Writer"
+              icon={<PenLine className="h-3 w-3" />}
+            >
+              Writer
             </ToolbarButton>
           )}
           <ToolbarButton

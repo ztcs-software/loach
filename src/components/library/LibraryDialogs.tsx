@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Loader2,
   Pencil,
+  PenLine,
   Plus,
   RefreshCw,
   Trash2,
@@ -29,6 +30,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "@/components/Markdown";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { dialogEnter } from "@/lib/shortcuts";
+import { openInWriter } from "@/lib/openInWriter";
 import { libraryUsage, openExternal } from "@/lib/tauri";
 import { cn, formatBytes, relativeTime } from "@/lib/utils";
 import { safeImageMime } from "@/lib/files";
@@ -861,17 +863,33 @@ export function ItemPreviewDialog() {
               </Button>
             )}
             {item.kind === "text" && (
-              <Button
-                size="sm"
-                className="gap-1.5 rounded-lg"
-                onClick={() => {
-                  close();
-                  openTextEditor(item.id);
-                }}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 rounded-lg"
+                  title="Open a copy in Writer. The text in the Library stays as it is."
+                  disabled={!full}
+                  onClick={() => {
+                    close();
+                    void openInWriter(full!.content, "markdown", item.title);
+                  }}
+                >
+                  <PenLine className="h-3.5 w-3.5" />
+                  Open in Writer
+                </Button>
+                <Button
+                  size="sm"
+                  className="gap-1.5 rounded-lg"
+                  onClick={() => {
+                    close();
+                    openTextEditor(item.id);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </Button>
+              </>
             )}
           </div>
         </footer>

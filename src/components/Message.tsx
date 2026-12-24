@@ -14,6 +14,7 @@ import {
   Loader2,
   MessageCircleQuestion,
   MoreHorizontal,
+  PenLine,
   Pin,
   PinOff,
   Play,
@@ -46,6 +47,7 @@ import type {
 } from "@/types";
 import { cn } from "@/lib/utils";
 import { hasReadableText, safeImageMime, stripInlinedAttachments } from "@/lib/files";
+import { openInWriter } from "@/lib/openInWriter";
 import { loadAttachments, parseAttachments } from "@/lib/messageAttachments";
 import { logger } from "@/lib/logger";
 import { Bookmark, BookmarkPlus } from "lucide-react";
@@ -1465,7 +1467,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                     )}
                   </DropdownMenuItem>
                 )}
-                {/* Nor these two: they'd share or store what has arrived so
+                {/* Nor these three: they'd share or store what has arrived so
                     far, and saving the finished reply later made a second
                     Library item. */}
                 {hasText && (
@@ -1502,6 +1504,17 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                   >
                     <BookmarkPlus className="h-4 w-4 text-foreground/60" />
                     Save to Library
+                  </DropdownMenuItem>
+                )}
+                {hasText && (
+                  <DropdownMenuItem
+                    onSelect={() => void openInWriter(message.content, "markdown")}
+                    disabled={isStreaming}
+                    title={isStreaming ? "Wait for the reply to finish" : undefined}
+                    className="gap-2.5 px-3 py-2 text-foreground/85 focus:text-foreground"
+                  >
+                    <PenLine className="h-4 w-4 text-foreground/60" />
+                    Open in Writer
                   </DropdownMenuItem>
                 )}
                 {/* Not offered for hidden imported rows: they render inside a

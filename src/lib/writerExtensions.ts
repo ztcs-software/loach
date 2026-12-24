@@ -25,6 +25,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import { defaultFilename } from "@/lib/codeExport";
 import { MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
 import { proposalExtensions } from "@/lib/writerProposals";
 import { noteEditorState } from "@/stores/writerStore";
@@ -198,6 +199,13 @@ function modeOf(state: EditorState, language: string, support?: LanguageSupport)
 /** The language of a file by its name, `null` for one CodeMirror doesn't know. */
 export function languageOfFile(name: string): string | null {
   return LanguageDescription.matchFilename(languages, name)?.name.toLowerCase() ?? null;
+}
+
+/** The language a code block names, by the name CodeMirror knows it by. A
+ *  short one it doesn't know ("py") has a file extension that it does. */
+export function languageOfBlock(name: string | null | undefined): string | null {
+  const known = name && LanguageDescription.matchLanguageName(languages, name, false);
+  return known ? known.name.toLowerCase() : languageOfFile(defaultFilename(name));
 }
 
 /** Set `view` up for `language`: at once, and again with its colours when

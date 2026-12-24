@@ -309,8 +309,9 @@ transcript of messages.
   answer in place of the previous reply. That one is deleted once the new
   one has written something or used a tool; a regenerate that fails, or that
   you stop, before then brings it back). **Share** (§2.12) is on every
-  bubble; **Pin this response** (§2.11), **Fork from here** (§2.6) and
-  **Save to Library** (§4) on assistant replies, and **Save attachment to
+  bubble; **Pin this response** (§2.11), **Fork from here** (§2.6),
+  **Save to Library** (§4) and **Open in Writer** (§23.4) on assistant
+  replies, and **Save attachment to
   Library** (**attachments** for several) on user prompts that carry
   readable files — text, PDF, Word, images. A prompt with no text, only
   such attachments, gets just that last item.
@@ -592,9 +593,10 @@ while a dialog such as Settings is open).
   conversation out to a third party — and neither are the built-in tools
   (§9.3): the overlay has nowhere to show a call, its result or a PDF one
   makes. A Private Chat never gets a workspace folder (§9.4) either.
-- **No canvas.** Code blocks keep **Copy** and **Export**, but can't open
-  the code canvas (§11): it belongs to the regular window and would stay
-  on screen after the overlay closes.
+- **No canvas and no Writer.** Code blocks keep **Copy** and **Export**, but
+  can't open the code canvas (§11): it belongs to the regular window and
+  would stay on screen after the overlay closes. Nor can they, or a reply,
+  open in Writer (§23), which would save them.
 - **No backdrop / Esc close.** The overlay can only be dismissed by the
   explicit `X` in its header. The wipe is destructive; we don't want a
   stray click to throw away the conversation.
@@ -913,8 +915,9 @@ before storing it twice.
 - Click an item to **preview** it: the full text (or image), when it was
   added or fetched, and the datasets it's in. The title is renamed in place
   (Enter saves, Esc cancels).
-- Each item's `⋯` menu has **Preview**, **Edit** (texts), **Refresh** and
-  **Open in browser** (links), **New chat**, **New chat in Space**, **Add to
+- Each item's `⋯` menu has **Preview**, **Edit** and **Open in Writer**
+  (texts; Writer gets a copy, §23.4), **Refresh** and **Open in browser**
+  (links), **New chat**, **New chat in Space**, **Add to
   dataset**, **Add to Space** and **Delete**.
 - Tick several items — across tabs, or a whole tab with **Select all** — to
   act on them together: **Add to dataset** (a new or an existing one), **Add
@@ -924,8 +927,9 @@ before storing it twice.
   use the item, directly or through a dataset; it's removed from all of them.
   Deleting a dataset keeps its items.
 - **Save to Library** from elsewhere: a reply's `…` menu saves the reply as a
-  text, a user message's menu saves its attachments, and a file uploaded to
-  a Space can be saved from its `⋯` menu on the Space's **Sources** tab.
+  text, a user message's menu saves its attachments, a file uploaded to
+  a Space can be saved from its `⋯` menu on the Space's **Sources** tab, and
+  a Writer document from its own (§23.4).
   Saving something that's already there just says where it is.
 
 ### 4.3 Using sources in a chat
@@ -2099,6 +2103,9 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
   Code"` on macOS, where PATH doesn't matter. If `code` isn't on your PATH
   (or, on macOS, VS Code isn't installed), the button
   surfaces a short hint on how to add it rather than failing silently.
+- **Writer** — opens the code as a document in Writer (§23), where it can be
+  edited. Code blocks in replies have the same button. Not while the block is
+  still being written.
 - Read-only body with line numbers and syntax highlighting via
   `highlight.js`. Highlighting is language-aware; unknown languages fall
   back to auto-detect.
@@ -2258,7 +2265,8 @@ this?" is answered before you reach for a destructive one:
   their reasoning and tool calls included, with message and chat counts),
   attachments inlined into messages and
   snippets, Spaces (with source counts), the Library (its items and the
-  search index built over them), and **Other** (snippets, snippet
+  search index built over them), Writer's documents (their earlier versions
+  included), and **Other** (snippets, snippet
   variables and saved fill-ins, global memories, MCP servers, settings, and
   each chat's title, instructions and parameters).
 - **Built-in engine models** — the engine's models folder, its size on disk
@@ -2274,7 +2282,8 @@ Below it sit the actions:
   folder, Space, source, memory, Library item and dataset (and which chats
   and Spaces use them), snippet, snippet variable and saved fill-in, MCP
   server, agent (with its Library sources, and which chats and Spaces use
-  it), routine (without its run history, §22.5), and setting, plus
+  it), routine (without its run history, §22.5), Writer document (without
+  its earlier versions, §23.5), and setting, plus
   which skills each chat has loaded and which
   skills you've switched off in **Agents & Skills → Skills**. The skills
   themselves are folders on disk (§9.5) and aren't included.
@@ -2292,7 +2301,8 @@ Below it sit the actions:
   everything in the database — the Library and memories included; a backup
   from before the Library existed leaves it empty — shows a count
   of the chats, messages, Spaces, Library items and datasets, snippets,
-  variables, agents, routines and MCP servers that came in, then reloads. The stored
+  variables, agents, routines, Writer documents and MCP servers that came in,
+  then reloads. The stored
   OpenAI
   key is kept, and so is the current OpenAI base URL while a key is stored,
   so the key never goes to a server a backup names. Stdio MCP servers
@@ -2316,7 +2326,8 @@ Below it sit the actions:
 - **Erase & Reset → Remove my data** — drops chats, folders, Spaces (with
   their sources and memories), the whole Library (texts, files, links and
   datasets), global memories, snippets, snippet variables and saved
-  fill-ins, agents, routines, MCP servers and the skills loaded in each chat, but keeps app
+  fill-ins, agents, routines, Writer's documents and their versions, MCP
+  servers and the skills loaded in each chat, but keeps app
   settings and the stored API keys. Gated on the app-lock credentials,
   and on typing `YES`.
 - **Erase & Reset → Factory reset** — the same wipe + clear all settings +
@@ -2703,8 +2714,8 @@ verification happens before the binary is replaced.
 ## 20. Keyboard reference
 
 Press `Cmd/Ctrl + /` to open an in-app cheat sheet of the nine app-wide
-shortcuts (the first nine below), grouped into Navigation, Chat, Layout,
-Security and Help; the composer and palette keys after them aren't in it.
+shortcuts (the first nine below) and Writer's `Cmd/Ctrl + J`, grouped into
+Navigation, Chat, Writer, Layout, Security and Help; the composer and palette keys after them aren't in it.
 The dialog reads the same table as the shortcut handler, so the keys listed
 there are the keys the app actually listens for (`Cmd/Ctrl + K` is handled
 by the search palette's own listener). The app-wide shortcuts are off
@@ -2750,6 +2761,10 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
   and provider steps).
 - Up / Down inside the search or command palette — move the active entry;
   in the in-chat finder, step through matches.
+- In a Writer document (§23): `Cmd/Ctrl + J` goes to the ask bar, `Cmd/Ctrl +
+  Enter` accepts the change at the cursor or goes to the next one, `Esc`
+  discards it or stops the model, `Cmd/Ctrl + F` finds and replaces, and in
+  code `Cmd/Ctrl + /` comments a line out instead of opening the cheat sheet.
 
 ---
 
@@ -2888,3 +2903,87 @@ had the same one on, without a project folder. The rest come back switched
 off, and Loach lists them, so a backup from somewhere else can't start
 sending prompts by itself and two computers don't both run the same routine.
 Nothing that came due before the import runs.
+
+---
+
+## 23. Writer
+
+A page for writing text or code, with a model that helps when you ask it to.
+Open it from **More → Writer** in the sidebar. What a model writes never goes
+straight into your text: it's shown as a change that you accept or discard.
+
+### 23.1 Documents
+
+- **New document** starts an empty **Text** or **Code** document, or opens a
+  file: text, code, PDF or Word (their text only). The file on disk isn't
+  changed.
+- Documents are **saved as you type**. The top of the page says **Saved**, or
+  **Not saved** with a way to try again.
+- A document is called what its first line says until you give it a title.
+  The list shows the last one written in first, and searches by title. It can
+  also rename, duplicate, export and delete a document.
+- **Version history** (`⋯` menu) keeps a copy of the text before every change
+  of the model's that you accept, and every 10 minutes while you write. The
+  last 50 are kept, and any of them can be restored.
+- A document holds up to **500,000 characters**.
+
+### 23.2 The editor
+
+- **Text** is Markdown, styled as you type: large headings, real bold, dimmed
+  marks. **Code** has highlighting, line numbers and indentation for its
+  language, picked at the bottom right.
+- **Find and replace** with `Cmd/Ctrl + F`, undo and redo, word (or line) and
+  character counts, and the system's spell check in text.
+- **Preview** shows Markdown with its math, or an HTML page in the canvas's
+  sandbox, with its scripts off until you press **Run scripts** (§11).
+
+### 23.3 Asking a model
+
+The model is picked at the top of the page, for all documents. Until you pick
+one, it's the model a new chat starts on.
+
+- **Select text** and a menu offers **Improve**, **Fix spelling & grammar**,
+  **Shorten**, **Expand**, **Tone** and **Translate**, or in code **Fix**,
+  **Simplify** and **Add comments**.
+- **The ask bar** at the bottom (`Cmd/Ctrl + J`) takes your own instruction.
+  Beside it is what it will work on: the **Selection**, **This section** (from
+  the heading above the cursor to the next one), or **At cursor**, where it
+  writes something new. **Continue writing** goes on from the cursor.
+- **Proofread** (`⋯` menu, text only) goes through the whole document for
+  spelling mistakes, a paragraph at a time, while you go on writing.
+- Every result is marked in place, old words struck through and new ones
+  highlighted, with **Accept**, **Discard** and **Try again**. A section or a
+  long selection can get several changes. Each is decided on by itself, or all
+  of them with **Accept all**, which one undo takes back. A change whose place
+  in the text can't be found is listed with its text to copy.
+- **About this document** (`⋯` menu) is a note sent with every request, such as
+  "for new customers, friendly, British English".
+
+A small model can miss a place when it's asked to change something everywhere,
+such as a name. Find and replace doesn't.
+
+The model gets the document (or only the section or paragraph it works on),
+the instruction and the note. It doesn't get your custom instructions,
+memories, agents, tones or Library, and it has no tools. With a model that
+runs elsewhere, that text goes to its provider, as a chat's does. One request
+runs at a time. With a model on this computer it waits for a chat's reply or an
+Arena round to finish, and routines wait for it.
+
+### 23.4 Moving text in and out
+
+- **Open in Writer** is in a reply's `…` menu, on its code blocks, in the code
+  canvas (§11) and on a Library text. It makes a new document. The original
+  stays as it was, and the two aren't linked. Private Chat (§2.8) doesn't have
+  it.
+- **Discuss in chat** (`⋯` menu) starts a new chat with the document attached,
+  as it is now. As with any attached file, only the first 200,000 characters
+  go in.
+- **Save to Library** (`⋯` menu) puts a copy in the Library: text under
+  **Texts**, code under **Files**. One longer than 200,000 characters is cut,
+  and Loach says so. Saving again after a change adds a second copy.
+- **Copy text** and **Export…** take the text elsewhere.
+
+### 23.5 Backups
+
+Exports carry the documents and their notes, not their earlier versions (§14).
+Both erases remove all of it. Each profile has its own documents.

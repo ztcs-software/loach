@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isolateHistory } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
 import {
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -19,6 +20,7 @@ import {
   Plus,
   Search,
   SpellCheck,
+  SquarePen,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,7 +61,10 @@ import { CODE_LANGUAGES, documentName, exportName, languageLabel, MAX_DOCUMENT_C
 import { askWriter } from "@/lib/writerAi";
 import { languageOfFile } from "@/lib/writerExtensions";
 import { PROOFREAD } from "@/lib/writerPrompts";
+import { useChatStore } from "@/stores/chatStore";
+import { useLibraryStore } from "@/stores/libraryStore";
 import { useToastStore } from "@/stores/toastStore";
+import { useUIStore } from "@/stores/uiStore";
 import { documentContents, openedDocument, saveWriter, useWriterStore } from "@/stores/writerStore";
 import type { WriterDocumentMeta, WriterVersion } from "@/types";
 
@@ -377,6 +382,40 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
     }
   };
 
+  /** Attach the document, as it is now, to a new chat. */
+  const discuss = async () => {
+    try {
+      const { text } = await documentContents(doc.id);
+      // As a file dropped there: a long one is cut the same way, and says so.
+      const attachment = await fileToAttachment(new File([text], exportName(doc), { type: "text/plain" }));
+      useUIStore.getState().setSidebarTab("chats");
+      await useChatStore.getState().newSession({ spaceId: null });
+      useUIStore.getState().primeComposer("", [attachment]);
+    } catch (e) {
+      toastError("Couldn't start the chat", e);
+    }
+  };
+
+  /** Code goes in as a file: a text is shown as Markdown there. */
+  const saveToLibrary = async () => {
+    const { text } = await documentContents(doc.id);
+    const item = await useLibraryStore.getState().saveToLibrary({
+      kind: isText ? "text" : "file",
+      title: isText ? documentName(doc) : exportName(doc),
+      mime: isText ? "text/markdown" : "text/plain",
+      media: "text",
+      content: text,
+      size: new TextEncoder().encode(text).length,
+    });
+    if (item?.truncated) {
+      useToastStore.getState().push({
+        kind: "info",
+        title: "Only the start was saved to Library",
+        body: "The document is longer than the 200,000 characters it holds of one text.",
+      });
+    }
+  };
+
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 px-3">
@@ -438,6 +477,12 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
           )}
           <DropdownMenuItem onSelect={() => setVersionsOpen(true)}>
             <History className="h-4 w-4" /> Version history
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={doc.chars === 0} onSelect={() => void discuss()}>
+            <SquarePen className="h-4 w-4" /> Discuss in chat
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={doc.chars === 0} onSelect={() => void saveToLibrary()}>
+            <BookmarkPlus className="h-4 w-4" /> Save to Library
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void copy()}>
             <Copy className="h-4 w-4" /> Copy text

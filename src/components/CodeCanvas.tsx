@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Download, RotateCw, X } from "lucide-react";
+import { Check, Copy, Download, PenLine, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CodeView } from "./CodeView";
@@ -15,6 +15,7 @@ import { useChatStore } from "@/stores/chatStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import { codeBlocks } from "@/lib/codeBlocks";
+import { openInWriter } from "@/lib/openInWriter";
 import { openInVscode } from "@/lib/tauri";
 import { saveCodeToFile, defaultFilename } from "@/lib/codeExport";
 import { cn } from "@/lib/utils";
@@ -206,6 +207,9 @@ export function CodeCanvas() {
     setWidth(clamp(shownWidth + delta));
   };
 
+  // Too narrow for the buttons' names beside the heading.
+  const iconsOnly = shownWidth < 500;
+
   return (
     <aside
       style={{ width: shownWidth, minWidth: CANVAS_MIN_WIDTH }}
@@ -267,7 +271,17 @@ export function CodeCanvas() {
             className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
             title="Open in VS Code"
           >
-            <VsCodeIcon className="h-3.5 w-3.5" /> VS Code
+            <VsCodeIcon className="h-3.5 w-3.5" /> {!iconsOnly && "VS Code"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void openInWriter(displayCode, displayLanguage, name ?? undefined)}
+            disabled={bindingStreaming}
+            className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+            title="Open in Writer"
+          >
+            <PenLine className="h-3.5 w-3.5" /> {!iconsOnly && "Writer"}
           </Button>
           <Button
             variant="ghost"
@@ -278,11 +292,11 @@ export function CodeCanvas() {
           >
             {copied ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
+                <Check className="h-3.5 w-3.5 text-emerald-400" /> {!iconsOnly && "Copied"}
               </>
             ) : (
               <>
-                <Copy className="h-3.5 w-3.5" /> Copy
+                <Copy className="h-3.5 w-3.5" /> {!iconsOnly && "Copy"}
               </>
             )}
           </Button>
@@ -293,7 +307,7 @@ export function CodeCanvas() {
             className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
             title={`Export to ${defaultFilename(displayLanguage)}`}
           >
-            <Download className="h-3.5 w-3.5" /> Export
+            <Download className="h-3.5 w-3.5" /> {!iconsOnly && "Export"}
           </Button>
         </div>
       </header>

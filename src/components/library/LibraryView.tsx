@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   NotebookPen,
   Pencil,
+  PenLine,
   Plus,
   RefreshCw,
   SquarePen,
@@ -46,6 +47,7 @@ import {
 import { useConfirm } from "@/components/ConfirmDialog";
 import { SpaceSubmenu } from "@/components/ChatSpaceMenu";
 import { formatTokens } from "@/lib/contextUsage";
+import { openInWriter } from "@/lib/openInWriter";
 import { openExternal } from "@/lib/tauri";
 import { cn, formatBytes, relativeTime } from "@/lib/utils";
 import { useChatStore } from "@/stores/chatStore";
@@ -917,6 +919,7 @@ function ItemMenu({ item }: { item: LibraryItemMeta }) {
   const openPreview = useLibraryStore((s) => s.openPreview);
   const openTextEditor = useLibraryStore((s) => s.openTextEditor);
   const refreshLink = useLibraryStore((s) => s.refreshLink);
+  const getContents = useLibraryStore((s) => s.getContents);
   const deleteItems = useDeleteLibraryItems();
   return (
     <DropdownMenu>
@@ -937,6 +940,18 @@ function ItemMenu({ item }: { item: LibraryItemMeta }) {
         {item.kind === "text" && (
           <DropdownMenuItem onSelect={() => openTextEditor(item.id)}>
             <Pencil className="h-4 w-4" /> Edit
+          </DropdownMenuItem>
+        )}
+        {item.kind === "text" && (
+          <DropdownMenuItem
+            onSelect={() =>
+              notifyOnFail(
+                getContents([item.id]).then(([full]) => openInWriter(full.content, "markdown", full.title)),
+                "open it in Writer",
+              )
+            }
+          >
+            <PenLine className="h-4 w-4" /> Open in Writer
           </DropdownMenuItem>
         )}
         {item.kind === "link" && (
