@@ -16,6 +16,9 @@ export interface WriterAsk {
   temperature?: number;
   /** A much shorter result is what was asked for. */
   shortens?: boolean;
+  /** How it's done on a long selection, if not as changes to parts of it:
+   *  every line of it changes, or it's proofread. */
+  long?: "rewrite" | "proofread";
 }
 
 export interface WriterAction extends WriterAsk {
@@ -26,25 +29,28 @@ export const TEXT_ACTIONS: readonly WriterAction[] = [
   {
     label: "Improve",
     instruction: "Improve the writing: make it clear and easy to read. Keep the meaning, the tone and about the same length.",
+    long: "rewrite",
   },
   {
     label: "Fix spelling & grammar",
     instruction: "Fix the spelling, grammar and punctuation mistakes. Change nothing else.",
     // Small models leave more of the correct words alone at a low one.
     temperature: 0.2,
+    long: "proofread",
   },
-  { label: "Shorten", instruction: "Make it about half as long. Keep what matters most.", shortens: true },
+  { label: "Shorten", instruction: "Make it about half as long. Keep what matters most.", shortens: true, long: "rewrite" },
   {
     label: "Expand",
     instruction: "Make it longer: explain more and add detail that fits the rest of the document. Don't make up facts, names or numbers.",
+    long: "rewrite",
   },
 ];
 
 export const TONES: readonly WriterAction[] = [
-  { label: "Professional", instruction: "Rewrite it in a professional tone. Keep the meaning." },
-  { label: "Friendly", instruction: "Rewrite it in a warm, friendly tone. Keep the meaning." },
-  { label: "Confident", instruction: "Rewrite it in a confident, direct tone. Keep the meaning." },
-  { label: "Plain", instruction: "Rewrite it in plain, simple words. Keep the meaning." },
+  { label: "Professional", instruction: "Rewrite it in a professional tone. Keep the meaning.", long: "rewrite" },
+  { label: "Friendly", instruction: "Rewrite it in a warm, friendly tone. Keep the meaning.", long: "rewrite" },
+  { label: "Confident", instruction: "Rewrite it in a confident, direct tone. Keep the meaning.", long: "rewrite" },
+  { label: "Plain", instruction: "Rewrite it in plain, simple words. Keep the meaning.", long: "rewrite" },
 ];
 
 export const TRANSLATIONS: readonly WriterAction[] = [
@@ -58,13 +64,21 @@ export const TRANSLATIONS: readonly WriterAction[] = [
   "Portuguese",
   "Spanish",
   "Ukrainian",
-].map((label) => ({ label, instruction: `Translate it into ${label}. Keep the Markdown.` }));
+].map((label) => ({ label, instruction: `Translate it into ${label}. Keep the Markdown.`, long: "rewrite" }));
 
 export const CODE_ACTIONS: readonly WriterAction[] = [
   { label: "Fix", instruction: "Fix the bugs in this code. Leave what already works as it is." },
   { label: "Simplify", instruction: "Simplify this code. It must still do exactly the same." },
   { label: "Add comments", instruction: "Add short comments that explain what isn't obvious. Don't change the code itself." },
 ];
+
+/** What proofreading a longer text asks for, a paragraph at a time. Told to
+ *  look at the grammar or the punctuation, small models change the style of
+ *  most paragraphs too. */
+export const PROOFREAD: WriterAsk = {
+  instruction: "Fix the spelling mistakes and words in the wrong form. Change nothing else.",
+  temperature: 0.2,
+};
 
 /** What Continue asks for. */
 export function continueAsk(language: string): WriterAsk {
@@ -91,6 +105,74 @@ export function passageOf(doc: string, from: number, to: number): Passage {
   if (from === to) return { from: to, to };
   const line = from && doc.lastIndexOf("\n", from - 1) + 1;
   return { from: doc.slice(line, from).trim() ? from : line, to };
+}
+
+/** Longest text without a heading that counts as one section, in characters:
+ *  about 500 words. */
+const MAX_PLAIN_SECTION = 3_500;
+
+/** The section of a text that `pos` is in: from the heading above it to the
+ *  next one. `null` when there's nothing under that heading yet, and in a long
+ *  text without headings. */
+export function sectionOf(doc: string, pos: number): Passage | null {
+  let from = 0;
+  let to = doc.length;
+  let titled = false;
+  let fence = "";
+  for (const m of doc.matchAll(/^ {0,3}(?:(`{3,}|~{3,})([^`\n]*)|#{1,6}(?:[ \t].*)?)$/gm)) {
+    // A `#` in a block of code is no heading.
+    if (m[1]) {
+      if (!fence) fence = m[1];
+      else if (m[1].startsWith(fence) && !m[2].trim()) fence = "";
+    } else if (!fence) {
+      if (m.index > pos) {
+        to = m.index;
+        break;
+      }
+      from = m.index;
+      titled = true;
+    }
+  }
+  const section = passageOf(doc, from, to);
+  const body = titled ? doc.slice(section.from, section.to).replace(/^.*\n?/, "") : doc.slice(section.from, section.to);
+  if (!body.trim() || (!titled && body.length > MAX_PLAIN_SECTION)) return null;
+  return section;
+}
+
+/** From how many characters a list or a table is proofread in parts. */
+const LONG_PARAGRAPH = 800;
+
+/** The first paragraph in `from`–`end` of a text: with the heading above it,
+ *  or some of the items of a long list or table. Blocks of code are left out. */
+export function nextParagraph(doc: string, from: number, end: number): Passage | null {
+  let start = -1;
+  let last = from;
+  let begun = false;
+  let fence = "";
+  const found = () => (start >= 0 && /\p{L}/u.test(doc.slice(start, last)) ? passageOf(doc, start, last) : null);
+  for (let at = from; at < end; ) {
+    const newline = doc.indexOf("\n", at);
+    const stop = newline < 0 || newline > end ? end : newline;
+    const line = doc.slice(at, stop);
+    const mark = /^\s*(`{3,}|~{3,})([^`]*)$/.exec(line);
+    const heading = /^ {0,3}#{1,6}(\s|$)/.test(line);
+    const item = /^\s*([-*+]|\d+[.)]|\|)/.test(line);
+    if (mark || fence || (begun && (!line.trim() || heading || (item && stop - start > LONG_PARAGRAPH)))) {
+      const passage = found();
+      if (passage) return passage;
+      start = -1;
+      begun = false;
+    }
+    if (mark && !fence) fence = mark[1];
+    else if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = "";
+    else if (!fence && line.trim()) {
+      if (start < 0) start = at;
+      last = stop;
+      begun ||= !heading;
+    }
+    at = stop + 1;
+  }
+  return found();
 }
 
 /** The indentation every line of `text` starts with. Blank ones don't count. */
@@ -130,6 +212,68 @@ export interface WriterPrompt {
   partial: boolean;
 }
 
+/** `system` with what a model should know about the document. */
+function withNotes(system: string, language: string, about: string): string {
+  return [
+    system,
+    language === TEXT_LANGUAGE || language === "text" ? "" : `The document is ${languageLabel(language)} code.`,
+    about.trim() && `What its author says about the document:\n${about.trim()}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * The request for changes to parts of `text`, a section or a long selection,
+ * as blocks `readEdits` reads. Asked to write a long text again, a small model
+ * often answers with only the paragraph it changed. `null` as for
+ * `writerPrompt`.
+ */
+export function editsPrompt(p: { text: string; language: string; about: string; ask: WriterAsk; context: number }): {
+  system: string;
+  user: string;
+} | null {
+  const system = withNotes(
+    "You edit the user's document. Reply with edits and nothing else. Make one edit for each place that changes; " +
+      `never put two separate passages in one edit. Each edit has this exact form:
+<<<<<<< FIND
+one passage copied exactly from the document
+=======
+the new text
+>>>>>>> END`,
+    p.language,
+    p.about,
+  );
+  const user = `<document>\n${p.text}\n</document>\n\nInstruction: ${p.ask.instruction.trim()}`;
+  // Room for changing most of it.
+  return estimateTokens(system + user) + estimateTokens(p.text) > p.context * 0.8 ? null : { system, user };
+}
+
+/** What a model answers about a paragraph without mistakes. */
+const NO_MISTAKES = "NONE";
+
+export function saysNoMistakes(reply: string): boolean {
+  return reply.replace(/[^\p{L}]/gu, "").toUpperCase() === NO_MISTAKES;
+}
+
+/** The request to proofread one paragraph. It goes without the document:
+ *  there's one for every paragraph of it. */
+export function proofreadPrompt(p: { text: string; about: string }): { system: string; user: string; marker: string } {
+  const marker = markerFor(p.text, "selection");
+  return {
+    marker,
+    system: withNotes(
+      `You are the writing assistant inside a text editor. You get a passage of a document in <${marker}> tags, and an instruction. ` +
+        `Reply with the new text for that passage only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tags. ` +
+        "Keep the passage's language, Markdown and indentation. Copy every part the instruction doesn't concern exactly as it is. " +
+        `If nothing in the passage needs to change, reply with ${NO_MISTAKES}.`,
+      TEXT_LANGUAGE,
+      p.about,
+    ),
+    user: `<${marker}>${withoutIndent(p.text, sharedIndent(p.text))}</${marker}>\n\nInstruction: ${PROOFREAD.instruction}`,
+  };
+}
+
 /** Least room kept for what's written at the cursor, in tokens. */
 const INSERT_ROOM = 1_000;
 
@@ -151,7 +295,7 @@ export function writerPrompt(p: {
   const inserts = passage.from === passage.to;
   const text = doc.slice(passage.from, passage.to);
   const marker = markerFor(doc, inserts ? "cursor" : "selection");
-  const system = [
+  const system = withNotes(
     inserts
       ? `You are the writing assistant inside a text editor. You get a document with the cursor marked by <${marker}>, and an instruction. ` +
         `Reply with the text to insert at the cursor only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tag. ` +
@@ -159,11 +303,9 @@ export function writerPrompt(p: {
       : `You are the writing assistant inside a text editor. You get a document, one passage of it in <${marker}> tags, and an instruction. ` +
         `Reply with the new text for that passage only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tags. ` +
         "Keep the passage's language, Markdown and indentation unless the instruction says otherwise.",
-    language === TEXT_LANGUAGE || language === "text" ? "" : `The document is ${languageLabel(language)} code.`,
-    p.about.trim() && `What its author says about the document:\n${p.about.trim()}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+    language,
+    p.about,
+  );
   const cursor = inserts ? `<${marker}>` : text;
   const passageAlone = inserts ? "" : `\n\n<${marker}>${withoutIndent(text, sharedIndent(text))}</${marker}>`;
   const rest = `${passageAlone}\n\nInstruction: ${ask.instruction.trim()}`;

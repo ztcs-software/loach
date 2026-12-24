@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SpellCheck,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,9 @@ import { decodeTextBytes, fileToAttachment, hasReadableText, withoutCutNote } fr
 import { getDocumentVersion, listDocumentVersions } from "@/lib/tauri";
 import { cn, relativeTime } from "@/lib/utils";
 import { CODE_LANGUAGES, documentName, exportName, languageLabel, MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
+import { askWriter } from "@/lib/writerAi";
 import { languageOfFile } from "@/lib/writerExtensions";
+import { PROOFREAD } from "@/lib/writerPrompts";
 import { useToastStore } from "@/stores/toastStore";
 import { documentContents, openedDocument, saveWriter, useWriterStore } from "@/stores/writerStore";
 import type { WriterDocumentMeta, WriterVersion } from "@/types";
@@ -356,6 +359,7 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
   const [previewing, setPreviewing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const asking = useWriterStore((s) => s.asking);
   // The page whose scripts may run: another text has them off again.
   const [scriptsFor, setScriptsFor] = useState<string | null>(null);
 
@@ -421,6 +425,17 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
           <DropdownMenuItem onSelect={() => setAboutOpen(true)}>
             <Info className="h-4 w-4" /> About this document
           </DropdownMenuItem>
+          {isText && (
+            <DropdownMenuItem
+              disabled={!!asking}
+              onSelect={() => {
+                setPreviewing(false);
+                askWriter(doc.id, PROOFREAD, "document");
+              }}
+            >
+              <SpellCheck className="h-4 w-4" /> Proofread
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={() => setVersionsOpen(true)}>
             <History className="h-4 w-4" /> Version history
           </DropdownMenuItem>

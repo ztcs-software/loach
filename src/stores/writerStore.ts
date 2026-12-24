@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { createDocument, deleteDocument, getDocument, listDocuments, updateDocument } from "@/lib/tauri";
 import { logger } from "@/lib/logger";
 import { documentName } from "@/lib/writer";
+import type { Proposal, Unplaced } from "@/lib/writerProposals";
 import type { WriterDocumentMeta, WriterDocumentPatch } from "@/types";
 import { useToastStore } from "./toastStore";
 
@@ -57,6 +58,10 @@ export type WriterSaveState = "saved" | "saving" | "failed";
  *  the selection is in a passage that waits for the user's decision. */
 export type WriterTarget = "selection" | "cursor" | "taken";
 
+/** Whether a request can work on the section the cursor is in: there may be
+ *  none, or it may have changes the user hasn't decided on. */
+export type WriterSection = "none" | "free" | "taken";
+
 interface WriterState {
   /** The last one written in first. */
   documents: WriterDocumentMeta[];
@@ -68,6 +73,13 @@ interface WriterState {
    *  that comes with the editor, and chats have to know. */
   asking: string | null;
   target: WriterTarget;
+  section: WriterSection;
+  /** What a model proposes in the document on the page, and the changes no
+   *  place was found for. */
+  proposals: readonly Proposal[];
+  unplaced: readonly Unplaced[];
+  /** The proposal the cursor is at. */
+  proposalHere: string | null;
   /** Where the editor shows the selection's menu, while it does. */
   menuHost: HTMLElement | null;
   load: () => Promise<void>;
@@ -236,6 +248,10 @@ export const useWriterStore = create<WriterState>((set) => ({
   saveState: "saved",
   asking: null,
   target: "cursor",
+  section: "none",
+  proposals: [],
+  unplaced: [],
+  proposalHere: null,
   menuHost: null,
 
   load: async () => {

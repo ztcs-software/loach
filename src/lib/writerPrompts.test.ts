@@ -3,8 +3,8 @@
 // or Python moved to the margin.
 
 import { describe, expect, it } from "vitest";
-import { cleanReply, looksCut, wordChanges } from "./writerEdits";
-import { passageOf, writerPrompt, type Passage } from "./writerPrompts";
+import { cleanReply, looksCut, placeEdits, readEdits, withSpacesOf, wordChanges } from "./writerEdits";
+import { editsPrompt, nextParagraph, passageOf, saysNoMistakes, sectionOf, writerPrompt, type Passage } from "./writerPrompts";
 
 /** A document with its passage in `[[ ]]`, or its cursor at `|^|`. */
 function at(marked: string): { doc: string; passage: Passage } {
@@ -201,5 +201,179 @@ describe("wordChanges", () => {
     const old = "Our team tried three setups last month.";
     const text = "Nasz zespół wypróbował trzy konfiguracje w zeszłym miesiącu.";
     expect(wordChanges(old, text)).toEqual([{ from: 0, to: old.length, insert: text }]);
+  });
+});
+
+describe("the section the cursor is in", () => {
+  /** The section at `|` in `marked`. */
+  const at = (marked: string) => {
+    const pos = marked.indexOf("|");
+    const doc = marked.replace("|", "");
+    const s = sectionOf(doc, pos);
+    return s && doc.slice(s.from, s.to);
+  };
+
+  it("goes from the heading above the cursor to the next one", () => {
+    expect(at("Intro.\n\n# One\n\nFi|rst.\n\n## Two\n\nSecond.\n")).toBe("# One\n\nFirst.");
+    expect(at("Intro.\n\n# One\n\nFirst.\n\n|## Two\n\nSecond.\n")).toBe("## Two\n\nSecond.");
+    expect(at("In|tro.\n\n# One\n\nFirst.\n")).toBe("Intro.");
+  });
+
+  it("doesn't take a comment in a block of code for a heading", () => {
+    const doc = "# Setup\n\n```sh\n# Install\nnpm i\n```\n\nThen |start.\n\n# Next\n\nMore.";
+    expect(at(doc)).toBe("# Setup\n\n```sh\n# Install\nnpm i\n```\n\nThen start.");
+  });
+
+  it("is a whole short text without headings, but not a long one", () => {
+    expect(at("One.\n\nT|wo.\n")).toBe("One.\n\nTwo.");
+    expect(at(`|${"Some words in a line.\n\n".repeat(300)}`)).toBeNull();
+  });
+
+  it("is none where there's nothing to change yet", () => {
+    expect(at("|")).toBeNull();
+    expect(at("# One\n\nFirst.\n\n## Two\n\n|")).toBeNull();
+  });
+});
+
+describe("the paragraphs that are proofread", () => {
+  const all = (doc: string, from = 0, to = doc.length) => {
+    const out: string[] = [];
+    for (let at = from, p; (p = nextParagraph(doc, at, to)); at = p.to) out.push(doc.slice(p.from, p.to));
+    return out;
+  };
+
+  it("go one at a time, a heading with the one under it", () => {
+    expect(all("# Title\n\nOne.\nStill one.\n\nTwo.\n## Next\nThree.\n")).toEqual([
+      "# Title\n\nOne.\nStill one.",
+      "Two.",
+      "## Next\nThree.",
+    ]);
+  });
+
+  it("leave out code and lines without words", () => {
+    expect(all("One.\n\n---\n\n```js\nconst teh = 1;\n\nteh();\n```\n\nTwo.\n")).toEqual(["One.", "Two."]);
+  });
+
+  it("are the items of a long list, never half of one", () => {
+    const item = `- ${"some words ".repeat(20).trim()}\n  that go on here`;
+    const parts = all(Array(8).fill(item).join("\n"));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join("\n")).toBe(Array(8).fill(item).join("\n"));
+    for (const p of parts) expect(p.startsWith("- ") && p.endsWith("go on here")).toBe(true);
+  });
+
+  it("stay within the part asked for", () => {
+    const doc = "One.\n\nTwo and more.\n\nThree.";
+    expect(all(doc, doc.indexOf("Two"), doc.indexOf(" and"))).toEqual(["Two"]);
+  });
+});
+
+describe("changes to parts of a longer text", () => {
+  const block = (find: string, text: string) => `<<<<<<< FIND\n${find}\n=======\n${text}\n>>>>>>> END`;
+  /** `doc` with the changes in `raw`, and what couldn't be placed. */
+  const change = (doc: string, raw: string, cutOff = false) => {
+    const { placed, unplaced } = placeEdits(doc, readEdits(raw, cutOff));
+    let text = doc;
+    for (const c of [...placed].reverse()) text = text.slice(0, c.from) + c.text + text.slice(c.to);
+    return { text, changes: placed.length, unplaced };
+  };
+
+  it("are put where their text is", () => {
+    const doc = "# Prices\n\nSolo costs 9.\n\nTeam costs 29.\n";
+    const raw = `Here are the edits:\n\n${block("Team costs 29.", "Team costs 35.")}\n\n${block("Solo costs 9.", "Solo costs $&.")}`;
+    expect(change(doc, raw)).toEqual({ text: "# Prices\n\nSolo costs $&.\n\nTeam costs 35.\n", changes: 2, unplaced: [] });
+  });
+
+  it("are found when only the line breaks differ", () => {
+    expect(change("It needs (about)\nten minutes.", block("needs (about) ten minutes.", "needs an hour.")).text).toBe("It needs an hour.");
+  });
+
+  it("aren't put anywhere when their text is there twice, or not at all", () => {
+    const doc = "Monday\nOpen from 9\n\nTuesday\nOpen from 9\n\nWednesday\nClosed";
+    const raw = [block("Open from 9", "Open from 12"), block("Thursday", "Friday"), block("Closed", "Open")].join("\n");
+    expect(change(doc, raw)).toEqual({
+      text: doc.replace("Closed", "Open"),
+      changes: 1,
+      unplaced: [
+        { find: "Open from 9", text: "Open from 12" },
+        { find: "Thursday", text: "Friday" },
+      ],
+    });
+  });
+
+  it("are dropped when they change nothing", () => {
+    expect(change("One.\n\nTwo.", block("One.", "One."))).toMatchObject({ changes: 0, unplaced: [] });
+    expect(change("One\nline.", block("One line.", "One\nline."))).toMatchObject({ changes: 0, unplaced: [] });
+  });
+
+  it("may lack the last end mark, unless the reply was cut off", () => {
+    const raw = `${block("One.", "1.")}\n<<<<<<< FIND\nTwo.\n=======\n2.`;
+    expect(change("One.\n\nTwo.", raw).text).toBe("1.\n\n2.");
+    expect(change("One.\n\nTwo.", raw, true).text).toBe("1.\n\nTwo.");
+  });
+
+  it("don't lose the others to a broken one", () => {
+    const raw = `<<<<<<< FIND\nOne.\n${block("Two.", "2.")}`;
+    expect(change("One.\n\nTwo.", raw)).toMatchObject({ text: "One.\n\n2.", unplaced: [] });
+  });
+
+  it("take whole lines away without leaving an empty one", () => {
+    expect(change("- one\n- two\n- three", block("- two", "")).text).toBe("- one\n- three");
+    expect(change("- one\n- two", block("- two", "")).text).toBe("- one");
+    expect(change("- one\n- two", block("- one", "")).text).toBe("- two");
+    expect(change("One.\n\nTwo.\n\nThree.", block("Two.", "")).text).toBe("One.\n\nThree.");
+    expect(change("One.\n\nTwo.", block("Two.", "")).text).toBe("One.");
+    expect(change("One. Two. Three.", block("Two. ", "")).text).toBe("One. Three.");
+    expect(change("One. Two. Three.", block("One.", "")).text).toBe("Two. Three.");
+    expect(change("One. Two. Three.", block("Three.", "")).text).toBe("One. Two.");
+  });
+
+  it("are one change when they're in the same line", () => {
+    const { text, changes } = change("It takes 5 minutes and 3 steps.", `${block("5 minutes", "an hour")}\n${block("3 steps", "9 steps")}`);
+    expect([text, changes]).toEqual(["It takes an hour and 9 steps.", 1]);
+  });
+
+  it("are decided on apart, even when the model puts them in one", () => {
+    const doc = "Solo costs 9.\n\nTeam costs 29.\n\n- Updates\n- Support\n- A refund in 14 days";
+    const now = "Solo costs 12.\n\nTeam costs 29.\n\n- Updates\n- Support by phone\n- A refund in 30 days\n- A mug";
+    const { placed } = placeEdits(doc, readEdits(block(doc, now), false));
+    expect(placed.map((p) => [doc.slice(p.from, p.to), p.text])).toEqual([
+      ["Solo costs 9.", "Solo costs 12."],
+      ["- Support", "- Support by phone"],
+      ["- A refund in 14 days", "- A refund in 30 days\n- A mug"],
+    ]);
+    expect(change(doc, block(doc, now)).text).toBe(now);
+    // Text put in where there's an empty line, and one taken away.
+    for (const [from, to] of [
+      ["One is here.\n\nTwo is here.\n\nThree is here.", "One is there.\n\nNew.\n\nTwo is here.\n\nThree is there."],
+      ["One is here.\n\n\nTwo is here.\nThree is here.", "One is here.\n\nX\n\nTwo is here.\nThree is there."],
+      ["One is here.\nTwo is here.\nThree is here.\nFour is here.", "One is there.\nThree is here.\nFour is there."],
+    ]) {
+      expect(change(from, block(from, to)).text).toBe(to);
+    }
+  });
+
+  it("keep the indentation the model left out", () => {
+    const doc = "def f(x):\n    y = x\n    return y\n";
+    expect(change(doc, block("y = x\nreturn y", "if x:\n    return x\nreturn 0")).text).toBe("def f(x):\n    if x:\n        return x\n    return 0\n");
+  });
+
+  it("aren't asked for in a text too long for the model", () => {
+    const p = { language: "markdown", about: "", ask: { instruction: "Shorten it." }, context: 4096 };
+    expect(editsPrompt({ ...p, text: "Some words. ".repeat(100) })?.user).toMatch(/^<document>\n[^]*\n<\/document>\n\nInstruction: Shorten it\.$/);
+    expect(editsPrompt({ ...p, text: "Some words. ".repeat(3000) })).toBeNull();
+  });
+});
+
+describe("a proofread paragraph", () => {
+  it("keeps the blank space of its lines", () => {
+    expect(withSpacesOf("- teh one\n  goes on  \n  - two", "- the one\ngoes on\n- two")).toBe("- the one\n  goes on  \n  - two");
+    expect(withSpacesOf("a", "b")).toBe("b");
+    expect(withSpacesOf("one\ntwo", "one two")).toBe("one two");
+  });
+
+  it("is known to have no mistakes", () => {
+    expect(["NONE", "None.", "**NONE**\n"].every(saysNoMistakes)).toBe(true);
+    expect(saysNoMistakes("None of them came.")).toBe(false);
   });
 });

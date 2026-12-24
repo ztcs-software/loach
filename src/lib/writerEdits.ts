@@ -29,6 +29,15 @@ export function cleanReply(raw: string, p: { doc: string; passage: Passage; lang
   return indented(withoutIndent(text, sharedIndent(text)), indent).trimEnd();
 }
 
+/** `text`, a proofread `old`, with the blank space at both ends of each of its
+ *  lines as it was: models drop the indentation of a list's longer items. */
+export function withSpacesOf(old: string, text: string): string {
+  const was = old.split("\n");
+  const lines = text.split("\n");
+  if (lines.length !== was.length) return text;
+  return lines.map((line, i) => (was[i].trim() ? was[i].replace(/\S(.*\S)?/, () => line.trim()) : was[i])).join("\n");
+}
+
 function indented(text: string, indent: string): string {
   if (!indent) return text;
   return text
@@ -144,6 +153,126 @@ function joined(text: string, before: string, after: string, language: string): 
   // A word right after the cursor.
   if (language === TEXT_LANGUAGE && /^[\p{L}\p{N}]/u.test(after) && /[^\s]$/.test(out) && !NO_SPACES.test(after[0] + out.at(-1))) out += " ";
   return out;
+}
+
+/** A change to a part of a longer text: what to find in it, and what that
+ *  becomes. */
+export interface Edit {
+  find: string;
+  text: string;
+}
+
+/** The changes in a reply to `editsPrompt`. The last one's end mark may be
+ *  missing, unless the reply was cut off. */
+export function readEdits(raw: string, cutOff: boolean): Edit[] {
+  const edits: Edit[] = [];
+  let find: string[] | null = null;
+  let text: string[] | null = null;
+  const close = () => {
+    if (find && text) edits.push({ find: withoutBlankEnds(find.join("\n")), text: withoutBlankEnds(text.join("\n")) });
+    find = text = null;
+  };
+  for (const line of raw.replace(/\r\n?/g, "\n").split("\n")) {
+    if (/^\s*<{5,}\s*\w*\s*$/.test(line)) {
+      close();
+      find = [];
+    } else if (find && !text && /^\s*={5,}\s*$/.test(line)) text = [];
+    else if (text && /^\s*>{5,}\s*\w*\s*$/.test(line)) close();
+    else (text ?? find)?.push(line);
+  }
+  if (!cutOff) close();
+  return edits;
+}
+
+/** The one place `find` is in `text`: as it stands, or else with any blank
+ *  space between its words. `null` when there's none, or more than one. */
+function placeOf(text: string, find: string): Passage | null {
+  if (!find.trim()) return null;
+  const at = text.indexOf(find);
+  if (at >= 0) return text.includes(find, at + 1) ? null : { from: at, to: at + find.length };
+  const words = find.trim().split(/\s+/).map((w) => w.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"));
+  const [only, more] = text.matchAll(new RegExp(words.join("\\s+"), "g"));
+  return only && !more ? { from: only.index, to: only.index + only[0].length } : null;
+}
+
+/** Where `edits` go in `text`, in the order they're in there: those on one
+ *  line as one, and one that leaves lines between its changes as they are as
+ *  several. And the ones no single place was found for. */
+export function placeEdits(text: string, edits: readonly Edit[]): { placed: (Passage & { text: string })[]; unplaced: Edit[] } {
+  const found: (Passage & { text: string })[] = [];
+  const unplaced: Edit[] = [];
+  for (const edit of edits) {
+    if (edit.find === edit.text) continue;
+    const at = placeOf(text, edit.find);
+    const change = at && inPlace(text, at, edit);
+    if (!change || found.some((f) => change.from < f.to && change.to > f.from)) unplaced.push(edit);
+    else if (text.slice(change.from, change.to) !== change.text) found.push(change);
+  }
+  const placed: typeof found = [];
+  for (const next of found.sort((a, b) => a.from - b.from)) {
+    const last = placed.at(-1);
+    const between = last && text.slice(last.to, next.from);
+    if (between === undefined || between.includes("\n") || next.text === "" || last!.text === "") placed.push(next);
+    else placed[placed.length - 1] = { from: last!.from, to: next.to, text: last!.text + between + next.text };
+  }
+  return { placed: placed.flatMap((p) => apart(text, p)), unplaced };
+}
+
+/** A change to several lines, as one for each group of lines that changes:
+ *  models often put a whole section in one. */
+function apart(text: string, change: Passage & { text: string }): (Passage & { text: string })[] {
+  const old = text.slice(change.from, change.to);
+  const groups: (Passage & { changes: WordChange[] })[] = [];
+  for (const c of wordChanges(old, change.text)) {
+    // Its whole lines. An empty one goes with the line before it.
+    let from = old.lastIndexOf("\n", c.from - 1) + 1;
+    const end = old.indexOf("\n", c.to);
+    const to = end < 0 ? old.length : end;
+    if (from === to) from = old.lastIndexOf("\n", from - 2) + 1;
+    const last = groups.at(-1);
+    if (last && from <= last.to) {
+      last.changes.push(c);
+      last.to = to;
+    } else groups.push({ from, to, changes: [c] });
+  }
+  if (groups.length < 2) return [change];
+  return groups.map(({ from, to, changes }) => {
+    let now = "";
+    let at = from;
+    for (const c of changes) {
+      now += old.slice(at, c.from) + c.insert;
+      at = c.to;
+    }
+    return { from: change.from + from, to: change.from + to, text: now + old.slice(at, to) };
+  });
+}
+
+/** `edit` at the place found for it: with the indentation the text has there,
+ *  and without leaving an empty line where whole lines go. */
+function inPlace(text: string, { from, to }: Passage, edit: Edit): Passage & { text: string } {
+  const line = text.lastIndexOf("\n", from - 1) + 1;
+  const lead = text.slice(line, from);
+  const ownLine = !lead.trim();
+  if (!edit.text) {
+    const rest = /^[ \t]*(?=\n|$)/.exec(text.slice(to));
+    if (!ownLine || !rest) {
+      // A sentence goes with the space on one side of it.
+      const spaces = /^[ \t]*/.exec(text.slice(to))![0].length;
+      if (spaces && (ownLine || /[ \t]$/.test(lead))) return { from, to: to + spaces, text: "" };
+      return { from: rest ? line + lead.trimEnd().length : from, to, text: "" };
+    }
+    const end = to + rest[0].length;
+    // The line break before it goes too, and an empty line when there's
+    // another after it.
+    const before = /\n[ \t]*$/.exec(text.slice(0, line - 1));
+    const alone = before && /^\n[ \t]*(\n|$)|^$/.test(text.slice(end));
+    if (line > 0) return { from: alone ? before.index : line - 1, to: end, text: "" };
+    return { from: 0, to: end + (/^\n+/.exec(text.slice(end))?.[0].length ?? 0), text: "" };
+  }
+  if (!ownLine) return { from, to, text: edit.text };
+  const own = sharedIndent(text.slice(line, to));
+  const sent = sharedIndent(edit.find);
+  return { from: line, to, text: own === sent ? edit.text : indented(withoutIndent(edit.text, sent), own) };
 }
 
 /** Whether `text` is so much shorter than the passage it replaces that some

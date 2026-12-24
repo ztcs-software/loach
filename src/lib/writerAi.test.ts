@@ -51,8 +51,8 @@ import { dispatchTo, noteEditorState, openedDocument, saveWriter, useWriterStore
 import type { ProviderConnection } from "@/types";
 import { askWriter, retryProposal, stopWriter } from "./writerAi";
 import { createEditorState } from "./writerExtensions";
-import { TEXT_ACTIONS } from "./writerPrompts";
-import { acceptProposal, proposals } from "./writerProposals";
+import { PROOFREAD, TEXT_ACTIONS } from "./writerPrompts";
+import { acceptProposals, dropProposals, proposals } from "./writerProposals";
 
 const streams = mocks.streams as FakeStream[];
 const settle = async () => {
@@ -62,6 +62,12 @@ const state = (id: string) => openedDocument(id)!.state!;
 const text = (id: string) => state(id).doc.toString();
 const list = (id: string) => state(id).field(proposals).list;
 const shorten = { instruction: "Make it shorter." };
+const answer = async (n: number, text: string, done: object = {}) => {
+  streams[n].send({ kind: "token", delta: text });
+  streams[n].send({ kind: "done", ...done });
+  await settle();
+};
+const block = (find: string, to: string) => `<<<<<<< FIND\n${find}\n=======\n${to}\n>>>>>>> END\n`;
 
 /** Open a document with `[[ ]]` selected in it, or the cursor at `|^|`. */
 async function open(marked: string, language = "markdown"): Promise<string> {
@@ -121,7 +127,7 @@ describe("a request in Writer", () => {
     await settle();
     await saveWriter();
     vi.mocked(updateDocument).mockClear();
-    acceptProposal(list(id)[0].id);
+    acceptProposals([list(id)[0].id]);
     expect(text(id)).toBe("One.\n\nA new text of that.\n\nThree.");
     expect(state(id).selection.main.head).toBe(25);
     expect(list(id)).toEqual([]);
@@ -285,5 +291,203 @@ describe("a request in Writer", () => {
     useChatStore.setState({ runningTask: null } as never);
     await settle();
     expect(streams).toHaveLength(2);
+  });
+});
+
+describe("changes to a section", () => {
+  const doc = "# One\n\nFirst.\n\n# Two\n\nIt costs |^|9.\n\nIt takes a day.\n\nIt is new.\n\n# Three\n\nIt costs 9.\n";
+  const unplaced = (id: string) => state(id).field(proposals).unplaced;
+
+  it("are asked for with that section only, and each is decided on by itself", async () => {
+    const id = await open(doc);
+    askWriter(id, { instruction: "It costs 12 and takes a week." }, "section");
+    await settle();
+    expect(streams[0].request.messages[0].content).toContain(
+      "<document>\n# Two\n\nIt costs 9.\n\nIt takes a day.\n\nIt is new.\n</document>",
+    );
+    // All of it waits meanwhile, the rest of the document doesn't.
+    dispatchTo(id, { changes: { from: state(id).doc.toString().indexOf("It is new"), insert: "XX" } });
+    dispatchTo(id, { changes: { from: 0, insert: "Zero.\n\n" } });
+    await answer(0, block("It costs 9.", "It costs 12.") + block("It takes a day.", "It takes a week."));
+    expect(list(id)).toMatchObject([
+      { phase: "ready", text: "It costs 12.", shared: true },
+      { phase: "ready", text: "It takes a week.", shared: true },
+    ]);
+    const [, week] = list(id);
+    acceptProposals([week.id]);
+    expect(text(id)).toBe(`Zero.\n\n${doc.replace("|^|", "").replace("a day", "a week")}`);
+    expect(list(id)).toMatchObject([{ text: "It costs 12." }]);
+  });
+
+  it("go in together as one step to undo", async () => {
+    const id = await open(doc);
+    const before = text(id);
+    askWriter(id, shorten, "section");
+    await settle();
+    await answer(0, block("It costs 9.", "It costs 12.") + block("It takes a day.", "") + block("It is new.", "It is old and good."));
+    acceptProposals(list(id).map((p) => p.id));
+    expect(text(id)).toBe("# One\n\nFirst.\n\n# Two\n\nIt costs 12.\n\nIt is old and good.\n\n# Three\n\nIt costs 9.\n");
+    expect(list(id)).toEqual([]);
+    undo({ state: state(id), dispatch: (tr) => noteEditorState(id, tr.state) });
+    expect(text(id)).toBe(before);
+  });
+
+  it("are listed when there's no place for them, and asked for again with the others", async () => {
+    const id = await open(doc);
+    askWriter(id, shorten, "section");
+    await settle();
+    await answer(0, block("It costs 8.", "It costs 12.") + block("It is new.", "It is old."));
+    expect(list(id)).toMatchObject([{ text: "It is old.", shared: true }]);
+    expect(unplaced(id)).toMatchObject([{ find: "It costs 8.", text: "It costs 12." }]);
+    retryProposal(unplaced(id)[0].id);
+    await settle();
+    expect(unplaced(id)).toEqual([]);
+    expect(list(id)).toMatchObject([{ phase: "working", from: 15 }]);
+    await answer(1, block("It costs 9.", "It costs 12."));
+    expect(list(id)).toMatchObject([{ text: "It costs 12.", shared: false }]);
+  });
+
+  it("say so when there are none", async () => {
+    const id = await open(doc);
+    const ends: [string, object, string, string][] = [
+      ["I would change the price.", {}, "failed", "didn't answer with changes"],
+      [block("It is new.", "It is new."), {}, "ready", "change nothing"],
+      [block("It is new.", "").slice(0, 30), { cut_off: "max_tokens" }, "failed", "cut off"],
+    ];
+    for (const [n, [reply, done, phase, note]] of ends.entries()) {
+      askWriter(id, shorten, "section");
+      await settle();
+      await answer(n, reply, done);
+      expect(list(id)).toMatchObject([{ phase, changes: [] }]);
+      expect(list(id)[0].note).toContain(note);
+      dispatchTo(id, { effects: dropProposals.of([list(id)[0].id]) });
+    }
+  });
+
+  it("are how a long selection is changed, unless every line of it is to change", async () => {
+    const id = await open(`One.\n\n[[${"A sentence of the passage. ".repeat(100).trim()}\n\nThe end.]]\n\nThree.`);
+    const { from, to } = state(id).selection.main;
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, block("The end.", "The end of it."));
+    expect(list(id)).toMatchObject([{ how: "edits", text: "The end of it." }]);
+    dispatchTo(id, { effects: dropProposals.of([list(id)[0].id]), selection: { anchor: from, head: to } });
+    askWriter(id, TEXT_ACTIONS[0]);
+    await settle();
+    expect(streams[1].request.messages[0].content).toContain("<selection>");
+  });
+
+  it("are shown when all is selected, the line break at its end too, but not to someone writing elsewhere", async () => {
+    const lines = Array.from({ length: 60 }, (_, i) => `Line ${i} says something about it, in some words.`).join("\n\n");
+    const id = await open(`[[${lines}\n]]`);
+    askWriter(id, { instruction: "Change one." });
+    await settle();
+    await answer(0, block("Line 59 says", "Line 59 said"));
+    const [change] = list(id);
+    expect(change).toMatchObject({ phase: "ready" });
+    expect(state(id).selection.main).toMatchObject({ from: change.to, to: change.to });
+
+    const other = await open(doc);
+    askWriter(other, shorten, "section");
+    await settle();
+    dispatchTo(other, { selection: { anchor: 3 } });
+    await answer(1, block("It is new.", "It is old."));
+    expect(state(other).selection.main.head).toBe(3);
+  });
+});
+
+describe("proofreading", () => {
+  const doc = "# Notes\n\nTeh first.\n\nThe second.\n\n```sh\nteh code\n```\n\nTeh third.\n";
+  const sent = (n: number) => /<selection>([^]*)<\/selection>/.exec(streams[n].request.messages[0].content)![1];
+
+  it("goes through a document a paragraph at a time, while the rest can be edited", async () => {
+    const id = await open(`|^|${doc}`);
+    askWriter(id, PROOFREAD, "document");
+    await settle();
+    expect(sent(0)).toBe("# Notes\n\nTeh first.");
+    expect(streams[0].request.params.temperature).toBe(0.2);
+    await answer(0, "# Notes\n\nThe first.");
+    expect(sent(1)).toBe("The second.");
+    dispatchTo(id, { changes: { from: 0, insert: "New.\n\n" } });
+    await answer(1, "NONE");
+    expect(sent(2)).toBe("Teh third.");
+    // One found earlier can be decided on meanwhile.
+    acceptProposals([list(id)[0].id]);
+    await answer(2, "The third.");
+    expect(streams).toHaveLength(3);
+    expect(useWriterStore.getState().asking).toBeNull();
+    expect(list(id)).toMatchObject([{ text: "The third.", phase: "ready" }]);
+    acceptProposals([list(id)[0].id]);
+    expect(text(id)).toBe(`New.\n\n${doc.replaceAll("Teh", "The")}`);
+  });
+
+  it("doesn't get in the way of writing in the paragraph it's at", async () => {
+    const id = await open(`|^|${doc}`);
+    askWriter(id, PROOFREAD, "document");
+    await settle();
+    dispatchTo(id, { changes: { from: text(id).indexOf("first"), insert: "very " } });
+    expect(text(id)).toContain("Teh very first.");
+    await answer(0, "# Notes\n\nThe first.");
+    expect(sent(1)).toBe("# Notes\n\nTeh very first.");
+    dispatchTo(id, { changes: { from: 0, to: text(id).indexOf("The second"), insert: "" } });
+    await answer(1, "# Notes\n\nThe very first.");
+    expect(sent(2)).toBe("The second.");
+    expect(list(id)).toHaveLength(1);
+    await answer(2, "NONE");
+    await answer(3, "The third.");
+    expect(list(id)).toMatchObject([{ text: "The third.", phase: "ready" }]);
+  });
+
+  it("keeps what it found when it's stopped", async () => {
+    const id = await open(`|^|${doc}`);
+    askWriter(id, PROOFREAD, "document");
+    await settle();
+    await answer(0, "# Notes\n\nThe first.");
+    stopWriter();
+    await settle();
+    expect(streams).toHaveLength(2);
+    expect(list(id)).toMatchObject([{ text: "# Notes\n\nThe first.", phase: "ready" }]);
+  });
+
+  it("goes on from the paragraph it failed at, and asks again for only one", async () => {
+    const id = await open(`|^|${doc}`);
+    askWriter(id, PROOFREAD, "document");
+    await settle();
+    await answer(0, "# Notes\n\nThe first.");
+    streams[1].send({ kind: "error", message: "connection refused" });
+    await settle();
+    const failed = list(id).find((p) => p.phase === "failed")!;
+    retryProposal(failed.id);
+    await settle();
+    expect(sent(2)).toBe("The second.");
+    await answer(2, "NONE");
+    await answer(3, "The third.");
+    expect(list(id)).toHaveLength(2);
+
+    retryProposal(list(id)[0].id);
+    await settle();
+    expect(sent(4)).toBe("# Notes\n\nTeh first.");
+    await answer(4, "# Notes\n\nThe First.");
+    expect(streams).toHaveLength(5);
+    expect(list(id).map((p) => p.text)).toEqual(["# Notes\n\nThe First.", "The third."]);
+  });
+
+  it("is how a long selection is checked for mistakes, and leaves changes that wait alone", async () => {
+    const long = `Teh first. ${"A sentence of it. ".repeat(120).trim()}`;
+    const id = await open(`Zero.\n\n[[${long}\n\nTwo.\n\nThree.]]\n\nFour.`);
+    const { from, to } = state(id).selection.main;
+    dispatchTo(id, { selection: { anchor: text(id).indexOf("Two."), head: text(id).indexOf("Two.") + 4 } });
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, "2.");
+    dispatchTo(id, { selection: { anchor: from, head: to } });
+    askWriter(id, TEXT_ACTIONS.find((a) => a.long === "proofread")!);
+    await settle();
+    expect(sent(1)).toBe(long);
+    await answer(1, "NONE");
+    expect(sent(2)).toBe("Three.");
+    await answer(2, "NONE");
+    expect(streams).toHaveLength(3);
+    expect(list(id)).toMatchObject([{ text: "2." }]);
   });
 });
