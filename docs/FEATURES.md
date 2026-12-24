@@ -2939,9 +2939,9 @@ straight into your text: it's shown as a change that you accept or discard.
 - Documents are **saved as you type**. The top of the page says **Saved**, or
   **Not saved** with a way to try again.
 - A document is called what its first line says until it has a title. Give it
-  one yourself, or the model does: once you pause with a few sentences
-  written, or leave the document. A text that starts with a main heading
-  (`# …`) keeps that as its name. A title you set is never replaced. A
+  one yourself, or the model does: once you pause for a few seconds, or leave
+  the document. A text that starts with a main heading (`# …`), or is one
+  short line, keeps that as its name. A title you set is never replaced. A
   model that isn't Ollama's or the built-in engine's names only documents
   you've asked it about since Loach started, so nothing is sent to a cloud
   provider just for a title. **Settings → Features → Name chats and documents

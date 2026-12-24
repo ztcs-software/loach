@@ -360,16 +360,15 @@ function count(n: number, one: string): string {
 // An open document
 // ---------------------------------------------------------------------------
 
-/** An open document without a title gets one from the model once its text has
- *  been left alone this long and there's this much of it; a shorter one when
- *  the user leaves it. */
+/** An open document without a title gets one from the model once it has been
+ *  left alone this long, or when the user leaves it. */
 const TITLE_AFTER_MS = 5_000;
-const TITLE_FROM_CHARS = 200;
 
 function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
   const actions = useDocumentActions(doc);
   const view = useRef<EditorView | null>(null);
-  const titleField = useRef<HTMLInputElement>(null);
+  // The user is in the title field, about to type one.
+  const [titling, setTitling] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -379,13 +378,10 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
 
   // `doc` is a new object after every save.
   useEffect(() => {
-    if (doc.title.trim() || doc.chars < TITLE_FROM_CHARS) return;
-    const timer = setTimeout(() => {
-      // Not while the user is about to type one.
-      if (document.activeElement !== titleField.current) titleDocument(doc.id);
-    }, TITLE_AFTER_MS);
+    if (doc.title.trim() || titling) return;
+    const timer = setTimeout(() => titleDocument(doc.id), TITLE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [doc]);
+  }, [doc, titling]);
   useEffect(
     () => () => {
       // Once its editor is really gone: in development React also runs this as
@@ -459,9 +455,12 @@ function DocumentPage({ doc }: { doc: WriterDocumentMeta }) {
           <ChevronLeft />
         </Button>
         <input
-          ref={titleField}
           value={doc.title}
-          onFocus={() => dropChatTitle(doc.id)}
+          onFocus={() => {
+            setTitling(true);
+            dropChatTitle(doc.id);
+          }}
+          onBlur={() => setTitling(false)}
           onChange={(e) => useWriterStore.getState().rename(doc.id, e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
