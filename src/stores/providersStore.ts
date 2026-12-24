@@ -154,10 +154,20 @@ export function suggestedModelFor(
   models: readonly ModelInfo[],
   connections?: ProviderConnection[],
 ): string | undefined {
+  return rankedModels(id, models, connections)[0]?.id;
+}
+
+/** Connection `id`'s models: its preset's recommendations first, those that
+ *  look like they can't chat last (`rankChatModels`). */
+export function rankedModels(
+  id: ProviderId,
+  models: readonly ModelInfo[],
+  connections?: ProviderConnection[],
+): ModelInfo[] {
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
   const listed = models.filter((m) => m.provider === id);
   const hints = c?.kind === "anthropic" ? ANTHROPIC_DEFAULT_MODELS : presetOf(c)?.default_models;
-  return rankChatModels(listed, hints)[0]?.id;
+  return rankChatModels(listed, hints);
 }
 
 /** The Ollama connection's server — what every Ollama-only call (pull,

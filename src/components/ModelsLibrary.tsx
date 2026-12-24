@@ -4,9 +4,7 @@ import {
   CircleAlert,
   Cpu,
   Download,
-  HardDrive,
   Loader2,
-  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -19,14 +17,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { EmptyState, PAGE_GRID, Page, PageHeader, SectionHeading } from "@/components/ui/page";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { EmptyState, Page, PageHeader, PageToolbar, SectionHeading } from "@/components/ui/page";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { FitBadge } from "@/components/FitBadge";
 import { ConnTestResult } from "@/components/settings/ConnTest";
@@ -34,13 +26,22 @@ import { useChatStore } from "@/stores/chatStore";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import type { AdminProgress } from "@/stores/modelsStore";
-import { useProvidersStore } from "@/stores/providersStore";
+import { isLocalKind, rankedModels, useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfDownloadName, parseHfRepo } from "@/lib/builtinCatalog";
-import { classifyFit, fullOllamaTag, recommendVariant, type HostCapacity } from "@/lib/modelChoice";
+import {
+  bytesToGb,
+  classifyFit,
+  formatGb,
+  fullOllamaTag,
+  isEmbeddingModel,
+  recommendVariant,
+  type HostCapacity,
+} from "@/lib/modelChoice";
 import { useHostCapacity } from "@/lib/useHostCapacity";
-import { builtinDownloadRemove, builtinDownloads, builtinVariants } from "@/lib/tauri";
+import { pullPercent } from "@/lib/usePullRuns";
+import { builtinDownloadRemove, builtinDownloads, builtinVariants, openExternal } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
 import { cn } from "@/lib/utils";
 import type { BuiltinDownload, HfVariants, ModelInfo, ProviderConnection, ProviderId } from "@/types";
@@ -48,46 +49,55 @@ import { PullProgress } from "./PullProgress";
 
 const BYTES_PER_GIB = 1024 ** 3;
 
+/** How many of a cloud connection's models are listed before "Show all":
+ *  OpenRouter alone lists hundreds. */
+const CLOUD_ROWS = 8;
+
+/** A list of models: one bordered card, a row each. */
+const LIST = "divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.02]";
+
 /** The downloads `LeftoverDownloads` last saw running, kept while the page is
  *  closed: one gone since has finished, and the models are listed again. */
 let leftRunning: string[] = [];
 
+type ModelsTab = "yours" | "add";
+
 /**
- * The Models page: one section per connection, in connection order.
+ * The Models page, one tab for each thing it's opened for.
  *
- * - The built-in engine: its installed models, its downloads (pause, resume,
- *   cancel; ones it still holds from before a reload), "Recommended for this
- *   machine" from the curated catalog (`lib/builtinCatalog.ts`), and "Add
- *   from Hugging Face" (a repo, its quantizations with a fit badge each).
- * - Ollama: installed models and "Pull model" by tag.
- * - OpenAI-compatible connections: the models they list.
+ * - "Your models": every model there is to chat with, a group per connection
+ *   in connection order, all as the same row: New chat, Model settings
+ *   (`ModelSettingsView`), and Delete for one on this computer.
+ * - "Add models": the built-in engine's curated catalog
+ *   (`lib/builtinCatalog.ts`), a Hugging Face repo, an Ollama tag, and where
+ *   cloud models come from.
  *
- * Every model opens its Model settings (`ModelSettingsView`), where its
- * system prompt and defaults live in Loach.
+ * A download shows on both: where it was started, and with the models it
+ * will join.
  */
 export function ModelsLibrary() {
   const loading = useModelsStore((s) => s.loading);
   const hydrate = useModelsStore((s) => s.hydrate);
   const refresh = useModelsStore((s) => s.refresh);
-  const connections = useProvidersStore((s) => s.connections);
-  const { host } = useHostCapacity();
+  const hasModels = useModelsStore((s) => s.models.length > 0);
+  const [query, setQuery] = useState("");
+  // With no model yet, adding one is what the page was opened for.
+  const [tab, setTab] = useState<ModelsTab>(() => {
+    const s = useModelsStore.getState();
+    return s.models.length === 0 && !s.loading ? "add" : "yours";
+  });
 
   // Lazy hydrate on first mount.
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
-  const shown = connections.filter((c) => c.enabled);
-  // The built-in engine has no section until it's installed (no row): say
-  // where it's set up instead, where this system can run it.
-  const engineOffer = useEngineStore((s) => s.status?.state === "not_installed");
-
   return (
     <Page>
       <PageHeader
         icon={Cpu}
         title="Models"
-        description="Download and manage the models on each connection. Open a model to set its system prompt, sampling and Thinking defaults."
+        description="The models you can chat with. Open one to set its system prompt and defaults."
         actions={
           <Button variant="outline" onClick={() => void refresh()} disabled={loading} title="Refresh model list">
             <RefreshCw className={cn(loading && "animate-spin")} />
@@ -96,44 +106,146 @@ export function ModelsLibrary() {
         }
       />
 
-      <div className="space-y-12">
-        {engineOffer && (
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">
-            <div className="min-w-0">
-              <p className="text-[15px] font-semibold tracking-tight">Built-in engine</p>
-              <p className="mt-1 text-[13px] text-foreground/60">
-                Run models on this computer without a separate app. Loach downloads its engine once you set it up.
-              </p>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as ModelsTab)}>
+        <PageToolbar>
+          <TabsList>
+            <TabsTrigger value="yours">Your models</TabsTrigger>
+            <TabsTrigger value="add">Add models</TabsTrigger>
+          </TabsList>
+          {tab === "yours" && hasModels && (
+            <div className="relative w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search your models by name"
+                placeholder="Search by name…"
+                className="h-9 rounded-xl border-foreground/10 bg-foreground/[0.03] pl-9"
+              />
             </div>
-            <Button variant="outline" onClick={() => useUIStore.getState().openSettingsTab("providers")}>
-              Set it up in Settings
-            </Button>
-          </section>
-        )}
-        {shown.map((c) =>
-          c.kind === "builtin" ? (
-            <BuiltinSection key={c.id} connection={c} host={host} />
-          ) : c.kind === "ollama" ? (
-            <OllamaSection key={c.id} connection={c} />
-          ) : (
-            <CatalogSection key={c.id} connection={c} />
-          ),
-        )}
-      </div>
+          )}
+        </PageToolbar>
+        <TabsContent value="yours" className="mt-0">
+          <YourModels query={hasModels ? query.trim() : ""} onAdd={() => setTab("add")} />
+        </TabsContent>
+        <TabsContent value="add" className="mt-0">
+          <AddModels />
+        </TabsContent>
+      </Tabs>
     </Page>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Shared bits
+// Your models
 // ---------------------------------------------------------------------------
+
+function matches(m: ModelInfo, query: string): boolean {
+  const q = query.toLowerCase();
+  return m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q);
+}
+
+function YourModels({ query, onAdd }: { query: string; onAdd: () => void }) {
+  const connections = useProvidersStore((s) => s.connections);
+  const models = useModelsStore((s) => s.models);
+  const failed = useModelsStore((s) => s.failed);
+  // A cloud connection with nothing to show (no key yet) has no group; where
+  // its models come from is on "Add models".
+  const groups = connections.filter(
+    (c) => c.enabled && (isLocalKind(c.kind) || c.id in failed || models.some((m) => m.provider === c.id)),
+  );
+  if (groups.length === 0) {
+    return (
+      <EmptyState
+        icon={<Cpu className="h-7 w-7 text-foreground/45" />}
+        title="No models yet"
+        description="Download one to run on this computer, or connect a provider."
+        action={<AddButton onClick={onAdd} />}
+      />
+    );
+  }
+  if (query && !models.some((m) => matches(m, query))) {
+    return <p className="text-sm text-foreground/55">No model is called “{query}”.</p>;
+  }
+  return (
+    <div className="space-y-10">
+      {groups.map((c) => (
+        <ModelGroup key={c.id} connection={c} query={query} onAdd={onAdd} />
+      ))}
+    </div>
+  );
+}
+
+function AddButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button onClick={onClick}>
+      <Plus />
+      Add models
+    </Button>
+  );
+}
+
+/** One connection's models, under its name. */
+function ModelGroup({
+  connection,
+  query,
+  onAdd,
+}: {
+  connection: ProviderConnection;
+  query: string;
+  onAdd: () => void;
+}) {
+  const { models, failed } = useConnection(connection);
+  const loading = useModelsStore((s) => s.loading);
+  const [showAll, setShowAll] = useState(false);
+  const local = isLocalKind(connection.kind);
+  // As the server lists them, a cloud connection's first few were whatever
+  // came first: old, or image and speech models.
+  const ordered = useMemo(() => (local ? models : rankedModels(connection.id, models)), [local, models, connection.id]);
+  const found = query ? ordered.filter((m) => matches(m, query)) : ordered;
+  if (query && found.length === 0) return null;
+  const rows = local || query || showAll ? found : found.slice(0, CLOUD_ROWS);
+
+  return (
+    <section>
+      <SectionHeading
+        title={connection.name}
+        count={models.length}
+        hint={connection.kind === "builtin" ? "Runs on this computer" : undefined}
+      />
+      {local && !query && <ConnectionDownloads connection={connection} />}
+      {rows.length > 0 ? (
+        <>
+          <ModelList models={rows} deletable={local} />
+          {!query && found.length > CLOUD_ROWS && !local && (
+            <Button variant="ghost" size="sm" className="mt-2" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Show fewer" : `Show all ${found.length}`}
+            </Button>
+          )}
+        </>
+      ) : failed && connection.kind !== "builtin" ? (
+        <ListFailed connection={connection} error={failed} />
+      ) : (
+        !loading && (
+          <EmptyState
+            compact
+            icon={<Cpu className="h-5 w-5 text-foreground/45" />}
+            title={failed ? "The built-in engine couldn't list its models" : "No models downloaded yet"}
+            description={failed ?? "Download one to run it on this computer."}
+            action={failed ? undefined : <AddButton onClick={onAdd} />}
+          />
+        )
+      )}
+    </section>
+  );
+}
 
 /** Why a connection has no models to show, as its test says it. */
 function ListFailed({ connection, error }: { connection: ProviderConnection; error: string }) {
   return <ConnTestResult result={{ kind: "error", error }} kind={connection.kind} providerLabel={connection.name} />;
 }
 
-/** A connection's models, its runs, and the verbs on them. */
+/** A connection's models, and its runs. */
 function useConnection(connection: ProviderConnection) {
   const allModels = useModelsStore((s) => s.models);
   const allRuns = useModelsStore((s) => s.runs);
@@ -158,20 +270,19 @@ function useNewChatWithModel() {
   };
 }
 
-/** Installed models as tiles: open (Model settings), New chat, Delete. */
-function ModelGrid({ models, deletable }: { models: ModelInfo[]; deletable: boolean }) {
+function ModelList({ models, deletable }: { models: ModelInfo[]; deletable: boolean }) {
   const { confirm } = useConfirm();
   const setViewingModel = useModelsStore((s) => s.setViewingModel);
   const deleteModel = useModelsStore((s) => s.deleteModel);
   const newChat = useNewChatWithModel();
   return (
-    <div className={PAGE_GRID}>
+    <ul className={LIST}>
       {models.map((m) => (
-        <ModelTile
-          key={`${m.provider}-${m.id}`}
+        <ModelRow
+          key={m.id}
           model={m}
           onOpen={() => setViewingModel({ provider: m.provider, model: m.id })}
-          onNewChat={m.capabilities?.includes("embedding") ? undefined : () => newChat(m)}
+          onNewChat={() => newChat(m)}
           onDelete={
             deletable
               ? async () => {
@@ -187,121 +298,107 @@ function ModelGrid({ models, deletable }: { models: ModelInfo[]; deletable: bool
           }
         />
       ))}
-    </div>
+    </ul>
   );
 }
 
-function ModelTile({
+function ModelRow({
   model,
   onOpen,
   onNewChat,
   onDelete,
 }: {
   model: ModelInfo;
-  /** Tile body and the menu's "Model settings": opens the editor. */
   onOpen: () => void;
-  /** Footer button; none for an embedding model. */
-  onNewChat?: () => void;
+  onNewChat: () => void;
   onDelete?: () => void;
 }) {
-  const sizeLabel = model.size ? formatBytes(model.size) : null;
-  const caps = (model.capabilities ?? []).filter((c) => c !== "tools");
+  // An Ollama model's come with its details, once something has asked.
+  const capabilities = useModelsStore((s) => s.modelCapabilities[model.id]) ?? model.capabilities;
+  const embedding = isEmbeddingModel(model.id, capabilities, model.provider);
+  const chips = (capabilities ?? []).filter((c) => c === "thinking" || c === "vision" || c === "audio");
   return (
-    <article
-      role="button"
-      tabIndex={0}
-      aria-label={`Model settings: ${model.id}`}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        // Only keys pressed on the tile itself: the footer button and the
-        // menu (through React's portal bubbling) send their Enter here too.
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className={cn(
-        "group relative flex h-full cursor-pointer flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.025]",
-        "p-4 transition-colors hover:border-foreground/20 hover:bg-foreground/[0.04]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-      )}
-    >
-      <header className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Cpu className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
-          <h3 className="line-clamp-1 text-md font-semibold text-foreground/90" title={model.id}>
-            {model.id}
-          </h3>
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Model actions"
-              onClick={(e) => e.stopPropagation()}
-              className="-m-1 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenuItem onSelect={onOpen}>
-              <Sliders className="h-4 w-4" /> Model settings
-            </DropdownMenuItem>
-            {onDelete && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
-                  <Trash2 className="h-4 w-4" /> Delete
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </header>
-
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        {model.family && <Chip>{model.family}</Chip>}
-        {caps.map((c) => (
+    <li className="relative flex items-center gap-3 px-4 py-2 transition-colors hover:bg-foreground/[0.04]">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="truncate text-sm font-medium text-foreground/90">{model.label}</span>
+        {chips.map((c) => (
           <Chip key={c}>{c}</Chip>
         ))}
-        {sizeLabel && (
-          <Chip>
-            <HardDrive className="h-2.5 w-2.5" />
-            {sizeLabel}
-          </Chip>
-        )}
       </div>
-
-      <div className="flex-1" />
-
-      {onNewChat && (
-        <footer className="mt-4 flex items-center justify-end gap-2 border-t border-foreground/[0.06] pt-3">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={(e) => {
-              // The tile body opens the settings; this is a separate verb.
-              e.stopPropagation();
-              onNewChat();
-            }}
-            className="h-8 gap-1 rounded-lg px-3 text-xs"
+      {!!model.size && (
+        <span className="shrink-0 text-xs tabular-nums text-foreground/50">{formatBytes(model.size)}</span>
+      )}
+      <div className="flex w-28 shrink-0 justify-end">
+        {embedding ? (
+          <span
+            className="relative z-10 text-xs text-foreground/50"
+            title="An embedding model: it can't chat. The Library uses one to search by meaning."
           >
-            <SquarePen className="h-3 w-3" />
+            For Library search
+          </span>
+        ) : (
+          <Button size="sm" variant="outline" className="relative z-10" onClick={onNewChat}>
+            <SquarePen />
             New chat
           </Button>
-        </footer>
-      )}
-    </article>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center">
+        {/* Its click area, and so its tooltip, is the whole row under the
+            row's other buttons. */}
+        <Button
+          size="icon"
+          variant="ghost"
+          className="h-8 w-8 text-foreground/55 after:absolute after:inset-0"
+          aria-label={`Model settings: ${model.id}`}
+          title={`Model settings: ${model.id}`}
+          onClick={onOpen}
+        >
+          <Sliders />
+        </Button>
+        {onDelete && (
+          <Button
+            size="icon"
+            variant="ghost"
+            className="relative z-10 h-8 w-8 text-foreground/55 hover:text-destructive"
+            aria-label={`Delete ${model.id}`}
+            title="Delete model"
+            onClick={onDelete}
+          >
+            <Trash2 />
+          </Button>
+        )}
+      </div>
+    </li>
   );
 }
 
 function Chip({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-2xs font-medium text-foreground/65">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-2xs font-medium text-foreground/65">
       {children}
     </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Downloads
+// ---------------------------------------------------------------------------
+
+/** What's downloading into a connection, or stopped on the way. */
+function ConnectionDownloads({ connection }: { connection: ProviderConnection }) {
+  const { models, runs } = useConnection(connection);
+  return (
+    <>
+      <RunList runs={runs} />
+      {connection.kind === "builtin" && (
+        <LeftoverDownloads
+          provider={connection.id}
+          tracked={new Set(runs.map(([, r]) => r.target))}
+          installed={new Set(models.map((m) => m.id))}
+        />
+      )}
+    </>
   );
 }
 
@@ -342,16 +439,18 @@ function RunChip({
   onDismiss: () => void;
 }) {
   const terminal = run.finished;
+  // How far it is, once the size is known.
+  const amount = run.total > 0 ? `${formatBytes(run.completed)} of ${formatBytes(run.total)}` : null;
   const status =
     terminal === "paused"
-      ? "Paused — what it downloaded is kept"
+      ? `Paused${amount ? ` at ${amount}` : ""} — what it downloaded is kept`
       : terminal === "cancelled"
         ? "Cancelled"
         : terminal === "ok"
           ? "Downloaded"
           : terminal === "error"
             ? (run.error ?? "Couldn't download it")
-            : run.status;
+            : (amount ?? run.status);
   return (
     <div
       className={cn(
@@ -406,69 +505,6 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
     >
       {children}
     </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// The built-in engine
-// ---------------------------------------------------------------------------
-
-function BuiltinSection({ connection, host }: { connection: ProviderConnection; host: HostCapacity | null }) {
-  const { models, runs, failed } = useConnection(connection);
-  const loading = useModelsStore((s) => s.loading);
-  const pullModel = useModelsStore((s) => s.pullModel);
-  const installed = useMemo(() => new Set(models.map((m) => m.id)), [models]);
-  const checkpoints = useMemo(
-    () =>
-      new Map([
-        ...models.flatMap((m) => (m.checkpoint ? [[m.id, m.checkpoint] as const] : [])),
-        ...runs.flatMap(([, r]) => (r.hf ? [[r.target, r.hf.checkpoint] as const] : [])),
-      ]),
-    [models, runs],
-  );
-  // A model already downloading (or paused) isn't offered again: a second
-  // pull of it would share its job.
-  const busy = useMemo(
-    () => new Set(runs.filter(([, r]) => r.finished === null || r.finished === "paused").map(([, r]) => r.target)),
-    [runs],
-  );
-  const start = (name: string, hf?: Parameters<typeof pullModel>[2]) => {
-    if (busy.has(name)) return;
-    void pullModel(name, connection.id, hf);
-  };
-
-  return (
-    <section>
-      <SectionHeading
-        title={connection.name}
-        count={models.length}
-        hint="Runs on this computer, downloaded and managed by Loach"
-      />
-      <RunList runs={runs} />
-      <LeftoverDownloads provider={connection.id} tracked={new Set(runs.map(([, r]) => r.target))} installed={installed} />
-
-      {models.length > 0 ? (
-        <ModelGrid models={models} deletable />
-      ) : (
-        !loading && (
-          <EmptyState
-            compact
-            icon={<Cpu className="h-5 w-5 text-foreground/45" />}
-            title={failed ? "The built-in engine couldn't list its models" : "No models downloaded yet"}
-            description={
-              failed ?? "Pick one from the recommendations below, or add one from Hugging Face."
-            }
-          />
-        )
-      )}
-
-      <div className="mt-8">
-        <Recommended host={host} installed={installed} busy={busy} onDownload={(tag) => start(tag)} />
-      </div>
-      <div className="mt-8">
-        <HuggingFaceAdd host={host} installed={installed} checkpoints={checkpoints} busy={busy} onDownload={start} />
-      </div>
-    </section>
   );
 }
 
@@ -598,7 +634,130 @@ function LeftoverDownloads({
   );
 }
 
-/** The curated catalog, each model with how it would run here. */
+// ---------------------------------------------------------------------------
+// Add models
+// ---------------------------------------------------------------------------
+
+function AddModels() {
+  const connections = useProvidersStore((s) => s.connections);
+  const builtin = connections.find((c) => c.enabled && c.kind === "builtin");
+  const ollama = connections.find((c) => c.enabled && c.kind === "ollama");
+  // The built-in engine has no connection until it's installed: say where
+  // it's set up instead, where this system can run it.
+  const engineOffer = useEngineStore((s) => s.status?.state === "not_installed");
+  const openProviders = () => useUIStore.getState().openSettingsTab("providers");
+  return (
+    <div className="space-y-10">
+      {engineOffer && (
+        <EmptyState
+          compact
+          icon={<Cpu className="h-5 w-5 text-foreground/45" />}
+          title="Run models on this computer"
+          description="Loach's built-in engine needs no separate app. It's downloaded once you set it up."
+          action={
+            <Button variant="outline" onClick={openProviders}>
+              Set it up in Settings
+            </Button>
+          }
+        />
+      )}
+      {builtin && <AddToBuiltin connection={builtin} />}
+      {ollama && <AddFromOllama connection={ollama} />}
+      <section>
+        <SectionHeading title="Cloud models" />
+        <EmptyState
+          compact
+          title="Connect OpenAI, Anthropic, Gemini or another provider"
+          description="Add it with your API key, and its models appear under Your models. Nothing is downloaded."
+          action={
+            <Button variant="outline" onClick={openProviders}>
+              Open Settings
+            </Button>
+          }
+        />
+      </section>
+    </div>
+  );
+}
+
+/** The end of a row in "Add models": Download, how far it is, or that it's
+ *  here already. */
+function DownloadAction({
+  installed,
+  run,
+  primary = false,
+  title,
+  onDownload,
+}: {
+  installed: boolean;
+  /** Its download, while it runs or is paused. */
+  run: AdminProgress | undefined;
+  primary?: boolean;
+  title: string;
+  onDownload: () => void;
+}) {
+  if (run) {
+    const pct = pullPercent(run);
+    return (
+      <span className="shrink-0 text-xs tabular-nums text-foreground/65">
+        {run.finished === "paused" ? "Paused" : "Downloading"}
+        {pct !== null && ` · ${pct}%`}
+      </span>
+    );
+  }
+  if (installed) return <span className="shrink-0 text-xs text-foreground/45">Installed</span>;
+  return (
+    <Button size="sm" variant={primary ? "default" : "outline"} className="shrink-0" title={title} onClick={onDownload}>
+      <Download />
+      Download
+    </Button>
+  );
+}
+
+function AddToBuiltin({ connection }: { connection: ProviderConnection }) {
+  const { models, runs } = useConnection(connection);
+  const { host } = useHostCapacity();
+  const pullModel = useModelsStore((s) => s.pullModel);
+  const installed = useMemo(() => new Set(models.map((m) => m.id)), [models]);
+  const checkpoints = useMemo(
+    () =>
+      new Map([
+        ...models.flatMap((m) => (m.checkpoint ? [[m.id, m.checkpoint] as const] : [])),
+        ...runs.flatMap(([, r]) => (r.hf ? [[r.target, r.hf.checkpoint] as const] : [])),
+      ]),
+    [models, runs],
+  );
+  // A model already downloading (or paused) isn't offered again: a second
+  // pull of it would share its job.
+  const busy = useMemo(
+    () => new Map(runs.filter(([, r]) => r.finished === null || r.finished === "paused").map(([, r]) => [r.target, r])),
+    [runs],
+  );
+  const start = (name: string, hf?: Parameters<typeof pullModel>[2]) => {
+    if (busy.has(name)) return;
+    void pullModel(name, connection.id, hf);
+  };
+  return (
+    <>
+      <section>
+        <SectionHeading
+          title="Recommended for this machine"
+          hint={
+            host
+              ? `${host.vramBytes ? `${formatGb(bytesToGb(host.vramBytes))} of graphics memory, ` : ""}${formatGb(bytesToGb(host.totalRamBytes))} of RAM`
+              : undefined
+          }
+        />
+        <ConnectionDownloads connection={connection} />
+        <Recommended host={host} installed={installed} busy={busy} onDownload={(tag) => start(tag)} />
+      </section>
+      <HuggingFaceAdd host={host} installed={installed} checkpoints={checkpoints} busy={busy} onDownload={start} />
+    </>
+  );
+}
+
+/** The curated catalog's models that run well enough here, the best one
+ *  first; the others on request. */
 function Recommended({
   host,
   installed,
@@ -607,62 +766,64 @@ function Recommended({
 }: {
   host: HostCapacity | null;
   installed: Set<string>;
-  busy: Set<string>;
+  busy: Map<string, AdminProgress>;
   onDownload: (tag: string) => void;
 }) {
-  const pick = useMemo(
-    () => (host ? recommendVariant(BUILTIN_VARIANTS.filter((v) => !installed.has(v.tag)), host) : null),
-    [host, installed],
+  const [showAll, setShowAll] = useState(false);
+  // Over the whole catalog, installed ones too: with the best one here
+  // already, the next best isn't a recommendation.
+  const pick = useMemo(() => (host ? recommendVariant(BUILTIN_VARIANTS, host) : null), [host]);
+  const all = BUILTIN_CATALOG.flatMap((fam) =>
+    fam.variants.map((v) => ({ v, name: `${fam.family} ${v.label}`, fit: host && classifyFit(v, host) })),
   );
+  const suits = all.filter(
+    ({ v, fit }) =>
+      !fit ||
+      v === pick ||
+      installed.has(v.tag) ||
+      busy.has(v.tag) ||
+      (!fit.insufficientDisk && (fit.tier === "comfortable" || fit.tier === "tight" || fit.moeSplit)),
+  );
+  const rows = [...(showAll ? all : suits)].sort((a, b) => Number(b.v === pick) - Number(a.v === pick));
+  const others = all.length - suits.length;
   return (
-    <div>
-      <SectionHeading title="Recommended for this machine" level={3} />
-      <div className="grid gap-3 lg:grid-cols-2">
-        {BUILTIN_CATALOG.map((fam) => (
-          <div key={fam.family} className="rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
-            <div className="border-b border-foreground/[0.06] px-4 py-2.5 text-sm font-semibold text-foreground/85">
-              {fam.family}
+    <>
+      <ul className={LIST}>
+        {rows.map(({ v, name, fit }) => (
+          <li key={v.tag} className="flex min-h-12 items-center gap-3 px-4 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="w-64 shrink-0 truncate text-sm font-medium text-foreground/90" title={v.tag}>
+                {name}
+              </span>
+              <FitBadge fit={fit} />
+              {v === pick && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary-text">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  Best for this machine
+                </span>
+              )}
             </div>
-            <div className="divide-y divide-foreground/[0.05]">
-              {fam.variants.map((v) => {
-                const have = installed.has(v.tag);
-                const going = busy.has(v.tag);
-                return (
-                  <div key={v.tag} className="flex items-center gap-2 px-4 py-2">
-                    <span className="w-24 shrink-0 text-sm text-foreground/85">{v.label}</span>
-                    <span className="w-16 shrink-0 text-xs tabular-nums text-foreground/50">{formatBytes(v.catalogGb * 1e9)}</span>
-                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                      {host && <FitBadge fit={classifyFit(v, host)} />}
-                      {pick?.tag === v.tag && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary-text">
-                          <Sparkles className="h-2.5 w-2.5" />
-                          Recommended
-                        </span>
-                      )}
-                    </span>
-                    {have ? (
-                      <span className="shrink-0 text-xs text-foreground/45">Installed</span>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant={pick?.tag === v.tag ? "default" : "outline"}
-                        className="h-7 shrink-0 gap-1 px-2 text-xs"
-                        disabled={going}
-                        title={`Download ${v.tag} (${formatBytes(v.catalogGb * 1e9)}) from Hugging Face`}
-                        onClick={() => onDownload(v.tag)}
-                      >
-                        <Download className="h-3 w-3" />
-                        {going ? "Downloading" : "Download"}
-                      </Button>
-                    )}
-                  </div>
-                );
-              })}
+            <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">
+              {formatBytes(v.catalogGb * 1e9)}
+            </span>
+            <div className="flex w-32 shrink-0 justify-end">
+              <DownloadAction
+                installed={installed.has(v.tag)}
+                run={busy.get(v.tag)}
+                primary={v === pick}
+                title={`Download ${v.tag} (${formatBytes(v.catalogGb * 1e9)}) from Hugging Face`}
+                onDownload={() => onDownload(v.tag)}
+              />
             </div>
-          </div>
+          </li>
         ))}
-      </div>
-    </div>
+      </ul>
+      {others > 0 && (
+        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show only what suits this machine" : `Show ${others} more that run slowly or don't fit`}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -679,7 +840,7 @@ function HuggingFaceAdd({
   installed: Set<string>;
   /** What each installed or downloading model was downloaded from. */
   checkpoints: Map<string, string>;
-  busy: Set<string>;
+  busy: Map<string, AdminProgress>;
   onDownload: (name: string, hf: { checkpoint: string; mmproj: string | null; embedding: boolean }) => void;
 }) {
   const [input, setInput] = useState("");
@@ -710,8 +871,8 @@ function HuggingFaceAdd({
   const embedding = found?.suggested_labels.includes("embeddings") ?? false;
 
   return (
-    <div>
-      <SectionHeading title="Add from Hugging Face" level={3} />
+    <section>
+      <SectionHeading title="From Hugging Face" hint="Any GGUF model, run by the built-in engine" />
       <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">
         <div className="flex gap-2">
           <Input
@@ -732,7 +893,8 @@ function HuggingFaceAdd({
           </Button>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-foreground/50">
-          The built-in engine asks huggingface.co for the repo's files, and downloads the one you pick from there.
+          Lists the repo's versions, to download the one you pick. Find a repo on{" "}
+          <ExternalLink url="https://huggingface.co/models?library=gguf">huggingface.co</ExternalLink>.
         </p>
         {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
         {found && (
@@ -750,8 +912,6 @@ function HuggingFaceAdd({
                 {found.variants.map((v) => {
                   const name = hfDownloadName(found, v.name, checkpoints);
                   const sizeGb = v.size_bytes / BYTES_PER_GIB;
-                  const have = installed.has(name);
-                  const going = busy.has(name);
                   return (
                     <div key={v.name} className="flex items-center gap-2 px-3 py-2">
                       <span className="w-32 shrink-0 truncate font-mono text-xs text-foreground/85" title={v.name}>
@@ -763,23 +923,14 @@ function HuggingFaceAdd({
                       <span className="min-w-0 flex-1">
                         {host && v.size_bytes > 0 && <FitBadge fit={classifyFit({ sizeGb }, host)} />}
                       </span>
-                      {have ? (
-                        <span className="shrink-0 text-xs text-foreground/45">Installed</span>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 shrink-0 gap-1 px-2 text-xs"
-                          disabled={going}
-                          title={`Download as ${name}`}
-                          onClick={() =>
-                            onDownload(name, { checkpoint: `${found.checkpoint}:${v.name}`, mmproj, embedding })
-                          }
-                        >
-                          <Download className="h-3 w-3" />
-                          {going ? "Downloading" : "Download"}
-                        </Button>
-                      )}
+                      <DownloadAction
+                        installed={installed.has(name)}
+                        run={busy.get(name)}
+                        title={`Download as ${name}`}
+                        onDownload={() =>
+                          onDownload(name, { checkpoint: `${found.checkpoint}:${v.name}`, mmproj, embedding })
+                        }
+                      />
                     </div>
                   );
                 })}
@@ -788,142 +939,73 @@ function HuggingFaceAdd({
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Ollama
-// ---------------------------------------------------------------------------
-
-function OllamaSection({ connection }: { connection: ProviderConnection }) {
-  const { models, runs, failed } = useConnection(connection);
-  const loading = useModelsStore((s) => s.loading);
-  const pullModel = useModelsStore((s) => s.pullModel);
-  const [pullOpen, setPullOpen] = useState(false);
-  const [pullTag, setPullTag] = useState("");
-
-  const close = () => {
-    setPullOpen(false);
-    setPullTag("");
-  };
-  const handleStartPull = async () => {
-    const tag = pullTag.trim();
-    if (!tag) return;
-    close();
-    // Not a second pull of a tag already downloading — its chip is right
-    // below, and cancelling either would unpin the tag under the other. As
-    // onboarding's `startPull` guards it.
-    const live = Object.values(useModelsStore.getState().runs).some(
-      (r) => r.provider === connection.id && fullOllamaTag(r.target) === fullOllamaTag(tag) && r.finished === null,
-    );
-    if (live) return;
-    await pullModel(tag, connection.id);
-  };
-
-  return (
-    <section>
-      <SectionHeading
-        title={connection.name}
-        count={models.length}
-        action={
-          <Button size="sm" variant="outline" onClick={() => setPullOpen((v) => !v)}>
-            <Plus />
-            Pull model
-          </Button>
-        }
-      />
-      {/* Below the heading so the flow stays visible without a modal. Enter
-          to confirm, Esc to cancel. */}
-      {pullOpen && (
-        <div className="mb-4 rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-4">
-          <label htmlFor="ollama-pull-tag" className="eyebrow text-foreground/45">
-            Model tag
-          </label>
-          <div className="mt-1.5 flex gap-2">
-            <Input
-              autoFocus
-              value={pullTag}
-              onChange={(e) => setPullTag(e.target.value)}
-              onKeyDown={(e) => {
-                // The Enter that confirms an IME candidate isn't a pull.
-                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                if (e.key === "Enter") void handleStartPull();
-                if (e.key === "Escape") close();
-              }}
-              id="ollama-pull-tag"
-              placeholder="llama3.1:8b"
-              className="h-9 rounded-lg text-sm"
-            />
-            <Button className="h-9 rounded-lg px-4" disabled={!pullTag.trim()} onClick={() => void handleStartPull()}>
-              Pull
-            </Button>
-            <Button variant="ghost" className="h-9 rounded-lg px-3" onClick={close}>
-              Cancel
-            </Button>
-          </div>
-          <p className="mt-2 text-xs text-foreground/45">
-            Browse tags at <span className="font-mono">ollama.com/library</span>
-          </p>
-        </div>
-      )}
-      <RunList runs={runs} />
-      {failed ? (
-        <ListFailed connection={connection} error={failed} />
-      ) : models.length === 0 && !loading ? (
-        <EmptyState
-          compact
-          icon={<Cpu className="h-5 w-5 text-foreground/45" />}
-          title="No Ollama models installed"
-          description="Pull a tag from the Ollama library to run it on this computer."
-          action={
-            <Button onClick={() => setPullOpen(true)}>
-              <Plus />
-              Pull model
-            </Button>
-          }
-        />
-      ) : (
-        <ModelGrid models={models} deletable />
-      )}
     </section>
   );
 }
 
-// ---------------------------------------------------------------------------
-// OpenAI-compatible connections
-// ---------------------------------------------------------------------------
+function ExternalLink({ url, children }: { url: string; children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => void openExternal(url)}
+      className="text-foreground/70 underline underline-offset-2 hover:text-foreground"
+    >
+      {children}
+    </button>
+  );
+}
 
-function CatalogSection({ connection }: { connection: ProviderConnection }) {
-  const { models, failed } = useConnection(connection);
-  const setViewingModel = useModelsStore((s) => s.setViewingModel);
-  if (failed) {
-    return (
-      <section>
-        <SectionHeading title={connection.name} />
-        <ListFailed connection={connection} error={failed} />
-      </section>
+function AddFromOllama({ connection }: { connection: ProviderConnection }) {
+  const { failed } = useConnection(connection);
+  const pullModel = useModelsStore((s) => s.pullModel);
+  const [tag, setTag] = useState("");
+
+  const start = async () => {
+    const name = tag.trim();
+    if (!name) return;
+    setTag("");
+    // Not a second pull of a tag already downloading — its chip is right
+    // below, and cancelling either would unpin the tag under the other. As
+    // onboarding's `startPull` guards it.
+    const live = Object.values(useModelsStore.getState().runs).some(
+      (r) => r.provider === connection.id && fullOllamaTag(r.target) === fullOllamaTag(name) && r.finished === null,
     );
-  }
-  if (models.length === 0) return null;
+    if (live) return;
+    await pullModel(name, connection.id);
+  };
+
   return (
     <section>
-      <SectionHeading title={connection.name} count={models.length} hint="Models this endpoint lists" />
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {models.map((m) => (
-          <button
-            key={`${connection.id}-${m.id}`}
-            type="button"
-            onClick={() => setViewingModel({ provider: m.provider, model: m.id })}
-            className="flex items-center gap-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2 text-left text-sm text-foreground/75 transition-colors hover:border-foreground/15 hover:bg-foreground/[0.04]"
-            title="Model settings"
-          >
-            <Cpu className="h-3.5 w-3.5 shrink-0 text-foreground/40" />
-            <span className="min-w-0 flex-1 truncate">{m.label}</span>
-            <Sliders className="h-3.5 w-3.5 shrink-0 text-foreground/30" />
-          </button>
-        ))}
+      <SectionHeading title={`From ${connection.name}`} />
+      {failed && (
+        <div className="mb-4">
+          <ListFailed connection={connection} error={failed} />
+        </div>
+      )}
+      <div className="mb-4 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">
+        <div className="flex gap-2">
+          <Input
+            value={tag}
+            onChange={(e) => setTag(e.target.value)}
+            onKeyDown={(e) => {
+              // The Enter that confirms an IME candidate isn't a download.
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.key === "Enter") void start();
+            }}
+            placeholder="Model tag, e.g. llama3.1:8b"
+            aria-label="Ollama model tag"
+            className="h-9 rounded-lg text-sm"
+          />
+          <Button className="h-9 gap-1.5 rounded-lg px-4" disabled={!tag.trim()} onClick={() => void start()}>
+            <Download className="h-3.5 w-3.5" />
+            Download
+          </Button>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-foreground/50">
+          Any tag from <ExternalLink url="https://ollama.com/library">ollama.com/library</ExternalLink>.
+        </p>
       </div>
+      <ConnectionDownloads connection={connection} />
     </section>
   );
 }

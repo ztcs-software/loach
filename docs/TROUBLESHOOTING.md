@@ -187,9 +187,9 @@ no Secret Service running.
 **Problem.** The built-in engine or Ollama is running but its list is empty.
 
 **Solution.** You haven't downloaded any models yet. In the **Models** tab,
-download one from **Recommended for this machine** (built-in engine) or
-click **Pull model** and type a tag (Ollama, for example `llama3.1:8b`), and
-wait for the download to finish. The list refreshes automatically.
+open **Add models** and download one from **Recommended for this machine**
+(built-in engine), or type a tag under **From Ollama** (for example
+`llama3.1:8b`), and wait for the download to finish. The list refreshes automatically.
 
 ---
 
