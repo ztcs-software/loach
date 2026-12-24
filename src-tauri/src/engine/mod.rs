@@ -17,6 +17,7 @@
 //! ```
 
 pub mod client;
+pub mod fetch;
 pub mod gguf;
 pub mod install;
 pub mod manifest;
@@ -1449,7 +1450,8 @@ mod tests {
 /// --nocapture`. They download the pinned engine from GitHub (cached in
 /// `LOACH_ENGINE_CACHE`, default a folder in the system temp dir) and the
 /// llama.cpp backend `lemond` picks; set `LOACH_ENGINE_TEST_BACKEND=cpu` to
-/// pin it. The crash test also pulls a 78 MB embedding model.
+/// pin it. The crash test also pulls a 78 MB embedding model, and the
+/// download test 1 GB of models.
 #[cfg(test)]
 mod live {
     use super::*;
@@ -1718,6 +1720,92 @@ mod live {
         // The request URL carries the base; the test only needs the origin.
         let req = client.request(reqwest::Method::GET, "/").build().unwrap();
         format!("{}://{}", req.url().scheme(), req.url().authority())
+    }
+
+    /// Models from Hugging Face through the pull the app runs, its big files
+    /// over many connections: paused and resumed, cancelled, ended by the
+    /// engine stopping, and taken over by a second run, as after a reload of
+    /// the window.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "downloads the engine, a backend and 1 GB of models"]
+    async fn a_model_downloads_over_many_connections() {
+        use crate::engine::client::HfSource;
+        use crate::providers::builtin::{downloads, remove_download, run_pull};
+        use crate::stream::AdminEvent as E;
+        let root = tempfile::tempdir().unwrap();
+        let (engine, _) = new_engine(root.path());
+        let _log = LogOnPanic(engine.dirs.logs().join("lemond.log"));
+        seed_archive(&engine).await;
+        engine.install_with(forced_backend().as_deref(), &Notify::new(), &print_progress).await.unwrap();
+
+        // Runs a pull, stopping it once `at` bytes are there; how it ended,
+        // and the first and last byte counts it reported.
+        let pull = |model: &'static str, hf: Option<HfSource>, at: u64, cancels: bool| {
+            let engine = engine.clone();
+            async move {
+                let (cancel, pause) = (Notify::new(), Arc::new(Notify::new()));
+                let started = Instant::now();
+                let seen = Mutex::new(Vec::new());
+                let end = run_pull(&engine, model, hf.as_ref(), &cancel, &pause, &|e| {
+                    if let E::Progress { completed: Some(n), .. } = e {
+                        seen.lock().push(n);
+                        if n >= at {
+                            if cancels { cancel.notify_one() } else { pause.notify_one() }
+                        }
+                    }
+                })
+                .await;
+                let seen = seen.into_inner();
+                let (first, last) = (seen.iter().copied().find(|n| *n > 0).unwrap_or(0), seen.last().copied().unwrap_or(0));
+                let secs = started.elapsed().as_secs_f64();
+                println!("{model}: {end:?} after {secs:.1} s, {first} -> {last} bytes, {:.1} MB/s", (last - first) as f64 / secs / 1e6);
+                assert!(seen.is_sorted(), "the progress went back: {seen:?}");
+                (end, first, last)
+            }
+        };
+        let never = u64::MAX;
+
+        let model = "Qwen3-0.6B-GGUF";
+        let (end, _, paused_at) = pull(model, None, 100_000_000, false).await;
+        assert!(matches!(end, E::Paused), "{end:?}");
+        let listed = downloads(&engine).await.unwrap();
+        println!("{listed:?}");
+        assert!(listed.iter().any(|d| d.model == model && !d.running && d.status == "paused" && d.completed >= paused_at));
+        let (end, resumed_at, _) = pull(model, None, never, false).await;
+        assert!(matches!(end, E::Done), "{end:?}");
+        assert!(resumed_at >= paused_at, "started again from {resumed_at}, paused at {paused_at}");
+
+        let model = "Qwen3-0.6B-Q8";
+        let hf = || Some(HfSource { checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q8_0".into(), mmproj: None, embedding: false });
+        let (end, ..) = pull(model, hf(), 100_000_000, true).await;
+        assert!(matches!(end, E::Cancelled), "{end:?}");
+        let fetched = |bytes: u64| {
+            tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(downloads(&engine)))
+                .is_ok_and(|l| l.iter().any(|d| d.model == model && d.running && d.completed > bytes))
+        };
+        let run = tokio::spawn(pull(model, hf(), never, false));
+        wait_until("it's fetching again", 60, || fetched(200_000_000)).await;
+        engine.stop().await.unwrap();
+        let (end, ..) = tokio::time::timeout(Duration::from_secs(5), run).await.expect("it outlived the engine").unwrap();
+        assert!(matches!(&end, E::Error { message } if message.contains("stopped")), "{end:?}");
+
+        let lost = tokio::spawn(pull(model, hf(), never, false));
+        wait_until("the first run is fetching", 60, || fetched(300_000_000)).await;
+        assert!(remove_download(&engine, model).await.is_err(), "removed while it downloads");
+        let (end, ..) = pull(model, None, never, false).await;
+        assert!(matches!(end, E::Done), "{end:?}");
+        assert!(matches!(lost.await.unwrap().0, E::Paused));
+
+        let have = engine.client().await.unwrap().models(false).await.unwrap();
+        for m in ["Qwen3-0.6B-GGUF", model] {
+            assert!(have.iter().any(|e| e.id == m && e.downloaded), "{m} isn't there: {have:?}");
+        }
+        engine.stop().await.unwrap();
+        let log = std::fs::read_to_string(engine.dirs.logs().join("lemond.log")).unwrap();
+        for line in log.lines().filter(|l| l.to_lowercase().contains("hash") || l.contains("partial")) {
+            println!("{line}");
+        }
+        engine.uninstall(true).await.unwrap();
     }
 
     /// Kill `lemond` alone, as Task Manager would: the `llama-server` it

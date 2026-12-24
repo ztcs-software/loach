@@ -9,10 +9,11 @@
 //! size (Phase 0) — and the engine's port and key, which change with every
 //! launch, asked of it per request.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde_json::Value;
@@ -23,7 +24,8 @@ use super::registry::ProviderKind;
 use super::{ChatRequest, ModelInfo};
 use crate::db::Database;
 use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, ModelEntry, Variants, NO_PROJECTOR, USER_PREFIX};
-use crate::engine::{gguf, Engine, InstallProgress, Need, CANCELLED};
+use crate::engine::install::Throttle;
+use crate::engine::{fetch, gguf, Engine, InstallProgress, Need, CANCELLED};
 use crate::stream::{admin_channel, event_channel, AdminEvent, StreamEvent, StreamRegistry};
 
 /// How often a download's job is read back for its progress. Two frames a
@@ -389,7 +391,9 @@ pub async fn delete(engine: &Arc<Engine>, model: &str) -> Result<(), String> {
 
 /// A download job's state as a progress frame: bytes over every file of the
 /// model (an mmproj or a second shard included), the current file named.
-pub fn job_progress(job: &Job) -> AdminEvent {
+/// Never less than `on_disk`, what Loach fetched for it included: the job
+/// counts from nothing again while `lemond` checks those files.
+pub fn job_progress(job: &Job, on_disk: u64) -> AdminEvent {
     let status = if job.total_files > 1 {
         format!("downloading file {} of {}", job.file_index.max(1), job.total_files)
     } else {
@@ -399,7 +403,7 @@ pub fn job_progress(job: &Job) -> AdminEvent {
         status,
         digest: (!job.file.is_empty()).then(|| job.file.clone()),
         total: (job.total_download_size > 0).then_some(job.total_download_size),
-        completed: (job.total_download_size > 0).then_some(job.overall_bytes_downloaded.min(job.total_download_size)),
+        completed: (job.total_download_size > 0).then_some(job.overall_bytes_downloaded.max(on_disk).min(job.total_download_size)),
     }
 }
 
@@ -427,16 +431,50 @@ pub fn job_end(job: &Job) -> JobEnd {
     }
 }
 
-/// Download `model` into the engine, as a job `lemond` runs (pausable,
-/// unlike its streamed pull, which a closed connection cancels), read back
-/// every [`POLL_EVERY`] for progress on `admin://{stream_id}`. With
-/// `source`, a Hugging Face model is registered first, under `user.<model>`
-/// (listed as `model`); without one, a stopped download of it carries on
-/// under the name it has. `offline` is off for the length of it (an
-/// [`crate::engine::Online`] held). `cancel` stops it; `pause` pauses it,
-/// keeping what it fetched for a later pull of the same model to resume
-/// from. Ends with `done`, `paused`, `cancelled` or `error`, and both
-/// registry slots finished.
+/// A pull running now, by the model's listed name in [`PULLS`].
+#[derive(Clone)]
+struct Pull {
+    total: u64,
+    completed: u64,
+    pause: Arc<Notify>,
+}
+
+/// The pulls running now. `lemond` calls a job paused while Loach fetches
+/// its files ([`fetch`]), so its own list doesn't tell.
+static PULLS: parking_lot::Mutex<BTreeMap<String, Pull>> = parking_lot::Mutex::new(BTreeMap::new());
+
+/// One pull at a time per Hugging Face repo: two models of it can share
+/// files (a vision projector). `lemond` keeps to that too, but not while it
+/// thinks the first one is paused.
+static REPOS: parking_lot::Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>> = parking_lot::Mutex::new(BTreeMap::new());
+
+/// A pull's place in [`PULLS`], given up when it's dropped.
+struct Listed(String);
+
+impl Listed {
+    fn new(model: &str, pause: &Arc<Notify>) -> Self {
+        PULLS.lock().insert(model.to_string(), Pull { total: 0, completed: 0, pause: pause.clone() });
+        Self(model.to_string())
+    }
+
+    fn update(&self, event: &AdminEvent) {
+        if let AdminEvent::Progress { total: Some(total), completed: Some(completed), .. } = event {
+            if let Some(p) = PULLS.lock().get_mut(&self.0) {
+                (p.total, p.completed) = (*total, *completed);
+            }
+        }
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        PULLS.lock().remove(&self.0);
+    }
+}
+
+/// Download `model` into the engine ([`run_pull`]), with its progress on
+/// `admin://{stream_id}`. Ends with `done`, `paused`, `cancelled` or
+/// `error`, and both registry slots finished.
 #[allow(clippy::too_many_arguments)]
 pub async fn pull(
     app: AppHandle,
@@ -450,63 +488,104 @@ pub async fn pull(
     pause: Arc<Notify>,
 ) {
     let channel = admin_channel(&stream_id);
-    let end = |event: AdminEvent| {
+    let emit = |event: AdminEvent| {
         let _ = app.emit(&channel, event);
-        registry.finish_own(&stream_id, &cancel);
-        registry.finish_own(&pause_id, &pause);
     };
-    let _ = app.emit(&channel, AdminEvent::Progress { status: "starting".into(), digest: None, total: None, completed: None });
+    emit(run_pull(&engine, &model, source.as_ref(), &cancel, &pause, &emit).await);
+    registry.finish_own(&stream_id, &cancel);
+    registry.finish_own(&pause_id, &pause);
+}
+
+/// Download `model` into the engine, as a job `lemond` runs (pausable,
+/// unlike its streamed pull, which a closed connection cancels), read back
+/// every [`POLL_EVERY`] for progress. Its big files Loach fetches itself,
+/// over many connections ([`fetch_files`]). With `source`, a Hugging Face
+/// model is registered first, under `user.<model>` (listed as `model`);
+/// without one, a stopped download of it carries on under the name it has.
+/// `offline` is off for the length of it (an [`crate::engine::Online`]
+/// held). `cancel` stops it; `pause` pauses it, keeping what it fetched for
+/// a later pull of the same model to resume from. Returns how it ended.
+pub(crate) async fn run_pull(
+    engine: &Arc<Engine>,
+    model: &str,
+    source: Option<&HfSource>,
+    cancel: &Notify,
+    pause: &Arc<Notify>,
+    emit: &(dyn Fn(AdminEvent) + Send + Sync),
+) -> AdminEvent {
+    let failed = |message: String| AdminEvent::Error { message };
+    emit(AdminEvent::Progress { status: "starting".into(), digest: None, total: None, completed: None });
     let no_backend_step = Notify::new();
     let ready = tokio::select! {
         biased;
-        _ = cancel.notified() => return end(AdminEvent::Cancelled),
+        _ = cancel.notified() => return AdminEvent::Cancelled,
         r = engine.ensure_ready(Need::Process, &no_backend_step, &|_| {}) => r,
     };
     let client = match ready {
         Ok(c) => c,
-        Err(message) => return end(AdminEvent::Error { message }),
+        Err(message) => return failed(message),
     };
-    if let Some(src) = &source {
-        if let Err(message) = check_hf_pull(&client, &model, src).await {
-            return end(AdminEvent::Error { message });
+    if let Some(src) = source {
+        if let Err(message) = check_hf_pull(&client, model, src).await {
+            return failed(message);
         }
     }
+    let checkpoint = match source {
+        Some(src) => Some(src.checkpoint.clone()),
+        None => match client.models(true).await {
+            Ok(all) => all.into_iter().find(|m| m.id == model).and_then(|m| m.checkpoint),
+            Err(e) => return failed(describe(&e)),
+        },
+    };
+    let repo = checkpoint.as_deref().and_then(|c| c.split(':').next()).unwrap_or(model).to_string();
+    // A run of the same model that a reload of the window lost hands over
+    // to this one, which the user can pause and cancel.
+    if let Some(lost) = PULLS.lock().get(model) {
+        lost.pause.notify_one();
+    }
+    let turn = REPOS.lock().entry(repo).or_default().clone();
+    let _turn = tokio::select! {
+        biased;
+        _ = cancel.notified() => return AdminEvent::Cancelled,
+        _ = pause.notified() => return AdminEvent::Paused,
+        t = turn.lock() => t,
+    };
+    let listed = Listed::new(model, pause);
     // The Models page resumes a Hugging Face download by its listed name alone:
     // pulled as that, it ran as a second job, and the first stayed paused with
     // a Remove that deleted the finished model.
     let named = match &source {
         Some(_) => format!("{USER_PREFIX}{model}"),
         None => match client.downloads().await {
-            Ok(jobs) => job_of(&jobs, &model).map_or(model.clone(), |j| job_model(j).to_string()),
-            Err(e) => return end(AdminEvent::Error { message: describe(&e) }),
+            Ok(jobs) => job_of(&jobs, model).map_or(model.to_string(), |j| job_model(j).to_string()),
+            Err(e) => return failed(describe(&e)),
         },
     };
     let online = match engine.go_online(&client).await {
         Ok(o) => o,
-        Err(e) => return end(AdminEvent::Error { message: describe(&e) }),
+        Err(e) => return failed(describe(&e)),
     };
     let id = model_job_id(&named);
-    match client.start_pull(if source.is_some() { &model } else { &named }, source.as_ref()).await {
+    match client.start_pull(if source.is_some() { model } else { &named }, source).await {
         Ok(job) if job_end(&job) == JobEnd::Done => {
             online.release().await;
-            return end(AdminEvent::Done);
+            return AdminEvent::Done;
         }
-        Ok(job) => {
-            let _ = app.emit(&channel, job_progress(&job));
-        }
+        Ok(job) => emit(job_progress(&job, 0)),
         Err(e) => {
             online.release().await;
-            return end(AdminEvent::Error { message: describe(&e) });
+            return failed(describe(&e));
         }
     }
     let mut misses = 0u32;
+    // Whether the big files are still Loach's to fetch, and what it fetched.
+    let mut fetching = true;
+    let mut fetched: Option<fetch::Plan> = None;
     let last = loop {
         tokio::select! {
             biased;
             _ = cancel.notified() => {
-                let _ = client.download_control(&id, "cancel").await;
-                wait_stopped(&client, &id).await;
-                let _ = client.download_control(&id, "remove").await;
+                cancel_job(&client, &id).await;
                 break AdminEvent::Cancelled;
             }
             _ = pause.notified() => {
@@ -523,7 +602,7 @@ pub async fn pull(
             Err(e) => {
                 misses += 1;
                 if misses >= 6 {
-                    break AdminEvent::Error { message: describe(&e) };
+                    break failed(describe(&e));
                 }
                 continue;
             }
@@ -537,12 +616,59 @@ pub async fn pull(
         misses = 0;
         match job_end(&job) {
             JobEnd::Running => {
-                let _ = app.emit(&channel, job_progress(&job));
+                let progress = job_progress(&job, fetched.as_ref().map_or(0, fetch::Plan::on_disk));
+                listed.update(&progress);
+                emit(progress);
+                if !fetching {
+                    continue;
+                }
+                let plan = match fetch::plan(&engine.models_dir(), model) {
+                    // Once `lemond` is on a big file: before that it may be
+                    // checking one, which a pause waits for.
+                    Ok(Some(plan)) if plan.wants(&job.file) => plan,
+                    Ok(_) => continue,
+                    Err(e) => {
+                        tracing::warn!("leaving {model}'s download to the engine: {e:#}");
+                        fetching = false;
+                        continue;
+                    }
+                };
+                let had = plan.on_disk();
+                let progress = |event: AdminEvent| {
+                    listed.update(&event);
+                    emit(event);
+                };
+                let end = fetch_files(engine, &client, &id, &plan, cancel, pause, &progress).await;
+                let got_on = plan.on_disk() > had;
+                fetched = Some(plan);
+                match end {
+                    Ok(None) => fetching = false,
+                    // Back to `lemond`, from where it got to; and here again
+                    // if it got anywhere (the network went for a while).
+                    Err(e) => {
+                        tracing::warn!("fetching {model} over many connections stopped: {e:#}");
+                        fetching = got_on;
+                    }
+                    Ok(Some(Stop::Cancel)) => {
+                        cancel_job(&client, &id).await;
+                        break AdminEvent::Cancelled;
+                    }
+                    Ok(Some(Stop::Pause)) => {
+                        wait_stopped(&client, &id).await;
+                        break AdminEvent::Paused;
+                    }
+                    Ok(Some(Stop::EngineGone)) => {
+                        break failed("The built-in engine stopped, and the download with it. Download the model again to carry on from where it was.".into());
+                    }
+                }
+                if let Err(e) = client.start_pull(&named, None).await {
+                    break failed(describe(&e));
+                }
             }
             JobEnd::Done => {
                 // All of it, whatever the last snapshot counted.
                 let total = (job.total_download_size > 0).then_some(job.total_download_size);
-                let _ = app.emit(&channel, AdminEvent::Progress { status: "downloaded".into(), digest: None, total, completed: total });
+                emit(AdminEvent::Progress { status: "downloaded".into(), digest: None, total, completed: total });
                 break AdminEvent::Done;
             }
             JobEnd::Paused => break AdminEvent::Paused,
@@ -552,12 +678,80 @@ pub async fn pull(
             }
             JobEnd::Failed(message) => {
                 let _ = client.download_control(&id, "remove").await;
-                break AdminEvent::Error { message };
+                break failed(message);
             }
         }
     };
     online.release().await;
-    end(last);
+    last
+}
+
+/// Why [`fetch_files`] ended early.
+enum Stop {
+    Cancel,
+    Pause,
+    /// It stopped, or crashed and came back without the job.
+    EngineGone,
+}
+
+/// Pause `lemond`'s job `id` and fetch the big files it was after, `plan`'s,
+/// over many connections. `None` when they're all there; the job is the
+/// caller's to start again, and `lemond` then checks them.
+async fn fetch_files(
+    engine: &Arc<Engine>,
+    client: &Client,
+    id: &str,
+    plan: &fetch::Plan,
+    cancel: &Notify,
+    pause: &Notify,
+    emit: &(dyn Fn(AdminEvent) + Send + Sync),
+) -> Result<Option<Stop>> {
+    let mut stop = std::pin::pin!(async {
+        tokio::select! {
+            biased;
+            _ = cancel.notified() => Stop::Cancel,
+            _ = pause.notified() => Stop::Pause,
+            _ = engine_gone(engine, client) => Stop::EngineGone,
+        }
+    });
+    let http = fetch::client()?;
+    client.download_control(id, "pause").await?;
+    // Until its worker is done with the file: two writers would spoil it.
+    while client.downloads().await?.iter().any(|j| j.id == id && j.running) {
+        tokio::select! {
+            biased;
+            s = &mut stop => return Ok(Some(s)),
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
+    }
+    let total = plan.total();
+    let mut throttle = Throttle::new(POLL_EVERY);
+    fetch::fetch(&http, plan, stop, |file, _| {
+        if throttle.ready(Instant::now()) {
+            emit(AdminEvent::Progress {
+                status: "downloading".into(),
+                digest: Some(file.name.clone()),
+                total: Some(total),
+                completed: Some(plan.on_disk()),
+            });
+        }
+    })
+    .await
+}
+
+/// Until the `lemond` that `client` talks to has stopped.
+async fn engine_gone(engine: &Arc<Engine>, client: &Client) {
+    let ours = client.openai_base().0;
+    while engine.client().await.is_some_and(|c| c.openai_base().0 == ours) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Cancel job `id` and have `lemond` forget it. Its partial files stay.
+async fn cancel_job(client: &Client, id: &str) {
+    let _ = client.download_control(id, "cancel").await;
+    wait_stopped(client, id).await;
+    let _ = client.download_control(id, "remove").await;
 }
 
 // ---------- Hugging Face ----------
@@ -652,16 +846,27 @@ pub async fn downloads(engine: &Arc<Engine>) -> Result<Vec<Download>, String> {
         return Ok(Vec::new());
     };
     let jobs = client.downloads().await.map_err(|e| describe(&e))?;
+    let pulls = PULLS.lock().clone();
     Ok(jobs
         .into_iter()
         .filter(|j| j.kind == "model" || j.id.starts_with("model:"))
         .filter(|j| job_end(j) != JobEnd::Done)
-        .map(|j| Download {
-            model: listed_name(job_model(&j)).to_string(),
-            status: j.status.clone(),
-            running: j.running,
-            total: j.total_download_size,
-            completed: j.overall_bytes_downloaded.min(j.total_download_size),
+        .map(|j| {
+            let model = listed_name(job_model(&j)).to_string();
+            match pulls.get(&model) {
+                Some(p) => Download { model, status: "downloading".into(), running: true, total: p.total, completed: p.completed },
+                None => {
+                    // The job doesn't count what Loach fetched for it.
+                    let on_disk = fetch::plan(&engine.models_dir(), &model).ok().flatten().map_or(0, |p| p.on_disk());
+                    Download {
+                        model,
+                        status: j.status.clone(),
+                        running: j.running,
+                        total: j.total_download_size,
+                        completed: j.overall_bytes_downloaded.max(on_disk).min(j.total_download_size),
+                    }
+                }
+            }
         })
         .collect())
 }
@@ -698,7 +903,9 @@ pub async fn remove_download(engine: &Arc<Engine>, model: &str) -> Result<(), St
     let job = job_of(&jobs, model);
     let installed = client.models(false).await.map_err(|e| describe(&e))?.iter().any(|m| m.id == model && m.downloaded);
     let named = match job {
-        Some(j) if j.running => return Err("The download is still stopping. Try again in a moment.".into()),
+        _ if PULLS.lock().contains_key(model) || job.is_some_and(|j| j.running) => {
+            return Err("The download is still stopping. Try again in a moment.".into());
+        }
         _ if installed || job.is_some_and(|j| job_end(j) == JobEnd::Done) => {
             return Err(format!("{model} has finished downloading; delete it from the list instead."));
         }
@@ -976,7 +1183,7 @@ mod tests {
             overall_bytes_downloaded: 1_500_000_000,
             ..Job::default()
         };
-        match job_progress(&job) {
+        match job_progress(&job, 0) {
             AdminEvent::Progress { status, digest, total, completed } => {
                 assert_eq!(status, "downloading file 2 of 2");
                 assert_eq!(digest.as_deref(), Some("mmproj-F16.gguf"));
@@ -986,7 +1193,7 @@ mod tests {
         }
         // No size yet: indeterminate, not 0 of 0.
         let starting = Job { id: "model:x".into(), status: "downloading".into(), ..Job::default() };
-        match job_progress(&starting) {
+        match job_progress(&starting, 0) {
             AdminEvent::Progress { status, total, completed, digest } => {
                 assert_eq!((status.as_str(), total, completed, digest), ("downloading", None, None, None));
             }
@@ -994,7 +1201,10 @@ mod tests {
         }
         // Never past the total.
         let over = Job { total_download_size: 10, overall_bytes_downloaded: 12, ..starting.clone() };
-        assert!(matches!(job_progress(&over), AdminEvent::Progress { completed: Some(10), .. }));
+        assert!(matches!(job_progress(&over, 0), AdminEvent::Progress { completed: Some(10), .. }));
+        // Nor back to nothing while `lemond` checks what Loach fetched.
+        let checking = Job { total_download_size: 10, overall_bytes_downloaded: 0, ..starting.clone() };
+        assert!(matches!(job_progress(&checking, 9), AdminEvent::Progress { completed: Some(9), .. }));
 
         assert_eq!(job_end(&starting), JobEnd::Running);
         for (status, end) in [("completed", JobEnd::Done), ("paused", JobEnd::Paused), ("cancelled", JobEnd::Cancelled)] {

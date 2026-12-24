@@ -55,7 +55,10 @@ install, and no separate app to keep running.
 - **Models** — onboarding and the Models page (§6) recommend models sized for
   this computer (a curated list over Lemonade's own catalog), and any GGUF
   model on Hugging Face can be added by its repository. Downloads can be
-  paused, resumed and cancelled.
+  paused, resumed and cancelled. A model's big files come over several
+  connections at once, up to 32 on a fast line and fewer on a slow one, as
+  Hugging Face can hold a single connection to a small part of what your line
+  takes.
 - **Running** — the engine accepts connections only from this computer, on
   a port chosen at each start, with keys that change every launch.
   `LEMONADE_*` and `LLAMA_*` environment variables, set for a server of your
