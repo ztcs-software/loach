@@ -23,6 +23,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { useToastStore } from "@/stores/toastStore";
 import { useUIStore, type SettingsTab } from "@/stores/uiStore";
 import { isUpdateInstalling } from "@/lib/updater";
 import { McpPanel } from "@/components/McpPanel";
@@ -44,7 +45,7 @@ import {
   WebSearchKeyField,
 } from "@/components/settings/ToolToggles";
 import { DataPanel } from "@/components/settings/DataPanel";
-import { openExternal } from "@/lib/tauri";
+import { openExternal, openThirdPartyLicenses } from "@/lib/tauri";
 
 const GITHUB_URL = "https://github.com/ztcs-software/loach";
 const DOCS_URL = "https://docs.loach.dev";
@@ -261,7 +262,22 @@ export function SettingsDialog() {
                   >
                     llama.cpp
                   </button>{" "}
-                  (MIT License). Both are downloaded from their GitHub releases when you install the engine.
+                  (MIT License). Both are downloaded from their GitHub releases when you install the engine. Loach
+                  itself is built with other open-source software: see its{" "}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openThirdPartyLicenses().catch((e) =>
+                        useToastStore
+                          .getState()
+                          .push({ kind: "error", title: "Couldn't open the licenses", body: String(e) }),
+                      )
+                    }
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    third-party licenses
+                  </button>
+                  .
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button

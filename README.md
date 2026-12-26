@@ -146,6 +146,14 @@ npm run tauri -- build --no-sign
 - **Linux**: `.deb`, `.rpm` and `.AppImage`
 - **macOS**: `.dmg` and `.app` (Apple Silicon)
 
+#### After changing a dependency
+
+```bash
+npm run licenses
+```
+
+This rewrites [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the license texts of the npm packages and Rust crates in Loach's builds, which every installer carries. Commit it with the lockfiles: `npm test` fails when a dependency or the pinned Rust version changes without it. It needs Rust 1.94.1 from `rustup` (`rustup toolchain install 1.94.1`), and it stops on a package published without its license text, which you then add to `NO_FILE` in `scripts/third-party-licenses.mjs`.
+
 ---
 
 ## 🚀 Getting started
@@ -252,3 +260,5 @@ The built-in engine is [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apa
 ## 📜 License
 
 [Apache License 2.0](LICENSE) © ZTCS
+
+The open-source software Loach is built with is under its own licenses, in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Installed copies open it from **Settings → About**.

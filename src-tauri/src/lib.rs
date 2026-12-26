@@ -862,6 +862,7 @@ pub fn run() {
             commands::tray_available,
             commands::clipboard_read_text,
             commands::open_link,
+            commands::open_third_party_licenses,
             commands::open_in_vscode,
             commands::engine_status,
             commands::engine_plan,

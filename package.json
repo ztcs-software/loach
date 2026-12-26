@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "lint": "oxlint -c .oxlintrc.json src tests"
+    "lint": "oxlint -c .oxlintrc.json src tests",
+    "licenses": "node scripts/third-party-licenses.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

@@ -157,6 +157,12 @@ export async function openExternal(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+/** Open the licenses of the third-party software in Loach. */
+export function openThirdPartyLicenses(): Promise<void> {
+  if (!isTauri) return notInTauri(undefined);
+  return invoke("open_third_party_licenses");
+}
+
 /** The clipboard's text. On Linux from the backend: WebKitGTK refuses
  *  `readText()` even on a click. */
 export function readClipboardText(): Promise<string> {

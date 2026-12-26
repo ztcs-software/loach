@@ -6304,6 +6304,32 @@ pub async fn open_link(url: String) -> Result<(), String> {
         .map_err(|e| format!("couldn't open the link: {e}"))
 }
 
+/// Open the licenses of the third-party software in Loach, a file every
+/// installer carries (`bundle.resources` in tauri.conf.json). In Notepad on
+/// Windows, which has no app for `.md` files until the user picks one.
+#[tauri::command]
+pub async fn open_third_party_licenses(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let file = app
+        .path()
+        .resolve("THIRD-PARTY-NOTICES.md", tauri::path::BaseDirectory::Resource)
+        .map_err(|e| format!("couldn't find the file: {e}"))?;
+    tokio::task::spawn_blocking(move || {
+        let file = dunce::simplified(&file);
+        #[cfg(windows)]
+        {
+            std::process::Command::new("notepad.exe").arg(file).spawn().map(|_| ())
+        }
+        #[cfg(not(windows))]
+        {
+            crate::child_env::open_detached(file)
+        }
+    })
+    .await
+    .map_err(|e| format!("open file task panicked: {e}"))?
+    .map_err(|e| format!("couldn't open the file: {e}"))
+}
+
 /// The clipboard's text, on Linux: WebKitGTK refuses `clipboard.readText()`.
 /// Empty when it holds no text. (Its setting that allows it would allow it to
 /// every frame, the HTML preview's included.)
