@@ -28,7 +28,7 @@ import { tags as t } from "@lezer/highlight";
 import { defaultFilename } from "@/lib/codeExport";
 import { MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
 import { formatKeys, showFormat } from "@/lib/writerFormat";
-import { finishOnTab, proposalExtensions } from "@/lib/writerProposals";
+import { finishOnTab, proposalExtensions, suggestWhileTyping } from "@/lib/writerProposals";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { noteEditorState } from "@/stores/writerStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -186,6 +186,7 @@ function modeOf(state: EditorState, language: string, isText: boolean, support?:
       markdown({ base: markdownLanguage, codeLanguages: languages }),
       syntaxHighlighting(headingSizes),
       keymap.of([...formatKeys, { key: "Tab", run: finishOnTab }]),
+      suggestWhileTyping,
       codeLines,
       placeholder("Start writing…"),
       EditorView.lineWrapping,

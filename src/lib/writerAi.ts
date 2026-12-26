@@ -18,6 +18,7 @@ import {
   proofreadPrompt,
   saysNoMistakes,
   sectionOf,
+  SUGGEST,
   writerPrompt,
   type Passage,
   type WriterAsk,
@@ -41,7 +42,7 @@ import {
   warmModelDefaults,
 } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
-import { connectionOf, isLocalProvider, labelOf, suggestedModelFor } from "@/stores/providersStore";
+import { connectionOf, isCloudModel, isLocalProvider, labelOf, suggestedModelFor } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { dispatchTo, openedDocument, useWriterStore } from "@/stores/writerStore";
@@ -65,6 +66,10 @@ const sent = new Set<string>();
 /** The request under way. */
 let running: AbortController | null = null;
 
+/** A suggestion under way that the user didn't ask for. It's no reason to wait:
+ *  whatever they do ask for stops it. */
+let suggesting: AbortController | null = null;
+
 /** The model Writer uses: the one picked there, else a new chat's. Its
  *  `model` is empty when there's none. */
 export function writerModel(): { provider: ProviderId; model: string } {
@@ -80,6 +85,11 @@ export function writerModel(): { provider: ProviderId; model: string } {
     installedIn(models),
     (p) => suggestedModelFor(p, models),
   );
+}
+
+/** Whether what `model` is sent stays with a local connection. */
+function runsLocally(provider: ProviderId, model: string): boolean {
+  return isLocalProvider(provider) && !isCloudModel(model);
 }
 
 /** Start loading Writer's model, if it's a local one, before it's asked for
@@ -102,7 +112,7 @@ export function titleDocument(id: string): void {
   if (!doc || !text || doc.title.trim() || namesItself(text, doc.language)) return;
   const { provider, model } = writerModel();
   if (!model || !useSettingsStore.getState().auto_title_enabled) return;
-  if (!isLocalProvider(provider) && !sent.has(`${provider} ${id}`)) return;
+  if (!runsLocally(provider, model) && !sent.has(`${provider} ${id}`)) return;
   if (!queueChatTitle({ id, provider, model, placeholder: doc.title, prompt: documentTitlePrompt(text) })) return;
   // It goes again after the title.
   cancelMemoryExtraction();
@@ -131,6 +141,11 @@ function localModelFree(signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", check);
   });
 }
+
+/** How much of a model's context a suggestion while typing takes: the text
+ *  around the cursor. In a document of 2,000 words that's twice as fast as all
+ *  of it. */
+const SUGGEST_CONTEXT = 2_048;
 
 /** From how many characters a selection is changed in parts or proofread
  *  rather than written again: given 300 words or more, a small model often
@@ -161,8 +176,8 @@ export function askWriter(docId: string, ask: WriterAsk, where: "here" | "sectio
   } else {
     asks.set(run, ask);
     const how = ask.finishes ? "finish" : where === "section" || (long && ask.long !== "rewrite") ? "edits" : "rewrite";
-    const add = addProposal.of({ id: run, run, how, within, ...within });
-    if (how === "edits") dispatchTo(docId, { effects: add });
+    const add = addProposal.of({ id: run, run, how, quiet: ask.quiet, within, ...within });
+    if (how === "edits" || ask.quiet) dispatchTo(docId, { effects: add });
     else {
       dispatchTo(docId, {
         selection: { anchor: within.to },
@@ -179,7 +194,7 @@ export function askWriter(docId: string, ask: WriterAsk, where: "here" | "sectio
  *  model gets only a document it was already asked about. */
 export function finishSentence(docId: string): void {
   const { provider, model } = writerModel();
-  if (model && !isLocalProvider(provider) && !sent.has(`${provider} ${docId}`)) {
+  if (model && !runsLocally(provider, model) && !sent.has(`${provider} ${docId}`)) {
     useToastStore.getState().push({
       kind: "info",
       title: `Tab didn't send this to ${labelOf(provider)}`,
@@ -192,6 +207,21 @@ export function finishSentence(docId: string): void {
   // request, loading would start over at every Tab.
   void warmWriterModel();
   askWriter(docId, FINISH);
+}
+
+/** Suggest the rest of the sentence at the cursor of document `docId`, as the
+ *  user pauses in it. Not with a cloud model: that would send the text out, and
+ *  could cost money, at every pause. */
+export function suggestSentence(docId: string): void {
+  const { provider, model } = writerModel();
+  if (!model || !runsLocally(provider, model) || localModelTaken()) return;
+  void warmWriterModel();
+  askWriter(docId, SUGGEST);
+}
+
+/** Stop a suggestion under way that the user didn't ask for. */
+export function stopSuggesting(): void {
+  suggesting?.abort();
 }
 
 /** Ask again for a proposal in the open document. For one of several changes
@@ -213,7 +243,7 @@ export function retryProposal(id: string): void {
 
 /** Stop the request under way. */
 export function stopWriter(): void {
-  running?.abort();
+  (running ?? suggesting)?.abort();
 }
 
 /** The first paragraph in `from`–`to` to proofread: not one that has a change
@@ -257,8 +287,12 @@ async function work(docId: string, id: string): Promise<void> {
   const ask = asks.get(run)!;
   const abort = new AbortController();
   const { signal } = abort;
-  running = abort;
-  useWriterStore.setState({ asking: docId });
+  suggesting?.abort();
+  if (ask.quiet) suggesting = abort;
+  else {
+    running = abort;
+    useWriterStore.setState({ asking: docId });
+  }
   // A chat's title or a memory extraction would compete for the model; they
   // go again when this is done.
   cancelChatTitles();
@@ -273,15 +307,16 @@ async function work(docId: string, id: string): Promise<void> {
     });
   };
   // Undo took the passage away, or the document was deleted.
-  opened.onChange = () => {
+  const onChange = () => {
     if (current !== null && !now()) abort.abort();
   };
+  opened.onChange = onChange;
 
   const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
   try {
     const { provider, model } = writerModel();
     if (!model) throw new Error("There's no model to ask yet. Pick one at the top of the page.");
-    say({ text: "", phase: "working", note: `Asking ${model}…` }, "Asking the model.");
+    say({ text: "", phase: "working", note: `Asking ${model}…` }, ask.quiet ? undefined : "Asking the model.");
     const turn = async () => {
       if (!isLocalProvider(provider) || !localModelTaken()) return;
       const { note } = now()!;
@@ -325,16 +360,24 @@ async function work(docId: string, id: string): Promise<void> {
   } catch (e) {
     if (signal.aborted) return;
     logger.warn("writer request failed", e);
+    if (ask.quiet) {
+      abort.abort();
+      return;
+    }
     const why = e instanceof Error ? e.message : String(e);
     say({ text: "", phase: "failed", note: why }, why);
   } finally {
-    opened.onChange = undefined;
+    // Another request may have taken a suggestion's place.
+    if (opened.onChange === onChange) opened.onChange = undefined;
     const left = signal.aborted ? now() : undefined;
     // Stopped: half a rewrite is of no use, but text at the cursor is.
     if (left && left.from === left.to && left.text && left.how !== "finish") say({ phase: "ready", note: "Stopped before it was done." });
     else if (left) dispatchTo(docId, { effects: dropProposals.of([left.id]) });
-    running = null;
-    useWriterStore.setState({ asking: null });
+    if (suggesting === abort) suggesting = null;
+    if (running === abort) {
+      running = null;
+      useWriterStore.setState({ asking: null });
+    }
     startParkedCalls();
   }
 }
@@ -351,7 +394,7 @@ async function rewrite({ docId, ask, language, params, signal, now, say, send }:
     language,
     about: opened.about,
     ask,
-    context: params.num_ctx!,
+    context: ask.quiet ? Math.min(params.num_ctx!, SUGGEST_CONTEXT) : params.num_ctx!,
     maxReply: params.max_tokens,
   });
   if (!prompt) throw new Error("This is too long for the model to rewrite in one go. Select a smaller part.");
@@ -372,7 +415,7 @@ async function rewrite({ docId, ask, language, params, signal, now, say, send }:
     if (text) say({ text, phase: "ready" }, `Suggested: ${text}. Tab keeps it.`);
     else {
       dispatchTo(docId, { effects: dropProposals.of([id]) });
-      useToastStore.getState().push({ kind: "info", title: "The model couldn't finish this sentence" });
+      if (!ask.quiet) useToastStore.getState().push({ kind: "info", title: "The model couldn't finish this sentence" });
     }
     return;
   }

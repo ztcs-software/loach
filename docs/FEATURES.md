@@ -2993,10 +2993,10 @@ straight into your text: it's shown as a change that you accept or discard.
   one yourself, or the model does: once you pause for a few seconds, or leave
   the document. A text that starts with a main heading (`# …`), or is one
   short line, keeps that as its name. A title you set is never replaced. A
-  model that isn't Ollama's or the built-in engine's names only documents
-  you've asked it about since Loach started, so nothing is sent to a cloud
-  provider just for a title. **Settings → Chats → Name chats and documents
-  automatically** turns this off.
+  cloud model, Ollama's own cloud models included, names only documents you've
+  asked it about since Loach started, so nothing is sent to a provider just for
+  a title. **Settings → Chats → Name chats and documents automatically** turns
+  this off.
 - The list shows the last one written in first, and searches by title. It can
   also rename, duplicate, export and delete a document.
 - **Version history** (`⋯` menu) keeps a copy of the text before every change
@@ -3036,9 +3036,16 @@ one, it's the model a new chat starts on.
   writes something new. **Continue writing** goes on from the cursor.
 - **Tab** at the end of a paragraph (text only) finishes the sentence, or
   writes the next one after a full stop. It's shown in grey: **Tab** again
-  keeps it, and `Esc`, typing on or moving the cursor drops it. In lists,
-  tables and code Tab indents, and inside a paragraph it does nothing. The
-  model makes up what it can't know, such as reasons, so read it first.
+  keeps it. `Esc`, moving the cursor or typing something else drops it, and
+  typing what it says leaves the rest there. In lists, tables and code Tab
+  indents, and inside a paragraph it does nothing. The model makes up what it
+  can't know, such as reasons, so read it first.
+- **Suggestions while typing** do the same without the first Tab: pause for
+  half a second in a sentence of three words or more, at the end of a
+  paragraph. They're off until you turn on **Settings → Chats → Suggest while
+  typing in Writer**, and only come from a model on Ollama or the built-in
+  engine, never from a cloud one. The model works at every such pause. On a
+  graphics card that takes about half a second, on the processor several.
 - **Proofread** (`⋯` menu, text only) goes through the whole document for
   spelling mistakes, a paragraph at a time, while you go on writing.
 - Every result is marked in place, old words struck through and new ones
@@ -3055,11 +3062,12 @@ such as a name. Find and replace doesn't.
 The model gets the document (or only the section or paragraph it works on),
 the instruction and the note. It doesn't get your custom instructions,
 memories, agents, tones or Library, and it has no tools. With a model that
-runs elsewhere, that text goes to its provider, as a chat's does. As Tab is
-easily pressed out of habit, it works with such a model only in documents
-you've asked it about since Loach started. One request runs at a time. With a
-model on this computer it waits for a chat's reply or an Arena round to finish,
-and routines wait for it.
+runs elsewhere, that text goes to its provider, as a chat's does. A suggestion
+while typing takes only the text around the cursor. As Tab is easily pressed
+out of habit, it works with such a model only in documents you've asked it
+about since Loach started. One request runs at a time. With a model on this
+computer it waits for a chat's reply or an Arena round to finish, and routines
+wait for it.
 
 ### 23.4 Moving text in and out
 

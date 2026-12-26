@@ -1,12 +1,24 @@
 import { isolateHistory } from "@codemirror/commands";
 import { searchPanelOpen } from "@codemirror/search";
 import { EditorState, Prec, StateEffect, StateField, type Extension, type Range, type Transaction } from "@codemirror/state";
-import { Decoration, EditorView, keymap, showTooltip, tooltips, WidgetType, type DecorationSet, type TooltipView } from "@codemirror/view";
+import {
+  Decoration,
+  EditorView,
+  keymap,
+  showTooltip,
+  tooltips,
+  ViewPlugin,
+  WidgetType,
+  type DecorationSet,
+  type TooltipView,
+  type ViewUpdate,
+} from "@codemirror/view";
 import { formatShortcut } from "@/lib/shortcuts";
-import { finishSentence, retryProposal, stopWriter } from "@/lib/writerAi";
+import { finishSentence, retryProposal, stopSuggesting, stopWriter, suggestSentence } from "@/lib/writerAi";
 import { wordChanges, type Edit, type WordChange } from "@/lib/writerEdits";
 import { placeInParagraph } from "@/lib/writerFormat";
-import { sectionOf, type Passage } from "@/lib/writerPrompts";
+import { sectionOf, sentenceBegun, type Passage } from "@/lib/writerPrompts";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { dispatchTo, openedDocument, useWriterStore, type WriterSection, type WriterTarget } from "@/stores/writerStore";
 
 /*
@@ -23,10 +35,13 @@ export interface Proposal {
   run: string;
   /** How it's asked for: the passage written again, as changes to parts of
    *  it, or proofread a paragraph at a time. These two say how it's going
-   *  under the page (`ChangesBar`), not in the text. Or, with Tab, the
-   *  sentence at the cursor finished: a suggestion that's gone as soon as the
-   *  user writes on, moves the cursor or asks for something else. */
+   *  under the page (`ChangesBar`), not in the text. Or, with Tab or at a
+   *  pause while typing, the sentence at the cursor finished: a suggestion
+   *  that's gone as soon as the user writes something else, moves the cursor
+   *  or asks for something. */
   how: "rewrite" | "edits" | "proofread" | "finish";
+  /** The user didn't ask for it, so it isn't shown before it's ready. */
+  quiet?: boolean;
   /** All of the text the request is about. */
   within: Passage;
   /** The passage it replaces; empty when it's to be put at the cursor. */
@@ -48,7 +63,7 @@ export interface Proposal {
 export interface Unplaced extends Edit, Pick<Proposal, "id" | "run" | "within"> {}
 
 /** Add one, in place of any that failed. */
-export const addProposal = StateEffect.define<Pick<Proposal, "id" | "run" | "how" | "within" | "from" | "to">>();
+export const addProposal = StateEffect.define<Pick<Proposal, "id" | "run" | "how" | "quiet" | "within" | "from" | "to">>();
 export const updateProposal = StateEffect.define<Pick<Proposal, "id"> & Partial<Pick<Proposal, "text" | "phase" | "note">>>();
 /** Put changes to parts of its passage in the place of a proposal. */
 export const splitProposal = StateEffect.define<{
@@ -73,13 +88,26 @@ function reachesInto(tr: Transaction, p: Proposal): boolean {
   return hit;
 }
 
+/** What's left of a sentence's end after `tr`: the rest of it while the user
+ *  types what it says, and nothing once they do something else. */
+function leftOf(p: Proposal, tr: Transaction): Proposal[] {
+  const { from, to } = tr.newSelection.main;
+  const at = tr.changes.mapPos(p.from, 1);
+  if (from !== at || to !== at) return [];
+  if (!tr.docChanged) return [p];
+  const typed = tr.newDoc.sliceString(p.from, at);
+  const only = tr.changes.mapPos(p.from, -1) === p.from && tr.newDoc.length - tr.startState.doc.length === typed.length;
+  if (!only || p.phase !== "ready" || !p.text.startsWith(typed) || p.text === typed) return [];
+  const text = p.text.slice(typed.length);
+  return [{ ...p, text, changes: wordChanges("", text) }];
+}
+
 export const proposals = StateField.define<{ list: readonly Proposal[]; unplaced: readonly Unplaced[]; shown: DecorationSet }>({
   create: () => ({ list: [], unplaced: [], shown: Decoration.none }),
   update(value, tr) {
     let { list, unplaced } = value;
     if ((tr.docChanged || tr.selection) && list.some((p) => p.how === "finish")) {
-      const { from, to } = tr.newSelection.main;
-      list = list.filter((p) => p.how !== "finish" || (!tr.docChanged && from === p.from && to === p.from));
+      list = list.flatMap((p) => (p.how === "finish" ? leftOf(p, tr) : [p]));
     }
     if (tr.docChanged && list.length + unplaced.length > 0) {
       const within = (w: Passage) => ({ from: tr.changes.mapPos(w.from, -1), to: tr.changes.mapPos(w.to, 1) });
@@ -147,6 +175,7 @@ function show(state: EditorState, list: readonly Proposal[]): DecorationSet {
   const here = hereIn(state, list);
   for (const p of list) {
     if (p.how === "finish" && p.phase !== "failed") {
+      if (p.quiet && p.phase === "working") continue;
       out.push(Decoration.widget({ widget: new Suggested(p.text, p.phase === "ready"), side: 1 }).range(p.to));
       continue;
     }
@@ -396,6 +425,49 @@ export function finishOnTab(view: EditorView): boolean {
   if (place === "end" && openId && targetOf(state) === "cursor") finishSentence(openId);
   return place !== null;
 }
+
+/** How long the user stops typing before the rest of the sentence is
+ *  suggested, and how many words of it there must be to go on. */
+const PAUSE_MS = 500;
+const MIN_WORDS = 3;
+
+/** Suggests the rest of the sentence when the user pauses while typing it, if
+ *  that's switched on. */
+export class TypingPause {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly view: EditorView) {}
+
+  update(u: ViewUpdate) {
+    if (!u.docChanged && !u.selectionSet && !u.focusChanged) return;
+    clearTimeout(this.timer);
+    if (!u.view.hasFocus) stopSuggesting();
+    else if (u.transactions.some((tr) => tr.isUserEvent("input.type"))) this.wait();
+  }
+
+  destroy() {
+    clearTimeout(this.timer);
+    stopSuggesting();
+  }
+
+  private wait() {
+    this.timer = setTimeout(() => {
+      const { state, composing } = this.view;
+      const { openId } = useWriterStore.getState();
+      if (!openId || !useSettingsStore.getState().writer_suggestions) return;
+      // Still choosing a character, as in Chinese or Japanese.
+      if (composing) this.wait();
+      else if (placeInParagraph(state) === "end" && !proposalHere(state)) {
+        const begun = sentenceBegun(state.doc.toString(), state.selection.main.head);
+        // Chinese and Japanese put no spaces between words.
+        const words = begun.match(/\p{Ideographic}|[\p{L}\p{M}\p{N}]+/gu);
+        if (words && words.length >= MIN_WORDS) suggestSentence(openId);
+      }
+    }, PAUSE_MS);
+  }
+}
+
+export const suggestWhileTyping = ViewPlugin.fromClass(TypingPause);
 
 const lock = EditorState.changeFilter.of((tr) => {
   const held = tr.startState.field(proposals).list.filter((p) => p.to > p.from && p.phase !== "failed" && !open(p));

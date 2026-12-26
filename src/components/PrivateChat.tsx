@@ -36,7 +36,7 @@ import { Markdown, StreamingMarkdown } from "./Markdown";
 import { readFiles, type PendingFile } from "@/lib/fileReads";
 import { stripInlinedAttachments } from "@/lib/files";
 import { providerModels } from "@/lib/tauri";
-import { kindOf, labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { isCloudModel, kindOf, labelOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { isEmbeddingModel } from "@/lib/modelChoice";
 import { modelCanThink, settingsKey } from "@/lib/modelSettings";
 import {
@@ -190,12 +190,6 @@ function PrivateChatHeader() {
 // ---------------------------------------------------------------------------
 // Model picker — local models only: the built-in engine's and Ollama's
 // ---------------------------------------------------------------------------
-
-/** An Ollama cloud model (`gpt-oss:120b-cloud`, `glm-4.6:cloud`): listed
- *  beside the installed ones, but Ollama runs it on ollama.com. */
-function isCloudModel(id: string): boolean {
-  return /:(?:.+-)?cloud$/i.test(id);
-}
 
 /** One section of the picker: a local connection and what it lists. */
 interface PickerGroup {

@@ -22,6 +22,9 @@ export interface WriterAsk {
   /** It's to finish the sentence at the cursor: the instruction is for when
    *  there's none to finish. */
   finishes?: boolean;
+  /** The user didn't ask for it: it's shown once it's ready, and says nothing
+   *  before that or when there's nothing to show. */
+  quiet?: boolean;
 }
 
 export interface WriterAction extends WriterAsk {
@@ -99,6 +102,9 @@ export const FINISH: WriterAsk = {
   temperature: 0.3,
   finishes: true,
 };
+
+/** The same while the user types: nobody asked for it. */
+export const SUGGEST: WriterAsk = { ...FINISH, quiet: true };
 
 /** Where a request works: the passage it rewrites, or the cursor when `from`
  *  is `to`. */

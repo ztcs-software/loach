@@ -1379,6 +1379,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "routines_paused",
     "close_to_tray",
     "writer_model",
+    "writer_suggestions",
 ];
 
 /// Whether `key` is a setting the app is allowed to write. Built-in tool

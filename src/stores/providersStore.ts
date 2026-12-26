@@ -137,6 +137,12 @@ export function isLocalProvider(id: ProviderId | null | undefined, connections?:
   return !!id && isLocalKind(kindOf(id, connections));
 }
 
+/** An Ollama cloud model (`gpt-oss:120b-cloud`, `glm-4.6:cloud`): listed
+ *  beside the installed ones, but Ollama runs it on ollama.com. */
+export function isCloudModel(id: string): boolean {
+  return /:(?:.+-)?cloud$/i.test(id);
+}
+
 /** The name to show for `id`: the connection's own, else the id itself (a
  *  connection that was removed). */
 export function labelOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): string {

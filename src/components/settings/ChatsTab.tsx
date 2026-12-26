@@ -1,6 +1,6 @@
 //! Settings -> Chats: what every new chat starts with (model, instructions,
 //! tone) and what Loach does around it (the date, global memories, naming,
-//! image scaling).
+//! Writer's suggestions, image scaling).
 
 import {
   BookMarked,
@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Info,
   PenLine,
+  TextCursorInput,
 } from "lucide-react";
 import { canonicalToneId, DEFAULT_TONE_ID, TONES } from "@/lib/tones";
 import { DefaultModelPicker } from "./DefaultModelPicker";
@@ -217,6 +218,15 @@ export function ChatsTab({ open }: { open: boolean }) {
           details="Until then a chat is named after your first message. A document gets its title from Writer's model once you pause or leave it. A title you set yourself is never replaced."
           checked={settings.auto_title_enabled}
           onCheckedChange={(next) => void settings.update("auto_title_enabled", next)}
+        />
+        <SwitchRow
+          id="setting-writer-suggestions"
+          icon={TextCursorInput}
+          title="Suggest while typing in Writer"
+          description="Pause in a sentence and the model shows how it could go on, in grey. Tab keeps it. Only with a local model, which works at every pause."
+          details="Best with a model that runs on your graphics card: on the processor a suggestion takes seconds. Cloud models are never asked by themselves. Tab at the end of a paragraph works with this off, too."
+          checked={settings.writer_suggestions}
+          onCheckedChange={(next) => void settings.update("writer_suggestions", next)}
         />
         <SettingsRow
           icon={ImageIcon}

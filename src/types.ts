@@ -1129,6 +1129,9 @@ export interface Settings {
   /** The model picked in Writer, as `model:<provider>:<id>`; `""` is the one
    *  a new chat starts on. */
   writer_model: string;
+  /** Writer suggests the rest of a sentence when the user pauses in it, with
+   *  a local model. */
+  writer_suggestions: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -1190,6 +1193,7 @@ export const DEFAULT_SETTINGS: Settings = {
   recent_commands: "",
   home_pills: "",
   writer_model: "",
+  writer_suggestions: false,
 };
 
 /** Coarse host capacity from the Rust `system_info` command. Read by

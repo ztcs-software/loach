@@ -5,7 +5,7 @@
 
 import { EditorSelection } from "@codemirror/state";
 import { undo } from "@codemirror/commands";
-import type { EditorView } from "@codemirror/view";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface FakeStream {
@@ -56,10 +56,11 @@ import type { ProviderConnection } from "@/types";
 import { askWriter, retryProposal, stopWriter, titleDocument } from "./writerAi";
 import { applyLanguage, createEditorState } from "./writerExtensions";
 import { PROOFREAD, TEXT_ACTIONS } from "./writerPrompts";
-import { acceptProposals, dropProposals, finishOnTab, proposals } from "./writerProposals";
+import { acceptProposals, dropProposals, finishOnTab, proposals, TypingPause } from "./writerProposals";
 
 const streams = mocks.streams as FakeStream[];
 const settle = async () => {
+  if (vi.isFakeTimers()) return void (await vi.advanceTimersByTimeAsync(5));
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 };
 const state = (id: string) => openedDocument(id)!.state!;
@@ -509,21 +510,21 @@ describe("proofreading", () => {
   });
 });
 
-describe("Tab at the end of a paragraph", () => {
-  const BEGUN = "One.\n\nThe second went better because|^|\n\nThree.";
-  const WHOLE = "The second went better because it was fast.";
-  const tab = (id: string) => finishOnTab({ state: state(id) } as EditorView);
-  /** `open`, set up as a text the way the page does it. */
-  const openText = async (marked: string) => {
-    const id = await open(marked);
-    applyLanguage({ state: state(id), dispatch: (spec: object) => dispatchTo(id, spec) } as unknown as EditorView, "markdown");
-    return id;
-  };
-  const type = (id: string, insert: string) => {
-    const { head } = state(id).selection.main;
-    dispatchTo(id, { changes: { from: head, insert }, selection: { anchor: head + insert.length }, userEvent: "input.type" });
-  };
+const BEGUN = "One.\n\nThe second went better because|^|\n\nThree.";
+const WHOLE = "The second went better because it was fast.";
+const tab = (id: string) => finishOnTab({ state: state(id) } as EditorView);
+/** `open`, set up as a text the way the page does it. */
+const openText = async (marked: string) => {
+  const id = await open(marked);
+  applyLanguage({ state: state(id), dispatch: (spec: object) => dispatchTo(id, spec) } as unknown as EditorView, "markdown");
+  return id;
+};
+const type = (id: string, insert: string) => {
+  const { head } = state(id).selection.main;
+  dispatchTo(id, { changes: { from: head, insert }, selection: { anchor: head + insert.length }, userEvent: "input.type" });
+};
 
+describe("Tab at the end of a paragraph", () => {
   beforeEach(() => useSettingsStore.setState({ writer_model: "model:ollama:m" }));
 
   it("shows the rest of the sentence, and a second one keeps it, as one step to undo", async () => {
@@ -644,6 +645,177 @@ describe("Tab at the end of a paragraph", () => {
     tab(id);
     await settle();
     expect(streams).toHaveLength(2);
+  });
+
+  it("counts a model Ollama runs in its cloud as one", async () => {
+    useSettingsStore.setState({ writer_model: "model:ollama:gpt-oss:120b-cloud" });
+    tab(await openText(BEGUN));
+    await settle();
+    expect(streams).toHaveLength(0);
+  });
+
+  it("stays while the user types what it says, and keeps the rest", async () => {
+    const id = await openText(BEGUN);
+    tab(id);
+    await settle();
+    await answer(0, WHOLE);
+    type(id, " it");
+    type(id, " w");
+    expect(list(id)).toMatchObject([{ phase: "ready", text: "as fast." }]);
+    tab(id);
+    expect(text(id)).toBe(`One.\n\n${WHOLE}\n\nThree.`);
+    expect(state(id).selection.main.head).toBe(6 + WHOLE.length);
+
+    undo({ state: state(id), dispatch: (tr) => noteEditorState(id, tr.state) });
+    expect(text(id)).toBe("One.\n\nThe second went better because it w\n\nThree.");
+  });
+});
+
+describe("suggestions while typing", () => {
+  const PAUSE = 500;
+  /** The page's editor, as far as `TypingPause` looks at it. */
+  const page = (id: string, hasFocus = true) =>
+    ({ hasFocus, composing: false, get state() { return state(id); } }) as unknown as EditorView;
+  /** Type `insert` and tell `pause`, as the editor does. */
+  const typeInto = (pause: TypingPause, id: string, insert: string, userEvent = "input.type") => {
+    type(id, insert);
+    pause.update({ docChanged: true, view: page(id), transactions: [{ isUserEvent: (e: string) => userEvent.startsWith(e) }] } as unknown as ViewUpdate);
+  };
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  let pause: TypingPause;
+  /** Open a text, type at the cursor in it, and pause. */
+  const write = async (marked: string, insert: string, userEvent?: string) => {
+    const id = await openText(marked);
+    pause = new TypingPause(page(id));
+    typeInto(pause, id, insert, userEvent);
+    await wait(PAUSE + 50);
+    return id;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useToastStore.getState().clear();
+    useSettingsStore.setState({ writer_model: "model:ollama:m", writer_suggestions: true });
+  });
+  afterEach(async () => {
+    pause.destroy();
+    await settle();
+    vi.useRealTimers();
+  });
+
+  it("shows how the sentence could go on once the user pauses, and says nothing until then", async () => {
+    const id = await openText(BEGUN);
+    pause = new TypingPause(page(id));
+    typeInto(pause, id, " it");
+    await wait(PAUSE / 2);
+    typeInto(pause, id, " was");
+    await wait(PAUSE / 2 + 50);
+    expect(streams).toHaveLength(0);
+    await wait(PAUSE / 2);
+    expect(streams).toHaveLength(1);
+    streams[0].send({ kind: "token", delta: "The second went better because it was f" });
+    await settle();
+    // Nothing on the page yet, and the ask bar can be used.
+    expect(state(id).field(proposals).shown.size).toBe(0);
+    expect(useWriterStore.getState().asking).toBeNull();
+    streams[0].send({ kind: "token", delta: "ast." });
+    streams[0].send({ kind: "done" });
+    await settle();
+    expect(list(id)).toMatchObject([{ how: "finish", phase: "ready", text: " fast." }]);
+    expect(state(id).field(proposals).shown.size).toBe(1);
+
+    // No other one while it's there.
+    typeInto(pause, id, " f");
+    await wait(PAUSE + 50);
+    expect(streams).toHaveLength(1);
+    tab(id);
+    expect(text(id)).toBe(`One.\n\n${WHOLE}\n\nThree.`);
+  });
+
+  it("is off until it's switched on, and never asks a cloud model", async () => {
+    useSettingsStore.setState({ writer_suggestions: false });
+    await write(BEGUN, " it");
+    pause.destroy();
+    useSettingsStore.setState({ writer_suggestions: true, writer_model: "model:cloud:m" });
+    const id = await openText(BEGUN);
+    // Not in a document it was asked about, either.
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, "it was fast.");
+    dispatchTo(id, { effects: dropProposals.of([list(id)[0].id]) });
+    pause = new TypingPause(page(id));
+    typeInto(pause, id, " it");
+    await wait(PAUSE + 50);
+    pause.destroy();
+    useSettingsStore.setState({ writer_model: "model:ollama:gpt-oss:120b-cloud" });
+    await write(BEGUN, " it");
+    expect(streams).toHaveLength(1);
+    expect(useToastStore.getState().toasts.some((t) => t.title.startsWith("Tab didn't"))).toBe(false);
+  });
+
+  it.each([
+    ["after a whole sentence", "The second went well|^|", ".", undefined],
+    ["with only a word or two to go on", "One.\n\nThe|^|", " second", undefined],
+    ["inside a paragraph", "The second went|^| better.", " much", undefined],
+    ["in a list", "- the second went|^|", " better", undefined],
+    ["for a text that was pasted", BEGUN, " it", "input.paste"],
+  ])("doesn't ask %s", async (_, marked, insert, userEvent) => {
+    await write(marked, insert, userEvent);
+    expect(streams).toHaveLength(0);
+  });
+
+  it("doesn't ask while a chat's reply needs the model, or a change waits there", async () => {
+    useChatStore.setState({ runningTask: { request: { provider: "ollama" } } } as never);
+    await write(BEGUN, " it");
+    expect(streams).toHaveLength(0);
+    useChatStore.setState({ runningTask: null } as never);
+    pause.destroy();
+
+    const id = await openText("One.\n\n[[The second]] went better");
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, "The next");
+    dispatchTo(id, { selection: { anchor: text(id).length } });
+    pause = new TypingPause(page(id));
+    typeInto(pause, id, " because");
+    await wait(PAUSE + 50);
+    expect(streams).toHaveLength(1);
+  });
+
+  it("stops when the user writes on or leaves the text", async () => {
+    const id = await write(BEGUN, " it");
+    typeInto(pause, id, " is");
+    await settle();
+    expect(streams[0].stopped).toBe(true);
+    await wait(PAUSE + 50);
+    pause.update({ focusChanged: true, view: page(id, false), transactions: [] } as unknown as ViewUpdate);
+    await settle();
+    expect(streams[1].stopped).toBe(true);
+    expect(list(id)).toEqual([]);
+  });
+
+  it("makes way for what the user asks for", async () => {
+    const id = await write(BEGUN, " it");
+    tab(id);
+    await settle();
+    expect(streams[0].stopped).toBe(true);
+    expect(useWriterStore.getState().asking).toBe(id);
+    await answer(1, WHOLE);
+    expect(list(id)).toMatchObject([{ phase: "ready", text: " was fast." }]);
+    expect(useWriterStore.getState().asking).toBeNull();
+  });
+
+  it("says nothing when the model fails or has nothing to add", async () => {
+    const before = useToastStore.getState().toasts.length;
+    const id = await write(BEGUN, " it");
+    streams[0].send({ kind: "error", message: "connection refused" });
+    await settle();
+    expect(list(id)).toEqual([]);
+    typeInto(pause, id, " was");
+    await wait(PAUSE + 50);
+    await answer(1, "I can't help with that.");
+    expect(list(id)).toEqual([]);
+    expect(useToastStore.getState().toasts).toHaveLength(before);
   });
 });
 
