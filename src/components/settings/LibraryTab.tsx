@@ -398,7 +398,7 @@ export function LibraryTab() {
         <ImageScalingControl
           value={parseImageScaling(libraryImageScaling)}
           inherited={resolveImageScaling(imageScaling)}
-          inheritFrom="the app's setting (Settings → Features)"
+          inheritFrom="the app's setting (Settings → Chats)"
           onChange={(next) => void update("library_image_scaling", next ? JSON.stringify(next) : "")}
         />
       </div>

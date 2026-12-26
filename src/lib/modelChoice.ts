@@ -285,7 +285,7 @@ export function isProviderId(id: string): boolean {
   return /^[a-z0-9][a-z0-9-]{0,31}$/.test(id);
 }
 
-/** The default-model setting (Settings → General) decoded: "recent",
+/** The default-model setting (Settings → Chats) decoded: "recent",
  *  "provider:<id>" or "model:<provider>:<id>", where the provider is any
  *  connection's id. One decoder for the picker that writes it and the new
  *  chat that reads it, which each had a copy; `preload.rs` mirrors it. */

@@ -61,7 +61,7 @@ export function UpdateAvailableDialog() {
     setShown(next);
   };
   // From the updater, so it survives the lock too — and shows here when the
-  // install was started from Settings → Updates instead.
+  // install was started from Settings → About instead.
   const install = useUpdateInstall((s) => s.install);
   // Behind Private Chat (a higher layer) the modal opened unseen, took focus
   // onto "Update now" and blocked the overlay's clicks. Shown once it closes.

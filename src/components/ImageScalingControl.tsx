@@ -17,7 +17,7 @@ const segmentClass = (selected: boolean) =>
   );
 
 /**
- * The image-scaling control every level shares (Settings → Features and
+ * The image-scaling control every level shares (Settings → Chats and
  * → Library, a Space's Settings tab, a chat's Parameters panel): scale down
  * or send the original, and how far. With `inheritFrom` the level may leave
  * `value` null to follow `inherited`, which the "Default" option shows.

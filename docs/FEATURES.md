@@ -66,7 +66,7 @@ install, and no separate app to keep running.
   server on this computer never go through a proxy (`HTTP(S)_PROXY`,
   `ALL_PROXY` or the system's). It starts when a chat or the Library needs
   it (once you've pressed **Stop**, or it gave up after an error, the Library
-  waits for **Start** or a message to a built-in model), unloads models after **Settings → Features →
+  waits for **Start** or a message to a built-in model), unloads models after **Settings → Local models →
   Keep models loaded**, and switching between it and Ollama unloads the
   other side's models so they don't compete for graphics memory. Nothing is
   loaded into memory while the app lock (§13) is unanswered.
@@ -374,7 +374,7 @@ The input box at the bottom of every chat.
   panel). Clearing a tone clears
   it for *this* chat only — it's
   written as a per-chat override rather than an unset, which would fall
-  straight back through to the **Settings → General** default and put the
+  straight back through to the **Settings → Chats** default and put the
   chip right back.
 - **Send / Stop morph** — while a reply is streaming for the active chat,
   the send button becomes a stop button. Cancelling persists whatever has
@@ -404,7 +404,7 @@ Drop any file up to **20 MB** into the composer. Loach handles three flavours:
   tokens and many local models read it worse, not better. Smaller images
   go as they are; a scaled JPEG stays JPEG, anything else becomes PNG. The
   original stays in your chat. Choose **Scale down** (a longest side in
-  px, or a percentage) or **Original** in **Settings → Features → Image
+  px, or a percentage) or **Original** in **Settings → Chats → Image
   scaling**; a Space (its **Settings** tab) and a chat (the parameters
   panel's **Images** section) can set their own, and **Settings → Library
   → Images** covers Library images. The most specific setting wins — chat,
@@ -566,9 +566,7 @@ lives in **Settings → Archive** and lets you:
 - **Delete permanently** from the archive.
 - **Remove all** to permanently delete every archived chat in one step,
   behind a confirmation because it's irreversible.
-
-Mass-archiving lives next door: **Archive all** on **Settings → Data** parks
-every live chat before starting fresh.
+- **Archive all** to park every live chat before starting fresh.
 
 Archiving a chat also unpins it, stops a reply it's still generating, and
 closes it if it was open; **Undo** brings the chat back, but not its pin.
@@ -614,9 +612,9 @@ while a dialog such as Settings is open).
   regular generation; the regular chat surface is non-interactive
   underneath until the overlay closes.
 - **Same shaping layers as regular chats** — persona, tone (falling back to
-  the default tone from **Settings → General** when not overridden), and a
+  the default tone from **Settings → Chats** when not overridden), and a
   free-form per-chat instructions textarea, layered persona → instructions
-  → tone. No **Custom instructions** from **Settings → General**, no Space
+  → tone. No **Custom instructions** from **Settings → Chats**, no Space
   context or Library sources, no `{{USER_NAME}}` substitution, no temporal
   preamble — those layers belong to persistent chats.
 - **Parameters panel** — the Simple view of the regular panel (context
@@ -676,8 +674,8 @@ Commands are grouped the way `/help` lists them:
 - **Tools & web** — `/tools` (list tools from enabled MCP servers),
   `/web-fetch on|off`, `/fetch <url>`, `/skill [name]` (list skills, or
   load one into the chat — §9.5), `/thinking on|off`.
-- **App** — `/settings [tab]` (general, providers, features, tools,
-  library, appearance, mcp, archive, data, security, updates, about),
+- **App** — `/settings [tab]` (general, chats, providers, local-models,
+  tools, mcp, library, archive, data, security, about),
   `/theme light|dark|system`, `/lock` (needs an app lock — §13), `/help`.
 
 Above those sits a **Recent** group: the four commands you last ran, hoisted
@@ -871,7 +869,7 @@ trigger extraction, since the assistant text is incomplete.
 
 ### 3.4 Global Memory
 
-Settings → Features → **Global memories** (off by default) extends the
+Settings → Chats → **Global memories** (off by default) extends the
 same mechanism to chats outside any Space: after each reply the extractor
 runs against the global list, and a `--- Global memory ---` block is
 injected into every chat, inside or outside a Space (the prompt tells the
@@ -1325,9 +1323,9 @@ Style modifier appended *after* the agent / instructions:
   (switches to direct answers when explicitly asked).
 
 Set per chat from the parameters sidebar or with `/tone`, and clear it
-from its chip (§2.2), or pick a default tone in **Settings → General**.
+from its chip (§2.2), or pick a default tone in **Settings → Chats**.
 A chat's own tone isn't kept across launches: after a restart the chat
-follows the default tone again. The General tab has an
+follows the default tone again. The Chats tab has an
 expandable **"What each tone does"** drawer that shows the one-line
 summary for every tone, so the default-tone picker doubles as a reference.
 
@@ -1357,10 +1355,10 @@ settings (layer 4).
 The parameter merge order, top to bottom (later layers win):
 
 1. **App defaults** — universal fallback (temp 0.7, top_p 0.95, etc.). The
-   context length among them is **Settings → Features → Default context
+   context length among them is **Settings → Local models → Default context
    length**, held to the most the model takes. An Anthropic chat takes the
    model's own window and Max Tokens 64,000 here instead.
-2. **Global Thinking default** — the **Settings → Features → Thinking**
+2. **Global Thinking default** — the **Settings → Local models → Thinking**
    switch (models on this computer: the built-in engine's and Ollama's).
 3. **Provider defaults** — an Ollama model's Modelfile PARAMETER block,
    cached after the first chat with that model. An OpenAI-compatible chat
@@ -1383,7 +1381,7 @@ labels say it reasons, an Ollama model whose `capabilities` include
 (§6.2). Sent as `think` to Ollama and as `enable_thinking` to the built-in
 engine; ignored by OpenAI-compatible providers. Anthropic has no switch
 (§1.4). A chat that hasn't set its own follows the model's Model settings,
-else **Settings → Features → Thinking**. A chat sets its own from the
+else **Settings → Local models → Thinking**. A chat sets its own from the
 composer's **Think** (§2.2), the Parameters panel or
 `/thinking on|off`.
 
@@ -2197,7 +2195,7 @@ wins when both would be open.
 
 ## 12. Appearance
 
-In **Settings → Appearance**:
+In **Settings → General**:
 
 - **Theme** — *Solid* (calm flat background, azure accent) or *Aurora*
   (blurred mesh gradient under translucent glass panels, warm orange
@@ -2373,7 +2371,6 @@ Below it sit the actions:
   had loaded, and skills switched off in the backup stay off; the skill
   folders on disk are left as they are. Requires
   current app-lock credentials when a lock is configured.
-- **Archive all chats** — parks every live chat in the archive (§2.7).
 - **Erase & Reset → Remove my data** — drops chats, folders, Spaces (with
   their sources and memories), the whole Library (texts, files, links and
   datasets), global memories, snippets, snippet variables and saved
@@ -2569,7 +2566,7 @@ instead of a stale warning they have to know to dismiss.
 
 ## 16. Custom instructions and template variables
 
-The **Custom instructions** textarea in **Settings → General** is applied
+The **Custom instructions** textarea in **Settings → Chats** is applied
 as the system prompt of every new chat (Spaces and per-chat overrides win
 when set). Supported template variables — usable anywhere a prompt is
 authored (custom instructions, Space instructions, snippets, per-chat,
@@ -2585,20 +2582,20 @@ agents):
 
 ### 16.1 Temporal awareness
 
-When **Settings → Features → Temporal awareness** is on, Loach prepends a
+When **Settings → Chats → Temporal awareness** is on, Loach prepends a
 short preamble with the current date, weekday and timezone (not the time)
 to every system prompt if the prompt doesn't already use a
 `{{CURRENT_*}}` placeholder. Authors who need the values inline — the time
 included — drop the placeholders in directly; everyone else gets the auto
-preamble. The Features tab also includes an expandable **"Template
-variables"** cheat sheet listing the five `{{CURRENT_*}}` placeholders with
-an example value (`{{USER_NAME}}` isn't in it).
+preamble. Under **Custom instructions**, an expandable **"Template
+variables"** cheat sheet lists all of these placeholders, the five
+`{{CURRENT_*}}` ones with an example value.
 
 ---
 
 ## 17. Default model preferences
 
-**Settings → General → Default model** controls which model new chats land
+**Settings → Chats → Default model** controls which model new chats land
 in. Three modes:
 
 - **Use most recent** (default) — the model you last switched a chat to
@@ -2616,14 +2613,14 @@ default only while **Use most recent** has none yet; a default you already
 have never changes. Onboarding sets it from the model you download or the
 connection you verify.
 
-**Preload on startup** (off by default, for models on this computer; under
-the Default model picker): on app launch Loach loads the resolved default
+**Preload on startup** (**Settings → Local models**; off by default, for
+models on this computer): on app launch Loach loads the resolved default
 model into memory ahead of your first real prompt — not before the app lock
 is answered. Pins graphics memory even if you open Loach just to read old
 chats, so the toggle is opt-in. It's greyed out while the default model's
 connection is switched off, or the built-in engine is uninstalled.
 
-**Keep models loaded** (**Settings → Features**) — how long a model stays in
+**Keep models loaded** (**Settings → Local models**) — how long a model stays in
 memory after a reply: **5 min** (shown by default), **30 min**, **1 hour** or
 **Always**. The built-in engine unloads it after that; for Ollama, until you
 pick an option Loach sends nothing and the daemon's own `OLLAMA_KEEP_ALIVE`
@@ -2656,7 +2653,7 @@ In-app updater for the Tauri-supported install formats:
   signature, separate from Apple notarization.
 
 **Auto-check for updates** — off by default. Switch it on in **Settings →
-Updates** and Loach asks the release server once per launch whether a newer
+About** and Loach asks the release server once per launch whether a newer
 version exists. If one does, an **Update available** dialog opens with the
 current and new version numbers, that release's notes, and **Update now** /
 **Later**; nothing is downloaded or installed until you pick Update now.
@@ -2983,7 +2980,7 @@ straight into your text: it's shown as a change that you accept or discard.
   short line, keeps that as its name. A title you set is never replaced. A
   model that isn't Ollama's or the built-in engine's names only documents
   you've asked it about since Loach started, so nothing is sent to a cloud
-  provider just for a title. **Settings → Features → Name chats and documents
+  provider just for a title. **Settings → Chats → Name chats and documents
   automatically** turns this off.
 - The list shows the last one written in first, and searches by title. It can
   also rename, duplicate, export and delete a document.

@@ -1,4 +1,4 @@
-//! Settings -> Appearance: the theme / colour-mode tiles and the miniature
+//! Settings -> General: the theme / colour-mode tiles and the miniature
 //! app previews they render. Pure presentation driven by the settings store.
 
 import { Check } from "lucide-react";

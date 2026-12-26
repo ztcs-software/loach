@@ -327,7 +327,7 @@ export function ModelSettingsView() {
 }
 
 /**
- * The model's Thinking default: follow the app-wide one (Settings → Features),
+ * The model's Thinking default: follow the app-wide one (Settings → Local models),
  * or on, or off. A model whose capabilities don't list thinking can still be
  * given one, for one that reasons without saying so: setting it here is what
  * gives its chats a Thinking switch at all.

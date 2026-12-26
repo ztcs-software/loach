@@ -406,7 +406,7 @@ runtime memory figures to size against.
 
 **Solution.**
 
-- In **Settings → Appearance**, switch the theme from **Aurora** to
+- In **Settings → General**, switch the theme from **Aurora** to
   **Solid**. Aurora's heavily blurred gradient and translucent panels are
   heavy on weak GPUs.
 - Long chats mount only their latest 50 messages; **Show earlier
@@ -420,8 +420,8 @@ runtime memory figures to size against.
 streaming starts; subsequent replies are instant.
 
 **Solution.** Ollama loads the model into VRAM on first use. To preload at
-launch, turn on **Preload on startup** under **Settings → General → Default
-model** (available when the default model is an Ollama model). Only that
+launch, turn on **Preload on startup** under **Settings → Local
+models** (available when the default model is an Ollama model). Only that
 model is warmed, at the cost of pinning VRAM as soon as Loach opens, and it
 stays loaded only as long as **Keep model loaded** allows (5 minutes by
 default). Loach also starts loading a chat's Ollama or built-in engine model
@@ -447,8 +447,8 @@ Ollama 0.5+:
   smaller but lossier; `f16` (the default) is highest quality.
 - **`OLLAMA_KEEP_ALIVE=30m`** (or `-1` for "until unloaded") — how long Ollama
   keeps a model resident after a request, so a reply after a pause skips the
-  cold reload. Loach also exposes this under **Settings → Features → Keep
-  model loaded** (5 min, 30 min, 1 hour, Always). Until you pick an option
+  cold reload. Loach also exposes this under **Settings → Local models → Keep
+  models loaded** (5 min, 30 min, 1 hour, Always). Until you pick an option
   there, Loach sends nothing and this env default applies — even though the
   control already shows **5 min** highlighted. Once you click any option,
   it's sent with every request and overrides the env default, and there's
@@ -531,7 +531,7 @@ images are scaled down before they're sent, to 1024 px on the longest side
 by default (the original stays in your chat). Choose a larger size, or
 **Original**, under **Images** in the chat's Parameters sidebar, under
 **Image scaling** on a Space's **Settings** tab, or for every chat under
-**Settings → Features → Image scaling** (Library images:
+**Settings → Chats → Image scaling** (Library images:
 **Settings → Library → Images**). The most specific setting wins. Larger
 images cost more tokens.
 
@@ -895,7 +895,7 @@ tab.
 - Memory extraction only runs **after a complete assistant reply**.
   Cancelled or errored turns are skipped.
 - Memory must be on in the Space's **Settings** tab. Outside a Space,
-  memory stays off until you turn on **Settings → Features → Global
+  memory stays off until you turn on **Settings → Chats → Global
   memories**.
 - Extraction waits while the model is busy — another message queued or
   sending — and catches up on the parked turns when it's free.
@@ -914,7 +914,7 @@ tab.
 
 **Solution.** Right after it lands, click **Undo** on the "Saved to
 memory" toast. Later, open the Space's **Memory** tab — or, for global
-memory, **Settings → Features → Manage global memories** — and click a
+memory, **Settings → Chats → Manage global memories** — and click a
 memory's text to edit it, or hover the row and click the trash icon to
 delete it. Turning a Space's memory toggle off only stops *new* writes; its
 existing memories still ride along until you remove them. Turning off
@@ -1349,7 +1349,7 @@ rename it from the profile menu.
 **Problem.** The background or the translucent panels flicker or drop
 frames while you scroll or resize.
 
-**Solution.** Switch to the **Solid** theme in **Settings → Appearance**.
+**Solution.** Switch to the **Solid** theme in **Settings → General**.
 Aurora's background is a static gradient under a large blur, with
 translucent panels that blur what's behind them — all GPU compositing that
 integrated GPUs and remote desktop sessions don't always cope with.

@@ -690,7 +690,7 @@ const TRANSPORT_OPTIONS: { value: McpTransport; label: string; icon: typeof Plug
   { value: "stdio", label: "Local process (stdio)", icon: SquareTerminal },
 ];
 
-/** Two-way segmented control, styled like the General tab's switches. */
+/** Two-way segmented control, styled like the Local models tab's switches. */
 function TransportSwitch({
   value,
   onChange,

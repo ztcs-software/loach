@@ -824,7 +824,7 @@ function PrivateParamsPanel() {
               ))}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Style modifier appended after the system prompt. Falls back to your global default in Settings → General when not set here.
+              Style modifier appended after the system prompt. Falls back to your global default in Settings → Chats when not set here.
             </p>
           </div>
 

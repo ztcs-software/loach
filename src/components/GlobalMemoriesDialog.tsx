@@ -18,7 +18,7 @@ import { useUIStore } from "@/stores/uiStore";
 
 const EMPTY: never[] = [];
 
-/** Editor for the global memory list, opened from Settings → Features. */
+/** Editor for the global memory list, opened from Settings → Chats. */
 export function GlobalMemoriesDialog({
   open,
   onOpenChange,

@@ -1,4 +1,5 @@
-//! Settings -> Archive: the list of archived chats and its per-row actions.
+//! Settings -> Archive: archiving every chat at once, and the list of
+//! archived chats with its per-row actions.
 //! Self-contained apart from the callback that closes the dialog when the
 //! user opens a chat from here.
 
@@ -6,7 +7,9 @@ import type { Session } from "@/types";
 import { Archive, ArchiveRestore, Layers, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DataRow } from "@/components/settings/DataPanel";
 import { deleteChatConfirm } from "@/lib/confirmations";
+import { archiveAllSessions, isTauri } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/stores/chatStore";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -78,21 +81,25 @@ export function ArchivePanel({ onOpenChat }: { onOpenChat: () => void }) {
 
   if (archived.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-foreground/10 bg-foreground/[0.02] px-8 py-12 text-center">
-        <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-foreground/[0.06] text-foreground/60">
-          <Archive className="h-4 w-4" />
+      <>
+        <ArchiveAll />
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-foreground/10 bg-foreground/[0.02] px-8 py-12 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-foreground/[0.06] text-foreground/60">
+            <Archive className="h-4 w-4" />
+          </div>
+          <h2 className="mt-3 text-sm font-medium">Nothing archived</h2>
+          <p className="mt-1 max-w-md text-[13px] text-foreground/55">
+            Right-click a chat in the sidebar and choose <em>Move to archive</em>{" "}
+            to stash it here without losing the history.
+          </p>
         </div>
-        <h2 className="mt-3 text-sm font-medium">Nothing archived</h2>
-        <p className="mt-1 max-w-md text-[13px] text-foreground/55">
-          Right-click a chat in the sidebar and choose <em>Move to archive</em>{" "}
-          to stash it here without losing the history.
-        </p>
-      </div>
+      </>
     );
   }
 
   return (
     <>
+      <ArchiveAll />
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs text-foreground/55">
           {archived.length} archived chat{archived.length === 1 ? "" : "s"}
@@ -151,6 +158,86 @@ export function ArchivePanel({ onOpenChat }: { onOpenChat: () => void }) {
         ))}
       </ul>
     </>
+  );
+}
+
+/** Moves every live chat to the archive, after a confirmation. */
+function ArchiveAll() {
+  const { confirm } = useConfirm();
+  const [busy, setBusy] = useState(false);
+
+  const handleArchiveAll = async () => {
+    const report = (kind: "info" | "error", title: string, body?: string) =>
+      useToastStore.getState().push({ kind, title, body });
+    if (!isTauri) {
+      report("error", "Archive requires the desktop app.");
+      return;
+    }
+    const liveIds = useChatStore
+      .getState()
+      .sessions.filter((s) => !s.archived_at)
+      .map((s) => s.id);
+    const live = liveIds.length;
+    if (live === 0) {
+      report("info", "No live chats to archive.");
+      return;
+    }
+    const confirmed = await confirm({
+      title: `Archive ${live} live chat${live === 1 ? "" : "s"}?`,
+      body: "You can unarchive any of them here later.",
+      confirmLabel: "Archive all",
+    });
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      const n = await archiveAllSessions();
+      // As when archiving one chat (chatStore `archive`): stop work for the
+      // chats just parked, and close the one on screen — it would otherwise
+      // stay open, composer and all, although it's archived.
+      const chats = useChatStore.getState();
+      for (const id of liveIds) await chats.cancelForSession(id);
+      // Re-hydrate the chat store so the sidebar collapses the now-archived
+      // sessions.
+      await chats.hydrate();
+      const active = useChatStore.getState().activeSessionId;
+      if (active && liveIds.includes(active)) await chats.selectSession(null);
+      report("info", `Archived ${n} chat${n === 1 ? "" : "s"}.`);
+    } catch (e) {
+      report("error", "Couldn't archive chats", e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
+      <DataRow
+        icon={<Archive className="h-4 w-4" />}
+        title="Archive all chats"
+        description="Move every live chat to the archive. Chat history isn't deleted as individual chats may be unarchived at any time."
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void handleArchiveAll()}
+            disabled={busy}
+            className="shrink-0"
+          >
+            {busy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Archiving…
+              </>
+            ) : (
+              <>
+                <Archive className="h-3.5 w-3.5" />
+                Archive all
+              </>
+            )}
+          </Button>
+        }
+      />
+    </div>
   );
 }
 

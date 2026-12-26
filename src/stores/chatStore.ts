@@ -979,7 +979,7 @@ export function layerParams(l: {
   return {
     ...DEFAULT_PARAMS,
     num_ctx: l.defaultNumCtx,
-    // Global Thinking default (Settings → Features). Sits below model +
+    // Global Thinking default (Settings → Local models). Sits below model +
     // per-model prefs and the per-chat override so an explicit per-model or
     // per-chat setting still wins.
     ...(local ? { think: l.thinkingDefault } : {}),
@@ -1914,7 +1914,7 @@ function overlongInstructions(get: Getter, task: QueueTask): string | undefined 
   const own = stripSummaryBlock(get().sessions.find((s) => s.id === task.sessionId)?.system_prompt ?? null).trim();
   const custom = useSettingsStore.getState().global_system_prompt.trim();
   if (estimateTokens(custom) > window && (!own || own === custom)) {
-    return "your custom instructions are too long for this model. Shorten them in Settings → General, then start a new chat.";
+    return "your custom instructions are too long for this model. Shorten them in Settings → Chats, then start a new chat.";
   }
   return "this chat's instructions, memories and sources are too long for this model on their own. Shorten or remove some, or pick a model with a bigger window.";
 }

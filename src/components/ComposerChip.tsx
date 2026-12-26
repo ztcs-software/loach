@@ -129,7 +129,7 @@ export function ToneChip({
 }: {
   tone: Tone;
   // Where the tone comes from: set on this chat, its agent's, or inherited
-  // from Settings → General. Only the tooltip changes — the chip looks the
+  // from Settings → Chats. Only the tooltip changes — the chip looks the
   // same either way, because the effect on the next send is identical.
   source: "chat" | "agent" | "global";
   onRemove: () => void;

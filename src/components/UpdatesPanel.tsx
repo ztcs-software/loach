@@ -27,6 +27,7 @@ type State =
   | { kind: "installing"; info: UpdateInfo; progress: DownloadProgress }
   | { kind: "error"; message: string; phase: "check" | "install" };
 
+/** Settings → About's updates: the version in use is shown above it. */
 export function UpdatesPanel() {
   const [supported, setSupported] = useState<boolean | null>(null);
   const [state, setState] = useState<State>({ kind: "idle" });
@@ -47,11 +48,6 @@ export function UpdatesPanel() {
   if (supported === false) {
     return (
       <div className="space-y-4">
-        <div className="flex items-baseline gap-3">
-          <span className="text-sm text-foreground/70">Current version</span>
-          <span className="font-mono text-sm">v{__APP_VERSION__}</span>
-        </div>
-        <Separator />
         <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-4 text-sm leading-relaxed text-foreground/75">
           In-app updates aren't available for this install. To upgrade, download
           the latest release manually.
@@ -87,13 +83,6 @@ export function UpdatesPanel() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-baseline gap-3">
-        <span className="text-sm text-foreground/70">Current version</span>
-        <span className="font-mono text-sm">v{__APP_VERSION__}</span>
-      </div>
-
-      <Separator />
-
       {shown.kind === "idle" && (
         <div>
           <Button onClick={onCheck} className="gap-2" disabled={supported === null}>

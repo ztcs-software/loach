@@ -1,5 +1,5 @@
-//! Settings switches (Features → keep-alive and default context length,
-//! Appearance → font size) that carry enough of their own state and copy to
+//! Settings switches (Local models → keep-alive and default context length,
+//! General → font size) that carry enough of their own state and copy to
 //! be worth their own file.
 
 import type { FontSize, OllamaKeepAlive } from "@/types";

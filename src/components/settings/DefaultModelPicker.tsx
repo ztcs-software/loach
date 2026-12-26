@@ -1,10 +1,11 @@
-//! Settings -> General: the default-model picker and its preload toggle.
+//! The default-model picker (Settings -> Chats) and its preload toggle
+//! (Settings -> Local models).
 //! The picker mirrors chatStore.resolveDefaultModelChoice: both decode a
 //! choice string ('recent' / 'provider:x' / 'model:p:id') with
 //! `decodeModelChoice` (lib/modelChoice), not the dialog shell.
 
 import type { ModelInfo, ProviderConnection } from "@/types";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Zap } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -135,7 +136,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
  *
  * Resolved as App.tsx's preload does.
  */
-export function DefaultModelPreloadToggle({ className }: { className?: string }) {
+export function DefaultModelPreloadToggle() {
   const enabled = useSettingsStore((s) => s.default_model_preload);
   const choice = useSettingsStore((s) => s.default_model_choice);
   const recentProvider = useSettingsStore((s) => s.default_provider);
@@ -164,30 +165,32 @@ export function DefaultModelPreloadToggle({ className }: { className?: string })
   const canPreload = isLocal && connection?.enabled === true && !!resolved.model;
 
   return (
-    <div className={className}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor="setting-default-model-preload" className={cn(!canPreload && "text-foreground/55")}>
-            Preload on startup
-          </Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            {canPreload
-              ? "Preload default model into VRAM on application launch."
-              : isLocal && !connection?.enabled
-                ? `${labelOf(resolved.provider, connections)} ${connection ? "is switched off" : "isn't installed"}, so the default model can't be preloaded.`
-                : "Only applies to models on this machine (the built-in engine's or Ollama's). Pin the default to one to enable."}
-          </p>
-        </div>
-        <Switch id="setting-default-model-preload"
-          checked={canPreload && enabled}
-          disabled={!canPreload}
-          onCheckedChange={(next) =>
-            void update("default_model_preload", next)
-          }
-          className="shrink-0"
-          aria-label="Preload the default model"
-        />
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <Label
+          htmlFor="setting-default-model-preload"
+          className={cn("flex items-center gap-1.5", !canPreload && "text-foreground/55")}
+        >
+          <Zap className="h-3.5 w-3.5 text-foreground/60" />
+          Preload on startup
+        </Label>
+        <p className="mt-1 text-xs text-foreground/50">
+          {canPreload
+            ? "Preload default model into VRAM on application launch."
+            : isLocal && !connection?.enabled
+              ? `${labelOf(resolved.provider, connections)} ${connection ? "is switched off" : "isn't installed"}, so the default model can't be preloaded.`
+              : "Needs a default model from the built-in engine or Ollama. Pick one in Settings → Chats to enable."}
+        </p>
       </div>
+      <Switch id="setting-default-model-preload"
+        checked={canPreload && enabled}
+        disabled={!canPreload}
+        onCheckedChange={(next) =>
+          void update("default_model_preload", next)
+        }
+        className="shrink-0"
+        aria-label="Preload the default model"
+      />
     </div>
   );
 }

@@ -146,7 +146,7 @@ function FeatureRow({
           {description}
         </p>
       </div>
-      {/* Named after the row's own title. Settings → Features labels the
+      {/* Named after the row's own title. Settings labels the
           same toggles; these were the only unnamed ones, so a screen
           reader heard three consecutive "switch, on" with nothing to tell
           them apart. */}

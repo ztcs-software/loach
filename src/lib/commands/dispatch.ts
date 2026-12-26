@@ -778,7 +778,7 @@ async function runRemember(rest: string): Promise<CommandResult> {
   if (scope.kind === "global") {
     if (!useSettingsStore.getState().global_memory_enabled) {
       throw new Error(
-        "Global memory is off. Turn it on in Settings → Features, or open a chat in a Space.",
+        "Global memory is off. Turn it on in Settings → Chats, or open a chat in a Space.",
       );
     }
     await useGlobalMemoryStore.getState().addMemory({
@@ -1048,27 +1048,32 @@ async function runCopy(rest: string): Promise<CommandResult> {
 // was missed once, and `/settings library` refused a real tab.
 const SETTINGS_TAB_SET: Record<SettingsTab, true> = {
   general: true,
+  chats: true,
   providers: true,
-  features: true,
+  "local-models": true,
   tools: true,
-  library: true,
-  appearance: true,
   mcp: true,
+  library: true,
   archive: true,
   data: true,
   security: true,
-  updates: true,
   about: true,
 };
 const SETTINGS_TABS = Object.keys(SETTINGS_TAB_SET) as SettingsTab[];
+/** Tabs up to 1.8, by where most of what they held is now. */
+const FORMER_SETTINGS_TABS = new Map<string, SettingsTab>([
+  ["features", "chats"],
+  ["appearance", "general"],
+  ["updates", "about"],
+]);
 
 async function runSettings(rest: string): Promise<CommandResult> {
-  const arg = rest.trim().toLowerCase();
+  const arg = rest.trim().toLowerCase().replace(/\s+/g, "-");
   if (arg.length === 0) {
     useUIStore.getState().setSettingsOpen(true);
     return { kind: "noop" };
   }
-  const tab = SETTINGS_TABS.find((t) => t === arg);
+  const tab = SETTINGS_TABS.find((t) => t === arg) ?? FORMER_SETTINGS_TABS.get(arg);
   if (!tab) {
     throw new Error(`Unknown settings tab "${arg}". Try: ${SETTINGS_TABS.join(", ")}.`);
   }

@@ -14,6 +14,21 @@ describe("/settings", () => {
     expect(useUIStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: "library" });
   });
 
+  it("opens Local models with a space or a hyphen", async () => {
+    for (const arg of ["local models", "local-models"]) {
+      useUIStore.setState({ settingsOpen: false, settingsTab: "general" });
+      await dispatch(`/settings ${arg}`, deps);
+      expect(useUIStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: "local-models" });
+    }
+  });
+
+  it("still takes the names of tabs that were merged into others", async () => {
+    for (const [former, tab] of [["features", "chats"], ["appearance", "general"], ["updates", "about"]]) {
+      await dispatch(`/settings ${former}`, deps);
+      expect(useUIStore.getState().settingsTab).toBe(tab);
+    }
+  });
+
   it("refuses an unknown tab", async () => {
     expect(await dispatch("/settings bogus", deps)).toMatchObject({
       result: { kind: "toast", tone: "error" },

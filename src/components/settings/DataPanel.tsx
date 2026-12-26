@@ -7,24 +7,23 @@
 
 import type { ImportStats } from "@/types";
 import { stashImportNotice } from "@/lib/importNotice";
-import { AlertTriangle, Archive, Download, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Download, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StorageTile } from "@/components/settings/StorageTile";
 import { cn } from "@/lib/utils";
-import { type DestructiveAuth, type LockMethod, archiveAllSessions, exportDataToFile, factoryReset, importDataWithDialog, isTauri, wipeUserData } from "@/lib/tauri";
+import { type DestructiveAuth, type LockMethod, exportDataToFile, factoryReset, importDataWithDialog, isTauri, wipeUserData } from "@/lib/tauri";
 import { useChatStore } from "@/stores/chatStore";
 import { haltMemoryExtraction } from "@/lib/memory";
-import { useConfirm } from "@/components/ConfirmDialog";
 import { useEffect, useRef, useState } from "react";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useToastStore } from "@/stores/toastStore";
 import { holdWriter, saveWriter } from "@/stores/writerStore";
 
-type BusyKind = "export" | "import" | "archive-all" | null;
+type BusyKind = "export" | "import" | null;
 
 /** Before the data is erased or replaced, hold what would add to it: the
  *  memory extractor (left running, a fact extracted from an erased chat was
@@ -49,14 +48,13 @@ function holdWritersForReplace(): () => void {
 
 /* ───────────────────────── Data tab panel ─────────────────────────
  *
- * Four bulk operations live here:
+ * Three bulk operations live here:
  *
  *   1. Export   — dump the whole DB to a JSON file via a save dialog.
  *   2. Import   — pick a JSON dump, replace everything with its contents,
  *                 then reload the window so every store re-hydrates from
  *                 the freshly-written DB.
- *   3. Archive all — flip every live chat to archived in one shot.
- *   4. Erase    — two-mode destructive flow (user-data vs factory reset),
+ *   3. Erase    — two-mode destructive flow (user-data vs factory reset),
  *                 gated on a typed "YES" confirmation.
  *
  * The destructive actions rebuild the whole app by calling
@@ -67,7 +65,6 @@ function holdWritersForReplace(): () => void {
  * ─────────────────────────────────────────────────────────────────── */
 
 export function DataPanel() {
-  const { confirm } = useConfirm();
   const [busy, setBusy] = useState<BusyKind>(null);
   const [message, setMessage] = useState<{
     tone: "info" | "error";
@@ -197,48 +194,6 @@ export function DataPanel() {
     }
   };
 
-  const handleArchiveAll = async () => {
-    if (!isTauri) {
-      report("error", "Archive requires the desktop app.");
-      return;
-    }
-    const liveIds = useChatStore
-      .getState()
-      .sessions.filter((s) => !s.archived_at)
-      .map((s) => s.id);
-    const live = liveIds.length;
-    if (live === 0) {
-      flash("info", "No live chats to archive.");
-      return;
-    }
-    const confirmed = await confirm({
-      title: `Archive ${live} live chat${live === 1 ? "" : "s"}?`,
-      body: "You can unarchive any of them later from Settings → Archive.",
-      confirmLabel: "Archive all",
-    });
-    if (!confirmed) return;
-
-    setBusy("archive-all");
-    try {
-      const n = await archiveAllSessions();
-      // As when archiving one chat (chatStore `archive`): stop work for the
-      // chats just parked, and close the one on screen — it would otherwise
-      // stay open, composer and all, although it's archived.
-      const chats = useChatStore.getState();
-      for (const id of liveIds) await chats.cancelForSession(id);
-      // Re-hydrate the chat store so the sidebar collapses the now-archived
-      // sessions.
-      await chats.hydrate();
-      const active = useChatStore.getState().activeSessionId;
-      if (active && liveIds.includes(active)) await chats.selectSession(null);
-      report("info", `Archived ${n} chat${n === 1 ? "" : "s"}.`);
-    } catch (e) {
-      report("error", "Couldn't archive chats", errorText(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <>
       <StorageTile />
@@ -289,31 +244,6 @@ export function DataPanel() {
                 <>
                   <Upload className="h-3.5 w-3.5" />
                   Import
-                </>
-              )}
-            </Button>
-          }
-        />
-        <DataRow
-          icon={<Archive className="h-4 w-4" />}
-          title="Archive all chats"
-          description="Move every live chat to the archive. Chat history isn't deleted as individual chats may be unarchived at any time."
-          action={
-            <Button
-              variant="outline"
-              onClick={handleArchiveAll}
-              disabled={busy !== null}
-              className="shrink-0"
-            >
-              {busy === "archive-all" ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Archiving…
-                </>
-              ) : (
-                <>
-                  <Archive className="h-3.5 w-3.5" />
-                  Archive all
                 </>
               )}
             </Button>
@@ -395,9 +325,9 @@ export function DataPanel() {
   );
 }
 
-/** One row in the Data tab's action list. Kept purely presentational so the
- *  busy / disabled logic stays in `DataPanel`. */
-function DataRow({
+/** One row in the Data tab's action list, and Archive's. Kept purely
+ *  presentational so the busy / disabled logic stays in the panel. */
+export function DataRow({
   icon,
   title,
   description,

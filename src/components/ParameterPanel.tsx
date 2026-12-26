@@ -89,7 +89,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   const sessionKind = useProvidersStore((s) => (session ? kindOf(session.provider, s.connections) : undefined));
   const own = useMemo(() => modelSettingsLayer(modelSettingsRow, sessionKind), [modelSettingsRow, sessionKind]);
   const supportsThinking = local && modelCanThink(modelCapabilities, own.params);
-  // Global Thinking default (Settings → Features). Mirrors the chatStore
+  // Global Thinking default (Settings → Local models). Mirrors the chatStore
   // merge order so the panel shows the same value the request will send.
   const thinkingDefault = useSettingsStore((s) => s.thinking_default);
   const connections = useProvidersStore((s) => s.connections);
@@ -471,7 +471,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 hint={
                   isOpenAI
                     ? "How much conversation history the model can see at once. Not sent to OpenAI providers — the server decides — but Loach sizes Library sources, the context bar and how much earlier tool output a reply keeps by it, so set it to your model's window."
-                    : "How much conversation history the model can see at once. Larger windows remember more but use more VRAM. A chat that hasn't set its own uses the default context length in Settings → Features."
+                    : "How much conversation history the model can see at once. Larger windows remember more but use more VRAM. A chat that hasn't set its own uses the default context length in Settings → Local models."
                 }
               />}
               {isAdvanced && (
@@ -600,7 +600,7 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
                 ))}
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-foreground/50">
-                Style modifier appended after the system prompt. Falls back to your global default in Settings → General when not set here.
+                Style modifier appended after the system prompt. Falls back to your global default in Settings → Chats when not set here.
               </p>
             </div>
 

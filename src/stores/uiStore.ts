@@ -9,16 +9,15 @@ export type SidebarTab = "chats" | "spaces" | "library" | "snippets" | "agents" 
  *  home for the chat archive (previously a dedicated full-page view). */
 export type SettingsTab =
   | "general"
+  | "chats"
   | "providers"
-  | "features"
+  | "local-models"
   | "tools"
-  | "library"
-  | "appearance"
   | "mcp"
+  | "library"
   | "archive"
   | "data"
   | "security"
-  | "updates"
   | "about";
 
 interface UIState {
