@@ -123,6 +123,7 @@ import { useRoutineRunner } from "@/lib/useRoutineRunner";
 import { useCanvasStore } from "@/stores/canvasStore";
 import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { useProfileStore } from "@/stores/profileStore";
+import { useRoutineStore } from "@/stores/routineStore";
 import { cn } from "@/lib/utils";
 import { defaultNumCtx } from "@/lib/modelParams";
 import { settingsKey } from "@/lib/modelSettings";
@@ -331,6 +332,11 @@ export default function App() {
     // The composer's agent chip and `@` list read these; a send waits for
     // them itself (`ensureLoaded`), so nothing needs to hold on this.
     void hydrateAgents();
+    // The chat list tells the folders of routines from the user's by these.
+    void useRoutineStore
+      .getState()
+      .load()
+      .catch((e) => logger.warn("couldn't list the routines", e));
     void hydrateSnippetVars();
     void hydrateLibrary();
     // `/tools` and `/list mcp` read the server list from this store, which

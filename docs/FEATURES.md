@@ -475,7 +475,8 @@ FIFO queue:
 - **Grouped by recency** — Pinned, Today, Yesterday, This week, Older
   chats. Sending a message moves its chat to the top.
 - **Per-row indicator** — spinner while generating, accent dot for unread
-  replies that finished (or failed) while you were in another chat.
+  replies that finished (or failed) while you were in another chat. A
+  folder shows the dot too, beside its count, while a chat inside has one.
 - **Per-row menu** — **Pin this chat** / **Unpin**, **Label**, **Move to
   Space** (every Space, plus **Remove from Space** when the chat is in
   one), **Move to folder** (every folder, **New folder…**, plus **Remove
@@ -503,6 +504,10 @@ FIFO queue:
     under Pinned as well.
   - The folder's own menu offers **Rename** and **Delete folder**.
     Deleting never deletes chats — they move back to the main list.
+- **Routines** — the chats of routines (§22) have a section of their own
+  under Folders, with a folder for each routine. A routine's folder is listed
+  while there are chats in it, and works like any other. Deleting the routine
+  moves its folder to Folders, or removes it if it's empty.
 - **Empty chats don't pile up** — starting a new chat removes the empty ones
   left behind, and so does starting Loach (it keeps the latest). One you set
   up stays: with a name, a pin, a label, a folder, a workspace folder,
@@ -2903,9 +2908,9 @@ routine until you press **Resume**.
 ### 22.2 What a run does
 
 - Each run is an ordinary chat that you can read and carry on. New ones are
-  filed in a sidebar folder named after the routine. Past the number you
-  keep (20 by default), older ones are archived, not deleted. Pinned chats
-  and those you replied in stay.
+  filed in a folder named after the routine, under **Routines** in the chat
+  list (§2.5). Past the number you keep (20 by default), older ones are
+  archived, not deleted. Pinned chats and those you replied in stay.
 - When every run adds to one chat, that chat takes what the routine says
   under **Run as** at each run, so a change there reaches it, and a change
   made in the chat itself lasts until the next run. Its project folder

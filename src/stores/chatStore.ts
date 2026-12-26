@@ -4054,6 +4054,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   runRoutine: async (claimed) => {
     const { run, session, folder } = claimed;
     const archived = new Set(claimed.archived);
+    // The folder is the routine's from its first run on: known now, or the
+    // chat list would show it among the user's until the next refresh.
+    useRoutineStore.setState((s) => ({
+      routines: s.routines.map((r) => (r.id === run.routine_id ? { ...r, folder_id: folder.id } : r)),
+    }));
     // The backend made the chat, and maybe its folder, and archived the run
     // chats past the number to keep: list them so without opening the chat,
     // as the user may be busy in another.

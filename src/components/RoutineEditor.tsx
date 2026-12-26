@@ -730,7 +730,7 @@ export function RoutineEditor() {
               <EditorPage value="behaviour">
                 <SettingRow
                   label="Each run"
-                  hint="A new chat each time, filed in a sidebar folder named after the routine, or one chat every run adds to, with older runs summarised once it gets long."
+                  hint="A new chat each time, or one chat every run adds to, with older runs summarised once it gets long. Both are filed under Routines in the chat list."
                 >
                   <Segmented<RoutineOutput>
                     label="Each run"

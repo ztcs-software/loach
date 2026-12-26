@@ -18,6 +18,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
       mocks.onEvent = onEvent;
       return Promise.resolve({ streamId: request.stream_id, stop: () => Promise.resolve(), unlisten: () => undefined });
     }),
+    deleteFolder: vi.fn(async () => undefined),
     finishRoutineRun: vi.fn(async (_run: string, status: string) => {
       mocks.status = status;
       return null;
@@ -78,5 +79,26 @@ describe("routineStore", () => {
     useChatStore.setState({ sessions: [chat("a", "r1"), chat("b", "r2"), chat("c", null)] });
     await useRoutineStore.getState().remove("r1");
     expect(useChatStore.getState().sessions.map((s) => s.routine_id)).toEqual([null, "r2", null]);
+  });
+
+  // The chat list puts a folder under Routines by its routine's `folder_id`.
+  it("knows a routine's folder as soon as its first run makes it", async () => {
+    const routine = (id: string) => ({ id, folder_id: null }) as Routine;
+    useRoutineStore.setState({ routines: [routine("r1"), routine("r2")] });
+    const first = claimed({ folder_id: "f1" });
+    await useChatStore.getState().runRoutine({ ...first, run: { ...first.run, routine_id: "r1" } });
+    expect(useRoutineStore.getState().routines.map((r) => r.folder_id)).toEqual(["f1", null]);
+  });
+
+  it("removes a deleted routine's folder only when nothing is in it", async () => {
+    const folder = (id: string) => ({ id, name: id, created_at: 0, updated_at: 0 });
+    useRoutineStore.setState({ routines: [{ id: "r1", folder_id: "f1" }, { id: "r2", folder_id: "f2" }] as Routine[] });
+    useChatStore.setState({
+      folders: [folder("f1"), folder("f2"), folder("mine")],
+      sessions: [{ ...chat("a", "r2"), folder_id: "f2", archived_at: 1 }],
+    });
+    await useRoutineStore.getState().remove("r1");
+    await useRoutineStore.getState().remove("r2");
+    expect(useChatStore.getState().folders.map((f) => f.id)).toEqual(["f2", "mine"]);
   });
 });

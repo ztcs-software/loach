@@ -46,6 +46,7 @@ import { findChatLabel } from "@/lib/labels";
 import { MAX_FOLDER_NAME_LENGTH, MAX_TITLE_LENGTH, useChatStore } from "@/stores/chatStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useModelsStore } from "@/stores/modelsStore";
+import { useRoutineStore } from "@/stores/routineStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
 import type { SidebarTab } from "@/stores/uiStore";
@@ -481,14 +482,15 @@ function readOpenFolders(): Set<string> {
 }
 
 // ---------------------------------------------------------------------------
-// Chat list — grouped by relativeDay, with "Pinned" on top and "Folders"
-// between the two. This is the bulk of the sidebar content; everything else
-// is chrome.
+// Chat list — grouped by relativeDay, with "Pinned" on top and "Folders" and
+// "Routines" between the two. This is the bulk of the sidebar content;
+// everything else is chrome.
 // ---------------------------------------------------------------------------
 
 function ChatList() {
   const sessions = useChatStore((s) => s.sessions);
   const folders = useChatStore((s) => s.folders);
+  const routines = useRoutineStore((s) => s.routines);
   const hydrated = useChatStore((s) => s.hydrated);
   const loadError = useChatStore((s) => s.loadError);
   // The open chat's row is highlighted only while that chat is what's on
@@ -646,23 +648,28 @@ function ChatList() {
     );
   }
 
+  // Each routine files its run chats in a folder of its own. Listed apart
+  // from the user's, and only while there are chats in it.
+  const routineFolderIds = new Set(routines.map((r) => r.folder_id));
+  const ownFolders = folders.filter((f) => !routineFolderIds.has(f.id));
+  const routineFolders = folders.filter((f) => routineFolderIds.has(f.id) && byFolder.get(f.id)?.length);
+  const folderProps = {
+    byFolder,
+    openFolders,
+    activeId,
+    onToggle: toggleFolder,
+    onSelect: handleSelect,
+    onDropOnChat: handleDropOnChat,
+    onDropInFolder: handleDropInFolder,
+  };
+
   return (
     <div className="space-y-3 pt-1">
       {pinned.length > 0 && (
         <Group label="Pinned" sessions={pinned} activeId={activeId} onSelect={handleSelect} onDropOnChat={handleDropOnChat} />
       )}
-      {folders.length > 0 && (
-        <FolderSection
-          folders={folders}
-          byFolder={byFolder}
-          openFolders={openFolders}
-          activeId={activeId}
-          onToggle={toggleFolder}
-          onSelect={handleSelect}
-          onDropOnChat={handleDropOnChat}
-          onDropInFolder={handleDropInFolder}
-        />
-      )}
+      {ownFolders.length > 0 && <FolderSection label="Folders" folders={ownFolders} {...folderProps} />}
+      {routineFolders.length > 0 && <FolderSection label="Routines" folders={routineFolders} {...folderProps} />}
       {groups.today.length > 0 && (
         <Group label="Today" sessions={groups.today} activeId={activeId} onSelect={handleSelect} onDropOnChat={handleDropOnChat} onDropOut={handleDropOut} />
       )}
@@ -736,10 +743,12 @@ function Group({
 // ---------------------------------------------------------------------------
 // Folders — a section between "Pinned" and the date groups. Folders are
 // created by dragging one chat row onto another, are flat (never nested),
-// and start collapsed; the open set is persisted in localStorage.
+// and start collapsed; the open set is persisted in localStorage. The ones
+// routines file their runs in are listed the same way, under "Routines".
 // ---------------------------------------------------------------------------
 
 function FolderSection({
+  label,
   folders,
   byFolder,
   openFolders,
@@ -749,6 +758,7 @@ function FolderSection({
   onDropOnChat,
   onDropInFolder,
 }: {
+  label: string;
   folders: Folder[];
   byFolder: Map<string, Session[]>;
   openFolders: Set<string>;
@@ -760,8 +770,8 @@ function FolderSection({
 }) {
   return (
     <div>
-      <div data-caption="Folders" className="px-3 pb-1 select-none eyebrow text-foreground/40">
-        Folders
+      <div data-caption={label} className="px-3 pb-1 select-none eyebrow text-foreground/40">
+        {label}
       </div>
       <ul className="space-y-0.5">
         {folders.map((f) => (
@@ -815,6 +825,7 @@ function FolderRow({
   );
 
   const count = `${sessions.length} chat${sessions.length === 1 ? "" : "s"}`;
+  const unread = useChatStore((s) => sessions.some((x) => s.unread[x.id]));
 
   return (
     <li {...dropProps} className={cn("rounded-lg", over && DROP_RING)}>
@@ -822,7 +833,7 @@ function FolderRow({
         role="button"
         tabIndex={0}
         aria-expanded={open}
-        aria-label={`${open ? "Collapse" : "Expand"} folder: ${folder.name} (${count})`}
+        aria-label={`${open ? "Collapse" : "Expand"} folder: ${folder.name} (${count})${unread ? " — unread reply" : ""}`}
         className={cn(
           "group/row relative flex items-center rounded-lg px-3 py-2 text-[13px] font-medium text-foreground/75 cursor-pointer transition-colors hover:bg-foreground/[0.07] hover:text-foreground overflow-hidden",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -852,18 +863,19 @@ function FolderRow({
         ) : (
           <FolderIcon className="mr-1.5 h-4 w-4 shrink-0 text-foreground/55" />
         )}
-        <span className="mr-6 min-w-0 flex-1 truncate">{folder.name}</span>
+        <span className={cn("min-w-0 flex-1 truncate", unread ? "mr-9" : "mr-6")}>{folder.name}</span>
 
-        {/* Chat count shares the right slot with the kebab, the way the
-            unread dot does on a chat row: visible at rest, out of the way
-            on hover. */}
+        {/* Chat count, after the dot of an unread chat inside. They share the
+            right slot with the kebab, the way that dot does on a chat row:
+            visible at rest, out of the way on hover. */}
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-2xs tabular-nums text-foreground/40 transition-opacity",
+            "pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-2xs tabular-nums text-foreground/40 transition-opacity",
             menuOpen ? "opacity-0" : "opacity-100 group-hover/row:opacity-0",
           )}
         >
+          {unread && <UnreadDot />}
           {sessions.length}
         </span>
 
@@ -1029,6 +1041,12 @@ function ChatFolderSubmenu({ session }: { session: Pick<Session, "id" | "title" 
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
+}
+
+/** The accent dot of a chat with an unread reply, and of a folder with one
+ *  inside. */
+function UnreadDot() {
+  return <span className="block h-2 w-2 rounded-full bg-primary shadow-[0_0_4px_hsl(var(--primary)/0.55)]" />;
 }
 
 const SessionRow = memo(function SessionRowImpl({
@@ -1226,7 +1244,7 @@ const SessionRow = memo(function SessionRowImpl({
             {generating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
             ) : (
-              <span className="block h-2 w-2 rounded-full bg-primary shadow-[0_0_4px_hsl(var(--primary)/0.55)]" />
+              <UnreadDot />
             )}
           </span>
         )}

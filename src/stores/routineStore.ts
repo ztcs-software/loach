@@ -73,12 +73,19 @@ export const useRoutineStore = create<RoutineState>((set, get) => ({
   },
 
   remove: async (id) => {
+    const folderId = get().routines.find((r) => r.id === id)?.folder_id;
     await deleteRoutine(id);
     set((s) => ({ routines: s.routines.filter((r) => r.id !== id) }));
     // Its chats are ordinary ones now, as the backend has just made them.
     useChatStore.setState((s) => ({
       sessions: s.sessions.map((c) => (c.routine_id === id ? { ...c, routine_id: null } : c)),
     }));
+    // So is its folder. An empty one wasn't listed while it was the
+    // routine's, and goes too rather than turning up among the user's.
+    const { folders, sessions, removeFolder } = useChatStore.getState();
+    if (folderId && folders.some((f) => f.id === folderId) && !sessions.some((c) => c.folder_id === folderId)) {
+      await removeFolder(folderId).catch((e) => logger.warn("couldn't remove a deleted routine's folder", e));
+    }
   },
 
   setEnabled: async (id, enabled) => {
