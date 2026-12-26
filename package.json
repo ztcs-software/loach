@@ -4,7 +4,7 @@
   "version": "1.8.0",
   "type": "module",
   "description": "Native local LLM chat client for Windows, Linux and macOS (Ollama + OpenAI-compatible).",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

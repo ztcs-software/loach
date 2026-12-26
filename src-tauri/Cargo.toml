@@ -3,7 +3,7 @@ name = "loach"
 version = "1.8.0"
 description = "Native LLM chat client (built-in engine, Ollama, Anthropic, OpenAI-compatible)."
 authors = ["Loach"]
-license = "MIT"
+license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.94.1"
 

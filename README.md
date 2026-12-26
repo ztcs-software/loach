@@ -6,7 +6,7 @@
 
 Run local LLMs with its own built-in engine or [Ollama](https://ollama.com), or connect Anthropic and any OpenAI-compatible API side-by-side, with a focused UX and native apps for Windows, Linux and macOS.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 [![Latest release](https://img.shields.io/github/v/release/ztcs-software/loach?label=release)](https://github.com/ztcs-software/loach/releases)
 [![Release build](https://github.com/ztcs-software/loach/actions/workflows/release.yml/badge.svg)](https://github.com/ztcs-software/loach/actions/workflows/release.yml)
@@ -251,4 +251,4 @@ The built-in engine is [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apa
 
 ## 📜 License
 
-[MIT](LICENSE) © ZTCS
+[Apache License 2.0](LICENSE) © ZTCS
