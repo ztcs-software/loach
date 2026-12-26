@@ -587,7 +587,7 @@ the page arrived.
 - More than **10 redirects**,
 - A DNS lookup failure or a TLS / certificate error,
 - The rate limit of **60 URLs per 60 seconds**, shared across all chats and
-  Library link adds and refreshes (*Web fetch rate limit hit (60 URLs / 60
+  Library link adds and refreshes (*Too many links opened (limit: 60 in 60
   seconds). Try again shortly.*).
 
 A body over the **5 MB cap** isn't a failure: the page is cut off at the

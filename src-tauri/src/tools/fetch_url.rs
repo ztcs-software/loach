@@ -1,4 +1,4 @@
-//! URL prefetcher used by the "Web fetch" setting.
+//! URL prefetcher used by the "Read links in messages" setting.
 //!
 //! This is intentionally minimal — it fetches one URL, does some crude
 //! HTML-to-text cleanup, and returns a bounded chunk of plain text that the
@@ -44,7 +44,7 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 // ---------------------------------------------------------------------------
 // Rate limiter
 //
-// The "Web fetch" toggle is a normal-user feature, but the same IPC
+// "Read links in messages" is a normal-user feature, but the same IPC
 // surface is reachable by a compromised renderer (XSS in a paste, DevTools
 // on a shipped build). Without a cap, the attacker can drive Loach as a
 // scriptable HTTP client against arbitrary public hosts for harassment,
@@ -72,7 +72,7 @@ fn rate_acquire() -> Result<(), String> {
     log.retain(|t| now.duration_since(*t) < RATE_WINDOW);
     if log.len() >= RATE_LIMIT {
         return Err(format!(
-            "Web fetch rate limit hit ({} URLs / {} seconds). Try again shortly.",
+            "Too many links opened (limit: {} in {} seconds). Try again shortly.",
             RATE_LIMIT,
             RATE_WINDOW.as_secs()
         ));
@@ -1213,7 +1213,7 @@ mod tests {
             });
         }
         let err = rate_acquire().expect_err("call #RATE_LIMIT+1 must be rate-limited");
-        assert!(err.contains("Web fetch rate limit"), "unexpected: {err}");
+        assert!(err.contains("Too many links opened"), "unexpected: {err}");
         // Clean up so we don't poison parallel tests in the same binary.
         let mut log = RATE_LOG.lock();
         log.clear();
