@@ -324,7 +324,14 @@ transcript of messages.
   assistant replies, and **Save attachment to
   Library** (**attachments** for several) on user prompts that carry
   readable files — text, PDF, Word, images. A prompt with no text, only
-  such attachments, gets just that last item.
+  such attachments, gets just that last item and **Edit and resubmit**.
+- **Edit and resubmit** — in the `…` menu of any prompt you sent: opens it
+  for editing in its bubble (Enter sends, Shift+Enter adds a line, Esc
+  cancels). The edited prompt goes out with the same attachments, in place
+  of the old one and everything after it; Loach asks first when that's more
+  than the prompt's own reply. To keep the old version, **Fork from here**
+  first. Not while the chat is replying, and not on imported or compacted
+  messages.
 - **Read aloud** — in an assistant reply's `…` menu: reads the reply with
   your system's voices, skipping code blocks and display math, and turns
   into **Stop reading** while it plays (the `…` button shows a speaker).

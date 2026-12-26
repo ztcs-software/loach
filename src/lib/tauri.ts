@@ -744,6 +744,9 @@ export function appendMessage(args: {
   role: "user" | "assistant" | "system";
   content: string;
   attachments_json?: string | null;
+  /** Ids of the messages this one takes the place of (an edited prompt),
+   *  deleted in the same transaction. */
+  replaces?: string[];
 }): Promise<Message> {
   if (!isTauri) {
     return notInTauri<Message>({

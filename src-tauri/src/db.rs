@@ -2873,6 +2873,20 @@ impl Database {
         content: &str,
         attachments_json: Option<&str>,
     ) -> Result<Message> {
+        self.append_message_replacing(session_id, role, content, attachments_json, &[])
+    }
+
+    /// `append_message`, deleting the session's messages in `replaces` in the
+    /// same transaction: an edited prompt takes the place of the old one and
+    /// of everything after it, or, if the write fails, of nothing.
+    pub fn append_message_replacing(
+        &self,
+        session_id: &str,
+        role: &str,
+        content: &str,
+        attachments_json: Option<&str>,
+        replaces: &[String],
+    ) -> Result<Message> {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().timestamp_millis();
         let created_at;
@@ -2891,6 +2905,12 @@ impl Database {
                  VALUES (?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, NULL, ?6, NULL, 0, NULL)",
                 params![id, session_id, role, content, attachments_json, created_at],
             )?;
+            for old in replaces {
+                tx.execute(
+                    "DELETE FROM messages WHERE id = ?1 AND session_id = ?2",
+                    params![old, session_id],
+                )?;
+            }
             tx.execute(
                 "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
                 params![now, session_id],
@@ -5812,6 +5832,27 @@ mod tests {
         assert_eq!(listed[20_001].content, "old 0");
         // The chat itself is as recent as it is, not days ahead.
         assert!(db.get_session(&s.id).unwrap().unwrap().updated_at <= Utc::now().timestamp_millis());
+    }
+
+    #[test]
+    fn an_edited_prompt_replaces_the_old_one_and_what_followed() {
+        let (db, _dir) = fresh_db();
+        let a = db.create_session("a", "ollama", "m", None, None).unwrap();
+        let b = db.create_session("b", "ollama", "m", None, None).unwrap();
+        let first = db.append_message(&a.id, "user", "hi", None).unwrap();
+        let old = db.append_message(&a.id, "user", "teh question", None).unwrap();
+        let reply = db.append_message(&a.id, "assistant", "teh?", None).unwrap();
+        let elsewhere = db.append_message(&b.id, "user", "other chat", None).unwrap();
+
+        let replaces = [old.id, reply.id, elsewhere.id];
+        // Nothing goes when the new prompt can't be saved.
+        assert!(db.append_message_replacing("missing", "user", "x", None, &replaces).is_err());
+        assert_eq!(db.list_messages(&a.id).unwrap().len(), 3);
+
+        let new = db.append_message_replacing(&a.id, "user", "the question", None, &replaces).unwrap();
+        let left: Vec<_> = db.list_messages(&a.id).unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(left, [first.id, new.id]);
+        assert_eq!(db.list_messages(&b.id).unwrap().len(), 1, "another chat's row stays");
     }
 
     /// An unsaved MCP row of either transport, minimal but valid.

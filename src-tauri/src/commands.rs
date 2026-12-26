@@ -1144,6 +1144,9 @@ pub struct AppendMessageArgs {
     pub role: String,
     pub content: String,
     pub attachments_json: Option<String>,
+    /// Ids of the messages this one takes the place of (an edited prompt).
+    #[serde(default)]
+    pub replaces: Vec<String>,
 }
 
 #[tauri::command]
@@ -1154,11 +1157,12 @@ pub async fn append_message(
     validate_role(&args.role)?;
     state
         .db
-        .append_message(
+        .append_message_replacing(
             &args.session_id,
             &args.role,
             &args.content,
             args.attachments_json.as_deref(),
+            &args.replaces,
         )
         .map_err(err)
 }

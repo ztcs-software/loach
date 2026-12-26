@@ -400,6 +400,11 @@ interface ChatState {
    *  regenerated reply uses today's settings, not the settings active
    *  when the original was produced. */
   regenerateLast: (sessionId: string) => Promise<void>;
+  /** Send `content` in place of the user's message `messageId`, with the same
+   *  attachments. That message and everything after it are gone once the new
+   *  one is saved. Throws a message for the user when the chat can't take a
+   *  send, with nothing changed. */
+  editAndResubmit: (sessionId: string, messageId: string, content: string) => Promise<void>;
   /** Carry on a reply that paused at the chat's round limit: send a short
    *  "continue" message, which takes the paused reply's tool calls and
    *  results back to the model with it. Only for the open chat. */
@@ -513,7 +518,7 @@ async function recordRunEnd(runId: string, status: RoutineFinishStatus, detail?:
 
 /** Whether a chat has a reply running, queued or being prepared, or is being
  *  compacted: it takes no other send until that's over. */
-function chatTaken(s: ChatState, sessionId: string): boolean {
+export function chatTaken(s: ChatState, sessionId: string): boolean {
   return (
     s.runningTask?.sessionId === sessionId ||
     s.queue.some((t) => t.sessionId === sessionId) ||
@@ -1798,10 +1803,13 @@ async function maybeAutoTitle(
   setStore: (partial: Partial<ChatState>) => void,
   sessionId: string,
   firstUserContent: string,
+  /** The first message as it was, when this one is an edit of it: a title
+   *  taken from it changes too. */
+  editedFrom = "",
 ) {
   const session = store().sessions.find((s) => s.id === sessionId);
   if (!session) return;
-  if (session.title && session.title !== "New chat") return;
+  if (!wantsTitle(session.title, editedFrom)) return;
   // Replaced by the model's own title once the first reply ends
   // (`queueChatTitle`).
   const draft = placeholderTitle(firstUserContent);
@@ -1888,6 +1896,16 @@ async function answerWaitingCall(
       title: "Couldn't send your answer",
       body: `${e instanceof Error ? e.message : String(e)} — try again.`,
     });
+  }
+}
+
+/** A reply's stored tool calls; none when there are none it can read. */
+function storedCalls(reply: Message | undefined): ToolCallRecord[] {
+  try {
+    const v: unknown = JSON.parse(reply?.tool_calls_json ?? "[]");
+    return Array.isArray(v) ? (v as ToolCallRecord[]).filter((r) => r && typeof r === "object") : [];
+  } catch {
+    return [];
   }
 }
 
@@ -2850,7 +2868,8 @@ async function ensureTranscript(get: Getter, set: Setter, sessionId: string): Pr
 
 /** Send `rawContent` into chat `sessionId`: the turn saved, its request
  *  built, and the reply started or queued behind the running one. Shared by
- *  `sendUserMessage` (the open chat, or a new one) and `runRoutine` (a
+ *  `sendUserMessage` (the open chat, or a new one), `editAndResubmit` (in
+ *  place of `replaceFrom` and everything after it) and `runRoutine` (a
  *  routine's chat, which stays in the background). Throws a message for the
  *  composer when the chat can't take a send (no model, a download, a
  *  compaction, its history unreadable); resolves to the queued task's id, or
@@ -2861,7 +2880,7 @@ async function sendToSession(
   sessionId: string,
   rawContent: string,
   attachments: Attachment[],
-  opts?: { delegateTo?: string; routineRun?: RoutineSend },
+  opts?: { delegateTo?: string; routineRun?: RoutineSend; replaceFrom?: string },
 ): Promise<string | null> {
   const session = get().sessions.find((s) => s.id === sessionId);
   // Removed while the picked sources above were linked.
@@ -2927,10 +2946,17 @@ async function sendToSession(
     snap.runningTask?.sessionId === sessionId ||
     snap.queue.some((t) => t.sessionId === sessionId) ||
     sendingSessions.has(sessionId);
-  if (alreadyBusy) return null;
+  if (alreadyBusy) {
+    if (opts?.replaceFrom) throw new Error("This chat is still replying. Send once that finishes.");
+    return null;
+  }
   markPreparing(set, sessionId, true);
   const cancels = cancelCount(sessionId);
   try {
+    const before = get().messages[sessionId] ?? [];
+    const from = opts?.replaceFrom ? before.findIndex((m) => m.id === opts.replaceFrom) : -1;
+    const replaced = from < 0 ? [] : before.slice(from);
+    const replacedIds = replaced.map((m) => m.id);
 
     // 1. Persist user message.
     let inlinedContent = inlineTextAttachments(rawContent, attachments);
@@ -2967,11 +2993,14 @@ async function sendToSession(
       role: "user",
       content: inlinedContent,
       attachments_json: attachmentsJson,
+      ...(replaced.length > 0 ? { replaces: replacedIds } : {}),
     });
+    // Nor are the replies gone with an edit read for facts later.
+    for (const m of replaced) if (m.role === "assistant") dropMemoryTurns(sessionId, m.id);
     set((s) => ({
       messages: {
         ...s.messages,
-        [sessionId]: [...(s.messages[sessionId] ?? []), userMsg],
+        [sessionId]: [...(s.messages[sessionId] ?? []).filter((m) => !replacedIds.includes(m.id)), userMsg],
       },
       sessions: movedUp(s.sessions, userMsg),
       ...(opts?.routineRun ? {} : { lastSentId: userMsg.id }),
@@ -3007,7 +3036,14 @@ async function sendToSession(
       fetchOutcomes.length > 0 ? buildFetchToolRecords(fetchOutcomes) : [];
 
     // Auto-title from first user message.
-    await maybeAutoTitle(get, (p) => set(p), sessionId, rawContent);
+    const editsFirst = replaced.length > 0 && !before.slice(0, from).some((m) => m.role === "user");
+    await maybeAutoTitle(
+      get,
+      (p) => set(p),
+      sessionId,
+      rawContent,
+      editsFirst ? stripInlinedAttachments(replaced[0].content) : undefined,
+    );
 
     // 2. Build the ChatRequest snapshot NOW, even if this task is going to
     //    wait. Snapshotting at submit time freezes the prompt/history the
@@ -4154,14 +4190,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         userMsg.content,
         triggerAttachments,
       );
-      const lastCalls = ((): ToolCallRecord[] => {
-        try {
-          const v: unknown = JSON.parse(last.tool_calls_json ?? "[]");
-          return Array.isArray(v) ? (v as ToolCallRecord[]).filter((r) => r && typeof r === "object") : [];
-        } catch {
-          return [];
-        }
-      })();
+      const lastCalls = storedCalls(last);
       // The pages fetched for the first answer are still in the user turn
       // and reach the model again: the new reply keeps their chips, ahead of
       // the source records as a send orders them.
@@ -4194,6 +4223,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } finally {
       markPreparing(set, sessionId, false);
     }
+  },
+
+  editAndResubmit: async (sessionId, messageId, content) => {
+    const messages = get().messages[sessionId] ?? [];
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx < 0) return;
+    // As on any send: stop a title or an extraction still competing for the
+    // model.
+    cancelChatTitles();
+    cancelMemoryExtraction();
+    const attachments = await loadAttachments(messages[idx]);
+    // A message the user handed to a sub-agent (`/delegate`) is handed to it
+    // again, as on a regenerate.
+    const delegateTo = userDelegationOf(storedCalls(messages[idx + 1]))?.agent;
+    await sendToSession(get, set, sessionId, content, attachments, { delegateTo, replaceFrom: messageId });
   },
 
   cancelForSession: async (sessionId) => {

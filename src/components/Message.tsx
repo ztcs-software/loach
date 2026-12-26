@@ -14,6 +14,7 @@ import {
   Loader2,
   MessageCircleQuestion,
   MoreHorizontal,
+  Pencil,
   Pin,
   PinOff,
   Play,
@@ -26,6 +27,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useConfirm } from "./ConfirmDialog";
 import { AttachmentActions } from "./AttachmentActions";
 import { BUILTIN_SERVER_ID, Revealed, workspaceApproval } from "./WorkspaceApproval";
 import { Markdown, refersAcrossBlocks, StreamingMarkdown } from "./Markdown";
@@ -50,7 +53,7 @@ import { hasReadableText, safeImageMime, stripInlinedAttachments } from "@/lib/f
 import { loadAttachments, parseAttachments } from "@/lib/messageAttachments";
 import { logger } from "@/lib/logger";
 import { BookmarkPlus } from "lucide-react";
-import { useChatStore } from "@/stores/chatStore";
+import { chatTaken, useChatStore } from "@/stores/chatStore";
 import { useShareStore } from "@/stores/shareStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useLibraryStore } from "@/stores/libraryStore";
@@ -739,6 +742,136 @@ function ThinkingBlock({ text, isStreaming }: { text: string; isStreaming?: bool
   );
 }
 
+/** Whether the chat has a reply on the way, or is being compacted. */
+function useChatTaken(sessionId: string): boolean {
+  return useChatStore((s) => chatTaken(s, sessionId));
+}
+
+/** The user bubble's **Edit and resubmit**. Its own component, so only an
+ *  open menu follows whether the chat is busy, not every bubble. */
+function EditItem({ sessionId, onSelect }: { sessionId: string; onSelect: () => void }) {
+  const busy = useChatTaken(sessionId);
+  return (
+    <DropdownMenuItem
+      onSelect={onSelect}
+      disabled={busy}
+      title={busy ? "Wait for the reply to finish" : undefined}
+      className="gap-2.5 px-3 py-2 text-foreground/85 focus:text-foreground"
+    >
+      <Pencil className="h-4 w-4 text-foreground/60" />
+      Edit and resubmit
+    </DropdownMenuItem>
+  );
+}
+
+/** The user's prompt open for editing in its bubble. Sent, it takes the place
+ *  of the message and everything after it; the row, and this with it, is gone
+ *  then. */
+function PromptEditor({
+  message,
+  prompt,
+  hasAttachments,
+  onClose,
+}: {
+  message: ChatMessage;
+  prompt: string;
+  hasAttachments: boolean;
+  onClose: () => void;
+}) {
+  const { id, session_id: sessionId } = message;
+  const editAndResubmit = useChatStore((s) => s.editAndResubmit);
+  const busy = useChatTaken(sessionId);
+  const { confirm } = useConfirm();
+  const [text, setText] = useState(prompt);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  // A frame late: the menu this was opened from gives the focus back to its
+  // button as it closes.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const el = ref.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "0px";
+    // `scrollHeight` leaves the border out: without it, a scrollbar showed.
+    el.style.height = `${Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, 320)}px`;
+  }, [text]);
+
+  const blocked = busy || (!text.trim() && !hasAttachments);
+
+  const resubmit = async () => {
+    if (blocked) return;
+    const messages = useChatStore.getState().messages[sessionId] ?? [];
+    const after = messages.length - 1 - messages.findIndex((m) => m.id === id);
+    // Its own reply is expected to go; more of the chat than that isn't.
+    if (
+      after > 1 &&
+      !(await confirm({
+        title: "Resubmit from here?",
+        body: `The ${after} messages after this one will be removed permanently. To keep them, use “Fork from here” on a reply first.`,
+        confirmLabel: "Resubmit",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    try {
+      await editAndResubmit(sessionId, id, text.trim());
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't resubmit",
+        body: e instanceof Error ? e.message : String(e),
+      });
+    }
+  };
+
+  return (
+    <div>
+      <Textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          // As in the composer: the Enter that confirms an IME candidate
+          // doesn't send.
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void resubmit();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        aria-label="Edit your message"
+        className="min-h-[40px] rounded-xl px-3 py-2 text-md leading-relaxed"
+      />
+      <div className="mt-2 flex justify-end gap-2">
+        <Button size="sm" variant="ghost" className="h-7 px-3 text-xs text-foreground/70" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          className="h-7 px-3 text-xs"
+          disabled={blocked}
+          title={busy ? "Wait for the reply to finish" : undefined}
+          onClick={() => void resubmit()}
+        >
+          Resubmit
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: MessageProps) {
   const regenerateLast = useChatStore((s) => s.regenerateLast);
   const continueReply = useChatStore((s) => s.continueReply);
@@ -752,6 +885,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
   // who can't open the cursor-anchored right-click menu still have a
   // discoverable, tab-reachable path to them.
   const [userKebabOpen, setUserKebabOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
   // Coordinates (relative to the bubble) where the user right-clicked. We pin
   // a hidden trigger to that point so the dropdown opens next to the cursor
@@ -993,6 +1127,9 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
   // Attachment bodies are inlined into the stored user content for the model;
   // strip that tail when rendering so the user sees just their typed prompt.
   const displayContent = isUser ? stripInlinedAttachments(message.content) : message.content;
+  // Not an imported row, which is part of its card, nor a compacted one: the
+  // summary that stands in for it also covers messages after it.
+  const canEdit = isUser && message.import_group == null && message.compacted_at == null;
 
   // Source binding for the Code Canvas. We only need the LAST fenced block's
   // raw text (the one that grows mid-stream) so "Open in canvas" can tell
@@ -1039,12 +1176,15 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
       <div
         className={cn(
           "relative min-w-0 max-w-[88%]",
+          editing && "w-full",
           isUser
             ? "rounded-3xl rounded-tr-lg border border-foreground/10 bg-foreground/[0.08] px-4 py-2.5 text-foreground backdrop-blur-xl"
             : "rounded-3xl rounded-tl-lg text-foreground/95",
         )}
         onCopy={isUser ? handleUserCopy : undefined}
         onContextMenu={(e) => {
+          // The text box keeps the system's own menu, with Paste.
+          if (editing) return;
           e.preventDefault();
           const bubbleEl = e.currentTarget;
           const rect = bubbleEl.getBoundingClientRect();
@@ -1209,6 +1349,13 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
             <span className="inline-block h-1.5 w-1.5 animate-blink rounded-full bg-current [animation-delay:200ms]" />
             <span className="inline-block h-1.5 w-1.5 animate-blink rounded-full bg-current [animation-delay:400ms]" />
           </div>
+        ) : editing ? (
+          <PromptEditor
+            message={message}
+            prompt={displayContent}
+            hasAttachments={attachments.length > 0}
+            onClose={() => setEditing(false)}
+          />
         ) : isUser ? (
           displayContent.length > 0 && (
             <div ref={bodyRef} data-search-root>
@@ -1291,27 +1438,22 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
           </div>
         )}
         {/* Keyboard-accessible action menu for user messages — the
-            full-content actions (Copy message, Save as Snippet) that the
-            right-click menu intentionally omits. Hidden until hover/focus
+            full-content actions (Copy message, Edit and resubmit, Save as
+            Snippet) that the right-click menu intentionally omits. Hidden until hover/focus
             to keep the outgoing-message look clean, but tab-reachable so
             keyboard users have a discoverable path to these actions. A
-            prompt that's only attachments keeps the menu for its
-            attachment action; the text actions need text. */}
-        {isUser && (displayContent.length > 0 || attachments.some((a) => a.kind !== "file")) && (
+            prompt that's only attachments keeps the menu for editing and
+            its attachment action; the text actions need text. */}
+        {isUser && !editing && (canEdit || displayContent.length > 0 || attachments.some((a) => a.kind !== "file")) && (
           <div className="absolute -bottom-1 right-2 translate-y-full">
             <DropdownMenu open={userKebabOpen} onOpenChange={setUserKebabOpen}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  // Tell screen-reader users what's behind the kebab —
-                  // a generic "Message actions" reads the same for the
-                  // user and assistant menus despite their action sets
-                  // differing.
-                  aria-label={
-                    displayContent.length > 0
-                      ? "Copy, share or save this message"
-                      : "Save this message's attachments"
-                  }
+                  // Not a generic "Message actions": the assistant's menu
+                  // has other actions, and a screen reader should tell the
+                  // two apart.
+                  aria-label="Your message's actions"
                   className={cn(
                     "inline-flex h-7 w-7 items-center justify-center rounded-full text-foreground/55 transition-opacity hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     userKebabOpen
@@ -1326,6 +1468,7 @@ function MessageItemImpl({ message, isStreaming, metrics, canRegenerate }: Messa
                 align="end"
                 className="min-w-[180px]"
               >
+                {canEdit && <EditItem sessionId={message.session_id} onSelect={() => setEditing(true)} />}
                 {displayContent.length > 0 && (
                   <>
                     <DropdownMenuItem
