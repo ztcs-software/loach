@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
+import { SettingsCard, SettingsRow, SwitchRow } from "@/components/settings/shared";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { SHORTCUTS, formatShortcut } from "@/lib/shortcuts";
@@ -262,75 +262,58 @@ function AutoLockCard() {
   }, []);
 
   return (
-    <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.025] p-5 space-y-4">
+    <section aria-label="Auto-lock" className="space-y-3">
       <div>
-        <h3 className="text-sm font-medium text-foreground/90">Auto-lock</h3>
-        <p className="mt-1 text-xs leading-relaxed text-foreground/60">
-          Without a trigger below, unlocking once lasts until you quit Loach.
-          Like the lock itself, these apply to every profile.
+        <h4 className="text-sm font-semibold text-foreground">Auto-lock</h4>
+        <p className="mt-1 text-xs text-foreground/55">
+          Without these, unlocking once lasts until you quit Loach. They apply to every profile.
         </p>
       </div>
 
-      <div>
-        <Label className="flex items-center gap-1.5">
-          <Timer className="h-3.5 w-3.5 text-foreground/60" />
-          Lock after inactivity
-        </Label>
-        <p className="mt-1 text-xs text-foreground/50">
-          Locks when there has been no typing, clicking or scrolling for this
-          long. Anything already streaming keeps running behind the lock
-          screen.
-        </p>
-        {/* Toggle buttons, not a radiogroup: see `KeepAliveSwitch`. */}
-        <div
-          role="group"
-          aria-label="Lock after inactivity"
-          className="mt-3 grid grid-cols-5 gap-2 rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-1"
+      <SettingsCard>
+        <SettingsRow
+          icon={Timer}
+          title="Lock after inactivity"
+          description="After this long without typing, clicking or scrolling."
+          details="Anything already streaming keeps running behind the lock screen."
         >
-          {IDLE_OPTIONS.map((opt) => {
-            const selected = idleTimeout === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => void update("lock_idle_timeout", opt.value)}
-                className={cn(
-                  "flex items-center justify-center rounded-xl px-2 py-2 text-xs font-medium transition-colors",
-                  selected
-                    ? "bg-primary/10 text-foreground shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
-                    : "text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground",
-                )}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor="setting-lock-on-hide" className="flex items-center gap-1.5">
-            <MonitorOff className="h-3.5 w-3.5 text-foreground/60" />
-            Lock when minimized
-          </Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            Locks as soon as the window is minimized or hidden. Save and file
-            dialogs don't count, so exporting or attaching a file won't lock
-            you out mid-task. Minimized from outside Loach (Win+D, ⌘M, the
-            taskbar), the window's preview may still show the last screen.
-          </p>
-        </div>
-        <Switch id="setting-lock-on-hide"
+          {/* Toggle buttons, not a radiogroup: see `KeepAliveSwitch`. */}
+          <div
+            role="group"
+            aria-label="Lock after inactivity"
+            className="mt-3 grid grid-cols-5 gap-2 rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-1"
+          >
+            {IDLE_OPTIONS.map((opt) => {
+              const selected = idleTimeout === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => void update("lock_idle_timeout", opt.value)}
+                  className={cn(
+                    "flex items-center justify-center rounded-xl px-2 py-2 text-xs font-medium transition-colors",
+                    selected
+                      ? "bg-primary/10 text-foreground shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset]"
+                      : "text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </SettingsRow>
+        <SwitchRow
+          id="setting-lock-on-hide"
+          icon={MonitorOff}
+          title="Lock when minimized"
+          description="As soon as the window is minimized or hidden. Its preview may still show the last screen."
+          details="The preview can show it when Loach is minimized from outside (Win+D, ⌘M, the taskbar). Save and file dialogs don't count, so exporting or attaching a file won't lock you out mid-task."
           checked={lockOnHide}
           onCheckedChange={(next) => void update("lock_on_hide", next)}
-          className="shrink-0"
-          aria-label="Lock when minimized"
         />
-      </div>
+      </SettingsCard>
 
       {lockShortcut && (
         <p className="text-xs text-foreground/45">
@@ -341,7 +324,7 @@ function AutoLockCard() {
           to lock right now.
         </p>
       )}
-    </div>
+    </section>
   );
 }
 

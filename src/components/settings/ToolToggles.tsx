@@ -1,8 +1,4 @@
-//! Settings -> Tools: the catalogue of built-in tool switches.
-//!
-//! These seventeen rows are pure data, so they live as an array rendered by one
-//! small component rather than as seventeen near-identical JSX blocks (which is
-//! what they were, at roughly 400 lines).
+//! Settings -> Tools: the catalogue of built-in tool switches, as data.
 
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -10,8 +6,7 @@ import type { Settings } from "@/types";
 import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, ChevronDown, ChevronRight, Dices, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Regex, Ruler, Search, Table2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { SettingsCard, SettingsRow, SwitchRow } from "./shared";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { openExternal, webSearchClearKey, webSearchKeyStatus, webSearchSetKey } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -31,220 +26,129 @@ export const TOOL_TOGGLES: {
   key: BooleanSettingKey;
   icon: LucideIcon;
   title: string;
-  /** One-line summary for compact surfaces (the onboarding tools step).
-   *  `description` below stays the full Settings copy. */
-  blurb: string;
-  description: React.ReactNode;
+  /** One line, for Settings and onboarding's tools step. */
+  description: string;
+  /** The rest, as Settings' hover text. */
+  details?: string;
 }[] = [
   {
     key: "web_fetch_enabled",
     icon: Globe,
-    title: "Web fetch",
-    blurb: "Read pages from URLs in your message",
-    description: (
-      <>
-        When your message has a link in it, Loach downloads the page and adds
-        its text to your message so the model can read it. Up to 5 links per
-        message, 5&nbsp;MB and 30&nbsp;seconds each. Private network
-        addresses are blocked.
-      </>
-    ),
+    title: "Read links in messages",
+    description: "Fetch pages linked in your message for the model to read.",
+    details: "Up to 5 links per message, 5 MB and 30 seconds each. Private network addresses are blocked.",
   },
   {
     key: "calculate_tool_enabled",
     icon: Calculator,
     title: "Calculator",
-    blurb: "Exact math instead of guessed arithmetic",
-    description: (
-      <>
-        Lets the model do math exactly instead of guessing. Local models often
-        get multi-step arithmetic wrong.
-      </>
-    ),
+    description: "Exact math instead of guessed arithmetic.",
+    details: "Local models often get multi-step arithmetic wrong.",
   },
   {
     key: "datetime_tool_enabled",
     icon: CalendarClock,
     title: "Date & time",
-    blurb: "Date maths, timezones, business days",
-    description: (
-      <>
-        Date math, time zones (daylight saving included), weekdays and
-        business days, like "47 business days from today". Models often pick
-        the wrong weekday or miscount.
-      </>
-    ),
+    description: "Date math, time zones and business days.",
+    details: "Daylight saving included, for questions like “47 business days from today”. Models often pick the wrong weekday or miscount.",
   },
   {
     key: "count_tool_enabled",
     icon: Hash,
     title: "Count",
-    blurb: "Exact character, word, and line counts",
-    description: (
-      <>
-        Exact counts of characters, words, lines, or how often something
-        appears. Fixes the "how many r's in strawberry" kind of mistake.
-      </>
-    ),
+    description: "Exact character, word and line counts.",
+    details: "Also how often something appears. Fixes the “how many r's in strawberry” kind of mistake.",
   },
   {
     key: "hash_tool_enabled",
     icon: Fingerprint,
     title: "Hash",
-    blurb: "Real SHA-2 digests, never fabricated",
-    description: (
-      <>
-        SHA-224, SHA-256, SHA-384 and SHA-512 hashes. Without it, models make
-        up hashes that look right but aren't.
-      </>
-    ),
+    description: "Real SHA-2 hashes instead of made-up ones.",
+    details: "SHA-224, SHA-256, SHA-384 and SHA-512. Without it, models make up hashes that look right but aren't.",
   },
   {
     key: "uuid_tool_enabled",
     icon: KeyRound,
     title: "UUID",
-    blurb: "Generate real v4 / v7 UUIDs",
-    description: (
-      <>
-        Real v4 (random) or v7 (time-ordered) UUIDs, up to 100 at a time,
-        instead of made-up ones that can repeat.
-      </>
-    ),
+    description: "Real v4 and v7 UUIDs.",
+    details: "v4 is random, v7 time-ordered, up to 100 at a time. Made-up ones can repeat.",
   },
   {
     key: "base64_tool_enabled",
     icon: Binary,
     title: "Encode & decode",
-    blurb: "Base64, URL, HTML, hex and code points",
-    description: (
-      <>
-        Base64, URL and HTML escapes, hex, and Unicode code points, both
-        ways. Also shows invisible characters hiding in a text.
-      </>
-    ),
+    description: "Base64, URL, HTML, hex and code points.",
+    details: "Both ways. Also shows invisible characters hiding in a text.",
   },
   {
     key: "json_tool_enabled",
     icon: Braces,
     title: "JSON",
-    blurb: "Validate, pretty-print, extract values",
-    description: (
-      <>
-        Checks, formats and pulls values out of JSON. Catches almost-valid
-        JSON, like trailing commas or curly quotes.
-      </>
-    ),
+    description: "Check, format and pull values out of JSON.",
+    details: "Catches almost-valid JSON, like trailing commas or curly quotes.",
   },
   {
     key: "unit_convert_tool_enabled",
     icon: Ruler,
     title: "Unit conversion",
-    blurb: "Exact factors, from km↔mi to parsecs",
-    description: (
-      <>
-        Exact conversions for length, weight, temperature, volume, area,
-        speed, time, energy and pressure, down to furlongs, troy ounces and
-        parsecs.
-      </>
-    ),
+    description: "Exact conversions, from km and miles to parsecs.",
+    details: "Length, weight, temperature, volume, area, speed, time, energy and pressure.",
   },
   {
     key: "diff_text_tool_enabled",
     icon: Diff,
     title: "Text diff",
-    blurb: "Exact differences by line, word, or character",
-    description: (
-      <>
-        Shows exactly what changed between two texts, by line, word or
-        character. Models tend to miss small changes in long text.
-      </>
-    ),
+    description: "Exact differences by line, word or character.",
+    details: "Models tend to miss small changes in long text.",
   },
   {
     key: "sort_tool_enabled",
     icon: ArrowDownAZ,
     title: "Sort",
-    blurb: "Lexical, natural, and numeric sorting",
-    description: (
-      <>
-        Sorts lines alphabetically, by number, or naturally (file2 before
-        file10), with options to reverse, drop duplicates and ignore case.
-      </>
-    ),
+    description: "Alphabetical, natural and numeric sorting.",
+    details: "Natural puts file2 before file10. Can also reverse, drop duplicates and ignore case.",
   },
   {
     key: "ip_tool_enabled",
     icon: Network,
     title: "IP / CIDR",
-    blurb: "CIDR containment and subnet info",
-    description: (
-      <>
-        Checks whether an address is in a range, like 10.0.5.7 in
-        10.0.0.0/16, and works out subnet details such as the first and last
-        usable address. IPv4 and IPv6.
-      </>
-    ),
+    description: "Address ranges and subnet details.",
+    details: "Checks whether an address is in a range, like 10.0.5.7 in 10.0.0.0/16, and works out details such as the first and last usable address. IPv4 and IPv6.",
   },
   {
     key: "regex_tool_enabled",
     icon: Regex,
     title: "Regex",
-    blurb: "Test, extract, replace, split",
-    description: (
-      <>
-        Runs regular expressions: test a pattern, pull out matches, replace
-        or split. Models often misjudge what a pattern matches.
-      </>
-    ),
+    description: "Test, extract, replace and split.",
+    details: "Models often misjudge what a pattern matches.",
   },
   {
     key: "table_tool_enabled",
     icon: Table2,
     title: "Tables",
-    blurb: "Filter, group and total CSV data",
-    description: (
-      <>
-        Filters, groups, sorts and totals CSV, TSV and Markdown tables, in
-        the chat or in a file in its folder, with medians and percentiles.
-      </>
-    ),
+    description: "Filter, group, sort and total tables.",
+    details: "CSV, TSV and Markdown, in the chat or in a file in its folder, with medians and percentiles.",
   },
   {
     key: "random_tool_enabled",
     icon: Dices,
     title: "Random",
-    blurb: "Numbers, dice, shuffles, picks, passwords",
-    description: (
-      <>
-        Truly random numbers, dice rolls, shuffles, picks and passwords.
-        Left to themselves, models keep choosing the same few.
-      </>
-    ),
+    description: "Numbers, dice, shuffles, picks and passwords.",
+    details: "Truly random. Left to themselves, models keep choosing the same few.",
   },
   {
     key: "pdf_tool_enabled",
     icon: FileText,
     title: "PDF",
-    blurb: "Generate downloadable PDF documents",
-    description: (
-      <>
-        Lets the model make a PDF you can download from its reply.
-        Latin-script text only, no images yet.
-      </>
-    ),
+    description: "Make PDFs you can download from the reply.",
+    details: "Latin-script text only, no images yet.",
   },
   {
     key: "workspace_tool_enabled",
     icon: FolderOpen,
     title: "Workspace files",
-    blurb: "Let the model work in a folder you pick",
-    description: (
-      <>
-        Lets the model read and edit files in a folder you pick with the{" "}
-        <span className="font-mono">+</span> button, and nothing outside it.
-        Changes ask first.
-      </>
-    ),
+    description: "Read and edit files in a folder you pick; changes ask first.",
+    details: "Pick the folder with the + button. The model can't reach anything outside it.",
   },
 ];
 
@@ -255,13 +159,7 @@ export const RUN_SCRIPT_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "run_script_enabled",
   icon: Terminal,
   title: "Run scripts",
-  blurb: "Run code the model writes, asking every time",
-  description: (
-    <>
-      Lets the model write and run scripts on this computer. Every run asks
-      first; a script can reach any file.
-    </>
-  ),
+  description: "Write and run scripts on this computer. Every run asks first; a script can reach any file.",
 };
 
 /** Settings → Tools → Search sources. Not in `TOOL_TOGGLES`, whose
@@ -271,13 +169,8 @@ export const SEARCH_SOURCES_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "search_sources_enabled",
   icon: LibraryBig,
   title: "Search sources",
-  blurb: "Search a chat's Library items and Space files",
-  description: (
-    <>
-      Lets the model search the Library items and Space files linked to a
-      chat, for passages the excerpts sent with your message missed.
-    </>
-  ),
+  description: "Search the chat's Library items and Space files.",
+  details: "For passages the excerpts sent with your message missed.",
 };
 
 /** Settings → Tools → Search chats. Not in `TOOL_TOGGLES` either: it reads
@@ -286,13 +179,8 @@ export const SEARCH_CHATS_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "search_chats_enabled",
   icon: MessagesSquare,
   title: "Search chats",
-  blurb: "Look up what was said in your other chats",
-  description: (
-    <>
-      Lets the model search your other chats, archived ones aside, when you
-      refer to something discussed before.
-    </>
-  ),
+  description: "Look up what was said in your other chats.",
+  details: "Archived chats are left out.",
 };
 
 /** Settings → Tools → Web search. Not in `TOOL_TOGGLES`, whose onboarding
@@ -301,15 +189,8 @@ export const WEB_SEARCH_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "web_search_enabled",
   icon: Search,
   title: "Web search",
-  blurb: "Let the model search the web and read pages",
-  description: (
-    <>
-      Lets the model search the web and read the pages it finds. Searches go
-      to You.com: free without an account, 100 a day. Loach reads the pages
-      itself. A link that isn't from a search or your messages asks first.
-      Never in Private chats.
-    </>
-  ),
+  description: "Search the web and read the results. Searches go to You.com.",
+  details: "Loach reads the pages itself. A link that isn't from a search or your messages asks first. Never in Private Chat.",
 };
 
 const YOU_COM_KEY_URL = "https://you.com/platform";
@@ -371,9 +252,24 @@ export function WebSearchKeyField() {
   };
 
   return (
-    <div className="mt-4 ml-5 border-l border-foreground/10 pl-3">
-      <Label htmlFor="web-search-key">You.com API key (optional)</Label>
-      <div className="mt-1.5 flex gap-2">
+    <SettingsRow
+      className="pl-10"
+      title="You.com API key (optional)"
+      htmlFor="web-search-key"
+      description={
+        <>
+          {keySet ? "Searches use your key. " : "Without one, you get 100 free searches a day. "}
+          <button
+            type="button"
+            onClick={() => void openExternal(YOU_COM_KEY_URL)}
+            className="text-foreground/65 underline-offset-2 hover:text-foreground hover:underline"
+          >
+            Create an API key →
+          </button>
+        </>
+      }
+    >
+      <div className="mt-2.5 flex gap-2">
         <Input
           id="web-search-key"
           type="password"
@@ -390,17 +286,7 @@ export function WebSearchKeyField() {
           </Button>
         )}
       </div>
-      <p className="mt-1.5 text-xs text-foreground/50">
-        {keySet ? "Searches use your key. " : "Without a key, searches use the free tier. A key lifts the daily limit. "}
-        <button
-          type="button"
-          onClick={() => void openExternal(YOU_COM_KEY_URL)}
-          className="text-foreground/65 underline-offset-2 hover:text-foreground hover:underline"
-        >
-          Create an API key →
-        </button>
-      </p>
-    </div>
+    </SettingsRow>
   );
 }
 
@@ -411,13 +297,8 @@ export const PLAN_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "plan_checklist_enabled",
   icon: ListChecks,
   title: "Plan checklist",
-  blurb: "The model keeps a checklist of a multi-step task",
-  description: (
-    <>
-      For multi-step tasks, the model keeps a checklist above the message
-      box. Helps smaller models stay on task.
-    </>
-  ),
+  description: "Keep a checklist of a multi-step task above the message box.",
+  details: "Helps smaller models stay on task.",
 };
 
 /** Settings → Tools → Sub-agents. Not in `TOOL_TOGGLES`, like the plan
@@ -426,13 +307,8 @@ export const DELEGATE_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "delegate_enabled",
   icon: Bot,
   title: "Sub-agents",
-  blurb: "Hand a task to one of your agents and get back only its answer",
-  description: (
-    <>
-      Lets the model hand a task to one of your agents with Sub-agent on.
-      Only its answer comes back, saving context.
-    </>
-  ),
+  description: "Hand a task to one of your agents and get back only its answer.",
+  details: "Only agents with Sub-agent on. Saves context.",
 };
 
 /** Settings → Tools → Ask questions. Not in `TOOL_TOGGLES`, like the plan
@@ -441,13 +317,7 @@ export const ASK_USER_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
   key: "ask_user_enabled",
   icon: MessageCircleQuestion,
   title: "Ask questions",
-  blurb: "The model can stop and ask you something mid-reply",
-  description: (
-    <>
-      Lets the model ask you a question partway through a reply and carry on
-      with your answer, instead of guessing.
-    </>
-  ),
+  description: "Ask you something partway through a reply instead of guessing.",
 };
 
 const byKey = (...keys: BooleanSettingKey[]) => keys.map((key) => TOOL_TOGGLES.find((t) => t.key === key)!);
@@ -535,20 +405,25 @@ export function ExactAnswers() {
             ))}
           </div>
         </div>
-        <p className="mt-1.5 text-xs text-foreground/50">
+        <p className="mt-1 text-xs text-foreground/55">
           For what models often get wrong, like math, dates and counting. Each
           one that's on takes up a little of the context.
         </p>
       </div>
-      {open && EXACT_ANSWER_TOOLS.map((tool) => <ToolToggleRow key={tool.key} tool={tool} />)}
+      {open && (
+        <SettingsCard>
+          {EXACT_ANSWER_TOOLS.map((tool) => (
+            <ToolToggleRow key={tool.key} tool={tool} />
+          ))}
+        </SettingsCard>
+      )}
     </>
   );
 }
 
-/** One row in Settings → Tools: icon, title, explanation, and the switch
- *  that flips its setting. Subscribes to just its own boolean so toggling
- *  one tool doesn't re-render the others. `children` are sub-options
- *  shown under the row. */
+/** One row in Settings → Tools. Subscribes to just its own boolean so toggling
+ *  one tool doesn't re-render the others. `children` are sub-options, as rows
+ *  under it. */
 export function ToolToggleRow({
   tool,
   children,
@@ -558,30 +433,19 @@ export function ToolToggleRow({
 }) {
   const enabled = useSettingsStore((s) => s[tool.key]);
   const update = useSettingsStore((s) => s.update);
-  const Icon = tool.icon;
   return (
-    <div>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor={`setting-${tool.key}`} className="flex items-center gap-1.5">
-            <Icon className="h-3.5 w-3.5 text-foreground/60" />
-            {tool.title}
-          </Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            {tool.description}
-          </p>
-        </div>
-        <Switch id={`setting-${tool.key}`}
-          checked={enabled}
-          onCheckedChange={(next) => void update(tool.key, next)}
-          className="shrink-0"
-          // A stable name: the switch announces its own state. "Enable X"
-          // / "Disable X" flipped with it, and read as the opposite.
-          aria-label={tool.title}
-        />
-      </div>
+    <>
+      <SwitchRow
+        id={`setting-${tool.key}`}
+        icon={tool.icon}
+        title={tool.title}
+        description={tool.description}
+        details={tool.details}
+        checked={enabled}
+        onCheckedChange={(next) => void update(tool.key, next)}
+      />
       {children}
-    </div>
+    </>
   );
 }
 
@@ -594,22 +458,17 @@ export function InstructionsFallbackToggle() {
   const enabled = useSettingsStore((s) => s.workspace_instructions_fallback);
   const update = useSettingsStore((s) => s.update);
   return (
-    <div className="mt-6 ml-5 flex items-start justify-between gap-4 border-l border-foreground/10 pl-3">
-      <div className="min-w-0">
-        <Label htmlFor="setting-instructions-fallback">Use CLAUDE.md or AGENTS.md</Label>
-        <p className="mt-1 text-xs text-foreground/50">
-          When the folder has no{" "}
-          <span className="font-mono">LOACHFILE.md</span>, the model gets its{" "}
-          <span className="font-mono">CLAUDE.md</span> or{" "}
-          <span className="font-mono">AGENTS.md</span> as instructions.
-        </p>
-      </div>
-      <Switch id="setting-instructions-fallback"
-        checked={enabled}
-        onCheckedChange={(next) => void update("workspace_instructions_fallback", next)}
-        className="shrink-0"
-        aria-label="Use CLAUDE.md or AGENTS.md"
-      />
-    </div>
+    <SwitchRow
+      id="setting-instructions-fallback"
+      className="pl-10"
+      title="Use CLAUDE.md or AGENTS.md"
+      description={
+        <>
+          As its instructions, when the folder has no <span className="font-mono">LOACHFILE.md</span>.
+        </>
+      }
+      checked={enabled}
+      onCheckedChange={(next) => void update("workspace_instructions_fallback", next)}
+    />
   );
 }

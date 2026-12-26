@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SettingsCard, SettingsRow } from "@/components/settings/shared";
 import { StorageTile } from "@/components/settings/StorageTile";
 import { cn } from "@/lib/utils";
 import { type DestructiveAuth, type LockMethod, exportDataToFile, factoryReset, importDataWithDialog, isTauri, wipeUserData } from "@/lib/tauri";
@@ -198,12 +199,13 @@ export function DataPanel() {
     <>
       <StorageTile />
 
-      <div className="mt-5 divide-y divide-foreground/[0.06] rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
-        <DataRow
-          icon={<Download className="h-4 w-4" />}
+      <SettingsCard>
+        <SettingsRow
+          icon={Download}
           title="Export data"
-          description="Save a full database dump (including chats, spaces, your Library, memories, snippets, agents, routines, Writer documents and settings) to a JSON file. The file isn't encrypted: anyone with it can read your chats, even with the app lock on."
-          action={
+          description="Saves your content and settings to a JSON file. It isn't encrypted: anyone with it can read your chats, even with the app lock on."
+          details="Chats, Spaces, your Library, memories, snippets, agents, routines, Writer documents and settings."
+          control={
             <Button
               variant="outline"
               onClick={handleExport}
@@ -224,11 +226,11 @@ export function DataPanel() {
             </Button>
           }
         />
-        <DataRow
-          icon={<Upload className="h-4 w-4" />}
+        <SettingsRow
+          icon={Upload}
           title="Import data"
-          description="Restore from a previously exported JSON dump. Replaces everything in the current database."
-          action={
+          description="Restores an exported file. It replaces everything in the current database."
+          control={
             <Button
               variant="outline"
               onClick={handleImport}
@@ -249,11 +251,11 @@ export function DataPanel() {
             </Button>
           }
         />
-      </div>
+      </SettingsCard>
 
       {/* Danger zone — a dedicated visually-distinct card so Erase can't be
           mistaken for the more routine Export / Import rows. */}
-      <div className="mt-5 rounded-2xl border border-destructive/30 bg-destructive/[0.06] p-4">
+      <div className="rounded-2xl border border-destructive/30 bg-destructive/[0.06] p-4">
         <div className="flex items-start gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-destructive/15 text-destructive">
             <AlertTriangle className="h-4 w-4" />
@@ -262,11 +264,12 @@ export function DataPanel() {
             <h4 className="text-sm font-semibold text-foreground">
               Erase &amp; Reset
             </h4>
-            <p className="mt-1 text-xs leading-relaxed text-foreground/60">
-              Permanently delete your data, or factory-reset the app to its
-              default state. This operation cannot be undone. Consider
-              performing an export first. Loach compacts its database file
-              afterwards, so the deleted content doesn't linger in it.
+            <p
+              className="mt-1 text-xs text-foreground/60"
+              title="Loach compacts its database file afterwards, so the deleted content doesn't linger in it."
+            >
+              Deletes your data for good, or resets Loach to its defaults. This
+              can't be undone, so export first.
             </p>
           </div>
           <Button
@@ -322,37 +325,6 @@ export function DataPanel() {
         }}
       />
     </>
-  );
-}
-
-/** One row in the Data tab's action list, and Archive's. Kept purely
- *  presentational so the busy / disabled logic stays in the panel. */
-export function DataRow({
-  icon,
-  title,
-  description,
-  action,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  action: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 p-4">
-      <div className="flex min-w-0 items-start gap-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
-          {icon}
-        </div>
-        <div className="min-w-0">
-          <h4 className="text-sm font-medium text-foreground">{title}</h4>
-          <p className="mt-1 text-xs leading-relaxed text-foreground/55">
-            {description}
-          </p>
-        </div>
-      </div>
-      {action}
-    </div>
   );
 }
 

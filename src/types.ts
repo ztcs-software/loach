@@ -409,7 +409,7 @@ export interface Space {
   name: string;
   description: string;
   instructions: string;
-  /** Per-space default provider. Null = inherit the General Settings
+  /** Per-space default provider. Null = inherit the Settings → Chats
    *  default. Set together with `default_model` to pin a chat to this
    *  pair on creation. */
   default_provider: ProviderId | null;

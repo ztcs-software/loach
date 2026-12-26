@@ -4,10 +4,7 @@
 import { Brain, Clock, Gauge } from "lucide-react";
 import { DefaultModelPreloadToggle } from "./DefaultModelPicker";
 import { ContextLengthSwitch, KeepAliveSwitch } from "./switches";
-import { Label } from "@/components/ui/label";
-import { SectionTitle } from "./shared";
-import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
+import { SectionTitle, SettingsCard, SettingsRow, SwitchRow } from "./shared";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 export function LocalModelsTab() {
@@ -19,79 +16,40 @@ export function LocalModelsTab() {
         For the built-in engine's and Ollama's models. Other providers ignore these.
       </p>
 
-      <div>
-        <Label className="flex items-center gap-1.5">
-          <Gauge className="h-3.5 w-3.5 text-foreground/60" />
-          Default context length
-        </Label>
-        <p className="mt-1 text-xs text-foreground/50">
-          How much of the conversation the model can see at once.
-          Bigger remembers more but uses more VRAM, and replies slow
-          down once it no longer fits. Capped at the model's own
-          maximum; a chat, Space or model with its own setting keeps
-          it.
-        </p>
-        <ContextLengthSwitch
-          value={settings.default_num_ctx}
-          onChange={(next) =>
-            settings.update("default_num_ctx", next)
-          }
-        />
-      </div>
-
-      <Separator />
-
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor="setting-thinking-default" className="flex items-center gap-1.5">
-            <Brain className="h-3.5 w-3.5 text-foreground/60" />
-            Thinking
-          </Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            Default state of the per-chat Thinking toggle for new
-            chats. Thinking switch in chat settings overrides this.
-            Only applies to thinking-capable models.
-          </p>
-        </div>
-        <Switch id="setting-thinking-default"
+      <SettingsCard>
+        <SettingsRow
+          icon={Gauge}
+          title="Default context length"
+          description="How much of the conversation the model sees at once. More uses more VRAM, and replies slow down once it no longer fits."
+          details="Capped at the model's own maximum. A chat, Space or model with its own setting keeps it."
+        >
+          <ContextLengthSwitch
+            value={settings.default_num_ctx}
+            onChange={(next) => settings.update("default_num_ctx", next)}
+          />
+        </SettingsRow>
+        <SwitchRow
+          id="setting-thinking-default"
+          icon={Brain}
+          title="Thinking"
+          description="Starts new chats with Thinking on, if the model can think."
+          details="The Thinking switch in a chat's settings overrides it."
           checked={settings.thinking_default}
-          onCheckedChange={(next) =>
-            settings.update("thinking_default", next)
-          }
-          className="shrink-0"
-          aria-label="LLM Thinking by default"
+          onCheckedChange={(next) => void settings.update("thinking_default", next)}
         />
-      </div>
-
-      <Separator />
-
-      <div>
-        <Label className="flex items-center gap-1.5">
-          <Clock className="h-3.5 w-3.5 text-foreground/60" />
-          Keep models loaded
-        </Label>
-        <p className="mt-1 text-xs text-foreground/50">
-          How long a model stays in VRAM after a reply. Longer means
-          the next message skips the multi-second cold reload, at the
-          cost of pinning VRAM while idle.{" "}
-          <span className="font-medium text-foreground/70">
-            Always
-          </span>{" "}
-          keeps it resident until you unload it. Quitting Loach
-          unloads the built-in engine's models, not Ollama's, and
-          switching between the two unloads the other's.
-        </p>
-        <KeepAliveSwitch
-          value={settings.ollama_keep_alive}
-          onChange={(next) =>
-            settings.update("ollama_keep_alive", next)
-          }
-        />
-      </div>
-
-      <Separator />
-
-      <DefaultModelPreloadToggle />
+        <SettingsRow
+          icon={Clock}
+          title="Keep models loaded"
+          description="How long a model stays in VRAM after a reply. Longer saves reloading it, but keeps the VRAM in use."
+          details="Always keeps it loaded until you unload it. Quitting Loach unloads the built-in engine's models, not Ollama's, and switching between the two unloads the other's."
+        >
+          <KeepAliveSwitch
+            value={settings.ollama_keep_alive}
+            onChange={(next) => settings.update("ollama_keep_alive", next)}
+          />
+        </SettingsRow>
+        <DefaultModelPreloadToggle />
+      </SettingsCard>
     </>
   );
 }

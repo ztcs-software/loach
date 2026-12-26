@@ -1506,7 +1506,7 @@ chat that has other tools — or whose agent ticks sub-agents in its tool
 list, which is asking for it — and when you have an agent marked as a
 sub-agent the chat may delegate to.
 
-### 9.1 Web fetch
+### 9.1 Read links in messages
 
 When a prompt contains an `http(s)://` URL, Loach downloads the page,
 strips HTML to readable text, and appends it as a fenced block.
@@ -1540,7 +1540,7 @@ Loach speaks two MCP transports. Configure servers in **Settings → MCP**.
   `localhost` and private LAN addresses are allowed, since self-hosted
   servers commonly live there). Headers go through size and character
   checks, each response is capped at 4 MiB, and the per-request
-  timeout is 30 s. Like web fetch (§9.1), Loach connects to the screened
+  timeout is 30 s. Like reading links (§9.1), Loach connects to the screened
   address directly, never through a proxy, and doesn't follow redirects.
   What a server keeps for its session (an open page, a sign-in) lasts until
   15 minutes pass without a call, unless the server ends it sooner.
@@ -2317,11 +2317,11 @@ this?" is answered before you reach for a destructive one:
   included), and **Other** (snippets, snippet
   variables and saved fill-ins, global memories, MCP servers, settings, and
   each chat's title, instructions and parameters).
-- **Built-in engine models** — the engine's models folder, its size on disk
-  (unfinished downloads included) and each model with its size and a
-  **Delete** button: these are Loach's own, in its local app-data folder.
-  Models kept by an uninstall stay listed here as one size, with **Delete
-  these models**.
+- **Built-in engine models** — how many there are, the engine's models folder
+  and its size on disk (unfinished downloads included): these are Loach's
+  own, in its local app-data folder. Each one's size and **Delete** are on
+  the Models page. Models kept by an uninstall stay here as one size, with
+  **Delete these models**.
 - **Ollama models** — how many Ollama models are installed and what they
   weigh, as reported by Ollama. Listed for context, not as something Loach
   can reclaim: they're stored by Ollama, outside the app-data folder above.
@@ -2419,11 +2419,11 @@ still leaves the app in a consistent state.
    on it, and on Welcome before it, routes through a "Skip setup?" confirm
    dialog. It sits second so a model download has the rest of the wizard to
    make progress, and Continue unlocks as soon as one starts.
-3. **Features** — defaults for Global memories, Temporal awareness, and
+3. **Features** — defaults for Global memories, Tell models the date, and
    Thinking (recommends OFF / ON / ON), plus the Default context length
    (starting at the app's own default). Committed on Skip as well as
    Continue.
-4. **Tools** — Web fetch, Run scripts and the in-process utility tools,
+4. **Tools** — Read links in messages, Run scripts and the in-process utility tools,
    which before
    this screen existed were discover-by-accident in Settings. The
    utilities open on a **Recommended** preset — everything on except the
@@ -2435,8 +2435,8 @@ still leaves the app in a consistent state.
    Because the screen *shows* a selection, the write rules differ from
    Features: **Continue** commits the utilities exactly as displayed, while
    **Skip** writes only what was explicitly flipped, since skipping past is
-   not consent to the recommended set. **Web fetch** and **Run scripts**
-   are exempt from both the preset and the default — each starts off and is
+   not consent to the recommended set. **Read links in messages** and **Run
+   scripts** are exempt from both the preset and the default — each starts off and is
    only ever written when touched, one reaching the network and the other
    starting programs on your computer.
    MCP gets a row with no switch: it's described here but configured in
@@ -2582,9 +2582,9 @@ agents):
 - `{{CURRENT_TIMEZONE}}` — IANA zone (e.g. `Europe/Warsaw`) with a UTC
   offset fallback for very old WebViews.
 
-### 16.1 Temporal awareness
+### 16.1 Tell models the date
 
-When **Settings → Chats → Temporal awareness** is on, Loach prepends a
+When **Settings → Chats → Tell models the date** is on, Loach prepends a
 short preamble with the current date, weekday and timezone (not the time)
 to every system prompt if the prompt doesn't already use a
 `{{CURRENT_*}}` placeholder. Authors who need the values inline — the time

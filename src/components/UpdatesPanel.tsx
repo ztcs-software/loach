@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
 import { Markdown } from "@/components/Markdown";
 import { UpdateProgressBar } from "@/components/UpdateProgress";
+import { SettingsCard, SwitchRow } from "@/components/settings/shared";
 import {
   checkForUpdate,
   installPendingUpdate,
@@ -168,27 +166,16 @@ export function UpdatesPanel() {
         </div>
       )}
 
-      <Separator />
-
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor="setting-auto-check-updates" className="flex items-center gap-1.5">
-            <RefreshCw className="h-3.5 w-3.5 text-foreground/60" />
-            Auto-check for updates
-          </Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            Check for a newer release once each time Loach starts, and show a
-            notice when one is available. Nothing is downloaded or installed
-            until you confirm.
-          </p>
-        </div>
-        <Switch id="setting-auto-check-updates"
+      <SettingsCard>
+        <SwitchRow
+          id="setting-auto-check-updates"
+          icon={RefreshCw}
+          title="Auto-check for updates"
+          description="Checks once each time Loach starts. Nothing is downloaded until you confirm."
           checked={autoCheck}
-          onCheckedChange={(next) => updateSetting("auto_check_updates", next)}
-          className="shrink-0"
-          aria-label="Auto-check for updates"
+          onCheckedChange={(next) => void updateSetting("auto_check_updates", next)}
         />
-      </div>
+      </SettingsCard>
     </div>
   );
 }

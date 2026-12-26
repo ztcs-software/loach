@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, Download, Loader2, RefreshCw, Search, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, Download, Image as ImageIcon, Loader2, RefreshCw, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -15,7 +15,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { logger } from "@/lib/logger";
 import { BUILTIN_ID, OLLAMA_ID, type ProviderId } from "@/types";
-import { SectionTitle } from "./shared";
+import { SectionTitle, SettingsCard, SettingsRow } from "./shared";
 
 /** Embedding models worth suggesting on Ollama. Tags only — sizes change
  *  between releases, and the Models page shows the real ones. EmbeddingGemma
@@ -175,9 +175,8 @@ export function LibraryTab() {
     <>
       <SectionTitle>Library</SectionTitle>
       <p className="text-[13px] text-foreground/55">
-        Sources too big to give a model whole are searched instead, and only the relevant parts
-        are sent. Keyword search works out of the box. An embedding model adds search by meaning:
-        it finds passages that answer a question even when they don't share its words.
+        Sources too big to give a model whole are searched, and only the relevant parts are sent.
+        An embedding model adds search by meaning, which finds passages that don't share your words.
       </p>
 
       {/* Index status */}
@@ -260,105 +259,108 @@ export function LibraryTab() {
         )}
       </div>
 
-      {/* Model */}
-      <div className="space-y-3">
-        <div>
-          <div className="text-sm font-medium text-foreground/85">Embedding model</div>
-          <p className="mt-0.5 text-xs text-foreground/50">
-            {provider === OLLAMA_ID
+      <SettingsCard>
+        <SettingsRow
+          icon={Sparkles}
+          title="Embedding model"
+          description={
+            provider === OLLAMA_ID
               ? "Runs on your Ollama. Changing it re-embeds every source in the background."
               : provider === BUILTIN_ID
-                ? "Runs on the built-in engine, on this machine. Changing it re-embeds every source in the background."
-                : `Sends your sources and searches to ${providerName} (Settings → Providers).`}
-          </p>
-        </div>
-        <div className="inline-flex flex-wrap rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5">
-          {choices.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={provider === c.id}
-              onClick={() => void setProvider(c.id)}
-              className={cn(
-                "rounded-[10px] px-3 py-1 text-xs font-medium transition-colors",
-                provider === c.id ? "bg-foreground/[0.10] text-foreground" : "text-foreground/55 hover:text-foreground",
-              )}
-            >
-              {c.name}
-            </button>
-          ))}
-        </div>
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void choose(draft.trim());
-          }}
+                ? "Runs on the built-in engine. Changing it re-embeds every source in the background."
+                : `Sends your sources and searches to ${providerName} (Settings → Providers).`
+          }
         >
-          <Input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            aria-label="Embedding model"
-            placeholder={
-              provider === OLLAMA_ID
-                ? "e.g. embeddinggemma"
-                : provider === BUILTIN_ID
-                  ? "e.g. nomic-embed-text-v1-GGUF"
-                  : "e.g. text-embedding-3-small"
-            }
-            spellCheck={false}
-            className="h-9"
-          />
-          <Button type="submit" size="sm" variant="outline" disabled={draft.trim() === model} className="rounded-lg">
-            Use
-          </Button>
-          {model && (
-            <Button type="button" size="sm" variant="ghost" className="rounded-lg text-foreground/60" onClick={() => void choose("")}>
-              Turn off
-            </Button>
-          )}
-        </form>
-        {livePull && (
-          <p className="flex items-center gap-1.5 text-xs text-foreground/55">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Downloading {model}
-            {pullPercent(livePull) !== null && ` — ${pullPercent(livePull)}%`}
-          </p>
-        )}
-        {!usable && (
-          <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            {connection
-              ? `${providerName} is switched off in Settings → Providers`
-              : provider === BUILTIN_ID
-                ? "The built-in engine isn't installed"
-                : "This connection was removed"}
-            , so your Library is searched by keyword only.
-          </p>
-        )}
-        {localMissing && (
-          <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            {model} isn't installed in {providerName}.
-            <button
-              type="button"
-              onClick={() => void pullModel(model, provider).catch((e) => toastError(`Couldn't download ${model}`, e))}
-              className="underline underline-offset-2"
+          <div className="mt-3 space-y-3">
+            <div className="inline-flex flex-wrap rounded-xl border border-foreground/10 bg-foreground/[0.04] p-0.5">
+              {choices.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={provider === c.id}
+                  onClick={() => void setProvider(c.id)}
+                  className={cn(
+                    "rounded-[10px] px-3 py-1 text-xs font-medium transition-colors",
+                    provider === c.id ? "bg-foreground/[0.10] text-foreground" : "text-foreground/55 hover:text-foreground",
+                  )}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void choose(draft.trim());
+              }}
             >
-              Download it
-            </button>
-          </p>
-        )}
+              <Input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                aria-label="Embedding model"
+                placeholder={
+                  provider === OLLAMA_ID
+                    ? "e.g. embeddinggemma"
+                    : provider === BUILTIN_ID
+                      ? "e.g. nomic-embed-text-v1-GGUF"
+                      : "e.g. text-embedding-3-small"
+                }
+                spellCheck={false}
+                className="h-9"
+              />
+              <Button type="submit" size="sm" variant="outline" disabled={draft.trim() === model} className="rounded-lg">
+                Use
+              </Button>
+              {model && (
+                <Button type="button" size="sm" variant="ghost" className="rounded-lg text-foreground/60" onClick={() => void choose("")}>
+                  Turn off
+                </Button>
+              )}
+            </form>
+            {livePull && (
+              <p className="flex items-center gap-1.5 text-xs text-foreground/55">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Downloading {model}
+                {pullPercent(livePull) !== null && ` — ${pullPercent(livePull)}%`}
+              </p>
+            )}
+            {!usable && (
+              <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {connection
+                  ? `${providerName} is switched off in Settings → Providers`
+                  : provider === BUILTIN_ID
+                    ? "The built-in engine isn't installed"
+                    : "This connection was removed"}
+                , so your Library is searched by keyword only.
+              </p>
+            )}
+            {localMissing && (
+              <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {model} isn't installed in {providerName}.
+                <button
+                  type="button"
+                  onClick={() => void pullModel(model, provider).catch((e) => toastError(`Couldn't download ${model}`, e))}
+                  className="underline underline-offset-2"
+                >
+                  Download it
+                </button>
+              </p>
+            )}
+          </div>
+        </SettingsRow>
 
-        <ul className="divide-y divide-foreground/[0.06] overflow-hidden rounded-xl border border-foreground/10 bg-foreground/[0.02]">
+        <ul className="divide-y divide-foreground/[0.06]">
           {[...suggestions, ...installedEmbedders.map((m) => ({ tag: m.id, note: "Installed" }))].map((s) => {
             const active = !!model && sameModel(model, s.tag);
             const have = !local || isInstalled(s.tag);
             return (
-              <li key={s.tag} className="flex items-center gap-3 px-3.5 py-2.5">
+              <li key={s.tag} className="flex items-center gap-3 px-4 py-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-mono text-sm text-foreground/85">{s.tag}</div>
-                  <div className="truncate text-xs text-foreground/45">{s.note}</div>
+                  <div className="text-xs text-foreground/45">{s.note}</div>
                 </div>
                 {active ? (
                   <span
@@ -384,24 +386,25 @@ export function LibraryTab() {
             );
           })}
         </ul>
-      </div>
+      </SettingsCard>
 
-      {/* Images */}
-      <div className="space-y-3">
-        <div>
-          <div className="text-sm font-medium text-foreground/85">Images</div>
-          <p className="mt-0.5 text-xs text-foreground/50">
-            How Library images are scaled down before they're sent to a model, in chats and
-            Spaces that don't set their own. The original stays in your Library.
-          </p>
-        </div>
-        <ImageScalingControl
-          value={parseImageScaling(libraryImageScaling)}
-          inherited={resolveImageScaling(imageScaling)}
-          inheritFrom="the app's setting (Settings → Chats)"
-          onChange={(next) => void update("library_image_scaling", next ? JSON.stringify(next) : "")}
-        />
-      </div>
+      <SettingsCard>
+        <SettingsRow
+          icon={ImageIcon}
+          title="Images"
+          description="Whether Library images are shrunk before they're sent to a model. Your originals stay as they are."
+          details="For chats and Spaces that don't set their own."
+        >
+          <div className="mt-3">
+            <ImageScalingControl
+              value={parseImageScaling(libraryImageScaling)}
+              inherited={resolveImageScaling(imageScaling)}
+              inheritFrom="the app's setting (Settings → Chats)"
+              onChange={(next) => void update("library_image_scaling", next ? JSON.stringify(next) : "")}
+            />
+          </div>
+        </SettingsRow>
+      </SettingsCard>
     </>
   );
 }

@@ -3443,7 +3443,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ? opts.spaceId
         : useSpaceStore.getState().activeSpaceId;
     // If this chat lands in a space that pins its own default model, that
-    // pin wins over the General Settings default. Both fields must be set —
+    // pin wins over the Settings → Chats default. Both fields must be set —
     // a half-configured pin (provider but no model, or vice versa) falls
     // through to the global resolver so the chat doesn't land in a broken
     // (provider, "") state.

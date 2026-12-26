@@ -13,7 +13,7 @@ import { StepShell } from "./StepShell";
  *
  *   - Global memories: OFF by default. When on, every reply costs a
  *     second, hidden extraction call, so it's opt-in.
- *   - Temporal awareness (date/time injection): ON by default. Cheap
+ *   - Tell models the date: ON by default. Cheap
  *     and fixes the "what's today's date?" surprise.
  *   - Thinking: ON by default. Reasoning models default to thinking
  *     unless the model author says otherwise.
@@ -24,7 +24,7 @@ import { StepShell } from "./StepShell";
  * establishing defaults is the wizard's job, and none of these reaches the
  * network or changes what the model is allowed to do (global memory's extra
  * call goes to the provider the chat already uses, and Skip writes it OFF).
- * Web fetch used to live here and needed a carve-out for exactly that
+ * Read links in messages used to live here and needed a carve-out for exactly that
  * reason; it now sits on the Tools step, which writes nothing the user
  * didn't touch.
  */
@@ -88,7 +88,7 @@ export function FeaturesStep({ onClose }: { onClose: () => void }) {
         />
         <FeatureRow
           icon={<Clock className="h-4 w-4" />}
-          title="Temporal awareness"
+          title="Tell models the date"
           description="Inject the current date, weekday, and timezone into every chat so the model can answer 'what's today's date?' correctly."
           checked={draft.temporal_awareness}
           onChange={(v) => set("temporal_awareness", v)}

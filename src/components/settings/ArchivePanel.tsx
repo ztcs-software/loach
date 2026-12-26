@@ -7,7 +7,7 @@ import type { Session } from "@/types";
 import { Archive, ArchiveRestore, Layers, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { DataRow } from "@/components/settings/DataPanel";
+import { SettingsCard, SettingsRow } from "@/components/settings/shared";
 import { deleteChatConfirm } from "@/lib/confirmations";
 import { archiveAllSessions, isTauri } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -211,12 +211,12 @@ function ArchiveAll() {
   };
 
   return (
-    <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
-      <DataRow
-        icon={<Archive className="h-4 w-4" />}
+    <SettingsCard>
+      <SettingsRow
+        icon={Archive}
         title="Archive all chats"
-        description="Move every live chat to the archive. Chat history isn't deleted as individual chats may be unarchived at any time."
-        action={
+        description="Moves every live chat here. Nothing is deleted, and you can unarchive any of them."
+        control={
           <Button
             variant="outline"
             onClick={() => void handleArchiveAll()}
@@ -237,7 +237,7 @@ function ArchiveAll() {
           </Button>
         }
       />
-    </div>
+    </SettingsCard>
   );
 }
 

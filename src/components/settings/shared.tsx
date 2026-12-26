@@ -1,12 +1,14 @@
-//! Small pieces every Settings tab reaches for: the section heading and the
-//! buffered-text-setting hook that keeps typing out of the store until the
+//! Small pieces every Settings tab reaches for: the section heading, the row
+//! every setting is shown as, and the buffered-text-setting hook that keeps typing out of the store until the
 //! user pauses, blurs, or closes the dialog.
 
 import type { Settings } from "@/types";
+import type { LucideIcon } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { estimateTokens, formatTokens } from "@/lib/contextUsage";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 
 /** How long a text setting sits in local state before it's persisted. */
@@ -119,5 +121,83 @@ export function InstructionsSize({ text }: { text: string }) {
 export function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <h3 className="text-lg font-semibold tracking-tight">{children}</h3>
+  );
+}
+
+/** A group of settings: its rows in one card, with a line between them. */
+export function SettingsCard({ children }: { children: ReactNode }) {
+  return (
+    <div className="divide-y divide-foreground/10 rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
+      {children}
+    </div>
+  );
+}
+
+interface SettingsRowProps {
+  icon?: LucideIcon;
+  title: string;
+  /** The id of the control the title names, if there's just one. */
+  htmlFor?: string;
+  /** What it does, in a line or two. Where data goes, what it costs and what
+   *  can't be undone belong here, not in `details`. */
+  description?: ReactNode;
+  /** The finer points, as the text's hover text. */
+  details?: string;
+  /** On the right: a switch, a button or a value. */
+  control?: ReactNode;
+  className?: string;
+  /** Below the text, at full width. */
+  children?: ReactNode;
+}
+
+/** One setting, the same on every Settings page. */
+export function SettingsRow({
+  icon: Icon,
+  title,
+  htmlFor,
+  description,
+  details,
+  control,
+  className,
+  children,
+}: SettingsRowProps) {
+  return (
+    <div className={cn("px-4 py-3.5", className)}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0" title={details}>
+          <label htmlFor={htmlFor} className="flex items-center gap-2 text-sm font-medium text-foreground/85">
+            {Icon && <Icon className="h-4 w-4 shrink-0 text-foreground/55" />}
+            {title}
+          </label>
+          {description && <p className="mt-1 text-xs text-foreground/55">{description}</p>}
+        </div>
+        {control}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** A `SettingsRow` whose control is a switch, named by the row's title. */
+export function SwitchRow({
+  id,
+  checked,
+  disabled,
+  onCheckedChange,
+  ...row
+}: Omit<SettingsRowProps, "htmlFor" | "control"> & {
+  id: string;
+  checked: boolean;
+  disabled?: boolean;
+  onCheckedChange: (next: boolean) => void;
+}) {
+  return (
+    <SettingsRow
+      {...row}
+      htmlFor={id}
+      control={
+        <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} className="shrink-0" />
+      }
+    />
   );
 }

@@ -35,7 +35,7 @@ import { GeneralTab } from "@/components/settings/GeneralTab";
 import { LibraryTab } from "@/components/settings/LibraryTab";
 import { LocalModelsTab } from "@/components/settings/LocalModelsTab";
 import { ProvidersTab } from "@/components/settings/ProvidersTab";
-import { SectionTitle } from "@/components/settings/shared";
+import { SectionTitle, SettingsCard } from "@/components/settings/shared";
 import {
   ExactAnswers,
   InstructionsFallbackToggle,
@@ -108,7 +108,8 @@ export function SettingsDialog() {
             setSettingsTab(v as typeof settingsTab);
           }}
           orientation="vertical"
-          className="flex h-[540px] max-h-[85vh]"
+          // `min-w-0`: a line that can't wrap widened the page past the dialog.
+          className="flex h-[540px] max-h-[85vh] min-w-0"
         >
           {/* ─────────── Left column: vertical nav ─────────── */}
           <div className="flex w-56 shrink-0 flex-col border-r border-foreground/[0.06] p-3">
@@ -172,20 +173,20 @@ export function SettingsDialog() {
                   Additional capabilities Loach can offer for the models.
                 </p>
 
-                {TOOL_GROUPS.map(({ title, tools }, i) => (
-                  <section key={title} aria-label={title} className="space-y-6">
-                    {i > 0 && <Separator />}
+                {TOOL_GROUPS.map(({ title, tools }) => (
+                  <section key={title} aria-label={title} className="space-y-3">
                     <h4 className="text-sm font-semibold text-foreground">{title}</h4>
-                    {tools.map((tool) => (
-                      <ToolToggleRow key={tool.key} tool={tool}>
-                        {tool.key === "web_search_enabled" && <WebSearchKeyField />}
-                        {tool.key === "workspace_tool_enabled" && <InstructionsFallbackToggle />}
-                      </ToolToggleRow>
-                    ))}
+                    <SettingsCard>
+                      {tools.map((tool) => (
+                        <ToolToggleRow key={tool.key} tool={tool}>
+                          {tool.key === "web_search_enabled" && <WebSearchKeyField />}
+                          {tool.key === "workspace_tool_enabled" && <InstructionsFallbackToggle />}
+                        </ToolToggleRow>
+                      ))}
+                    </SettingsCard>
                   </section>
                 ))}
-                <section aria-label="Exact answers" className="space-y-6">
-                  <Separator />
+                <section aria-label="Exact answers" className="space-y-3">
                   <ExactAnswers />
                 </section>
               </TabsContent>
@@ -210,9 +211,9 @@ export function SettingsDialog() {
               <TabsContent value="data" className="mt-0 space-y-5 focus-visible:ring-0 focus-visible:ring-offset-0">
                 <SectionTitle>Data</SectionTitle>
                 <p className="text-[13px] text-foreground/55">
-                  Back up, restore, or clear everything Loach has stored on
-                  this machine. Backups leave out your API keys, which are in
-                  your OS credential manager, and the built-in engine's models.
+                  Back up, restore or clear what Loach has stored on this
+                  computer. Backups leave out your API keys and the built-in
+                  engine's models.
                 </p>
                 <DataPanel />
               </TabsContent>

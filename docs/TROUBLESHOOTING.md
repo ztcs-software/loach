@@ -537,7 +537,7 @@ images cost more tokens.
 
 ---
 
-## 5. Web fetch and MCP
+## 5. Links in messages and MCP
 
 ### Pasted URL is ignored
 
@@ -546,8 +546,8 @@ not the page content.
 
 **Solution.**
 
-1. Web fetch is **off by default**. Turn it on in **Settings → Tools →
-   Web fetch**.
+1. Reading links is **off by default**. Turn it on in **Settings → Tools →
+   Read links in messages**.
 2. Only `http://` and `https://` URLs are fetched.
 3. Up to **5 URLs per message** are followed. Extras are ignored.
 4. **Private Chat** never fetches URLs, whatever the setting says.
@@ -596,7 +596,7 @@ extracted text runs past ~12,000 characters).
 
 Try the URL in a browser. If it works there but not in Loach, the page is
 likely slow, large, or blocks non-browser user agents — or your network
-only lets traffic out through a proxy. Web fetch, Library links and HTTP
+only lets traffic out through a proxy. Links in messages, Library links and HTTP
 MCP servers connect directly and never use a proxy (`HTTP(S)_PROXY` or the
 system setting): a proxy looks the host up again itself, which would undo
 the check above.
@@ -1005,7 +1005,7 @@ re-embeds every source, so the count starts over then.
 **Solution.**
 
 - *Refusing to fetch …* — links to `localhost`, private networks and VPN
-  addresses are refused, the same as for web fetch (see "Refusing to fetch
+  addresses are refused, the same as for links in messages (see "Refusing to fetch
   …" above). Copy the page's text into a **New text** instead.
 - *This link serves `application/pdf`…* (or another file type) — the link
   points at a file, not a page. Download it and add it under **Files**.
@@ -1226,9 +1226,7 @@ second download runs or sits paused. Finish the download, or remove it
 
 **Solution.** The toast quotes the provider's own error — Loach never blocks
 a delete itself. For Ollama, check that it's still reachable and that the tag
-matches what `ollama list` shows, then retry from the Models tab. For the
-built-in engine, delete it from **Settings → Data → Storage** if the Models
-page can't.
+matches what `ollama list` shows, then retry from the Models tab.
 
 ---
 

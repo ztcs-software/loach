@@ -906,7 +906,7 @@ async function runWebFetch(rest: string): Promise<CommandResult> {
   if (useSettingsStore.getState().web_fetch_enabled !== (flag === "on")) {
     return { kind: "noop" };
   }
-  return ok("Web fetch", flag === "on" ? "Enabled" : "Disabled");
+  return ok("Read links in messages", flag === "on" ? "Enabled" : "Disabled");
 }
 
 async function runFetch(rest: string): Promise<CommandResult> {

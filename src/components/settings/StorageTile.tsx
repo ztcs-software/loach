@@ -9,7 +9,8 @@ import { Cpu, Database, HardDrive, Loader2, Trash2 } from "lucide-react";
 import { formatBytes as formatModelBytes } from "@/lib/engineSetup";
 import { formatBytes } from "@/lib/utils";
 import { builtinModelsStorage, engineUninstall, storageStats } from "@/lib/tauri";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { SettingsCard, SettingsRow } from "@/components/settings/shared";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
@@ -26,11 +27,10 @@ export function StorageTile() {
   // Model sizes are already in the store — `App` hydrates them at boot, so
   // by the time Settings opens this is a plain read with no extra IPC.
   const models = useModelsStore((s) => s.models);
-  const deleteModel = useModelsStore((s) => s.deleteModel);
   const local = models.filter((m) => m.provider === OLLAMA_ID);
   const localBytes = local.reduce((sum, m) => sum + (m.size ?? 0), 0);
   // The built-in engine's models are Loach's own: sized from their folder
-  // (partial downloads included) and removable here.
+  // (partial downloads included). Deleting one is on the Models page.
   const connection = useProvidersStore((s) => s.connections.find((c) => c.id === BUILTIN_ID));
   const listed = useModelsStore((s) => s.reachable[BUILTIN_ID]);
   const engine = useEngineStore((s) => s.status);
@@ -39,8 +39,8 @@ export function StorageTile() {
   // and deleted, as one.
   const kept = engine?.version === null && !!builtinDisk && builtinDisk.bytes > 0;
 
-  // Measured again whenever the list of built-in models changes (a delete
-  // here, a download finishing), or the engine is installed or uninstalled.
+  // Measured again whenever the list of built-in models changes (a delete,
+  // a download finishing), or the engine is installed or uninstalled.
   const builtinKey = builtin.map((m) => m.id).join("\n");
   useEffect(() => {
     let cancelled = false;
@@ -96,195 +96,120 @@ export function StorageTile() {
   }, []);
 
   return (
-    <div className="divide-y divide-foreground/[0.06] rounded-2xl border border-foreground/10 bg-foreground/[0.02]">
-      <section className="p-4">
-        <div className="flex items-start gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
-            <Database className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline justify-between gap-4">
-              <h4 className="text-sm font-medium text-foreground">
-                Database
-              </h4>
-              {stats && (
-                <span className="shrink-0 text-xs tabular-nums text-foreground/75">
-                  {formatBytes(stats.db_bytes + stats.wal_bytes)} on disk
-                </span>
-              )}
-            </div>
+    <SettingsCard>
+      <SettingsRow
+        icon={Database}
+        title="Database"
+        control={stats && <Size>{formatBytes(stats.db_bytes + stats.wal_bytes)} on disk</Size>}
+      >
+        {loading && (
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-foreground/55">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Measuring…
+          </p>
+        )}
 
-            {loading && (
-              <p className="mt-1 flex items-center gap-1.5 text-xs text-foreground/55">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Measuring…
-              </p>
-            )}
+        {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
 
-            {error && (
-              <p className="mt-1 text-xs leading-relaxed text-destructive">
-                {error}
-              </p>
-            )}
+        {!loading && !error && !stats && (
+          <p className="mt-1 text-xs text-foreground/55">Storage details are only available in the desktop app.</p>
+        )}
 
-            {!loading && !error && !stats && (
-              <p className="mt-1 text-xs leading-relaxed text-foreground/55">
-                Storage details are only available in the desktop app.
-              </p>
-            )}
+        {stats && (
+          <>
+            <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={stats.db_path}>
+              {stats.db_path}
+            </p>
 
-            {stats && (
-              <>
-                <p
-                  className="mt-1 truncate font-mono text-xs text-foreground/50"
-                  title={stats.db_path}
-                >
-                  {stats.db_path}
-                </p>
-
-                <dl className="mt-3 space-y-1.5">
-                  <StorageLine
-                    label="Chats"
-                    detail={`${count(stats.messages)} message${stats.messages === 1 ? "" : "s"} across ${count(stats.sessions)} chat${stats.sessions === 1 ? "" : "s"}`}
-                    bytes={stats.message_bytes}
-                  />
-                  <StorageLine
-                    label="Attachments"
-                    detail="Inlined into messages and snippets"
-                    bytes={stats.attachment_bytes}
-                  />
-                  <StorageLine
-                    label="Spaces"
-                    detail={`${count(stats.spaces)} space${stats.spaces === 1 ? "" : "s"} · ${count(stats.space_files)} source${stats.space_files === 1 ? "" : "s"}`}
-                    bytes={stats.space_bytes}
-                  />
-                  <StorageLine
-                    label="Library"
-                    detail={`${count(stats.library_items)} item${stats.library_items === 1 ? "" : "s"} · search index`}
-                    bytes={stats.library_bytes}
-                  />
-                  <StorageLine
-                    label="Writer"
-                    detail={`${count(stats.documents)} document${stats.documents === 1 ? "" : "s"} · earlier versions`}
-                    bytes={stats.document_bytes}
-                  />
-                  <StorageLine
-                    label="Other"
-                    detail={`${count(stats.snippets)} snippet${stats.snippets === 1 ? "" : "s"} · ${count(stats.mcp_servers)} MCP server${stats.mcp_servers === 1 ? "" : "s"} · settings`}
-                    bytes={stats.other_bytes}
-                  />
-                </dl>
-              </>
-            )}
-          </div>
-        </div>
-      </section>
+            <dl className="mt-3 space-y-1.5">
+              <StorageLine
+                label="Chats"
+                detail={`${count(stats.messages)} message${stats.messages === 1 ? "" : "s"} across ${count(stats.sessions)} chat${stats.sessions === 1 ? "" : "s"}`}
+                bytes={stats.message_bytes}
+              />
+              <StorageLine
+                label="Attachments"
+                detail="Inlined into messages and snippets"
+                bytes={stats.attachment_bytes}
+              />
+              <StorageLine
+                label="Spaces"
+                detail={`${count(stats.spaces)} space${stats.spaces === 1 ? "" : "s"} · ${count(stats.space_files)} source${stats.space_files === 1 ? "" : "s"}`}
+                bytes={stats.space_bytes}
+              />
+              <StorageLine
+                label="Library"
+                detail={`${count(stats.library_items)} item${stats.library_items === 1 ? "" : "s"} · search index`}
+                bytes={stats.library_bytes}
+              />
+              <StorageLine
+                label="Writer"
+                detail={`${count(stats.documents)} document${stats.documents === 1 ? "" : "s"} · earlier versions`}
+                bytes={stats.document_bytes}
+              />
+              <StorageLine
+                label="Other"
+                detail={`${count(stats.snippets)} snippet${stats.snippets === 1 ? "" : "s"} · ${count(stats.mcp_servers)} MCP server${stats.mcp_servers === 1 ? "" : "s"} · settings`}
+                bytes={stats.other_bytes}
+              />
+            </dl>
+          </>
+        )}
+      </SettingsRow>
 
       {(connection || kept) && (
-        <section className="p-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
-              <Cpu className="h-4 w-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline justify-between gap-4">
-                <h4 className="text-sm font-medium text-foreground">Built-in engine models</h4>
-                {builtinDisk && (
-                  <span className="shrink-0 text-xs tabular-nums text-foreground/75">
-                    {formatModelBytes(builtinDisk.bytes)} on disk
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-foreground/55">
-                {kept
-                  ? "Left from the engine you uninstalled. Reinstall it to use them again."
-                  : connection?.enabled === false
-                    ? `${connection.name} is switched off in Settings → Providers, so its models aren't listed.`
-                    : builtin.length > 0
-                      ? `${count(builtin.length)} model${builtin.length === 1 ? "" : "s"}, kept by Loach. The size on disk includes any unfinished download.`
-                      : listed
-                        ? "No models downloaded."
-                        : listed === false
-                          ? "Couldn't list them: the engine isn't running."
-                          : "Checking…"}
-              </p>
-              {builtinDisk && (
-                <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={builtinDisk.path}>
-                  {builtinDisk.path}
-                </p>
-              )}
-              {kept && engine.state !== "installing" && (
-                <button
-                  type="button"
-                  onClick={() => void deleteKept()}
-                  className="mt-2 inline-flex items-center gap-1.5 text-xs text-foreground/60 transition-colors hover:text-destructive"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete these models
-                </button>
-              )}
-              {builtin.length > 0 && (
-                <ul className="mt-3 space-y-1">
-                  {builtin.map((m) => (
-                    <li key={m.id} className="flex items-center justify-between gap-3">
-                      <span className="min-w-0 truncate text-xs text-foreground/75" title={m.id}>
-                        {m.id}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-2">
-                        {m.size ? (
-                          <span className="text-xs tabular-nums text-foreground/60">{formatModelBytes(m.size)}</span>
-                        ) : null}
-                        <button
-                          type="button"
-                          aria-label={`Delete ${m.id}`}
-                          title="Delete this model"
-                          onClick={async () => {
-                            const ok = await confirm({
-                              title: `Delete “${m.id}”?`,
-                              body: "This removes the model files from disk and cannot be undone.",
-                              confirmLabel: "Delete model",
-                              destructive: true,
-                            });
-                            if (ok) void deleteModel(m.id, BUILTIN_ID);
-                          }}
-                          className="rounded-md p-1 text-foreground/40 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </section>
+        <SettingsRow
+          icon={Cpu}
+          title="Built-in engine models"
+          description={
+            kept
+              ? "Left from the engine you uninstalled. Reinstall it to use them again."
+              : connection?.enabled === false
+                ? `${connection.name} is switched off in Settings → Providers, so its models aren't listed.`
+                : builtin.length > 0
+                  ? `${count(builtin.length)} model${builtin.length === 1 ? "" : "s"}, unfinished downloads included in the size. Delete them on the Models page.`
+                  : listed
+                    ? "No models downloaded."
+                    : listed === false
+                      ? "Couldn't list them: the engine isn't running."
+                      : "Checking…"
+          }
+          control={builtinDisk && <Size>{formatModelBytes(builtinDisk.bytes)} on disk</Size>}
+        >
+          {builtinDisk && (
+            <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={builtinDisk.path}>
+              {builtinDisk.path}
+            </p>
+          )}
+          {kept && engine.state !== "installing" && (
+            <button
+              type="button"
+              onClick={() => void deleteKept()}
+              className="mt-2 inline-flex items-center gap-1.5 text-xs text-foreground/60 transition-colors hover:text-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete these models
+            </button>
+          )}
+        </SettingsRow>
       )}
 
-      <section className="flex items-start justify-between gap-4 p-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
-            <HardDrive className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-medium text-foreground">
-              Ollama models
-            </h4>
-            <p className="mt-1 text-xs leading-relaxed text-foreground/55">
-              {local.length === 0
-                ? "No Ollama models found. Ollama may not be running."
-                : `${count(local.length)} model${local.length === 1 ? "" : "s"}, as reported by Ollama. They're stored by Ollama, not by Loach, and live outside the folder above.`}
-            </p>
-          </div>
-        </div>
-        {local.length > 0 && (
-          <span className="shrink-0 text-xs tabular-nums text-foreground/75">
-            {formatModelBytes(localBytes)}
-          </span>
-        )}
-      </section>
-    </div>
+      <SettingsRow
+        icon={HardDrive}
+        title="Ollama models"
+        description={
+          local.length === 0
+            ? "No Ollama models found. Ollama may not be running."
+            : `${count(local.length)} model${local.length === 1 ? "" : "s"}, stored by Ollama rather than Loach.`
+        }
+        control={local.length > 0 && <Size>{formatModelBytes(localBytes)}</Size>}
+      />
+    </SettingsCard>
   );
+}
+
+function Size({ children }: { children: ReactNode }) {
+  return <span className="shrink-0 text-xs leading-5 tabular-nums text-foreground/75">{children}</span>;
 }
 
 /** One label / detail / size line of the database breakdown. */

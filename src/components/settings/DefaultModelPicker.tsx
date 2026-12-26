@@ -7,8 +7,7 @@
 import type { ModelInfo, ProviderConnection } from "@/types";
 import { Check, ChevronDown, Zap } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { SwitchRow } from "./shared";
 import { cn } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { Fragment, useMemo } from "react";
@@ -165,33 +164,21 @@ export function DefaultModelPreloadToggle() {
   const canPreload = isLocal && connection?.enabled === true && !!resolved.model;
 
   return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0">
-        <Label
-          htmlFor="setting-default-model-preload"
-          className={cn("flex items-center gap-1.5", !canPreload && "text-foreground/55")}
-        >
-          <Zap className="h-3.5 w-3.5 text-foreground/60" />
-          Preload on startup
-        </Label>
-        <p className="mt-1 text-xs text-foreground/50">
-          {canPreload
-            ? "Preload default model into VRAM on application launch."
-            : isLocal && !connection?.enabled
-              ? `${labelOf(resolved.provider, connections)} ${connection ? "is switched off" : "isn't installed"}, so the default model can't be preloaded.`
-              : "Needs a default model from the built-in engine or Ollama. Pick one in Settings → Chats to enable."}
-        </p>
-      </div>
-      <Switch id="setting-default-model-preload"
-        checked={canPreload && enabled}
-        disabled={!canPreload}
-        onCheckedChange={(next) =>
-          void update("default_model_preload", next)
-        }
-        className="shrink-0"
-        aria-label="Preload the default model"
-      />
-    </div>
+    <SwitchRow
+      id="setting-default-model-preload"
+      icon={Zap}
+      title="Preload on startup"
+      description={
+        canPreload
+          ? "Loads the default model into VRAM when Loach starts."
+          : isLocal && !connection?.enabled
+            ? `${labelOf(resolved.provider, connections)} ${connection ? "is switched off" : "isn't installed"}, so the default model can't be preloaded.`
+            : "Needs a default model from the built-in engine or Ollama. Pick one in Settings → Chats."
+      }
+      checked={canPreload && enabled}
+      disabled={!canPreload}
+      onCheckedChange={(next) => void update("default_model_preload", next)}
+    />
   );
 }
 

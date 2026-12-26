@@ -23,7 +23,7 @@ import { StepShell } from "./StepShell";
  *     is what you get.
  *   - **Skip** writes only what the user explicitly flipped. Skipping past
  *     is not consent to the recommended set.
- *   - **Web fetch** and **Run scripts** start off regardless and are only
+ *   - **Read links in messages** and **Run scripts** start off regardless and are only
  *     ever written when touched. One reaches the network, the other runs
  *     code as the user (network included), and no default or preset may opt
  *     someone into either.
@@ -136,7 +136,7 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
       <div className="space-y-2">
         <ToolRow
           icon={<Globe className="h-4 w-4" />}
-          title="Web fetch"
+          title="Read links in messages"
           description="When your message contains an http(s):// URL, Loach downloads the page and inlines the readable text so the model can read it. This reaches the network on your behalf."
           checked={webFetch}
           onChange={(v) => {
@@ -201,7 +201,7 @@ export function ToolsStep({ onClose }: { onClose: () => void }) {
                         {t.title}
                       </p>
                       <p className="truncate text-xs text-foreground/45">
-                        {t.blurb}
+                        {t.description}
                       </p>
                     </div>
                     <Switch

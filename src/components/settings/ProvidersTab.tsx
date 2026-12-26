@@ -28,7 +28,7 @@ import {
   type AnthropicOptions,
 } from "@/lib/anthropic";
 import { ConnTestResult, type ConnTestState } from "@/components/settings/ConnTest";
-import { SectionTitle, baseUrlProblem } from "@/components/settings/shared";
+import { SectionTitle, SwitchRow, baseUrlProblem } from "@/components/settings/shared";
 import { needsDefaultModel } from "@/lib/modelChoice";
 import { PROVIDER_PRESETS, presetOf, type ProviderPreset } from "@/lib/providerPresets";
 import {
@@ -582,40 +582,36 @@ function AnthropicCard({ connection: c }: { connection: ProviderConnection }) {
         </div>
       )}
 
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor="anthropic-machine-auth">Use this computer's Anthropic sign-in</Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            Instead of an API key: the sign-in from Anthropic's <code>ant auth login</code>, or ANTHROPIC_API_KEY set
-            where Loach runs. <HelpLink url={ANTHROPIC_SIGN_IN_URL}>About signing in →</HelpLink>
-          </p>
-        </div>
-        <Switch
-          id="anthropic-machine-auth"
-          checked={options.machine_auth}
-          disabled={busy}
-          onCheckedChange={(next) => void persist({ options: { ...options, machine_auth: next } })}
-          className="shrink-0"
-        />
-      </div>
+      <SwitchRow
+        id="anthropic-machine-auth"
+        className="p-0"
+        title="Use this computer's Anthropic sign-in"
+        description={
+          <>
+            Instead of an API key: from <code>ant auth login</code>, or ANTHROPIC_API_KEY set where Loach runs.{" "}
+            <HelpLink url={ANTHROPIC_SIGN_IN_URL}>About signing in →</HelpLink>
+          </>
+        }
+        checked={options.machine_auth}
+        disabled={busy}
+        onCheckedChange={(next) => void persist({ options: { ...options, machine_auth: next } })}
+      />
 
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <Label htmlFor="anthropic-fallbacks">Retry declined requests on another model</Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            When Claude's safety checks decline a request, Anthropic runs it again on the model it recommends for that
-            case, in the same reply. That model's rates apply to its part. Models that don't offer this ignore it.{" "}
-            <HelpLink url={ANTHROPIC_FALLBACKS_URL}>How it works →</HelpLink>
-          </p>
-        </div>
-        <Switch
-          id="anthropic-fallbacks"
-          checked={options.fallbacks}
-          disabled={busy}
-          onCheckedChange={(next) => void persist({ options: { ...options, fallbacks: next } })}
-          className="shrink-0"
-        />
-      </div>
+      <SwitchRow
+        id="anthropic-fallbacks"
+        className="p-0"
+        title="Retry declined requests on another model"
+        description={
+          <>
+            When Claude's safety checks decline one, Anthropic runs it on the model it recommends, at that model's
+            rates. <HelpLink url={ANTHROPIC_FALLBACKS_URL}>How it works →</HelpLink>
+          </>
+        }
+        details="It carries on in the same reply, and only that part is billed at the other model's rates. Models that don't offer this ignore it."
+        checked={options.fallbacks}
+        disabled={busy}
+        onCheckedChange={(next) => void persist({ options: { ...options, fallbacks: next } })}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         <TestButton
@@ -813,25 +809,15 @@ function ConnectionCard({ connection: c }: { connection: ProviderConnection }) {
       )}
 
       {c.kind === "ollama" && (
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <Label htmlFor="setting-ollama-auto-launch" className="flex items-center gap-1.5">
-              <Play className="h-3.5 w-3.5 text-foreground/60" />
-              Auto-launch Ollama
-            </Label>
-            <p className="mt-1 text-xs text-foreground/50">
-              Start Ollama when Loach opens, if it isn't already running. Only works when the base URL above points at
-              this computer. You can always start it by hand from the model picker.
-            </p>
-          </div>
-          <Switch
-            id="setting-ollama-auto-launch"
-            checked={autoLaunch}
-            onCheckedChange={(next) => void updateSetting("ollama_auto_launch", next)}
-            className="shrink-0"
-            aria-label="Auto-launch Ollama"
-          />
-        </div>
+        <SwitchRow
+          id="setting-ollama-auto-launch"
+          className="p-0"
+          title="Auto-launch Ollama"
+          description="Starts Ollama when Loach opens, if its base URL is this computer."
+          details="Does nothing if Ollama is already running. You can always start it by hand from the model picker."
+          checked={autoLaunch}
+          onCheckedChange={(next) => void updateSetting("ollama_auto_launch", next)}
+        />
       )}
 
       <div className="flex flex-wrap items-center gap-2">

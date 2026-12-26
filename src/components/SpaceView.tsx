@@ -967,7 +967,7 @@ function SettingsTab({
       <SettingCard
         icon={<Cpu className="h-4 w-4 text-foreground/55" />}
         title="Default model"
-        description="Used by every chat created in this Space. Leave it on Default model to use your General Settings default; a model picked in a chat still wins for that chat."
+        description="Used by every chat created in this Space. Leave it on Default model to use the one from Settings → Chats; a model picked in a chat still wins for that chat."
       >
         <DefaultModelPicker
           provider={space.default_provider}

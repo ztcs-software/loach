@@ -26,7 +26,7 @@ import {
   useMcpStore,
   type McpServerView,
 } from "@/stores/mcpStore";
-import { baseUrlProblem } from "@/components/settings/shared";
+import { SwitchRow, baseUrlProblem } from "@/components/settings/shared";
 import { useToastStore } from "@/stores/toastStore";
 import { cn } from "@/lib/utils";
 import type { McpServerInput, McpTestResult, McpTransport } from "@/types";
@@ -584,22 +584,14 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
 
       <Separator />
 
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <Label htmlFor="mcp-ask-each-call">Ask before each tool call</Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            Every call from this server shows what the model wants to run
-            and waits for you. Turn this off only for servers whose tools
-            can't do harm on their own.
-          </p>
-        </div>
-        <Switch id="mcp-ask-each-call"
-          checked={askEachCall}
-          onCheckedChange={setAskEachCall}
-          className="shrink-0"
-          aria-label="Ask before each tool call"
-        />
-      </div>
+      <SwitchRow
+        id="mcp-ask-each-call"
+        className="p-0"
+        title="Ask before each tool call"
+        description="Shows what the model wants to run and waits for you. Turn it off only if the server's tools can't do harm."
+        checked={askEachCall}
+        onCheckedChange={setAskEachCall}
+      />
 
       {askEachCall && allowedTools.length > 0 && (
         <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3">
@@ -633,21 +625,14 @@ function McpEditor({ initial, onCancel, onSaved }: EditorProps) {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <Label htmlFor="mcp-server-enabled">Enabled</Label>
-          <p className="mt-1 text-xs text-foreground/50">
-            Disabled servers stay in the config but don't surface to the
-            model.
-          </p>
-        </div>
-        <Switch id="mcp-server-enabled"
-          checked={enabled}
-          onCheckedChange={setEnabled}
-          className="shrink-0"
-          aria-label="Server enabled"
-        />
-      </div>
+      <SwitchRow
+        id="mcp-server-enabled"
+        className="p-0"
+        title="Enabled"
+        description="A disabled server stays here, but models don't see its tools."
+        checked={enabled}
+        onCheckedChange={setEnabled}
+      />
 
       {saveError && (
         <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-[13px] text-destructive">

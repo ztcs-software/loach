@@ -53,7 +53,7 @@ On first launch Loach offers to set up its built-in engine and a model sized for
 - **Search** - search across chats, messages, Spaces, snippets, the Library, documents, routines and agents, plus a browser-style finder inside each chat.
 - **Backup and app lock** - back up your content to a JSON file, restore it, or permanently delete your data. An optional PIN or password gates the app's window, not the data on disk - see [Storage and privacy](#-storage-and-privacy).
 
-**Also included:** slash commands, a context-usage bar with compaction, tones, voice dictation and read-aloud, LaTeX math, chat folders, labels and archive, forking, pinned responses, web fetch, sharing a message as an image, themes and in-app updates. The [feature documentation](docs/FEATURES.md) covers all of it in detail.
+**Also included:** slash commands, a context-usage bar with compaction, tones, voice dictation and read-aloud, LaTeX math, chat folders, labels and archive, forking, pinned responses, reading links in your messages, sharing a message as an image, themes and in-app updates. The [feature documentation](docs/FEATURES.md) covers all of it in detail.
 
 ---
 
@@ -237,7 +237,7 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 
 `loach.db` is plain, unencrypted SQLite: anyone who can read your user account's files can read your chats, memories and MCP credentials, with or without the app lock, which gates Loach's own window only. On a laptop, full-disk encryption (BitLocker, FileVault, LUKS) with an OS login is what keeps that data private if the machine is lost or stolen.
 
-Loach launches and works completely offline as long as you stick to local providers. The **Models** library, **Spaces**, the **Library**, **Snippets**, search, parameter sidebar, app lock, and chat history are all available without network access. Only chat generations against remote endpoints (Anthropic, OpenAI, Gemini, OpenRouter, …), installing the built-in engine and downloading models, web fetch and Library links, embeddings from a remote endpoint, remote MCP servers (and the first launch of an `npx`/`uvx` one, which downloads its package), update checks and, depending on your system, voice dictation require an internet connection.
+Loach launches and works completely offline as long as you stick to local providers. The **Models** library, **Spaces**, the **Library**, **Snippets**, search, parameter sidebar, app lock, and chat history are all available without network access. Only chat generations against remote endpoints (Anthropic, OpenAI, Gemini, OpenRouter, …), installing the built-in engine and downloading models, links in your messages and in the Library, embeddings from a remote endpoint, remote MCP servers (and the first launch of an `npx`/`uvx` one, which downloads its package), update checks and, depending on your system, voice dictation require an internet connection.
 
 The built-in engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent off your computer, and it accepts connections only from your computer. On Windows it also holds two UDP sockets, one of them open on all network addresses, which its WebSocket library uses only to send itself one-byte wake-up messages over loopback; Windows Firewall doesn't ask about them.
 
