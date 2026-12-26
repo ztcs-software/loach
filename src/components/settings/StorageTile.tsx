@@ -8,11 +8,13 @@ import { BUILTIN_ID, OLLAMA_ID } from "@/types";
 import { Cpu, Database, HardDrive, Loader2, Trash2 } from "lucide-react";
 import { formatBytes as formatModelBytes } from "@/lib/engineSetup";
 import { formatBytes } from "@/lib/utils";
-import { builtinModelsStorage, storageStats } from "@/lib/tauri";
+import { builtinModelsStorage, engineUninstall, storageStats } from "@/lib/tauri";
 import { useEffect, useState } from "react";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useProvidersStore } from "@/stores/providersStore";
+import { useToastStore } from "@/stores/toastStore";
 
 export function StorageTile() {
   const { confirm } = useConfirm();
@@ -29,14 +31,18 @@ export function StorageTile() {
   const localBytes = local.reduce((sum, m) => sum + (m.size ?? 0), 0);
   // The built-in engine's models are Loach's own: sized from their folder
   // (partial downloads included) and removable here.
-  const hasBuiltin = useProvidersStore((s) => s.connections.some((c) => c.id === BUILTIN_ID));
+  const connection = useProvidersStore((s) => s.connections.find((c) => c.id === BUILTIN_ID));
+  const listed = useModelsStore((s) => s.reachable[BUILTIN_ID]);
+  const engine = useEngineStore((s) => s.status);
   const builtin = models.filter((m) => m.provider === BUILTIN_ID);
+  // Models an uninstall left behind: no engine lists them, so they're shown,
+  // and deleted, as one.
+  const kept = engine?.version === null && !!builtinDisk && builtinDisk.bytes > 0;
 
   // Measured again whenever the list of built-in models changes (a delete
-  // here, a download finishing).
+  // here, a download finishing), or the engine is installed or uninstalled.
   const builtinKey = builtin.map((m) => m.id).join("\n");
   useEffect(() => {
-    if (!hasBuiltin) return;
     let cancelled = false;
     builtinModelsStorage()
       .then((s) => !cancelled && setBuiltinDisk(s))
@@ -46,7 +52,28 @@ export function StorageTile() {
     return () => {
       cancelled = true;
     };
-  }, [hasBuiltin, builtinKey]);
+  }, [engine?.version, builtinKey]);
+
+  const deleteKept = async () => {
+    const ok = await confirm({
+      title: "Delete the built-in engine's models?",
+      body: "This removes every model file the engine left on disk and cannot be undone.",
+      confirmLabel: "Delete models",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await engineUninstall(true);
+    } catch (e) {
+      useToastStore.getState().push({
+        kind: "error",
+        title: "Couldn't delete the models",
+        body: e instanceof Error ? e.message : String(e),
+      });
+    }
+    // Also after a failure, which may have deleted some.
+    setBuiltinDisk(await builtinModelsStorage().catch(() => null));
+  };
 
   // The Data tab unmounts this on any tab switch and on Escape, both of
   // which are reachable while the scan is still running on a large
@@ -153,7 +180,7 @@ export function StorageTile() {
         </div>
       </section>
 
-      {hasBuiltin && (
+      {(connection || kept) && (
         <section className="p-4">
           <div className="flex items-start gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-foreground/75">
@@ -169,14 +196,32 @@ export function StorageTile() {
                 )}
               </div>
               <p className="mt-1 text-xs leading-relaxed text-foreground/55">
-                {builtin.length === 0
-                  ? "No models downloaded."
-                  : `${count(builtin.length)} model${builtin.length === 1 ? "" : "s"}, kept by Loach. The size on disk includes any unfinished download.`}
+                {kept
+                  ? "Left from the engine you uninstalled. Reinstall it to use them again."
+                  : connection?.enabled === false
+                    ? `${connection.name} is switched off in Settings → Providers, so its models aren't listed.`
+                    : builtin.length > 0
+                      ? `${count(builtin.length)} model${builtin.length === 1 ? "" : "s"}, kept by Loach. The size on disk includes any unfinished download.`
+                      : listed
+                        ? "No models downloaded."
+                        : listed === false
+                          ? "Couldn't list them: the engine isn't running."
+                          : "Checking…"}
               </p>
               {builtinDisk && (
                 <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={builtinDisk.path}>
                   {builtinDisk.path}
                 </p>
+              )}
+              {kept && engine.state !== "installing" && (
+                <button
+                  type="button"
+                  onClick={() => void deleteKept()}
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs text-foreground/60 transition-colors hover:text-destructive"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete these models
+                </button>
               )}
               {builtin.length > 0 && (
                 <ul className="mt-3 space-y-1">

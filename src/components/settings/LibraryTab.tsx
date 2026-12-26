@@ -61,7 +61,7 @@ function toastError(title: string, e: unknown) {
 }
 
 export function LibraryTab() {
-  const provider = useSettingsStore((s) => s.embedding_provider);
+  const savedProvider = useSettingsStore((s) => s.embedding_provider);
   const model = useSettingsStore((s) => s.embedding_model);
   const imageScaling = useSettingsStore((s) => s.image_scaling);
   const libraryImageScaling = useSettingsStore((s) => s.library_image_scaling);
@@ -69,12 +69,22 @@ export function LibraryTab() {
   const status = useLibraryStore((s) => s.indexStatus);
   const installed = useModelsStore((s) => s.models);
   const pullModel = useModelsStore((s) => s.pullModel);
+  const connections = useProvidersStore((s) => s.connections);
+  // With no model chosen, the saved provider is only the default, Ollama:
+  // start on the built-in engine instead when it's there. Saved with the
+  // first model chosen on it.
+  const [unset, setUnset] = useState(savedProvider === OLLAMA_ID && !model);
+  const provider =
+    unset && connections.some((c) => c.id === BUILTIN_ID && c.enabled) ? BUILTIN_ID : savedProvider;
   // One choice per switched-on connection, and the one in use whatever its
   // switch says, so the toggle never shows nothing selected. Not Anthropic,
   // which has no embedding models.
-  const connections = useProvidersStore((s) => s.connections);
   const choices = connections.filter((c) => (c.enabled && c.kind !== "anthropic") || c.id === provider);
   const providerName = labelOf(provider, connections);
+  // The indexer embeds nothing on a connection that's off or gone, and
+  // reports no error for it.
+  const connection = connections.find((c) => c.id === provider);
+  const usable = connection?.enabled === true;
   const { confirm } = useConfirm();
   const [draft, setDraft] = useState(model);
   const [rebuilding, setRebuilding] = useState(false);
@@ -101,6 +111,12 @@ export function LibraryTab() {
 
   const choose = async (tag: string) => {
     setDraft(tag);
+    // The provider first: with no model saved yet, nothing is embedded in
+    // between.
+    if (provider !== savedProvider) {
+      await update("embedding_provider", provider);
+      if (useSettingsStore.getState().embedding_provider !== provider) return;
+    }
     await update("embedding_model", tag);
   };
 
@@ -120,6 +136,7 @@ export function LibraryTab() {
     // prevents.
     if (useSettingsStore.getState().embedding_model !== "") return;
     await update("embedding_provider", p);
+    setUnset(false);
   };
 
   const rebuild = async () => {
@@ -152,7 +169,7 @@ export function LibraryTab() {
       !suggestions.some((s) => sameModel(s.tag, m.id)),
   );
   const pct = status && status.total > 0 ? Math.round((status.embedded / status.total) * 100) : 0;
-  const localMissing = local && !!model && !isInstalled(model) && !livePull;
+  const localMissing = usable && local && !!model && !isInstalled(model) && !livePull;
 
   return (
     <>
@@ -308,6 +325,17 @@ export function LibraryTab() {
             {pullPercent(livePull) !== null && ` — ${pullPercent(livePull)}%`}
           </p>
         )}
+        {!usable && (
+          <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            {connection
+              ? `${providerName} is switched off in Settings → Providers`
+              : provider === BUILTIN_ID
+                ? "The built-in engine isn't installed"
+                : "This connection was removed"}
+            , so your Library is searched by keyword only.
+          </p>
+        )}
         {localMissing && (
           <p className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5" />
@@ -333,16 +361,21 @@ export function LibraryTab() {
                   <div className="truncate text-xs text-foreground/45">{s.note}</div>
                 </div>
                 {active ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-text">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 text-xs font-medium",
+                      usable && !localMissing ? "text-primary-text" : "text-foreground/55",
+                    )}
+                  >
                     <Check className="h-3.5 w-3.5" />
-                    In use
+                    {usable && !localMissing ? "In use" : "Selected"}
                   </span>
                 ) : have ? (
-                  <Button size="sm" variant="outline" className="h-7 rounded-lg text-xs" onClick={() => void choose(s.tag)}>
+                  <Button size="sm" variant="outline" disabled={!usable} className="h-7 rounded-lg text-xs" onClick={() => void choose(s.tag)}>
                     Use
                   </Button>
                 ) : (
-                  <Button size="sm" variant="outline" className="h-7 gap-1 rounded-lg text-xs" onClick={() => void download(s.tag)}>
+                  <Button size="sm" variant="outline" disabled={!usable} className="h-7 gap-1 rounded-lg text-xs" onClick={() => void download(s.tag)}>
                     <Download className="h-3 w-3" />
                     Download & use
                   </Button>

@@ -158,7 +158,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     name: "unload",
-    description: "Unload this chat's Ollama model from memory",
+    description: "Unload this chat's model from memory (built-in engine, Ollama)",
     group: "Model & agent",
   },
 
@@ -240,7 +240,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     name: "thinking",
-    description: "Toggle the model's reasoning step (Ollama)",
+    description: "Toggle the model's reasoning step (built-in engine, Ollama)",
     usage: "on|off",
     subcommands: ["on", "off"],
     group: "Tools & web",

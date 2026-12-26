@@ -657,8 +657,8 @@ Commands are grouped the way `/help` lists them:
   OpenAI-compatible endpoint serve the same model id, `/model ollama/<id>`
   or `/model openai/<id>` picks one. `/set <param> <value>` sets a
   generation parameter (§8) within the panel's own ranges, `/set reset`
-  drops the chat's overrides, and `/unload` unloads the chat's Ollama
-  model from memory.
+  drops the chat's overrides, and `/unload` unloads the chat's model from
+  memory (the built-in engine's or Ollama's).
 - **Listings** — `/list models | agents | spaces | snippets | mcp |
   providers | memories`.
 - **Prompts** — `/instructions [text|clear]` (set or clear the per-chat
@@ -1014,7 +1014,9 @@ it; use an embedding model for those languages.
 
 **Settings → Library** adds an **embedding model** for **search by
 meaning**, which finds passages that answer a question even when they don't
-share its words. It runs on the built-in engine (suggested:
+share its words. With no model chosen yet, the tab opens on the built-in
+engine while it's installed and switched on. The model runs on the built-in
+engine (suggested:
 `nomic-embed-text-v1-GGUF`, `Qwen3-Embedding-0.6B-GGUF`,
 `nomic-embed-text-v2-moe-GGUF`), on Ollama (suggested: `embeddinggemma`,
 `embeddinggemma-2:270m` — newer and better with code, on a recent Ollama —
@@ -1027,7 +1029,8 @@ header shows where it stands: **Search settings** without a model,
 **Indexing n / m**, **Search by meaning** once done, or **Embedding
 paused** (the reason on hover) when the model can't be reached. **Settings
 → Library** shows the same state in its own words (**Embedding is
-paused**), with the reason and **Retry**. Searches then fall back to
+paused**), with the reason and **Retry**; it also says when the model's
+connection is switched off or gone. Searches then fall back to
 keywords and the reply's sources chip says so. After a message's search
 couldn't reach the model, the next minute's messages go straight to
 keywords instead of each waiting on it. A message waits at most 20 seconds,
@@ -2303,6 +2306,8 @@ this?" is answered before you reach for a destructive one:
 - **Built-in engine models** — the engine's models folder, its size on disk
   (unfinished downloads included) and each model with its size and a
   **Delete** button: these are Loach's own, in its local app-data folder.
+  Models kept by an uninstall stay listed here as one size, with **Delete
+  these models**.
 - **Ollama models** — how many Ollama models are installed and what they
   weigh, as reported by Ollama. Listed for context, not as something Loach
   can reclaim: they're stored by Ollama, outside the app-data folder above.
@@ -2329,7 +2334,8 @@ Below it sit the actions:
   they'd restore without agents), while this version still restores
   `loach/v1` to `loach/v3` backups.
 - **Import data** — open a previously exported JSON. It **replaces**
-  everything in the database — the Library and memories included; a backup
+  everything in the database — the Library, memories, provider connections
+  and models' own settings (§6.2) included; a backup
   from before the Library existed leaves it empty — shows a count
   of the chats, messages, Spaces, Library items and datasets, snippets,
   variables, agents, routines, Writer documents and MCP servers that came in,
@@ -2371,7 +2377,8 @@ Below it sit the actions:
 
 Neither erase touches the skill folders (§9.5): imported skills stay in
 Loach's skills folder — delete them from **Agents & Skills → Skills → Open
-folder**.
+folder**. Nor do they touch the built-in engine and its models, often several
+GB: **Uninstall** in **Settings → Providers** removes those (§1.1).
 
 Both erases, and an import, stop any reply or memory extraction still
 running first, then compact the database file (`VACUUM`), so what was
@@ -2599,7 +2606,8 @@ connection you verify.
 the Default model picker): on app launch Loach loads the resolved default
 model into memory ahead of your first real prompt — not before the app lock
 is answered. Pins graphics memory even if you open Loach just to read old
-chats, so the toggle is opt-in.
+chats, so the toggle is opt-in. It's greyed out while the default model's
+connection is switched off, or the built-in engine is uninstalled.
 
 **Keep models loaded** (**Settings → Features**) — how long a model stays in
 memory after a reply: **5 min** (shown by default), **30 min**, **1 hour** or
@@ -2607,7 +2615,8 @@ memory after a reply: **5 min** (shown by default), **30 min**, **1 hour** or
 pick an option Loach sends nothing and the daemon's own `OLLAMA_KEEP_ALIVE`
 (or Ollama's 5-minute default) applies, and once you pick one — 5 min
 included — it's sent as `keep_alive` with every request, so it overrides
-`OLLAMA_KEEP_ALIVE`.
+`OLLAMA_KEEP_ALIVE`. Quitting Loach unloads the built-in engine's models
+whatever this says, but not Ollama's.
 
 ---
 

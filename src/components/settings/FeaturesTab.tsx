@@ -48,8 +48,9 @@ export function FeaturesTab() {
                       <p className="mt-1 text-xs text-foreground/50">
                         Default state of the per-chat Thinking toggle for new
                         chats. Thinking switch in chat settings overrides this.
-                        Only applies to thinking-capable Ollama models — OpenAI
-                        API providers ignore this field.
+                        Only applies to thinking-capable models on this
+                        computer (the built-in engine's and Ollama's). Other
+                        providers ignore it.
                       </p>
                     </div>
                     <Switch id="setting-thinking-default"
@@ -206,7 +207,9 @@ export function FeaturesTab() {
                     <span className="font-medium text-foreground/70">
                       Always
                     </span>{" "}
-                    keeps it resident until you unload it or quit.
+                    keeps it resident until you unload it. Quitting Loach
+                    unloads the built-in engine's models, not Ollama's, and
+                    switching between the two unloads the other's.
                     Ignored by OpenAI API providers.
                   </p>
                   <KeepAliveSwitch

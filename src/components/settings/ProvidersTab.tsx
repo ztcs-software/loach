@@ -256,7 +256,6 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
     if (c) setName(c.name);
   }, [c]);
   useEffect(() => {
-    if (!onDisk) return;
     void builtinModelsStorage()
       .then(setStorage)
       .catch(() => setStorage(null));
@@ -292,7 +291,7 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
       title: removeModels ? "Uninstall the engine and delete its models?" : "Uninstall the built-in engine?",
       body: removeModels
         ? `The engine, its llama.cpp build and every downloaded model${storage ? ` (${formatBytes(storage.bytes)})` : ""} are deleted from this computer. Chats keep their messages.`
-        : "The engine and its llama.cpp build are deleted; downloaded models stay, for a later reinstall. Chats keep their messages.",
+        : "The engine and its llama.cpp build are deleted; downloaded models stay, for a later reinstall (Settings → Data can delete them). Chats keep their messages.",
       confirmLabel: "Uninstall",
       destructive: true,
     });
@@ -334,6 +333,12 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
       </p>
 
       {(!usable || status?.update_available) && <EngineSetup />}
+      {status?.version === null && !!storage?.bytes && (
+        <p className="text-xs text-foreground/50">
+          {formatBytes(storage.bytes)} of models from an earlier install are still on this computer, ready for a
+          reinstall. Settings → Data can delete them.
+        </p>
+      )}
       {onDisk && status.state !== "installing" && status.state !== "unsupported" && (
         <>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">

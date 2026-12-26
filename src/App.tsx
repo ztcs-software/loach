@@ -92,7 +92,14 @@ import { Button } from "@/components/ui/button";
 import { Cpu, RefreshCw, SlidersHorizontal, SquarePen, SquareTerminal } from "lucide-react";
 import { installedIn, modelSettingsLayer, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
-import { connectionOf, isLocalProvider, kindOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import {
+  connectionOf,
+  isLocalProvider,
+  kindOf,
+  ollamaBaseUrl,
+  suggestedModelFor,
+  useProvidersStore,
+} from "@/stores/providersStore";
 import { useMcpStore } from "@/stores/mcpStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { chatCancelAll, modelPreload, ollamaStart, onEngineStatus } from "@/lib/tauri";
@@ -335,7 +342,7 @@ export default function App() {
     // connections it finds, asking OpenAI-compatible ones only with a key or
     // a server of their own, so it starts once both land: started alongside
     // them, it listed nothing, and stayed that way.
-    void Promise.all([settingsP, providersP, keyP]).then(() => hydrateModels());
+    let modelsP = Promise.all([settingsP, providersP, keyP]).then(() => hydrateModels());
     // Every model's own settings (Model settings), which a send layers in;
     // a send also waits for them itself (`ensureModelSettings`).
     const modelSettingsP = useModelsStore.getState().ensureModelSettings();
@@ -372,7 +379,7 @@ export default function App() {
       }
       // `hydrateModels` above raced the launch and listed an empty catalog.
       // Redo it now that there's a server to ask.
-      void useModelsStore.getState().refresh();
+      modelsP = useModelsStore.getState().refresh();
     });
 
     // Optional default-model preload. Resolves the same encoded choice
@@ -384,16 +391,27 @@ export default function App() {
     // error. Waits on `ollamaReady` so an auto-launched server is up before
     // we try to warm a model in it; that promise is a no-op when auto-launch
     // is off.
-    void Promise.all([settingsP, chatsP, ollamaReady, modelSettingsP]).then(() => {
+    void Promise.all([settingsP, chatsP, ollamaReady, modelSettingsP]).then(async () => {
       const s = useSettingsStore.getState();
       if (!s.default_model_preload) return;
-      const resolved = resolveDefaultModelChoice(
-        s.default_model_choice,
-        s.default_provider,
-        s.default_model ?? "",
-        useChatStore.getState().sessions,
-        installedIn(useModelsStore.getState().models),
-      );
+      const resolve = () => {
+        const { models } = useModelsStore.getState();
+        return resolveDefaultModelChoice(
+          s.default_model_choice,
+          s.default_provider,
+          s.default_model ?? "",
+          useChatStore.getState().sessions,
+          installedIn(models),
+          (p) => suggestedModelFor(p, models),
+        );
+      };
+      let resolved = resolve();
+      // Pinned to a connection with no chats on it yet: a new chat starts on
+      // the model its listing suggests, so that has to arrive first.
+      if (!resolved.model) {
+        await modelsP;
+        resolved = resolve();
+      }
       const provider = resolved.provider;
       if (provider && isLocalProvider(provider) && resolved.model && connectionOf(provider)?.enabled === true) {
         // Resolve the runner-affecting params a fresh chat with this model

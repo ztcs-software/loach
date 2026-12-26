@@ -634,7 +634,8 @@ function EraseDialog({
                 <strong>app lock</strong> and all your stored{" "}
                 <strong>API keys</strong>.
                 {profileName && <> Every profile but Default is deleted, with all its data and keys.</>}{" "}
-                The app will look like a fresh install; skill folders on disk stay.
+                The app will look like a fresh install; skill folders on disk stay, and so do
+                the built-in engine and its models (uninstall it in Settings → Providers).
               </>
             }
           />
@@ -898,7 +899,8 @@ function ImportConfirm({
           <DialogDescription className="mt-1.5">
             Importing will replace ALL chats, Spaces, your Library (texts,
             files, links and datasets), memories, snippets, agents, routines,
-            Writer documents, MCP servers, and settings with the contents of
+            Writer documents, MCP servers, provider connections, each
+            model's own settings, and app settings with the contents of
             the file you select next — a backup made before the Library or
             Writer existed leaves them empty. Your stored
             API keys aren't touched. MCP servers come back without
