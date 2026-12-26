@@ -47,7 +47,7 @@ On first launch Loach offers to set up its built-in engine and a model sized for
 - **Arena** - send one message to two models side by side, or to one model set up two ways, compare their replies and speed, blind if you like, and carry on with the better one as a chat.
 - **Work in folders** - add a folder to a chat and the model can read, search and edit its files, sandboxed to that folder and asking before every change. Running scripts is opt-in, since a script runs as you, with access to all your files.
 - **MCP and Agent Skills** - connect Model Context Protocol servers over Streamable HTTP or as local stdio processes, and approve each tool call before it runs. Opt-in [Agent Skills](https://agentskills.io) give the model instructions and scripts to load when a task fits.
-- **Code canvas** - open any code block in a wider, resizable view that updates live as the model streams. HTML renders as a live page in an offline sandbox.
+- **Code canvas** - open any code block in a wider, resizable view that updates live as the model streams, then edit it and send your version back with your next message. HTML renders as a live page in an offline sandbox.
 - **Snippets** - save reusable prompts, with variables that fill in when you run them, and start a pre-filled chat in one click.
 - **Private chats** - an ephemeral chat that writes nothing to disk and wipes its transcript the moment you close it.
 - **Search** - search across chats, messages, Spaces, snippets, the Library, documents, routines and agents, plus a browser-style finder inside each chat.

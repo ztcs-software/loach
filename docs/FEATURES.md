@@ -2137,12 +2137,26 @@ Inline code blocks in assistant messages get an **Open** button (tooltip
   Code"` on macOS, where PATH doesn't matter. If `code` isn't on your PATH
   (or, on macOS, VS Code isn't installed), the button
   surfaces a short hint on how to add it rather than failing silently.
-- **Writer** — opens the code as a document in Writer (§23), where it can be
-  edited. Code blocks in replies have the same button. Not while the block is
+- **Writer** — opens the code as a document in Writer (§23), which saves it.
+  Code blocks in replies have the same button. Not while the block is
   still being written.
-- Read-only body with line numbers and syntax highlighting via
-  `highlight.js`. Highlighting is language-aware; unknown languages fall
-  back to auto-detect.
+- **Editable** — click into the code and change it, with line numbers,
+  highlighting and indentation for its language, undo, and find and replace
+  (`Cmd/Ctrl + F`). Not while the block is still being written. A few
+  languages, such as GraphQL and Makefiles, and blocks that don't name one
+  have no colours here.
+
+  You change a copy: the reply, or the attached file, stays as it was.
+  **Copy**, **Export**, **VS Code**, **Writer** and the HTML preview all use
+  your version. A bar at the bottom says **Edited**, with:
+  - **Revert** — back to the original. Undo brings your changes back.
+  - **Add to message** — attaches your version to the message you're writing.
+    The model doesn't see your changes otherwise, and would go on from its
+    own version.
+
+  Changes aren't saved. Each block's are kept until you close Loach, also when
+  you close the canvas or open another block in it. To keep them longer, use
+  **Writer** or **Export**.
 - **Live updates** — when opened on a reply that's still streaming, the
   canvas keeps mirroring the latest code block as more tokens arrive.
 - **Resizable** — drag the left edge to set the panel width; the choice

@@ -522,15 +522,17 @@
     opacity: 0;
   }
 
-  /* CodeView's line numbers, pinned over code that scrolls sideways under
+  /* The canvas's line numbers, pinned over code that scrolls sideways under
      them. On the canvas's own ground where that is opaque (Solid); on
      Aurora's see-through canvas a solid fill would show as a slab, so the
      column is frosted instead: clear over the canvas, and code passing
      beneath it blurs away. */
-  .code-gutter {
+  .code-gutter,
+  .code-canvas .cm-gutters {
     background: hsl(var(--canvas-surface));
   }
-  .bg-gradient .code-gutter {
+  .bg-gradient .code-gutter,
+  .bg-gradient .code-canvas .cm-gutters {
     background: transparent;
     backdrop-filter: blur(14px);
   }

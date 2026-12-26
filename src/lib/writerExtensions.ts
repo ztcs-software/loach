@@ -29,21 +29,20 @@ import { defaultFilename } from "@/lib/codeExport";
 import { MAX_DOCUMENT_CHARS, TEXT_LANGUAGE } from "@/lib/writer";
 import { formatKeys, showFormat } from "@/lib/writerFormat";
 import { proposalExtensions } from "@/lib/writerProposals";
+import { useCanvasStore } from "@/stores/canvasStore";
 import { noteEditorState } from "@/stores/writerStore";
 import { useToastStore } from "@/stores/toastStore";
 
 /*
  * Writer's editor: CodeMirror over the document's own text. A text document
  * is Markdown styled as it's typed (large headings, real bold, dimmed marks);
- * a code one has line numbers and its language's colours and indentation.
+ * a code one has line numbers and its language's colours and indentation. The
+ * code canvas's editor is a code one too (`createCodeState`).
  */
 
 /** Code takes highlight.js's classes, so it has the colours of the chat's
  *  code blocks on both themes (`globals.css`). */
 const highlighting = HighlightStyle.define([
-  { tag: t.heading1, fontSize: "1.65em", fontWeight: "700", lineHeight: "1.35" },
-  { tag: t.heading2, fontSize: "1.35em", fontWeight: "700", lineHeight: "1.4" },
-  { tag: t.heading3, fontSize: "1.15em", fontWeight: "700" },
   { tag: t.heading, fontWeight: "700" },
   { tag: t.strong, fontWeight: "700" },
   { tag: t.emphasis, fontStyle: "italic" },
@@ -60,6 +59,13 @@ const highlighting = HighlightStyle.define([
   { tag: t.comment, class: "hljs-comment" },
   { tag: t.tagName, class: "hljs-name" },
   { tag: t.meta, class: "hljs-meta" },
+]);
+
+/** Only in a text: Markdown shown as code keeps its lines one height. */
+const headingSizes = HighlightStyle.define([
+  { tag: t.heading1, fontSize: "1.65em", lineHeight: "1.35" },
+  { tag: t.heading2, fontSize: "1.35em", lineHeight: "1.4" },
+  { tag: t.heading3, fontSize: "1.15em" },
 ]);
 
 const line = "hsl(var(--foreground) / 0.12)";
@@ -174,10 +180,11 @@ function indentOf(state: EditorState, language: string): string {
 /** What differs between a text and a code document, and between languages. */
 const mode = new Compartment();
 
-function modeOf(state: EditorState, language: string, support?: LanguageSupport): Extension {
-  if (language === TEXT_LANGUAGE) {
+function modeOf(state: EditorState, language: string, isText: boolean, support?: LanguageSupport): Extension {
+  if (isText) {
     return [
       markdown({ base: markdownLanguage, codeLanguages: languages }),
+      syntaxHighlighting(headingSizes),
       keymap.of(formatKeys),
       codeLines,
       placeholder("Start writing…"),
@@ -204,19 +211,22 @@ export function languageOfFile(name: string): string | null {
 }
 
 /** The language a code block names, by the name CodeMirror knows it by. A
- *  short one it doesn't know ("py") has a file extension that it does. */
+ *  short one it doesn't know ("py") has a file extension that it does, or is
+ *  one ("svg", "hpp"). ".text" is LaTeX's, but a block's "text" is plain. */
 export function languageOfBlock(name: string | null | undefined): string | null {
   const known = name && LanguageDescription.matchLanguageName(languages, name, false);
-  return known ? known.name.toLowerCase() : languageOfFile(defaultFilename(name));
+  if (known) return known.name.toLowerCase();
+  return languageOfFile(defaultFilename(name)) ?? (name && name !== "text" ? languageOfFile(`x.${name}`) : null);
 }
 
 /** Set `view` up for `language`: at once, and again with its colours when
- *  they had to be loaded. Returns how to call the second part off. */
-export function applyLanguage(view: EditorView, language: string): () => void {
+ *  they had to be loaded. Returns how to call the second part off. Markdown
+ *  is a text to write, unless `isText` says it's shown as code. */
+export function applyLanguage(view: EditorView, language: string, isText = language === TEXT_LANGUAGE): () => void {
   let gone = false;
-  const known = language === TEXT_LANGUAGE ? null : LanguageDescription.matchLanguageName(languages, language, false);
+  const known = isText ? null : LanguageDescription.matchLanguageName(languages, language, false);
   const apply = (support?: LanguageSupport) =>
-    view.dispatch({ effects: mode.reconfigure(modeOf(view.state, language, support)) });
+    view.dispatch({ effects: mode.reconfigure(modeOf(view.state, language, isText, support)) });
   apply(known?.support);
   if (known && !known.support) {
     void known.load().then((support) => {
@@ -240,19 +250,40 @@ const searchLabels = {
   "replace all": "Replace all",
 };
 
+/** What Writer's editor and the code canvas's have in common. */
+const base: Extension = [
+  mode.of([]),
+  history(),
+  drawSelection(),
+  search({ top: true }),
+  EditorState.phrases.of(searchLabels),
+  syntaxHighlighting(highlighting),
+  theme,
+  keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+];
+
+/** The first state of the code canvas's editor, for a block it shows. It
+ *  outlives the editor as a document's does (`canvasStore`). */
+export function createCodeState(code: string): EditorState {
+  return EditorState.create({
+    doc: code,
+    extensions: [
+      base,
+      EditorView.contentAttributes.of({ "aria-label": "Code" }),
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) useCanvasStore.getState().edit(u.state);
+      }),
+    ],
+  });
+}
+
 /** The first state of document `id`'s editor. It outlives the editor
  *  (`writerStore`), so nothing in it may belong to a component. */
 export function createEditorState(id: string, text: string): EditorState {
   return EditorState.create({
     doc: text,
     extensions: [
-      mode.of([]),
-      history(),
-      drawSelection(),
-      search({ top: true }),
-      EditorState.phrases.of(searchLabels),
-      syntaxHighlighting(highlighting),
-      theme,
+      base,
       proposalExtensions,
       EditorView.contentAttributes.of({ "aria-label": "Document text" }),
       // A longer one couldn't be saved.
@@ -269,7 +300,6 @@ export function createEditorState(id: string, text: string): EditorState {
         noteEditorState(id, u.state);
         showFormat(u.state);
       }),
-      keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
     ],
   });
 }

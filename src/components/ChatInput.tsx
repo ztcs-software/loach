@@ -754,6 +754,17 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       window.removeEventListener("loach:open-file-picker", openPicker);
   }, []);
 
+  // The code canvas's Add to message: the code the user changed there joins
+  // the draft as a file.
+  useEffect(() => {
+    const attach = (e: Event) => {
+      ingest((e as CustomEvent<File[]>).detail);
+      textareaRef.current?.focus();
+    };
+    window.addEventListener("loach:attach-files", attach);
+    return () => window.removeEventListener("loach:attach-files", attach);
+  }, []);
+
   const ingest = (files: File[]) => {
     setError(null);
     // The ref: the drop listener keeps the first render's `ingest`.

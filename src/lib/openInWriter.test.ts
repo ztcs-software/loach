@@ -56,7 +56,7 @@ describe("openInWriter", () => {
 });
 
 it("knows the languages code blocks name", () => {
-  const named = { py: "python", js: "javascript", ts: "typescript", tsx: "tsx", bash: "shell", ps1: "powershell", cs: "c#", cpp: "c++", rs: "rust", yml: "yaml", Python: "python", haskell: "haskell", Dockerfile: "dockerfile", md: "markdown" };
+  const named = { py: "python", js: "javascript", ts: "typescript", tsx: "tsx", bash: "shell", ps1: "powershell", cs: "c#", cpp: "c++", rs: "rust", yml: "yaml", Python: "python", haskell: "haskell", Dockerfile: "dockerfile", md: "markdown", svg: "xml", hpp: "c++", mjs: "javascript" };
   expect(Object.fromEntries(Object.keys(named).map((n) => [n, languageOfBlock(n)]))).toEqual(named);
   for (const none of [undefined, null, "", "text", "txt", "output"]) expect(languageOfBlock(none)).toBeNull();
 });

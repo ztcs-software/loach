@@ -254,9 +254,8 @@ function extractRaw(node: ReactNode): string {
   return "";
 }
 
-// Above this many characters a code block renders unhighlighted, like
-// CodeView's MAX_HIGHLIGHT_CHARS: highlight.js over a block that size holds
-// the main thread for seconds.
+// Above this many characters a code block renders unhighlighted: highlight.js
+// over a block that size holds the main thread for seconds.
 const MAX_HIGHLIGHT_CHARS = 50_000;
 
 interface HastNode {

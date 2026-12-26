@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Download, PenLine, RotateCw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { EditorView } from "@codemirror/view";
+import { Check, Copy, Download, MessageSquarePlus, PenLine, RotateCw, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CanvasEditor } from "./CanvasEditor";
 import { CodeView } from "./CodeView";
 import { HtmlPreview, PreviewScripts } from "./HtmlPreview";
 import {
@@ -24,7 +26,9 @@ import { cn } from "@/lib/utils";
  * Right-side code canvas — opens via "Open in canvas" on any inline
  * `CodeBlock`, or from an attachment chip.
  *
- * Three behaviours layered on the original read-only viewer:
+ * Four behaviours layered on the original read-only viewer:
+ *  - editable once the block is complete (`CanvasEditor`), as a copy: the
+ *    reply or file it came from stays as it was;
  *  - horizontally resizable via a left-edge drag handle (width persisted in
  *    `canvasStore`);
  *  - live: when opened on a still-streaming code block it mirrors that block
@@ -38,6 +42,7 @@ import { cn } from "@/lib/utils";
 export function CodeCanvas() {
   const isOpen = useCanvasStore((s) => s.isOpen);
   const code = useCanvasStore((s) => s.code);
+  const original = useCanvasStore((s) => s.original);
   const language = useCanvasStore((s) => s.language);
   const title = useCanvasStore((s) => s.title);
   const name = useCanvasStore((s) => s.name);
@@ -47,6 +52,10 @@ export function CodeCanvas() {
   const close = useCanvasStore((s) => s.close);
   const setWidth = useCanvasStore((s) => s.setWidth);
   const setView = useCanvasStore((s) => s.setView);
+  const revert = useCanvasStore((s) => s.revert);
+  const editorRef = useRef<EditorView | null>(null);
+  // Without an open chat there's no message to add to.
+  const hasChat = useChatStore((s) => s.activeSessionId !== null);
 
   // Live source: the bound message's current content (null when not bound or
   // the message is gone). A primitive selector so we only re-render when the
@@ -95,9 +104,7 @@ export function CodeCanvas() {
   const displayLanguage = live ? live.language : language;
 
   // True only while the bound message is ACTIVELY streaming (not merely still
-  // bound after it finished). Gates CodeView's syntax highlighting: we render
-  // plain text while the block grows and apply the full highlight once it
-  // settles — re-highlighting every flush is the canvas's main streaming cost.
+  // bound after it finished).
   const bindingStreaming = useChatStore((s) => {
     if (!binding || s.streamingSessionId !== binding.sessionId) return false;
     const msgs = s.messages[binding.sessionId];
@@ -130,6 +137,9 @@ export function CodeCanvas() {
   const previewable = isHtmlLanguage(displayLanguage);
   const showPreview = previewable && view === "preview";
   const runScripts = scriptsFor === displayCode;
+  // Not by a newline at the end, which the same block can have or not.
+  const edited = !binding && code.trimEnd() !== original.trimEnd();
+  const filename = name ?? defaultFilename(displayLanguage);
 
   const onCopy = async () => {
     try {
@@ -146,16 +156,18 @@ export function CodeCanvas() {
   };
 
   const onExport = () => {
-    void saveCodeToFile(
-      displayCode,
-      displayLanguage,
-      name ?? defaultFilename(displayLanguage),
-    );
+    void saveCodeToFile(displayCode, displayLanguage, filename);
+  };
+
+  // As a file dropped on the composer: added to what's written there.
+  const onAddToMessage = () => {
+    const file = new File([displayCode], filename, { type: "text/plain" });
+    window.dispatchEvent(new CustomEvent("loach:attach-files", { detail: [file] }));
   };
 
   const onOpenInVscode = async () => {
     try {
-      await openInVscode(displayCode, name ?? defaultFilename(displayLanguage));
+      await openInVscode(displayCode, filename);
     } catch (e) {
       // The Rust command rejects with a ready-to-show string (e.g. `code`
       // not on PATH); fall back to a generic line for anything unexpected.
@@ -222,9 +234,6 @@ export function CodeCanvas() {
         // syntax-highlight slab. On Aurora a dimmed sheet the mesh shows
         // through, like the chat card (`--canvas-surface`).
         "bg-[hsl(var(--canvas-surface))]",
-        // Neutralise github-dark.css's nested padding/background on the code so
-        // the gutter lines up and the code blends into the canvas surface.
-        "[&_.hljs]:bg-transparent [&_pre_code.hljs]:bg-transparent [&_pre_code.hljs]:p-0",
       )}
     >
       {/* Left-edge resize handle. A hairline that thickens on hover; the wide
@@ -356,12 +365,43 @@ export function CodeCanvas() {
         ) : (
           <HtmlPreview key={reloadNonce} html={displayCode} scripts={runScripts} />
         )
+      ) : binding ? (
+        <CodeView code={displayCode} />
       ) : (
-        <CodeView
-          code={displayCode}
-          language={displayLanguage}
-          isLive={bindingStreaming}
-        />
+        <CanvasEditor original={original} language={displayLanguage} viewRef={editorRef} />
+      )}
+
+      {/* What to do with the changes, which nothing saves. */}
+      {edited && (
+        <footer className="flex h-10 shrink-0 items-center justify-between gap-2 border-t border-foreground/[0.08] px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-2xs text-foreground/65">
+              Edited
+            </span>
+            <span className="truncate text-xs text-foreground/55">Kept until you close Loach</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => revert(editorRef.current)}
+              className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+              title="Go back to the original code"
+            >
+              <Undo2 className="h-3.5 w-3.5" /> Revert
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onAddToMessage}
+              disabled={!hasChat}
+              className="h-7 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
+              title="Attach your version to your next message, so the model works from it"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" /> Add to message
+            </Button>
+          </div>
+        </footer>
       )}
     </aside>
   );
