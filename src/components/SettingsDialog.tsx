@@ -37,6 +37,7 @@ import { LocalModelsTab } from "@/components/settings/LocalModelsTab";
 import { ProvidersTab } from "@/components/settings/ProvidersTab";
 import { SectionTitle } from "@/components/settings/shared";
 import {
+  ExactAnswers,
   InstructionsFallbackToggle,
   TOOL_GROUPS,
   ToolToggleRow,
@@ -183,6 +184,10 @@ export function SettingsDialog() {
                     ))}
                   </section>
                 ))}
+                <section aria-label="Exact answers" className="space-y-6">
+                  <Separator />
+                  <ExactAnswers />
+                </section>
               </TabsContent>
 
               <TabsContent value="library" className="mt-0 space-y-6 focus-visible:ring-0 focus-visible:ring-offset-0">

@@ -7,13 +7,14 @@
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { Settings } from "@/types";
-import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, Dices, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Regex, Ruler, Search, Table2, Terminal } from "lucide-react";
+import { ArrowDownAZ, Binary, Bot, Braces, Calculator, CalendarClock, ChevronDown, ChevronRight, Dices, Diff, FileText, Fingerprint, FolderOpen, Globe, Hash, KeyRound, LibraryBig, ListChecks, MessageCircleQuestion, MessagesSquare, Network, Regex, Ruler, Search, Table2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { openExternal, webSearchClearKey, webSearchKeyStatus, webSearchSetKey } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 
@@ -451,7 +452,9 @@ export const ASK_USER_TOGGLE: (typeof TOOL_TOGGLES)[number] = {
 
 const byKey = (...keys: BooleanSettingKey[]) => keys.map((key) => TOOL_TOGGLES.find((t) => t.key === key)!);
 
-const GROUPS = [
+/** Settings → Tools, grouped by what the tools are for. The rest are under
+ *  {@link ExactAnswers}. */
+export const TOOL_GROUPS = [
   { title: "Web", tools: [WEB_SEARCH_TOGGLE, ...byKey("web_fetch_enabled")] },
   {
     title: "Files and chats",
@@ -465,12 +468,82 @@ const GROUPS = [
   { title: "Working through a task", tools: [PLAN_TOGGLE, ASK_USER_TOGGLE, DELEGATE_TOGGLE] },
 ];
 
-/** Settings → Tools, grouped by what the tools are for. The last group is
- *  the rest of `TOOL_TOGGLES`, so one added there is never left out. */
-export const TOOL_GROUPS = [
-  ...GROUPS,
-  { title: "Exact answers", tools: TOOL_TOGGLES.filter((t) => !GROUPS.some((g) => g.tools.includes(t))) },
-];
+/** The rest of `TOOL_TOGGLES`, so one added there is never left out. */
+const EXACT_ANSWER_TOOLS = TOOL_TOGGLES.filter((t) => !TOOL_GROUPS.some((g) => g.tools.includes(t)));
+
+/** Settings → Tools → Exact answers: half the page's switches, for small
+ *  tools that are mostly turned on once, so they're folded into one row that
+ *  says how many are on and turns them all on or off. */
+export function ExactAnswers() {
+  const [open, setOpen] = useState(false);
+  const onCount = useSettingsStore((s) => EXACT_ANSWER_TOOLS.filter((t) => s[t.key]).length);
+  const update = useSettingsStore((s) => s.update);
+  const total = EXACT_ANSWER_TOOLS.length;
+  const Chevron = open ? ChevronDown : ChevronRight;
+
+  const setAll = (next: boolean) => {
+    const settings = useSettingsStore.getState();
+    for (const { key } of EXACT_ANSWER_TOOLS) {
+      if (settings[key] !== next) void update(key, next);
+    }
+  };
+
+  return (
+    <>
+      <div>
+        <div className="flex items-center justify-between gap-4">
+          <h4 className="min-w-0 text-sm font-semibold text-foreground">
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="flex items-center gap-1.5 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Chevron className="h-4 w-4 shrink-0 text-foreground/60" />
+              Exact answers{" "}
+              <span className="ml-1 text-xs font-normal tabular-nums text-foreground/55">
+                {onCount} of {total} on
+              </span>
+            </button>
+          </h4>
+          {/* Neither is pressed while the switches are mixed, as in
+              onboarding's presets. */}
+          <div
+            role="group"
+            aria-label="All exact answer tools"
+            className="inline-flex shrink-0 gap-1 rounded-full border border-foreground/[0.08] bg-foreground/[0.03] p-0.5"
+          >
+            {[
+              { label: "All off", next: false, active: onCount === 0 },
+              { label: "All on", next: true, active: onCount === total },
+            ].map((o) => (
+              <button
+                key={o.label}
+                type="button"
+                aria-pressed={o.active}
+                onClick={() => setAll(o.next)}
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  o.active
+                    ? "bg-foreground/[0.10] text-foreground"
+                    : "text-foreground/55 hover:bg-foreground/[0.06] hover:text-foreground/85",
+                )}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="mt-1.5 text-xs text-foreground/50">
+          For what models often get wrong, like math, dates and counting. Each
+          one that's on takes up a little of the context.
+        </p>
+      </div>
+      {open && EXACT_ANSWER_TOOLS.map((tool) => <ToolToggleRow key={tool.key} tool={tool} />)}
+    </>
+  );
+}
 
 /** One row in Settings → Tools: icon, title, explanation, and the switch
  *  that flips its setting. Subscribes to just its own boolean so toggling

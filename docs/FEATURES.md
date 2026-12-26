@@ -1392,7 +1392,9 @@ composer's **Think** (§2.2), the Parameters panel or
 Capabilities Loach offers to the models. Opt-in in **Settings → Tools**
 (MCP servers in **Settings → MCP**, skills in **Agents & Skills → Skills**).
 The Tools page groups them by use: **Web**, **Files and chats**, **Working
-through a task** and **Exact answers**.
+through a task** and **Exact answers**. The last is folded into one row, with
+how many of its tools are on and **All off** / **All on**; click its name for
+the single switches.
 
 Whichever tools a model uses, one reply gets at most 10 rounds with the
 model — or its agent's round limit (§7.1): tools can run in every round
