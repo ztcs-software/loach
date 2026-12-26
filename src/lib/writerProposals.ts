@@ -3,8 +3,9 @@ import { searchPanelOpen } from "@codemirror/search";
 import { EditorState, Prec, StateEffect, StateField, type Extension, type Range, type Transaction } from "@codemirror/state";
 import { Decoration, EditorView, keymap, showTooltip, tooltips, WidgetType, type DecorationSet, type TooltipView } from "@codemirror/view";
 import { formatShortcut } from "@/lib/shortcuts";
-import { retryProposal, stopWriter } from "@/lib/writerAi";
+import { finishSentence, retryProposal, stopWriter } from "@/lib/writerAi";
 import { wordChanges, type Edit, type WordChange } from "@/lib/writerEdits";
+import { placeInParagraph } from "@/lib/writerFormat";
 import { sectionOf, type Passage } from "@/lib/writerPrompts";
 import { dispatchTo, openedDocument, useWriterStore, type WriterSection, type WriterTarget } from "@/stores/writerStore";
 
@@ -21,9 +22,11 @@ export interface Proposal {
   /** The request it came from. One about a longer text has several. */
   run: string;
   /** How it's asked for: the passage written again, as changes to parts of
-   *  it, or proofread a paragraph at a time. The last two say how it's going
-   *  under the page (`ChangesBar`), not in the text. */
-  how: "rewrite" | "edits" | "proofread";
+   *  it, or proofread a paragraph at a time. These two say how it's going
+   *  under the page (`ChangesBar`), not in the text. Or, with Tab, the
+   *  sentence at the cursor finished: a suggestion that's gone as soon as the
+   *  user writes on, moves the cursor or asks for something else. */
+  how: "rewrite" | "edits" | "proofread" | "finish";
   /** All of the text the request is about. */
   within: Passage;
   /** The passage it replaces; empty when it's to be put at the cursor. */
@@ -74,6 +77,10 @@ export const proposals = StateField.define<{ list: readonly Proposal[]; unplaced
   create: () => ({ list: [], unplaced: [], shown: Decoration.none }),
   update(value, tr) {
     let { list, unplaced } = value;
+    if ((tr.docChanged || tr.selection) && list.some((p) => p.how === "finish")) {
+      const { from, to } = tr.newSelection.main;
+      list = list.filter((p) => p.how !== "finish" || (!tr.docChanged && from === p.from && to === p.from));
+    }
     if (tr.docChanged && list.length + unplaced.length > 0) {
       const within = (w: Passage) => ({ from: tr.changes.mapPos(w.from, -1), to: tr.changes.mapPos(w.to, 1) });
       // Undo and a restored version do change a passage; its proposal goes.
@@ -90,7 +97,7 @@ export const proposals = StateField.define<{ list: readonly Proposal[]; unplaced
     for (const e of tr.effects) {
       if (e.is(addProposal)) {
         const added: Proposal = { ...e.value, text: "", phase: "working", note: "", changes: [], shared: false };
-        list = [...list.filter((p) => p.phase !== "failed"), added];
+        list = [...list.filter((p) => p.phase !== "failed" && p.how !== "finish"), added];
       } else if (e.is(dropProposals)) {
         list = list.filter((p) => !e.value.includes(p.id));
         unplaced = unplaced.filter((u) => !e.value.includes(u.id));
@@ -139,13 +146,17 @@ function show(state: EditorState, list: readonly Proposal[]): DecorationSet {
   const out: Range<Decoration>[] = [];
   const here = hereIn(state, list);
   for (const p of list) {
+    if (p.how === "finish" && p.phase !== "failed") {
+      out.push(Decoration.widget({ widget: new Suggested(p.text, p.phase === "ready"), side: 1 }).range(p.to));
+      continue;
+    }
     if (p.phase === "working" && p.to > p.from && !open(p)) out.push(Decoration.mark({ class: "opacity-50" }).range(p.from, p.to));
     if (p.from === p.to && p.text) out.push(Decoration.widget({ widget: new Added(p.text), side: 1 }).range(p.to));
     for (const c of p.from === p.to ? [] : p.changes) {
       if (c.to > c.from) out.push(removed.range(p.from + c.from, p.from + c.to));
       if (c.insert && !below(p)) out.push(Decoration.widget({ widget: new Added(c.insert), side: 1 }).range(p.from + c.to));
     }
-    if (p.how !== "rewrite" && p.changes.length === 0) continue;
+    if ((p.how === "edits" || p.how === "proofread") && p.changes.length === 0) continue;
     // A section can't be worked on again while another change waits in it.
     const again = p.how !== "edits" || !list.some((o) => o !== p && o.phase !== "failed" && o.from <= p.within.to && o.to >= p.within.from);
     out.push(Decoration.widget({ widget: new Bar(p, p === here, again && !p.shared), side: 2, block: true }).range(state.doc.lineAt(p.to).to));
@@ -173,6 +184,31 @@ class Added extends WidgetType {
   override updateDOM(el: HTMLElement) {
     el.textContent = this.text;
     return true;
+  }
+}
+
+/** How the sentence at the cursor could end, and the key that keeps it. */
+class Suggested extends WidgetType {
+  constructor(
+    readonly text: string,
+    readonly ready: boolean,
+  ) {
+    super();
+  }
+  override eq(other: Suggested) {
+    return other.text === this.text && other.ready === this.ready;
+  }
+  override toDOM() {
+    const el = document.createElement("span");
+    el.className = `whitespace-pre-wrap break-words text-foreground/55 ${this.text ? "" : "animate-pulse"}`;
+    el.textContent = this.text || "…";
+    if (this.ready) {
+      const key = document.createElement("kbd");
+      key.className = "ml-1.5 rounded border border-foreground/20 px-1 py-px align-middle font-sans text-[0.65rem] text-foreground/65";
+      key.textContent = "Tab";
+      el.append(key);
+    }
+    return el;
   }
 }
 
@@ -271,8 +307,9 @@ export function acceptProposals(ids: readonly string[]) {
   if (!openId || !doc) return;
   const accepted = decidable(doc.state).filter((p) => ids.includes(p.id));
   if (accepted.length === 0) return;
-  // The text before it stays in the version history.
-  doc.keep = "ai";
+  // The text before it stays in the version history. Not for the end of a
+  // sentence: there are many of those, and room for only some versions.
+  if (accepted.some((p) => p.how !== "finish")) doc.keep = "ai";
   dispatchTo(openId, {
     changes: accepted.flatMap((p) => p.changes.map((c) => ({ from: p.from + c.from, to: p.from + c.to, insert: c.insert }))),
     ...(accepted.length === 1 && { selection: { anchor: accepted[0].from + accepted[0].text.length }, scrollIntoView: true }),
@@ -315,6 +352,9 @@ function proposalHere(state: EditorState): Proposal | undefined {
 
 function hereIn(state: EditorState, list: readonly Proposal[]): Proposal | undefined {
   const { from, to } = state.selection.main;
+  // A sentence's end is always right at the cursor.
+  const finish = list.find((p) => p.how === "finish");
+  if (finish) return finish;
   return list.find((p) => to >= state.doc.lineAt(p.from).from && from <= state.doc.lineAt(p.to).to);
 }
 
@@ -341,6 +381,22 @@ const keys = keymap.of([
   },
 ]);
 
+/** Tab in a text: keep what's suggested at the cursor, or have the sentence
+ *  there finished. In lists, code and the like it indents, but not a plain
+ *  paragraph: that would make it a block of code. */
+export function finishOnTab(view: EditorView): boolean {
+  const { state } = view;
+  const suggested = state.field(proposals).list.find((p) => p.how === "finish" && p.phase === "ready");
+  if (suggested) {
+    acceptProposals([suggested.id]);
+    return true;
+  }
+  const place = placeInParagraph(state);
+  const { openId } = useWriterStore.getState();
+  if (place === "end" && openId && targetOf(state) === "cursor") finishSentence(openId);
+  return place !== null;
+}
+
 const lock = EditorState.changeFilter.of((tr) => {
   const held = tr.startState.field(proposals).list.filter((p) => p.to > p.from && p.phase !== "failed" && !open(p));
   // Marks around a text are put in both or not at all.
@@ -348,10 +404,15 @@ const lock = EditorState.changeFilter.of((tr) => {
   return held.length === 0 || [...held].sort((a, b) => a.from - b.from).flatMap((p) => [p.from, p.to]);
 });
 
+/** Whether nothing else can be asked for its passage. The next request
+ *  replaces one that failed, with nothing to decide on, and a sentence's end. */
+function waits(p: Proposal): boolean {
+  return p.phase !== "failed" && p.how !== "finish";
+}
+
 function targetOf(state: EditorState): WriterTarget {
   const { from, to } = state.selection.main;
-  // One that failed has nothing to decide on: the next request replaces it.
-  if (state.field(proposals).list.some((p) => p.phase !== "failed" && from <= p.to && to >= p.from)) return "taken";
+  if (state.field(proposals).list.some((p) => waits(p) && from <= p.to && to >= p.from)) return "taken";
   return from < to && /\S/.test(state.sliceDoc(from, to)) ? "selection" : "cursor";
 }
 
@@ -359,7 +420,7 @@ function targetOf(state: EditorState): WriterTarget {
 function sectionTarget(state: EditorState): WriterSection {
   const section = sectionOf(state.doc.toString(), state.selection.main.head);
   if (!section) return "none";
-  const taken = state.field(proposals).list.some((p) => p.phase !== "failed" && p.from < section.to && p.to > section.from);
+  const taken = state.field(proposals).list.some((p) => waits(p) && p.from < section.to && p.to > section.from);
   return taken ? "taken" : "free";
 }
 

@@ -29,6 +29,30 @@ export function cleanReply(raw: string, p: { doc: string; passage: Passage; lang
   return indented(withoutIndent(text, sharedIndent(text)), indent).trimEnd();
 }
 
+/** What `raw`, a whole sentence, adds to `begun`, the beginning of it that
+ *  `before` ends with. Empty while there's no more than that, and when it's
+ *  another sentence. */
+export function restOfSentence(raw: string, begun: string, before: string): string {
+  const wordsOf = (text: string) => [...text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map((m) => ({ word: m[0].toLowerCase(), from: m.index }));
+  const had = wordsOf(begun);
+  // The sentences before it are sometimes repeated too.
+  raw = raw.slice(Math.max(0, raw.indexOf(begun)));
+  const got = wordsOf(raw);
+  const end = had.at(-1)!;
+  const last = got[had.length - 1];
+  const spaced = /\s$/.test(before);
+  // The last word may go on, unless there's a space after it.
+  if (!last || !(spaced ? last.word === end.word : last.word.startsWith(end.word))) return "";
+  // A model corrects a typing mistake in the ones before it.
+  if (had.slice(0, -1).filter(({ word }, i) => word !== got[i].word).length > had.length / 4) return "";
+
+  let rest = raw.slice(last.from + end.word.length).trimEnd();
+  if (/^\s*["“]/.test(raw) && !/^["“]/.test(begun)) rest = rest.replace(/["”]$/, "");
+  // The comma or the mark after it that's there already.
+  if (begun.length > end.from + end.word.length) rest = rest.replace(/^\s*[^\s\p{L}\p{N}]+/u, "");
+  return spaced ? rest.replace(/^[,;:.!?]+/, "").trimStart() : rest;
+}
+
 /** `text`, a proofread `old`, with the blank space at both ends of each of its
  *  lines as it was: models drop the indentation of a list's longer items. */
 export function withSpacesOf(old: string, text: string): string {

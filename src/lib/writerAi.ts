@@ -8,9 +8,10 @@ import { thinkingOff } from "@/lib/oneShot";
 import { formatProviderError } from "@/lib/providerErrors";
 import { makeRequestId, modelPreload, startChatStream } from "@/lib/tauri";
 import { namesItself } from "@/lib/writer";
-import { cleanReply, looksCut, placeEdits, readEdits, withSpacesOf } from "@/lib/writerEdits";
+import { cleanReply, looksCut, placeEdits, readEdits, restOfSentence, withSpacesOf } from "@/lib/writerEdits";
 import {
   editsPrompt,
+  FINISH,
   nextParagraph,
   passageOf,
   PROOFREAD,
@@ -159,7 +160,7 @@ export function askWriter(docId: string, ask: WriterAsk, where: "here" | "sectio
     dispatchTo(docId, { effects: addProposal.of({ id: run, run, how: "proofread", within, ...first }) });
   } else {
     asks.set(run, ask);
-    const how = where === "section" || (long && ask.long !== "rewrite") ? "edits" : "rewrite";
+    const how = ask.finishes ? "finish" : where === "section" || (long && ask.long !== "rewrite") ? "edits" : "rewrite";
     const add = addProposal.of({ id: run, run, how, within, ...within });
     if (how === "edits") dispatchTo(docId, { effects: add });
     else {
@@ -171,6 +172,26 @@ export function askWriter(docId: string, ask: WriterAsk, where: "here" | "sectio
     }
   }
   void work(docId, run);
+}
+
+/** Have the sentence at the cursor of document `docId` finished, or the next
+ *  one written: what Tab does. A key is easily pressed out of habit, so a cloud
+ *  model gets only a document it was already asked about. */
+export function finishSentence(docId: string): void {
+  const { provider, model } = writerModel();
+  if (model && !isLocalProvider(provider) && !sent.has(`${provider} ${docId}`)) {
+    useToastStore.getState().push({
+      kind: "info",
+      title: `Tab didn't send this to ${labelOf(provider)}`,
+      body: "Ask it for something here first, such as Continue writing. Then Tab works too.",
+      durationMs: 8_000,
+    });
+    return;
+  }
+  // On its own, so that it goes on when the user writes on: stopped with the
+  // request, loading would start over at every Tab.
+  void warmWriterModel();
+  askWriter(docId, FINISH);
 }
 
 /** Ask again for a proposal in the open document. For one of several changes
@@ -296,7 +317,7 @@ async function work(docId: string, id: string): Promise<void> {
     const language = useWriterStore.getState().documents.find((d) => d.id === docId)?.language ?? "text";
     const goOn = (next: string | null) => (current = next);
     const job = { docId, ask, language, params, signal, now, say, send, turn, goOn };
-    if (target.how === "rewrite") await rewrite(job);
+    if (target.how === "rewrite" || target.how === "finish") await rewrite(job);
     else if (target.how === "edits") await edit(job);
     // A paragraph asked for again is the only one, unless it's where
     // proofreading failed.
@@ -310,7 +331,7 @@ async function work(docId: string, id: string): Promise<void> {
     opened.onChange = undefined;
     const left = signal.aborted ? now() : undefined;
     // Stopped: half a rewrite is of no use, but text at the cursor is.
-    if (left && left.from === left.to && left.text) say({ phase: "ready", note: "Stopped before it was done." });
+    if (left && left.from === left.to && left.text && left.how !== "finish") say({ phase: "ready", note: "Stopped before it was done." });
     else if (left) dispatchTo(docId, { effects: dropProposals.of([left.id]) });
     running = null;
     useWriterStore.setState({ asking: null });
@@ -318,11 +339,11 @@ async function work(docId: string, id: string): Promise<void> {
   }
 }
 
-/** Write a passage again, or text at the cursor. */
+/** Write a passage again, or text at the cursor: any, or a sentence's end. */
 async function rewrite({ docId, ask, language, params, signal, now, say, send }: Work): Promise<void> {
   const opened = openedDocument(docId)!;
   const doc = opened.state!.doc.toString();
-  const { from, to } = now()!;
+  const { id, from, to } = now()!;
   const passage = { from, to };
   const prompt = writerPrompt({
     doc,
@@ -335,7 +356,11 @@ async function rewrite({ docId, ask, language, params, signal, now, say, send }:
   });
   if (!prompt) throw new Error("This is too long for the model to rewrite in one go. Select a smaller part.");
 
-  const clean = (raw: string) => cleanReply(raw, { doc, passage, language, marker: prompt.marker });
+  const clean = (raw: string) => {
+    const reply = ask.finishes ? raw.trim().split("\n")[0] : raw;
+    if (prompt.begun) return restOfSentence(reply.replaceAll(`<${prompt.marker}>`, ""), prompt.begun, doc.slice(0, from));
+    return cleanReply(reply, { doc, passage, language, marker: prompt.marker });
+  };
   const { raw, cutOff } = await send(prompt, (soFar) =>
     say(soFar ? { text: clean(soFar), note: "Writing…" } : { note: "Thinking…" }),
   );
@@ -343,6 +368,14 @@ async function rewrite({ docId, ask, language, params, signal, now, say, send }:
 
   const text = clean(raw);
   const old = doc.slice(from, to);
+  if (ask.finishes) {
+    if (text) say({ text, phase: "ready" }, `Suggested: ${text}. Tab keeps it.`);
+    else {
+      dispatchTo(docId, { effects: dropProposals.of([id]) });
+      useToastStore.getState().push({ kind: "info", title: "The model couldn't finish this sentence" });
+    }
+    return;
+  }
   if (!text) throw new Error("The model answered with no text.");
   say(
     {

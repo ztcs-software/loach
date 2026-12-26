@@ -3,8 +3,18 @@
 // or Python moved to the margin.
 
 import { describe, expect, it } from "vitest";
-import { cleanReply, looksCut, placeEdits, readEdits, withSpacesOf, wordChanges } from "./writerEdits";
-import { editsPrompt, nextParagraph, passageOf, saysNoMistakes, sectionOf, writerPrompt, type Passage } from "./writerPrompts";
+import { cleanReply, looksCut, placeEdits, readEdits, restOfSentence, withSpacesOf, wordChanges } from "./writerEdits";
+import {
+  editsPrompt,
+  FINISH,
+  nextParagraph,
+  passageOf,
+  saysNoMistakes,
+  sectionOf,
+  sentenceBegun,
+  writerPrompt,
+  type Passage,
+} from "./writerPrompts";
 
 /** A document with its passage in `[[ ]]`, or its cursor at `|^|`. */
 function at(marked: string): { doc: string; passage: Passage } {
@@ -375,5 +385,72 @@ describe("a proofread paragraph", () => {
   it("is known to have no mistakes", () => {
     expect(["NONE", "None.", "**NONE**\n"].every(saysNoMistakes)).toBe(true);
     expect(saysNoMistakes("None of them came.")).toBe(false);
+  });
+});
+
+describe("a sentence to finish", () => {
+  const begun = (text: string) => sentenceBegun(text, text.length);
+
+  it("is what's written since the last one ended", () => {
+    expect(begun("# One\n\nIt went well. The second went better because ")).toBe("The second went better because");
+    expect(begun("# One\nThe second")).toBe("The second");
+    expect(begun("We met Anna (at last!) and")).toBe("We met Anna (at last!) and");
+    expect(begun("We use tools, e.g. an editor, for")).toBe("We use tools, e.g. an editor, for");
+    expect(begun("It went well.\nThe second\nwent better")).toBe("The second went better");
+    expect(begun("> It went well.\n> The second\n> went")).toBe("The second went");
+    expect(begun("\u5929\u6c14\u5f88\u597d\u3002\u6211\u4eec")).toBe("\u6211\u4eec");
+  });
+
+  it("is none after a whole one", () => {
+    for (const text of ["It went well.", "It went well. ", 'He said "well."', "**It went well!**", "One.\n\n\u2014", "\u5929\u6c14\u5f88\u597d\u3002"]) {
+      expect(begun(text), text).toBe("");
+    }
+  });
+
+  it("is sent after the document, to come back whole", () => {
+    const p = prompt("One. The second went|^|\n\nThree.", { ask: FINISH })!;
+    expect(p.user).toBe("<document>\nOne. The second went<cursor>\n\nThree.\n</document>\n\nUnfinished sentence: The second went");
+    expect(p.begun).toBe("The second went");
+    // After a whole one the next is asked for, as anything at the cursor is.
+    const next = prompt("One.|^|\n\nThree.", { ask: FINISH })!;
+    expect(next.begun).toBe("");
+    expect(next.user).toContain("One.<cursor>\n\nThree.");
+    expect(next.user).toContain(FINISH.instruction);
+  });
+});
+
+describe("restOfSentence", () => {
+  const rest = (before: string, raw: string) => restOfSentence(raw, sentenceBegun(before, before.length), before);
+
+  it("is what comes after the beginning", () => {
+    expect(rest("One. It went well because", "It went well because it was fast.")).toBe(" it was fast.");
+    expect(rest("It went well because ", "It went well because it was fast.")).toBe("it was fast.");
+    expect(rest("It went well", "It went well.")).toBe(".");
+    expect(rest("It is still unte", "It is still untested.")).toBe("sted.");
+    expect(rest("\u6211\u4eec\u53bb", "\u6211\u4eec\u53bb\u516c\u56ed\u3002")).toBe("\u516c\u56ed\u3002");
+  });
+
+  it("is found when the model corrected or restyled the beginning", () => {
+    expect(rest("The secnd one went well because", "The second one went well because it was fast.")).toBe(" it was fast.");
+    expect(rest("The **second** went", "The second went well.")).toBe(" well.");
+    expect(rest("The **second**", "The **second** went well.")).toBe(" went well.");
+    expect(rest("It\u2019s well,", '"It\'s well, but slow."')).toBe(" but slow.");
+  });
+
+  it("is found after the sentences before it", () => {
+    expect(rest("One. It went well because", "One. It went well because it was fast.")).toBe(" it was fast.");
+    expect(rest("天气很好。我们", "天气很好。我们去公园。")).toBe("去公园。");
+  });
+
+  it("doesn't put a comma after a space", () => {
+    expect(rest("It went well ", "It went well, but slowly.")).toBe("but slowly.");
+  });
+
+  it("is nothing while only the beginning is there, or when it's another sentence", () => {
+    expect(rest("It went well because", "It went we")).toBe("");
+    expect(rest("It went well because", "It went well because")).toBe("");
+    expect(rest("It went well because", "Sure! Here is the sentence, finished.")).toBe("");
+    // A word the user has ended isn't made another one.
+    expect(rest("It went on the ", "It went on then.")).toBe("");
   });
 });

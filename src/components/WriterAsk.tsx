@@ -277,7 +277,8 @@ const TARGET =
 /** How a request over a longer text is going, and its changes to go through:
  *  they can be anywhere in the text. */
 function ChangesBar({ view }: { view: React.RefObject<EditorView | null> }) {
-  const proposals = useWriterStore((s) => s.proposals);
+  // A sentence's end is only for where the cursor is.
+  const proposals = useWriterStore((s) => s.proposals).filter((p) => p.how !== "finish");
   const unplaced = useWriterStore((s) => s.unplaced);
   const here = useWriterStore((s) => s.proposalHere);
   const asking = useWriterStore((s) => s.asking);

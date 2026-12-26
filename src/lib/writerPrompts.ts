@@ -19,6 +19,9 @@ export interface WriterAsk {
   /** How it's done on a long selection, if not as changes to parts of it:
    *  every line of it changes, or it's proofread. */
   long?: "rewrite" | "proofread";
+  /** It's to finish the sentence at the cursor: the instruction is for when
+   *  there's none to finish. */
+  finishes?: boolean;
 }
 
 export interface WriterAction extends WriterAsk {
@@ -89,6 +92,13 @@ export function continueAsk(language: string): WriterAsk {
         : "Continue the code from the cursor: finish what is being written there, and nothing more.",
   };
 }
+
+/** What Tab asks for. */
+export const FINISH: WriterAsk = {
+  instruction: "Write the next sentence from the cursor in the document's own voice: one sentence only.",
+  temperature: 0.3,
+  finishes: true,
+};
 
 /** Where a request works: the passage it rewrites, or the cursor when `from`
  *  is `to`. */
@@ -175,6 +185,25 @@ export function nextParagraph(doc: string, from: number, end: number): Passage |
   return found();
 }
 
+/** Where a sentence ends and another one starts. After an "e.g." none does. */
+const NEXT_SENTENCE = /[.!?…]["”'’»)*_]*\s+(?=[^\s\p{Ll}])|[。！？]["”」』）]*(?=\S)/u;
+const ENDED = /[.!?…。！？]["”'’»)*_」』）]*$/;
+
+/** What there is of the sentence that `pos`, the end of a paragraph, is in, on
+ *  one line. Empty when it's a whole one. */
+export function sentenceBegun(doc: string, pos: number): string {
+  const paragraph = doc
+    .slice(Math.max(0, pos - 4_000), pos)
+    // After the last empty line or heading, without the marks of a quote.
+    .split(/^[ \t>]*(?:#{1,6}[ \t].*)?$/m)
+    .at(-1)!
+    .replace(/^[ \t>]+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const begun = ENDED.test(paragraph) ? "" : paragraph.split(NEXT_SENTENCE).at(-1)!;
+  return /[\p{L}\p{N}]/u.test(begun) ? begun : "";
+}
+
 /** The indentation every line of `text` starts with. Blank ones don't count. */
 export function sharedIndent(text: string): string {
   let shared: string | null = null;
@@ -207,6 +236,8 @@ export interface WriterPrompt {
   user: string;
   /** The tag in it, for the reply to be cleaned of. */
   marker: string;
+  /** The sentence to finish, which the reply starts with, if it's for that. */
+  begun: string;
   /** The document didn't fit: only its headings and the text near the
    *  passage are in it. */
   partial: boolean;
@@ -295,20 +326,28 @@ export function writerPrompt(p: {
   const inserts = passage.from === passage.to;
   const text = doc.slice(passage.from, passage.to);
   const marker = markerFor(doc, inserts ? "cursor" : "selection");
+  // Asked for the rest alone, a small model often writes something that
+  // doesn't fit the beginning. Without the cursor marked, it takes a list
+  // under the sentence for the rest of it.
+  const begun = ask.finishes ? sentenceBegun(doc, passage.to) : "";
   const system = withNotes(
-    inserts
-      ? `You are the writing assistant inside a text editor. You get a document with the cursor marked by <${marker}>, and an instruction. ` +
-        `Reply with the text to insert at the cursor only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tag. ` +
-        "Never repeat what is already in the document. Keep the document's language, Markdown and indentation unless the instruction says otherwise."
-      : `You are the writing assistant inside a text editor. You get a document, one passage of it in <${marker}> tags, and an instruction. ` +
-        `Reply with the new text for that passage only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tags. ` +
-        "Keep the passage's language, Markdown and indentation unless the instruction says otherwise.",
+    begun
+      ? `You finish sentences inside a text editor. You get a document with an unfinished sentence, which ends at <${marker}>, then that sentence. ` +
+        "Reply with that whole sentence, finished: first its beginning exactly as it is, then the rest. " +
+        "One sentence only, in the document's language and voice: no introduction, no explanation, no quotes around it."
+      : inserts
+        ? `You are the writing assistant inside a text editor. You get a document with the cursor marked by <${marker}>, and an instruction. ` +
+          `Reply with the text to insert at the cursor only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tag. ` +
+          "Never repeat what is already in the document. Keep the document's language, Markdown and indentation unless the instruction says otherwise."
+        : `You are the writing assistant inside a text editor. You get a document, one passage of it in <${marker}> tags, and an instruction. ` +
+          `Reply with the new text for that passage only: no introduction, no explanation, no quotes or code fence around it, no <${marker}> tags. ` +
+          "Keep the passage's language, Markdown and indentation unless the instruction says otherwise.",
     language,
     p.about,
   );
   const cursor = inserts ? `<${marker}>` : text;
   const passageAlone = inserts ? "" : `\n\n<${marker}>${withoutIndent(text, sharedIndent(text))}</${marker}>`;
-  const rest = `${passageAlone}\n\nInstruction: ${ask.instruction.trim()}`;
+  const rest = begun ? `\n\nUnfinished sentence: ${begun}` : `${passageAlone}\n\nInstruction: ${ask.instruction.trim()}`;
 
   // The estimate runs low for code and for many languages, so a fifth of the
   // window stays free.
@@ -320,7 +359,7 @@ export function writerPrompt(p: {
   const after = doc.slice(passage.to);
   const room = Math.floor(left * charsPerToken(doc));
   if (before.length + after.length <= room) {
-    return { system, user: `<document>\n${before}${cursor}${after}\n</document>${rest}`, marker, partial: false };
+    return { system, user: `<document>\n${before}${cursor}${after}\n</document>${rest}`, marker, begun, partial: false };
   }
   const near = around(before, after, Math.floor(room * 0.8));
   const outline = language === TEXT_LANGUAGE ? headings(doc, Math.floor(room * 0.2)) : "";
@@ -330,6 +369,7 @@ export function writerPrompt(p: {
       `${outline && `The headings of the document:\n${outline}\n\n`}The document is long. This is a part of it:\n\n` +
       `<document>\n${near.before}${cursor}${near.after}\n</document>${rest}`,
     marker,
+    begun,
     partial: true,
   };
 }

@@ -2830,7 +2830,8 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
 - In a Writer document (§23): `Cmd/Ctrl + J` goes to the ask bar, `Cmd/Ctrl +
   Enter` accepts the change at the cursor or goes to the next one, `Esc`
   discards it or stops the model, `Cmd/Ctrl + F` finds and replaces, in text
-  `Cmd/Ctrl + B` and `Cmd/Ctrl + I` make it bold and italic, and in code
+  `Tab` at the end of a paragraph finishes the sentence and `Cmd/Ctrl + B` and
+  `Cmd/Ctrl + I` make it bold and italic, and in code
   `Cmd/Ctrl + /` comments a line out instead of opening the cheat sheet.
 
 ---
@@ -2999,8 +3000,9 @@ straight into your text: it's shown as a change that you accept or discard.
 - The list shows the last one written in first, and searches by title. It can
   also rename, duplicate, export and delete a document.
 - **Version history** (`⋯` menu) keeps a copy of the text before every change
-  of the model's that you accept, and every 10 minutes while you write. The
-  last 50 are kept, and any of them can be restored.
+  of the model's that you accept, and every 10 minutes while you write. A
+  sentence finished with **Tab** makes none. The last 50 are kept, and any of
+  them can be restored.
 - A document holds up to **500,000 characters**.
 
 ### 23.2 The editor
@@ -3032,6 +3034,11 @@ one, it's the model a new chat starts on.
   Beside it is what it will work on: the **Selection**, **This section** (from
   the heading above the cursor to the next one), or **At cursor**, where it
   writes something new. **Continue writing** goes on from the cursor.
+- **Tab** at the end of a paragraph (text only) finishes the sentence, or
+  writes the next one after a full stop. It's shown in grey: **Tab** again
+  keeps it, and `Esc`, typing on or moving the cursor drops it. In lists,
+  tables and code Tab indents, and inside a paragraph it does nothing. The
+  model makes up what it can't know, such as reasons, so read it first.
 - **Proofread** (`⋯` menu, text only) goes through the whole document for
   spelling mistakes, a paragraph at a time, while you go on writing.
 - Every result is marked in place, old words struck through and new ones
@@ -3048,9 +3055,11 @@ such as a name. Find and replace doesn't.
 The model gets the document (or only the section or paragraph it works on),
 the instruction and the note. It doesn't get your custom instructions,
 memories, agents, tones or Library, and it has no tools. With a model that
-runs elsewhere, that text goes to its provider, as a chat's does. One request
-runs at a time. With a model on this computer it waits for a chat's reply or an
-Arena round to finish, and routines wait for it.
+runs elsewhere, that text goes to its provider, as a chat's does. As Tab is
+easily pressed out of habit, it works with such a model only in documents
+you've asked it about since Loach started. One request runs at a time. With a
+model on this computer it waits for a chat's reply or an Arena round to finish,
+and routines wait for it.
 
 ### 23.4 Moving text in and out
 

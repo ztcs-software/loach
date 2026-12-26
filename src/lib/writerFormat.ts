@@ -449,6 +449,19 @@ export function formatOf(state: EditorState): WriterFormat {
   };
 }
 
+/** Where the cursor is in a plain paragraph: at its end, where nothing of it
+ *  follows, or inside. `null` in a list, a heading, a table or code, on an
+ *  empty line, and with text selected. */
+export function placeInParagraph(state: EditorState): "end" | "inside" | null {
+  const { main } = state.selection;
+  const line = state.doc.lineAt(main.head);
+  if (!main.empty || !line.text.trim()) return null;
+  const paragraph = blockAt(treeTo(state, line.to), rowOf(line), /^Paragraph$/);
+  for (let node = paragraph; node; node = node.parent) if (node.name === "ListItem") return null;
+  if (!paragraph) return null;
+  return main.head >= paragraph.to || !state.sliceDoc(main.head, paragraph.to).trim() ? "end" : "inside";
+}
+
 /** Tell the toolbar, where that changed. */
 export function showFormat(state: EditorState) {
   const next = formatOf(state);

@@ -6,7 +6,7 @@ import { history, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState, type StateCommand } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { formatOf, linkAddress, setLines, setLink, toggleMark, toggleQuote } from "./writerFormat";
+import { formatOf, linkAddress, placeInParagraph, setLines, setLink, toggleMark, toggleQuote } from "./writerFormat";
 
 /** A state of `text`, where `[` and `]` (or one `|`) are the selection. */
 function stateOf(text: string): EditorState {
@@ -210,5 +210,48 @@ describe("formatOf", () => {
     const changed = run(stateOf("[one]"), bold);
     expect(formatOf(changed)).toMatchObject({ undo: true, redo: false });
     expect(formatOf(run(changed, undo))).toMatchObject({ undo: false, redo: true });
+  });
+});
+
+describe("the paragraph the cursor is in, for Tab", () => {
+  const place = (text: string) => placeInParagraph(stateOf(text));
+
+  it("is at its end where nothing of it follows", () => {
+    expect(place("# One\n\nIt went well because|")).toBe("end");
+    expect(place("It went well because  |\n\nMore.")).toBe("end");
+    expect(place("It went |  \n- one")).toBe("end");
+    expect(place("One line\nand **another**|")).toBe("end");
+    expect(place("> It went|")).toBe("end");
+  });
+
+  it("isn't where some of it does, on this line or the next", () => {
+    expect(place("It went| well.")).toBe("inside");
+    expect(place("|It went well.")).toBe("inside");
+    expect(place("It went|\nwell.")).toBe("inside");
+    expect(place("> It went|\n> well.")).toBe("inside");
+  });
+
+  it("is none in a list, a heading, a table or code, on an empty line and with text selected", () => {
+    for (const text of [
+      "- one|",
+      "1. one|",
+      "- [ ] one|",
+      "- one\n  two|",
+      "# One|",
+      "| a | b |\n|---|---|\n| c|",
+      "```\nit went|\n```",
+      "    it went|",
+      "One.\n\n|",
+      "|",
+    ]) {
+      const at = text.lastIndexOf("|");
+      const state = EditorState.create({
+        doc: text.slice(0, at) + text.slice(at + 1),
+        selection: { anchor: at },
+        extensions: [markdown({ base: markdownLanguage })],
+      });
+      expect(placeInParagraph(state), text).toBeNull();
+    }
+    expect(place("It [went]")).toBeNull();
   });
 });

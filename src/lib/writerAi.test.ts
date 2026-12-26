@@ -5,6 +5,7 @@
 
 import { EditorSelection } from "@codemirror/state";
 import { undo } from "@codemirror/commands";
+import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface FakeStream {
@@ -30,6 +31,7 @@ vi.mock("@/lib/tauri", async (importOriginal) => {
     })),
     updateDocument: vi.fn(async (id: string) => ({ id })),
     deleteDocument: vi.fn(async () => {}),
+    modelPreload: vi.fn(async () => {}),
     startChatStream: vi.fn(async (request: FakeStream["request"], send: FakeStream["send"]) => {
       const stream: FakeStream = { request, send, stopped: false };
       mocks.streams.push(stream);
@@ -47,13 +49,14 @@ import { useArenaStore } from "@/stores/arenaStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { updateDocument } from "@/lib/tauri";
+import { useToastStore } from "@/stores/toastStore";
+import { modelPreload, updateDocument } from "@/lib/tauri";
 import { dispatchTo, noteEditorState, openedDocument, saveWriter, useWriterStore } from "@/stores/writerStore";
 import type { ProviderConnection } from "@/types";
 import { askWriter, retryProposal, stopWriter, titleDocument } from "./writerAi";
-import { createEditorState } from "./writerExtensions";
+import { applyLanguage, createEditorState } from "./writerExtensions";
 import { PROOFREAD, TEXT_ACTIONS } from "./writerPrompts";
-import { acceptProposals, dropProposals, proposals } from "./writerProposals";
+import { acceptProposals, dropProposals, finishOnTab, proposals } from "./writerProposals";
 
 const streams = mocks.streams as FakeStream[];
 const settle = async () => {
@@ -503,6 +506,144 @@ describe("proofreading", () => {
     await answer(2, "NONE");
     expect(streams).toHaveLength(3);
     expect(list(id)).toMatchObject([{ text: "2." }]);
+  });
+});
+
+describe("Tab at the end of a paragraph", () => {
+  const BEGUN = "One.\n\nThe second went better because|^|\n\nThree.";
+  const WHOLE = "The second went better because it was fast.";
+  const tab = (id: string) => finishOnTab({ state: state(id) } as EditorView);
+  /** `open`, set up as a text the way the page does it. */
+  const openText = async (marked: string) => {
+    const id = await open(marked);
+    applyLanguage({ state: state(id), dispatch: (spec: object) => dispatchTo(id, spec) } as unknown as EditorView, "markdown");
+    return id;
+  };
+  const type = (id: string, insert: string) => {
+    const { head } = state(id).selection.main;
+    dispatchTo(id, { changes: { from: head, insert }, selection: { anchor: head + insert.length }, userEvent: "input.type" });
+  };
+
+  beforeEach(() => useSettingsStore.setState({ writer_model: "model:ollama:m" }));
+
+  it("shows the rest of the sentence, and a second one keeps it, as one step to undo", async () => {
+    const id = await openText(BEGUN);
+    const before = text(id);
+    expect(tab(id)).toBe(true);
+    await settle();
+    expect(streams[0].request.messages[0].content).toContain("Unfinished sentence: The second went better because");
+    // The model goes on loading when this is stopped.
+    expect(modelPreload).toHaveBeenCalledOnce();
+    // Pressed again while the model writes, nothing more is asked for.
+    tab(id);
+    await answer(0, WHOLE);
+    expect(streams).toHaveLength(1);
+    expect(list(id)).toMatchObject([{ how: "finish", phase: "ready", text: " it was fast." }]);
+    expect(text(id)).toBe(before);
+
+    await saveWriter();
+    vi.mocked(updateDocument).mockClear();
+    tab(id);
+    expect(text(id)).toBe(`One.\n\n${WHOLE}\n\nThree.`);
+    expect(state(id).selection.main.head).toBe(6 + WHOLE.length);
+    expect(list(id)).toEqual([]);
+    // No version for it: used often, it would push the others out.
+    await saveWriter();
+    expect(updateDocument).toHaveBeenCalledWith(id, { content: text(id) }, undefined);
+    undo({ state: state(id), dispatch: (tr) => noteEditorState(id, tr.state) });
+    expect(text(id)).toBe(before);
+  });
+
+  it("writes the next sentence after a whole one", async () => {
+    const id = await openText("One.\n\nThe second went well.|^|");
+    tab(id);
+    await settle();
+    expect(streams[0].request.messages[0].content).toContain("The second went well.<cursor>");
+    await answer(0, "The third didn't.\n\nThe fourth");
+    expect(list(id)).toMatchObject([{ phase: "ready", text: " The third didn't." }]);
+  });
+
+  it("is over when the user writes on, moves the cursor or stops it", async () => {
+    const ways: ((id: string) => void)[] = [
+      (id) => type(id, " it"),
+      (id) => dispatchTo(id, { selection: { anchor: 0 } }),
+      () => stopWriter(),
+    ];
+    for (const [n, way] of ways.entries()) {
+      const id = await openText(BEGUN);
+      tab(id);
+      await settle();
+      streams[n].send({ kind: "token", delta: "The second went better because it" });
+      await settle();
+      expect(list(id)).toMatchObject([{ phase: "working", text: " it" }]);
+      way(id);
+      await settle();
+      expect(list(id)).toEqual([]);
+      expect(streams[n].stopped).toBe(true);
+      expect(useWriterStore.getState().asking).toBeNull();
+    }
+  });
+
+  it("goes when it's ready and the user writes on, or asks for something else", async () => {
+    const id = await openText(BEGUN);
+    tab(id);
+    await settle();
+    await answer(0, WHOLE);
+    type(id, " of");
+    expect(list(id)).toEqual([]);
+
+    tab(id);
+    await settle();
+    await answer(1, "The second went better because of it.");
+    askWriter(id, shorten);
+    await settle();
+    expect(list(id)).toMatchObject([{ how: "rewrite", phase: "working" }]);
+  });
+
+  it("leaves nothing behind when the model has nothing to add", async () => {
+    const id = await openText(BEGUN);
+    tab(id);
+    await settle();
+    await answer(0, "I can't help with that.");
+    expect(list(id)).toEqual([]);
+    expect(useToastStore.getState().toasts.at(-1)?.title).toContain("couldn't finish");
+  });
+
+  it("only asks at the end of one, and indents nothing inside it", async () => {
+    const inside = await openText("The second|^| went well.");
+    expect(tab(inside)).toBe(true);
+    const item = await openText("- one|^|");
+    expect(tab(item)).toBe(false);
+    await settle();
+    expect(streams).toHaveLength(0);
+  });
+
+  it("does nothing where another change waits", async () => {
+    const id = await openText("One.\n\n[[The second went]]");
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, "The next went");
+    expect(tab(id)).toBe(true);
+    await settle();
+    expect(streams).toHaveLength(1);
+    expect(list(id)).toMatchObject([{ how: "rewrite" }]);
+  });
+
+  it("doesn't send a cloud model a document it wasn't asked about", async () => {
+    useSettingsStore.setState({ writer_model: "model:cloud:m" });
+    const id = await openText(BEGUN);
+    expect(tab(id)).toBe(true);
+    await settle();
+    expect(streams).toHaveLength(0);
+    expect(useToastStore.getState().toasts.at(-1)?.title).toContain("cloud");
+
+    askWriter(id, shorten);
+    await settle();
+    await answer(0, "it was fast.");
+    dispatchTo(id, { effects: dropProposals.of([list(id)[0].id]) });
+    tab(id);
+    await settle();
+    expect(streams).toHaveLength(2);
   });
 });
 
