@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DateTimeInput } from "@/components/ui/date-time-input";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import { Separator } from "@/components/ui/separator";
@@ -495,12 +496,12 @@ export function RoutineEditor() {
                       <div className="flex flex-wrap items-center gap-2">
                         {d.times.map((t, i) => (
                           <div key={i} className="flex items-center gap-1">
-                            <Input
+                            <DateTimeInput
                               id={i === 0 ? timesId : undefined}
                               type="time"
                               aria-label={`Time ${i + 1}`}
                               value={t}
-                              onChange={(e) => set("times", d.times.map((x, j) => (j === i ? e.target.value : x)))}
+                              onChange={(v) => set("times", d.times.map((x, j) => (j === i ? v : x)))}
                               className="w-32"
                               {...(i === 0 && invalid(error, timesId))}
                             />
@@ -586,11 +587,11 @@ export function RoutineEditor() {
                 )}
                 {d.kind === "once" && (
                   <EditorField label="On" htmlFor={onceId} hint="It switches itself off once it has run.">
-                    <Input
+                    <DateTimeInput
                       id={onceId}
                       type="datetime-local"
                       value={d.onceAt}
-                      onChange={(e) => set("onceAt", e.target.value)}
+                      onChange={(v) => set("onceAt", v)}
                       className="w-60"
                       {...invalid(error, onceId)}
                     />
