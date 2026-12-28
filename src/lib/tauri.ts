@@ -1118,9 +1118,8 @@ export async function onRoutinesOpen(cb: (sessionId: string | null) => void): Pr
 
 // ------------ host hardware ------------
 
-/** Installed RAM + free disk, used by onboarding to size its model
- *  recommendation. Resolves `null` outside the Tauri shell (browser preview),
- *  where callers fall back to showing the catalog without fit hints. */
+/** Installed RAM, graphics memory and free disk, for the engine's setup.
+ *  Resolves `null` outside the Tauri shell (browser preview). */
 export function systemInfo(): Promise<SystemInfo | null> {
   if (!isTauri) return notInTauri(null);
   return invoke("system_info");
@@ -1215,6 +1214,13 @@ export function modelSettingsSave(args: {
 export function builtinVariants(repo: string): Promise<HfVariants> {
   if (!isTauri) return Promise.reject(new Error("Hugging Face downloads need the desktop app."));
   return invoke("builtin_variants", { repo });
+}
+
+/** Pick a GGUF file for the built-in engine to run from where it is.
+ *  Resolves with the name it's listed by, or null when the user cancels. */
+export function builtinImportGguf(): Promise<string | null> {
+  if (!isTauri) return Promise.reject(new Error("Importing a file needs the desktop app."));
+  return invoke("builtin_import_gguf");
 }
 
 /** The built-in engine's unfinished model downloads (paused, or lost by a

@@ -187,9 +187,8 @@ no Secret Service running.
 **Problem.** The built-in engine or Ollama is running but its list is empty.
 
 **Solution.** You haven't downloaded any models yet. In the **Models** tab,
-click **Add model** and download one from **Recommended** (built-in engine),
-or type a tag under **Ollama** (for example `llama3.1:8b`), and wait for the
-download to finish. The list refreshes automatically.
+click **Add model**, download one from the **Built-in** or **Ollama** tab, and
+wait for the download to finish. The list refreshes automatically.
 
 ---
 
@@ -367,38 +366,6 @@ Loach 1.6 and earlier also had a **Low VRAM** toggle (and **Settings →
 Features → Low VRAM mode**). It's gone because it only sent Ollama's
 `low_vram` option, which Ollama releases since mid-2025 no longer read; the
 steps above are what actually frees VRAM.
-
-### Onboarding sized my machine wrong
-
-**Problem.** The model recommendation calls a model too big (or too small)
-for what your hardware actually manages, or names a constraint you don't
-recognise.
-
-**Solution.** The card names the number it used — "Based on 8.0 GB VRAM ·
-NVIDIA GeForce RTX 4060 · 120 GB free on disk", or a RAM figure when
-there's no usable GPU reading. Which one you get:
-
-- **Windows** reads dedicated video memory directly, for any vendor.
-- **Linux** reads `nvidia-smi` (under WSL, Windows' copy in
-  `/usr/lib/wsl/lib`), then the amdgpu sysfs node. **Intel Arc
-  isn't covered** and falls back to system RAM, which is usually more than
-  the card holds — so the pick can overflow it. If Ollama runs on your Arc,
-  choose a variant that fits its VRAM by hand.
-- **macOS** deliberately uses system RAM: Apple Silicon shares it with the
-  GPU, so a separate figure would double-count.
-- Adapters under 1 GB — and any adapter that reports unified memory on
-  Windows, or that amdgpu reports as an APU on Linux — are treated as
-  integrated graphics and ignored, since they carve out system RAM the RAM
-  path already counts.
-
-Any probe that fails falls back to RAM. Nothing here restricts you — every
-catalog entry stays pullable, and the custom-tag field takes any tag at
-all. The badges are advice, except **Not enough disk space**, which does
-disable that row's Pull button.
-
-If a model marked **Runs slowly** feels fine in practice, that's the
-expected direction of error for a rough estimate — Ollama publishes no
-runtime memory figures to size against.
 
 ### The UI feels sluggish
 

@@ -77,8 +77,8 @@ export function WelcomeStep({ onClose }: { onClose: () => void }) {
           {/* Arrow, not a sparkle: this button is the wizard's forward action,
               and StepShell renders ArrowRight on every other Continue. Sparkles
               carries a different meaning inside the wizard — "we suggest this"
-              (the best-fit badge, the recommended model, the example prompt) —
-              so spending it on plain navigation blunted both. */}
+              (the example prompt) — so spending it on plain navigation blunted
+              both. */}
           <Button onClick={goNext} className="gap-2 px-6 py-5">
             Get started
             <ArrowRight className="h-4 w-4" />

@@ -19,9 +19,9 @@ import {
   stepOfStatus,
   type InstallStepId,
 } from "@/lib/engineSetup";
-import { bytesToGb, formatGb, type HostCapacity } from "@/lib/modelChoice";
+import { bytesToGb, formatGb } from "@/lib/modelChoice";
 import { IS_MAC } from "@/lib/shortcuts";
-import { useHostCapacity } from "@/lib/useHostCapacity";
+import { useHostCapacity, type HostCapacity } from "@/lib/useHostCapacity";
 import { engineOpenLogs } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { useEngineStore, type EngineInstallRun } from "@/stores/engineStore";

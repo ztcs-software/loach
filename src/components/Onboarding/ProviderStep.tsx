@@ -16,8 +16,8 @@ import { PathSwitch, ProviderCard } from "./provider/shared";
  * connect a provider instead:
  *
  *   - Built-in (`provider/BuiltinPath`): what the install downloads, from
- *     where, how large and into which folder, then the install, then a model
- *     sized for this machine. Nothing downloads before Install.
+ *     where, how large and into which folder, then the install, then a
+ *     recommended model. Nothing downloads before Install.
  *   - Connect a provider: Ollama (`provider/OllamaPath`: find it, start it or
  *     wait for its install, pick or pull a model), or an API
  *     (`provider/ApiPath`): OpenAI, Anthropic, Google Gemini, or any other

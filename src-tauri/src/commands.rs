@@ -2004,8 +2004,8 @@ pub async fn security_clear(args: Option<SecurityClearArgs>) -> Result<(), Strin
 
 // ---------- host hardware ----------
 
-/// Coarse machine capacity, read once by onboarding so the Ollama catalog can
-/// size its recommendation against the host instead of quoting raw gigabytes.
+/// Coarse machine capacity, which the built-in engine's setup shows before an
+/// install.
 #[derive(Debug, Serialize)]
 pub struct SystemInfo {
     /// Physical RAM installed, in bytes.
@@ -2018,9 +2018,7 @@ pub struct SystemInfo {
     /// container mounts). Callers must treat null as "unknown", not "full".
     pub free_disk_bytes: Option<u64>,
     /// Dedicated VRAM of the most capable discrete GPU, in bytes, or `null`
-    /// when there isn't one we can read. This is the figure that actually
-    /// decides whether a model runs fast: Ollama offloads whatever doesn't fit
-    /// to the CPU. Null on macOS by design — unified memory means
+    /// when there isn't one we can read. Null on macOS by design — unified memory means
     /// `total_ram_bytes` already describes the GPU's budget.
     pub vram_bytes: Option<u64>,
     /// Adapter name for display, e.g. "NVIDIA GeForce RTX 4060". Null
@@ -2028,8 +2026,7 @@ pub struct SystemInfo {
     pub gpu_name: Option<String>,
 }
 
-/// Probe installed RAM, free disk, and discrete-GPU VRAM. Cheap enough to call
-/// on demand, but onboarding only asks once per mount.
+/// Probe installed RAM, free disk, and discrete-GPU VRAM.
 #[tauri::command]
 pub async fn system_info(app: AppHandle) -> Result<SystemInfo, String> {
     use tauri::Manager;
@@ -2209,10 +2206,29 @@ pub async fn model_settings_save(
 // ------------ built-in engine: Hugging Face, downloads, storage ------------
 
 /// The variants (quantizations) a Hugging Face GGUF repo offers, with their
-/// sizes, for "Add from Hugging Face". The engine goes online for the call.
+/// sizes, for "Import from Hugging Face". The engine goes online for the call.
 #[tauri::command]
 pub async fn builtin_variants(state: State<'_, AppState>, repo: String) -> Result<crate::engine::client::Variants, String> {
     providers::builtin::variants(&state.engine, &repo).await
+}
+
+/// Pick a GGUF file on this computer for the built-in engine to run from
+/// where it is. Returns the name it's listed by; `None` when they cancel.
+#[tauri::command]
+pub async fn builtin_import_gguf(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            // GTK's filter tells upper case from lower.
+            .add_filter("GGUF model", if cfg!(target_os = "linux") { &["gguf", "GGUF"] } else { &["gguf"] })
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("open dialog task failed: {e}"))?;
+    let Some(chosen) = picked else { return Ok(None) };
+    let path = chosen.into_path().map_err(|e| format!("invalid path returned from dialog: {e}"))?;
+    providers::builtin::import_gguf(&state.engine, path).await.map(Some)
 }
 
 /// The engine's unfinished model downloads: paused ones, and ones a reload

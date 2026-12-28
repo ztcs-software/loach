@@ -10,7 +10,7 @@
 //! launch, asked of it per request.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use super::{ChatRequest, ModelInfo};
 use crate::db::Database;
 use crate::engine::client::{model_job_id, ApiError, Client, HfSource, Job, ModelEntry, Variants, NO_PROJECTOR, USER_PREFIX};
 use crate::engine::install::Throttle;
-use crate::engine::{fetch, gguf, Engine, InstallProgress, Need, CANCELLED};
+use crate::engine::{engine_path, fetch, gguf, Engine, InstallProgress, Need, CANCELLED};
 use crate::stream::{admin_channel, event_channel, AdminEvent, StreamEvent, StreamRegistry};
 
 /// How often a download's job is read back for its progress. Two frames a
@@ -313,13 +313,22 @@ pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String>
                 size: m.size.filter(|s| *s > 0.0).map(|s| (s * 1_073_741_824.0) as u64),
                 capabilities: Some(capabilities(&dir, &m)),
                 context_max: m.max_context_window.and_then(|n| u32::try_from(n).ok()),
-                checkpoint: m.checkpoint,
+                checkpoint: m.checkpoint.map(shown_checkpoint),
                 id: m.id,
             })
             .collect()
     })
     .await
     .map_err(|e| format!("model list task panicked: {e}"))
+}
+
+/// An imported file's checkpoint is its path, which the engine may have by a
+/// short name (`engine_path`): the user is told the one they know.
+fn shown_checkpoint(checkpoint: String) -> String {
+    if !checkpoint.contains('~') {
+        return checkpoint;
+    }
+    dunce::canonicalize(&checkpoint).map_or(checkpoint, |p| p.to_string_lossy().into_owned())
 }
 
 /// What `model_details` says of a built-in model: its capabilities, context
@@ -337,7 +346,7 @@ pub async fn model_details(engine: &Arc<Engine>, model: &str) -> Result<super::M
         parameters: None,
         capabilities: Some(caps),
         context_max: entry.max_context_window.and_then(|n| u32::try_from(n).ok()),
-        facts: entry.checkpoint.into_iter().collect(),
+        facts: entry.checkpoint.map(shown_checkpoint).into_iter().collect(),
     })
 }
 
@@ -379,7 +388,7 @@ pub async fn unload(engine: &Arc<Engine>, model: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Delete a downloaded model's files.
+/// Delete a downloaded model's files, or take an imported one off the list.
 pub async fn delete(engine: &Arc<Engine>, model: &str) -> Result<(), String> {
     let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
     client.delete(model).await.map_err(|e| describe(&e))?;
@@ -826,6 +835,115 @@ pub async fn variants(engine: &Arc<Engine>, repo: &str) -> Result<Variants, Stri
     Ok(found)
 }
 
+// ---------- a GGUF file on this computer ----------
+
+/// A picked GGUF file, ready to register.
+#[derive(Debug, PartialEq)]
+struct GgufFile {
+    /// Its name, without the extension and a split model's part number.
+    stem: String,
+    /// The file, or a split model's first part, which the others follow, as
+    /// the engine can open it.
+    main: PathBuf,
+    /// The vision projector beside it.
+    mmproj: Option<PathBuf>,
+    embedding: bool,
+}
+
+/// A split model's file name in its parts: `X-00002-of-00003` is `X`, of 3.
+fn split_stem(stem: &str) -> Option<(&str, u32)> {
+    let (rest, total) = stem.rsplit_once("-of-")?;
+    let (name, part) = rest.rsplit_once('-')?;
+    let number = |s: &str| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit());
+    if !number(part) || !number(total) {
+        return None;
+    }
+    Some((name, total.parse().ok()?))
+}
+
+/// What importing `picked` takes, or why it can't be. Reads its metadata.
+fn read_gguf_file(picked: &Path) -> Result<GgufFile, String> {
+    let file_name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut stem = picked.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut parts = vec![picked.to_path_buf()];
+    if let Some((name, total)) = split_stem(&stem) {
+        parts = (1..=total).map(|n| picked.with_file_name(format!("{name}-{n:05}-of-{total:05}.gguf"))).collect();
+        if let Some(missing) = parts.iter().find(|p| !p.is_file()) {
+            return Err(format!("This model is split into {total} files, and {} isn't in the folder.", file_name(missing)));
+        }
+        stem = name.to_string();
+    }
+    let main = parts[0].clone();
+    let Some(architecture) = gguf::architecture(&main) else {
+        return Err(format!("{} isn't a GGUF model the built-in engine can read.", file_name(&main)));
+    };
+    if architecture == "clip" {
+        return Err("That's a vision projector, not a model. Pick the model's own file: a projector in the same folder is added with it.".into());
+    }
+    let Some(main) = engine_path(&main) else {
+        return Err(format!(
+            "The built-in engine can't open this file, as its path has accented or non-Latin letters and its drive keeps no short names for them: {}. Move it to a folder such as C:\\Models, then import it from there.",
+            main.display()
+        ));
+    };
+    if parts.len() > 1 && main.file_name() != parts[0].file_name() {
+        // llama.cpp finds the other parts by the first one's name.
+        return Err("The built-in engine can't open a split model whose file names have accented or non-Latin letters. Rename its files without them, then import it again.".into());
+    }
+    // A projector is this model's when the folder holds no other model.
+    let mut beside = Vec::new();
+    if let Some(folder) = main.parent() {
+        gguf::gguf_files(folder, 0, &mut beside);
+    }
+    beside.sort();
+    let (projectors, models): (Vec<_>, Vec<_>) =
+        beside.into_iter().partition(|p| file_name(p).to_ascii_lowercase().contains("mmproj"));
+    let mmproj = projectors.iter().find_map(|p| engine_path(p)).filter(|_| models.iter().all(|m| parts.contains(m)));
+    let embedding =
+        architecture.contains("bert") || architecture.contains("embedding") || stem.to_ascii_lowercase().contains("embed");
+    Ok(GgufFile { stem, main, mmproj, embedding })
+}
+
+/// The name to register an imported file under: the one it has when it's
+/// imported again, else its own in the characters the engine takes, numbered
+/// while one of `known` has it. An import whose file is gone gives its name
+/// up, so a model that was moved keeps its settings in Loach.
+fn import_name(stem: &str, main: &Path, known: &[ModelEntry]) -> String {
+    let file = |m: &ModelEntry| m.checkpoint.as_ref().map(PathBuf::from).filter(|p| m.user_registered && p.is_absolute());
+    if let Some(same) = known.iter().find(|m| file(m).is_some_and(|p| p == main)) {
+        return same.id.clone();
+    }
+    let clean: String =
+        stem.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
+    // Room for a number.
+    let mut name: String = clean.trim_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take(MAX_HF_NAME - 10).collect();
+    if !hf_name_ok(&name) {
+        // Nothing left of it, or one of `lemond`'s namespaces in front.
+        name = format!("model-{name}").trim_end_matches('-').to_string();
+    }
+    let taken = |name: &str| known.iter().any(|m| m.id == name && file(m).is_none_or(|p| p.exists()));
+    if !taken(&name) {
+        return name;
+    }
+    (2..).map(|n| format!("{name}-{n}")).find(|n| !taken(n)).unwrap_or(name)
+}
+
+/// Have the engine run the GGUF file at `picked` from where it is: nothing
+/// is copied, and deleting the model leaves the file. Returns the name it's
+/// listed by.
+pub async fn import_gguf(engine: &Arc<Engine>, picked: PathBuf) -> Result<String, String> {
+    let file = tokio::task::spawn_blocking(move || read_gguf_file(&picked))
+        .await
+        .map_err(|e| format!("reading the model file panicked: {e}"))??;
+    let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
+    let known = client.models(true).await.map_err(|e| describe(&e))?;
+    let name = import_name(&file.stem, &file.main, &known);
+    client.register_file(&name, &file.main, file.mmproj.as_deref(), file.embedding).await.map_err(|e| describe(&e))?;
+    Ok(name)
+}
+
+// ---------- unfinished downloads ----------
+
 /// A download `lemond` holds that the Models page lists: a paused one, or
 /// one a reload of the window lost track of.
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
@@ -1073,6 +1191,113 @@ mod tests {
         assert_eq!(context_size(None, None), super::super::ollama::DEFAULT_NUM_CTX);
         assert_eq!(context_size(Some(0), Some(4096)), 4096);
         assert_eq!(context_size(Some(4096), Some(0)), 4096, "an unknown maximum caps nothing");
+    }
+
+    /// The start of a GGUF file that names its architecture.
+    fn gguf_of(architecture: &str) -> Vec<u8> {
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        out.extend(1u64.to_le_bytes());
+        for (i, s) in ["general.architecture", architecture].iter().enumerate() {
+            if i == 1 {
+                out.extend(8u32.to_le_bytes());
+            }
+            out.extend((s.len() as u64).to_le_bytes());
+            out.extend(s.as_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn an_imported_file_brings_its_parts_and_its_projector() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, architecture: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, gguf_of(architecture)).unwrap();
+            path
+        };
+
+        // Alone with a projector, which is its own.
+        let model = put("a/Qwen3.5-4B-Q4_K_M.gguf", "qwen35");
+        let projector = put("a/mmproj-F16.gguf", "clip");
+        let read = read_gguf_file(&model).unwrap();
+        assert_eq!(read, GgufFile { stem: "Qwen3.5-4B-Q4_K_M".into(), main: model.clone(), mmproj: Some(projector.clone()), embedding: false });
+        assert!(read_gguf_file(&projector).unwrap_err().contains("vision projector"));
+        // Beside another model, whose it may be.
+        put("a/gemma-4-E4B.gguf", "gemma4");
+        assert_eq!(read_gguf_file(&model).unwrap().mmproj, None);
+
+        // Any part of a split model stands for all of them.
+        let first = put("b/Big-Q4-00001-of-00002.gguf", "qwen35");
+        let second = put("b/Big-Q4-00002-of-00002.gguf", "qwen35");
+        put("b/mmproj.gguf", "clip");
+        let read = read_gguf_file(&second).unwrap();
+        assert_eq!((read.stem.as_str(), &read.main), ("Big-Q4", &first));
+        assert!(read.mmproj.is_some());
+        std::fs::remove_file(&second).unwrap();
+        let e = read_gguf_file(&first).unwrap_err();
+        assert!(e.contains("split into 2 files") && e.contains("Big-Q4-00002-of-00002.gguf"), "{e}");
+
+        assert!(read_gguf_file(&put("c/nomic.gguf", "nomic-bert")).unwrap().embedding);
+        let not_a_model = dir.path().join("c/notes.gguf");
+        std::fs::write(&not_a_model, "hello").unwrap();
+        assert!(read_gguf_file(&not_a_model).unwrap_err().contains("isn't a GGUF model"));
+    }
+
+    /// Lemonade garbles accented letters on Windows, so it gets the file by a
+    /// short path there, and the user sees the one they know.
+    #[test]
+    fn an_imported_file_can_have_accented_letters_in_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("zażółć 日");
+        std::fs::create_dir(&folder).unwrap();
+        let put = |name: &str| {
+            std::fs::write(folder.join(name), gguf_of("qwen35")).unwrap();
+            folder.join(name)
+        };
+        let split = put("głos-00001-of-00002.gguf");
+        put("głos-00002-of-00002.gguf");
+        let model = put("łoś.gguf");
+        if crate::engine::engine_path(&model).is_none() {
+            // The temporary folder's drive keeps no short names.
+            assert!(read_gguf_file(&model).unwrap_err().contains("short names"));
+            return;
+        }
+        let read = read_gguf_file(&model).unwrap();
+        assert_eq!(read.stem, "łoś");
+        assert_eq!(read.main.to_str().unwrap().is_ascii(), cfg!(windows));
+        assert_eq!(dunce::canonicalize(&read.main).unwrap(), dunce::canonicalize(&model).unwrap());
+        assert!(shown_checkpoint(read.main.to_string_lossy().into_owned()).ends_with("łoś.gguf"));
+        // llama.cpp finds a split model's parts by the first one's name.
+        assert_eq!(read_gguf_file(&split).is_err(), cfg!(windows));
+    }
+
+    #[test]
+    fn an_imported_file_gets_a_name_nothing_else_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let (here, there) = (dir.path().join("here.gguf"), dir.path().join("there.gguf"));
+        std::fs::write(&here, "").unwrap();
+        std::fs::write(&there, "").unwrap();
+        let entry = |id: &str, checkpoint: &str, user: bool| -> ModelEntry {
+            serde_json::from_value(serde_json::json!({ "id": id, "checkpoint": checkpoint, "user_registered": user })).unwrap()
+        };
+        let gone = dir.path().join("gone.gguf");
+        let known = [
+            entry("Qwen3.5-9B-GGUF", "unsloth/Qwen3.5-9B-GGUF:Q4", false),
+            entry("mine", here.to_str().unwrap(), true),
+            entry("moved", gone.to_str().unwrap(), true),
+        ];
+        let name = |stem: &str, main: &Path| import_name(stem, main, &known);
+        assert_eq!(name("gemma 4 (E4B)", &there), "gemma-4--E4B");
+        assert_eq!(name("Qwen3.5-9B-GGUF", &there), "Qwen3.5-9B-GGUF-2");
+        assert_eq!(name("mine", &there), "mine-2");
+        assert_eq!(name("renamed", &here), "mine", "imported again");
+        assert_eq!(name("moved", &there), "moved", "its old file is gone");
+        for stem in ["模型", "user.x", &"y".repeat(300)] {
+            assert!(hf_name_ok(&name(stem, &there)), "{}", name(stem, &there));
+        }
     }
 
     #[test]

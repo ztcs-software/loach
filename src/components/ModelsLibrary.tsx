@@ -8,7 +8,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { EmptyState, LoadingGrid, MetaChip, PAGE_GRID, Page, PageHeader, SectionHeading } from "@/components/ui/page";
+import {
+  EmptyState,
+  LoadingGrid,
+  MetaChip,
+  PAGE_GRID,
+  Page,
+  PageHeader,
+  PageToolbar,
+  SectionHeading,
+} from "@/components/ui/page";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AddModelDialog } from "@/components/AddModelDialog";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ConnTestResult } from "@/components/settings/ConnTest";
@@ -16,11 +26,20 @@ import { useChatStore } from "@/stores/chatStore";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import type { AdminProgress } from "@/stores/modelsStore";
-import { isLocalKind, rankedModels, useProvidersStore } from "@/stores/providersStore";
+import {
+  isLocalKind,
+  kindOf,
+  rankedModels,
+  sourceLabel,
+  sourceOf,
+  useProvidersStore,
+  type ModelSource,
+} from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { notifyOnFail } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import { formatTokens } from "@/lib/contextUsage";
+import { deleteModelPrompt } from "@/lib/deleteModelPrompt";
 import { isEmbeddingModel } from "@/lib/modelChoice";
 import { pullPercent } from "@/lib/usePullRuns";
 import { builtinDownloadRemove, builtinDownloads } from "@/lib/tauri";
@@ -34,6 +53,37 @@ import { PullProgress } from "./PullProgress";
  *  at three. */
 const CLOUD_TILES = 6;
 
+const TAB_KEY = "loach.models.tab";
+
+type ModelsTab = "all" | ModelSource;
+
+/** The tab the user last picked, else every provider's. */
+function readTab(): ModelsTab {
+  try {
+    const t = localStorage.getItem(TAB_KEY);
+    return t === "builtin" || t === "ollama" || t === "api" ? t : "all";
+  } catch {
+    return "all";
+  }
+}
+
+/** What a tab without models says. */
+const EMPTY: Record<ModelsTab, { title: string; description: string }> = {
+  all: {
+    title: "No models yet",
+    description: "Download one to run on this computer, or connect a cloud provider with your API key.",
+  },
+  builtin: {
+    title: "No built-in models yet",
+    description: "Download one, and Loach's own engine runs it on this computer.",
+  },
+  ollama: { title: "No Ollama models yet", description: "Models you download with Ollama appear here." },
+  api: {
+    title: "No API models yet",
+    description: "Connect OpenAI, Anthropic, Gemini or another provider with your API key.",
+  },
+};
+
 const TILE = "group relative flex h-full flex-col rounded-2xl border p-5 transition-colors";
 
 /** The downloads `useLeftoverDownloads` last saw running, kept while the page
@@ -42,10 +92,10 @@ let leftRunning: string[] = [];
 
 /**
  * The Models page: every model there is to chat with, as tiles, a group per
- * connection in connection order. A tile opens the model's settings
- * (`ModelSettingsView`). What's downloading comes first, a tile each, until
- * the model is there. "Add model" (`AddModelDialog`) is every way to get
- * another.
+ * connection in connection order, or one kind of provider's alone by the
+ * switch at the top. A tile opens the model's settings (`ModelSettingsView`).
+ * What's downloading comes first, a tile each, until the model is there. "Add
+ * model" (`AddModelDialog`) is every way to get another.
  */
 export function ModelsLibrary() {
   const loading = useModelsStore((s) => s.loading);
@@ -55,27 +105,43 @@ export function ModelsLibrary() {
   const failed = useModelsStore((s) => s.failed);
   const runs = useModelsStore((s) => s.runs);
   const connections = useProvidersStore((s) => s.connections);
-  const [adding, setAdding] = useState(false);
+  const [tab, setTabState] = useState<ModelsTab>(readTab);
+  // The dialog, while it's open: on `source`'s tab when it names one.
+  const [adding, setAdding] = useState<{ source?: ModelSource } | null>(null);
+  const setTab = (t: ModelsTab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      // Not remembered, then.
+    }
+  };
 
   // Lazy hydrate on first mount.
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
+  const inTab = (id: ProviderId) => tab === "all" || sourceOf(kindOf(id, connections)) === tab;
   // One that finished is the model's own tile by now.
-  const downloads = Object.entries(runs).filter(([, r]) => r.finished !== "ok");
+  const downloads = Object.entries(runs).filter(([, r]) => r.finished !== "ok" && inTab(r.provider));
   const downloadingInto = (id: ProviderId) => downloads.some(([, r]) => r.provider === id);
   const has = (id: ProviderId) => models.some((m) => m.provider === id);
   // A cloud connection with nothing to show (no key yet) has no group, nor
   // has a local one whose first model is on its way.
   const groups = connections.filter(
-    (c) => c.enabled && (has(c.id) || c.id in failed || (isLocalKind(c.kind) && !downloadingInto(c.id))),
+    (c) => c.enabled && inTab(c.id) && (has(c.id) || c.id in failed || (isLocalKind(c.kind) && !downloadingInto(c.id))),
   );
-  const nothing = models.length === 0 && Object.keys(failed).length === 0;
-  const add = () => setAdding(true);
+  const nothing = tab === "all" ? models.length === 0 && Object.keys(failed).length === 0 : groups.length === 0;
+  const add = (source?: ModelSource) => setAdding({ source });
+  const addHere = () => add(tab === "all" ? undefined : tab);
 
   return (
-    <Page after={<AddModelDialog open={adding} onOpenChange={setAdding} />}>
+    <Page
+      after={
+        <AddModelDialog open={adding !== null} source={adding?.source} onOpenChange={(open) => !open && setAdding(null)} />
+      }
+    >
       <PageHeader
         icon={Cpu}
         title="Models"
@@ -86,7 +152,7 @@ export function ModelsLibrary() {
               <RefreshCw className={cn(loading && "animate-spin")} />
               Refresh
             </Button>
-            <Button onClick={add}>
+            <Button onClick={addHere}>
               <Plus />
               Add model
             </Button>
@@ -94,28 +160,40 @@ export function ModelsLibrary() {
         }
       />
 
-      <div className="space-y-10">
-        <Downloads runs={downloads} builtin={connections.find((c) => c.enabled && c.kind === "builtin")} />
-        {!nothing ? (
-          groups.map((c) => <ModelGroup key={c.id} connection={c} onAdd={add} />)
-        ) : loading ? (
-          <LoadingGrid count={3} />
-        ) : (
-          downloads.length === 0 && (
-            <EmptyState
-              icon={<Cpu className="h-7 w-7 text-foreground/45" />}
-              title="No models yet"
-              description="Download one to run on this computer, or connect a cloud provider with your API key."
-              action={
-                <Button onClick={add}>
-                  <Plus />
-                  Add your first model
-                </Button>
-              }
-            />
-          )
-        )}
-      </div>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as ModelsTab)}>
+        <PageToolbar>
+          <TabsList>
+            <TabsTrigger value="all">All Providers</TabsTrigger>
+            <TabsTrigger value="builtin">Built-in</TabsTrigger>
+            <TabsTrigger value="ollama">Ollama</TabsTrigger>
+            <TabsTrigger value="api">API</TabsTrigger>
+          </TabsList>
+        </PageToolbar>
+        <TabsContent value={tab} className="mt-0 space-y-10">
+          <Downloads
+            runs={downloads}
+            builtin={connections.find((c) => c.enabled && c.kind === "builtin" && inTab(c.id))}
+          />
+          {!nothing ? (
+            groups.map((c) => <ModelGroup key={c.id} connection={c} onAdd={() => add(sourceOf(c.kind))} />)
+          ) : loading ? (
+            <LoadingGrid count={3} />
+          ) : (
+            downloads.length === 0 && (
+              <EmptyState
+                icon={<Cpu className="h-7 w-7 text-foreground/45" />}
+                {...EMPTY[tab]}
+                action={
+                  <Button onClick={addHere}>
+                    <Plus />
+                    Add your first model
+                  </Button>
+                }
+              />
+            )
+          )}
+        </TabsContent>
+      </Tabs>
     </Page>
   );
 }
@@ -192,6 +270,7 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
   const { confirm } = useConfirm();
   const setViewingModel = useModelsStore((s) => s.setViewingModel);
   const deleteModel = useModelsStore((s) => s.deleteModel);
+  const source = useProvidersStore((s) => sourceLabel(model.provider, s.connections));
   // An Ollama model's come with its details, once something has asked.
   const capabilities = useModelsStore((s) => s.modelCapabilities[model.id]) ?? model.capabilities;
   const context = useModelsStore((s) => s.modelContextMax[model.id]) ?? model.context_max;
@@ -207,13 +286,7 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
     void useChatStore.getState().newSession({ spaceId: null, provider: model.provider as ProviderId, model: model.id });
   };
   const remove = async () => {
-    const ok = await confirm({
-      title: `Delete “${model.id}”?`,
-      body: "This removes the model files from disk and cannot be undone. Its settings in Loach are kept, for if you download it again.",
-      confirmLabel: "Delete model",
-      destructive: true,
-    });
-    if (ok) void deleteModel(model.id, model.provider);
+    if (await confirm(deleteModelPrompt(model.id, model.checkpoint))) void deleteModel(model.id, model.provider);
   };
 
   return (
@@ -264,7 +337,10 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
         </DropdownMenu>
       </header>
 
-      {facts.length > 0 && <p className="mt-2 text-[13px] tabular-nums text-foreground/60">{facts.join(" · ")}</p>}
+      <p className="mt-2 text-[13px] tabular-nums text-foreground/60">
+        <span className="font-medium text-foreground/80">{source}</span>
+        {facts.map((f) => ` · ${f}`)}
+      </p>
 
       <div className="flex-1" />
 
@@ -327,6 +403,7 @@ function RunTile({ id, run }: { id: string; run: AdminProgress }) {
   return (
     <DownloadTile
       name={run.target}
+      provider={run.provider}
       status={
         run.finished === "error"
           ? (run.error ?? "Couldn't download it")
@@ -383,6 +460,7 @@ function LeftoverTile({ job, provider, onRemoved }: { job: BuiltinDownload; prov
   return (
     <DownloadTile
       name={job.model}
+      provider={provider}
       status={
         job.running
           ? "Downloading — started before this window reloaded"
@@ -425,6 +503,7 @@ function amountOf(d: { completed: number; total: number }): string {
 /** Drawn dashed, as a model that isn't there yet. */
 function DownloadTile({
   name,
+  provider,
   status,
   failed = false,
   amount,
@@ -433,6 +512,7 @@ function DownloadTile({
   action,
 }: {
   name: string;
+  provider: ProviderId;
   status: string;
   failed?: boolean;
   amount: string | null;
@@ -440,6 +520,7 @@ function DownloadTile({
   close: React.ReactNode;
   action: React.ReactNode;
 }) {
+  const source = useProvidersStore((s) => sourceLabel(provider, s.connections));
   return (
     <article className={cn(TILE, "border-dashed", failed ? "border-destructive/40 bg-destructive/[0.04]" : "border-foreground/15")}>
       <header className="flex items-start justify-between gap-3">
@@ -453,7 +534,7 @@ function DownloadTile({
         title={failed ? status : undefined}
         className={cn("mt-2 line-clamp-3 break-words text-[13px]", failed ? "text-destructive" : "text-foreground/60")}
       >
-        {status}
+        <span className="font-medium text-foreground/80">{source}</span> · {status}
       </p>
       <div className="flex-1" />
       {progress && <div className="mt-4">{progress}</div>}

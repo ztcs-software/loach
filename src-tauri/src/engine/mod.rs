@@ -89,6 +89,42 @@ impl Dirs {
     }
 }
 
+/// `path` as the engine can open it. On Windows Lemonade starts
+/// `llama-server` through an ANSI call, which garbles every letter outside
+/// ASCII in the program's path and in the model's, so the part of `path` up
+/// to the last such letter goes by its short (8.3) name. `None` where the
+/// drive keeps no short names (exFAT, or a drive formatted without them).
+#[cfg(windows)]
+pub fn engine_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let ascii = |s: &std::ffi::OsStr| s.to_str().is_some_and(str::is_ascii);
+    let parts: Vec<_> = path.components().collect();
+    let Some(last) = parts.iter().rposition(|c| !ascii(c.as_os_str())) else {
+        return Some(path.into());
+    };
+    let long: PathBuf = parts[..=last].iter().collect();
+    let wide: Vec<u16> = long.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0u16; 32_768];
+    // SAFETY: `wide` ends in a NUL and outlives the call, which writes no
+    // further than `short`'s length.
+    let len = unsafe {
+        windows::Win32::Storage::FileSystem::GetShortPathNameW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut short))
+    } as usize;
+    // A drive without short names gives the long one back.
+    let short = PathBuf::from(std::ffi::OsString::from_wide(short.get(..len)?));
+    if len > 0 && ascii(short.as_os_str()) {
+        return Some(parts[last + 1..].iter().fold(short, |path, part| path.join(part)));
+    }
+    // With Windows' UTF-8 option on, the call garbles nothing.
+    // SAFETY: takes nothing and only reads a setting.
+    (unsafe { windows::Win32::Globalization::GetACP() } == 65001).then(|| path.into())
+}
+
+#[cfg(not(windows))]
+pub fn engine_path(path: &Path) -> Option<PathBuf> {
+    Some(path.into())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum EngineState {
@@ -325,7 +361,10 @@ struct Running {
 }
 
 pub struct Engine {
+    /// As the engine can open them (`engine_path`).
     dirs: Dirs,
+    /// As the user knows them.
+    shown: Dirs,
     target: Option<&'static Target>,
     download: reqwest::Client,
     emit: Box<dyn Fn(&EngineStatus) + Send + Sync>,
@@ -388,16 +427,25 @@ impl Engine {
     /// The engine under `root` (`app_local_data_dir`). Nothing is created on
     /// disk and nothing starts until a command asks.
     pub fn new(root: PathBuf, emit: impl Fn(&EngineStatus) + Send + Sync + 'static) -> Result<Arc<Self>> {
-        let dirs = Dirs::new(root);
+        // The Windows account's name is in `root`.
+        let opens = engine_path(&root);
+        let unopenable = opens.is_none().then(|| {
+            format!(
+                "The built-in engine can't run from {}: the path has accented or non-Latin letters, and its drive keeps no short names for them. Connect a provider instead.",
+                root.display()
+            )
+        });
+        let dirs = Dirs::new(opens.unwrap_or_else(|| root.clone()));
         let target = manifest::current_target().and_then(|key| manifest().target(key));
         let current = Current::read(&dirs);
-        let state = match unsupported_reason(target) {
+        let state = match unsupported_reason(target).or(unopenable) {
             Some(reason) => EngineState::Unsupported { reason },
             None if current.is_some() => EngineState::Stopped,
             None => EngineState::NotInstalled,
         };
         Ok(Arc::new(Self {
             dirs,
+            shown: Dirs::new(root),
             target,
             download: install::download_client()?,
             emit: Box::new(emit),
@@ -417,7 +465,7 @@ impl Engine {
     }
 
     pub fn logs_dir(&self) -> PathBuf {
-        self.dirs.logs()
+        self.shown.logs()
     }
 
     pub fn status(&self) -> EngineStatus {
@@ -944,8 +992,8 @@ impl Engine {
             engine_bytes: target.engine.size,
             engine_repo: m.lemonade.repo.clone(),
             backends: backend_sizes(target),
-            folder: self.dirs.engine().display().to_string(),
-            models_folder: self.dirs.models().display().to_string(),
+            folder: self.shown.engine().display().to_string(),
+            models_folder: self.shown.models().display().to_string(),
         })
     }
 
@@ -1338,6 +1386,33 @@ mod tests {
         let mut names: Vec<&str> = sizes.iter().map(|b| b.backend.as_str()).collect();
         names.dedup();
         assert_eq!(names.len(), sizes.len());
+    }
+
+    /// The Windows account's name is in the engine's folder, and Lemonade
+    /// garbles its accented letters: the engine gets a short path, before the
+    /// folder is even there, and the user sees the real one.
+    #[test]
+    fn the_engine_opens_a_folder_with_accented_letters() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("Not there yet").join("engine");
+        assert_eq!(engine_path(&plain), Some(plain.clone()));
+
+        let account = dir.path().join("łukasz 日");
+        std::fs::create_dir(&account).unwrap();
+        let root = account.join("dev.loach.app");
+        let engine = Engine::new(root.clone(), |_| {}).unwrap();
+        let shown = engine.shown.engine();
+        assert_eq!(shown, root.join("engine"));
+        if engine_path(&root).is_none() {
+            // The temporary folder's drive keeps no short names.
+            assert!(matches!(engine.status().state, EngineState::Unsupported { .. }));
+            return;
+        }
+        let opened = engine.dirs.engine();
+        assert_eq!(opened.to_str().unwrap().is_ascii(), cfg!(windows), "{}", opened.display());
+        assert!(opened.ends_with("dev.loach.app/engine"));
+        std::fs::create_dir_all(&opened).unwrap();
+        assert!(shown.is_dir());
     }
     use EngineState as S;
 

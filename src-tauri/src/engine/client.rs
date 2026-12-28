@@ -4,6 +4,7 @@
 //! one launch only: the port and keys change with every start, restarts
 //! included, so callers ask the engine for it per request.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -113,8 +114,8 @@ pub struct ModelEntry {
     pub recipe: Option<String>,
     #[serde(default)]
     pub checkpoint: Option<String>,
-    /// Registered by a pull from Hugging Face (`user.<name>`), not one of
-    /// the catalog's.
+    /// Registered by a pull from Hugging Face or an imported file
+    /// (`user.<name>`), not one of the catalog's.
     #[serde(default)]
     pub user_registered: bool,
 }
@@ -475,6 +476,29 @@ impl Client {
         )
         .await
         .map(drop)
+    }
+
+    /// Register a GGUF file on this computer as `user.<model>`, to run from
+    /// where it is, in place of what that name stood for. Deleting it only
+    /// drops the registration.
+    pub async fn register_file(&self, model: &str, main: &Path, mmproj: Option<&Path>, embedding: bool) -> Result<()> {
+        let mut body = json!({
+            "model_name": format!("{USER_PREFIX}{model}"),
+            "recipe": "llamacpp",
+            "source": "local_path",
+            "checkpoints": { "main": main },
+            "labels": [],
+        });
+        if let Some(mmproj) = mmproj {
+            body["checkpoints"]["mmproj"] = json!(mmproj);
+            body["labels"] = json!(["vision"]);
+        }
+        if embedding {
+            body["labels"] = json!(["embeddings"]);
+        }
+        self.call(self.request(Method::POST, "/v1/models/register").json(&body).timeout(Duration::from_secs(30)))
+            .await
+            .map(drop)
     }
 
     /// Start downloading `model` as a job (`subscribe: false`), which

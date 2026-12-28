@@ -1196,9 +1196,8 @@ export const DEFAULT_SETTINGS: Settings = {
   writer_suggestions: false,
 };
 
-/** Coarse host capacity from the Rust `system_info` command. Read by
- *  onboarding so the Ollama catalog can size its recommendation against the
- *  machine. Kept in sync with `src-tauri/src/commands.rs::SystemInfo`. */
+/** Coarse host capacity from the Rust `system_info` command, which the
+ *  built-in engine's setup shows. Kept in sync with `src-tauri/src/commands.rs::SystemInfo`. */
 export interface SystemInfo {
   total_ram_bytes: number;
   available_ram_bytes: number;

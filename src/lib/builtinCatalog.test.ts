@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfDownloadName, hfModelName, parseHfRepo } from "./builtinCatalog";
-import { classifyFit, recommendVariant, type HostCapacity } from "./modelChoice";
+import { BUILTIN_CATALOG, hfDownloadName, hfModelName, isImportedFile, parseHfRepo } from "./builtinCatalog";
+import { deleteModelPrompt } from "./deleteModelPrompt";
+import { OLLAMA_CATALOG } from "./ollamaCatalog";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (...p: string[]) => readFileSync(path.join(root, ...p), "utf8");
@@ -18,47 +19,49 @@ const snapshotFile = `lemonade-${pinned}-server_models.json`;
 describe("the built-in catalog against the pinned engine's", () => {
   const catalog = JSON.parse(read("tests", "fixtures", snapshotFile)) as Record<
     string,
-    { recipe?: string; size?: number; labels?: string[] }
+    { recipe?: string; size?: number; labels?: string[]; checkpoint?: string; checkpoints?: Record<string, string> }
   >;
+  const repoOf = (e: (typeof catalog)[string]) => (e.checkpoint ?? e.checkpoints?.main ?? "").split(":")[0];
+  const models = BUILTIN_CATALOG.flatMap((f) => f.models);
 
-  it.each(BUILTIN_VARIANTS.map((v) => [v.tag, v] as const))("lists %s, a llama.cpp chat model", (tag, variant) => {
+  it.each(models.filter((m) => !m.hf).map((m) => [m.tag, m] as const))("lists %s, a llama.cpp chat model", (tag, model) => {
     const entry = catalog[tag];
     expect(entry, `${tag} isn't in Lemonade ${pinned}'s catalog`).toBeDefined();
     expect(entry.recipe).toBe("llamacpp");
     expect(entry.labels).toContain("chat");
     expect(entry.labels).not.toContain("embeddings");
     // Sizes as the catalog states them.
-    expect(variant.catalogGb).toBe(entry.size);
+    expect(model.sizeGb).toBe(entry.size);
+    expect(model.url).toBe(`https://huggingface.co/${repoOf(entry)}`);
   });
 
-  it("has each model once", () => {
-    const tags = BUILTIN_VARIANTS.map((v) => v.tag);
-    expect(new Set(tags).size).toBe(tags.length);
-    expect(BUILTIN_CATALOG.every((f) => f.variants.length > 0)).toBe(true);
+  // One the catalog has got since is downloaded by its name there.
+  it.each(models.filter((m) => m.hf).map((m) => [m.tag, m] as const))("takes %s from a repo the catalog doesn't have", (_, model) => {
+    const repo = model.url.replace("https://huggingface.co/", "");
+    expect(model.hf!.checkpoint).toMatch(new RegExp(`^${repo}:`));
+    expect(Object.keys(catalog).filter((k) => catalog[k].recipe === "llamacpp" && repoOf(catalog[k]) === repo)).toEqual([]);
   });
 });
 
-describe("fit on the reference machine", () => {
-  // The dev machine (32 GB RAM, RTX 4060 8 GB): see modelChoice.test.ts.
-  const host: HostCapacity = { totalRamBytes: 32 * 1024 ** 3, freeDiskBytes: 500 * 1024 ** 3, vramBytes: 7.77 * 1024 ** 3 };
-  const tier = (tag: string) => classifyFit(BUILTIN_VARIANTS.find((v) => v.tag === tag)!, host).tier;
+it.each([
+  ["built-in", BUILTIN_CATALOG],
+  ["Ollama", OLLAMA_CATALOG],
+])("the %s list has each model once, smallest first in its family", (_, families) => {
+  const tags = families.flatMap((f) => f.models.map((m) => m.tag));
+  expect(new Set(tags).size).toBe(tags.length);
+  for (const { family, models } of families) {
+    const sizes = models.map((m) => m.sizeGb);
+    expect(sizes, family).toEqual([...sizes].sort((a, b) => a - b));
+  }
+});
 
-  it("classifies the catalog sensibly", () => {
-    expect(tier("Qwen3.5-4B-MTP-GGUF")).toBe("comfortable");
-    expect(tier("Qwen3-0.6B-GGUF")).toBe("comfortable");
-    // Dense models past the card spill into RAM; small-active MoE are built to.
-    expect(tier("Qwen3.5-27B-GGUF")).toBe("offload");
-    expect(classifyFit(BUILTIN_VARIANTS.find((v) => v.tag === "Qwen3.5-35B-A3B-GGUF")!, host).moeSplit).toBe(true);
-    expect(tier("NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF")).not.toBe("heavy");
-  });
-
-  it("recommends the largest comfortable model, and the smallest on a small machine", () => {
-    const pick = recommendVariant(BUILTIN_VARIANTS, host);
-    expect(pick && classifyFit(pick, host).tier).toBe("comfortable");
-    expect(pick?.tag).toBe("Qwen3.5-4B-MTP-GGUF");
-    const tiny: HostCapacity = { totalRamBytes: 4 * 1024 ** 3, freeDiskBytes: null, vramBytes: null };
-    expect(recommendVariant(BUILTIN_VARIANTS, tiny)?.tag).toBe("Qwen3-0.6B-GGUF");
-  });
+it("only takes an imported file off the list", () => {
+  expect(isImportedFile("unsloth/Qwen3-8B-GGUF:Q4_K_M")).toBe(false);
+  expect(isImportedFile(undefined)).toBe(false);
+  for (const file of ["C:\\Models\\a.gguf", "\\\\nas\\models\\a.gguf", "/home/me/a.gguf"]) {
+    expect(deleteModelPrompt("a", file).body, file).toContain(`stays where it is: ${file}`);
+  }
+  expect(deleteModelPrompt("a", undefined).body).toContain("removes the model files");
 });
 
 describe("Hugging Face", () => {

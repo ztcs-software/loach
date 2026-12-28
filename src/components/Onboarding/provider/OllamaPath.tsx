@@ -1,7 +1,7 @@
 // Onboarding's Ollama path: find the running Ollama (or start it, or wait for
-// it to be installed), then pick an installed model or pull one sized for
-// this machine. Pulls run on while the user carries on through the wizard:
-// `PullStrip` follows them, and `ModelDownloadBanner` in the chat after.
+// it to be installed), then pick an installed model or pull a recommended
+// one. Pulls run on while the user carries on through the wizard: `PullStrip`
+// follows them, and `ModelDownloadBanner` in the chat after.
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, ExternalLink, Loader2, Play, RefreshCw, Server, XCircle } from "lucide-react";
@@ -9,91 +9,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fullOllamaTag, isEmbeddingModel } from "@/lib/modelChoice";
+import { OLLAMA_CATALOG } from "@/lib/ollamaCatalog";
 import { ollamaStart, openExternal, providerModels } from "@/lib/tauri";
-import { useHostCapacity } from "@/lib/useHostCapacity";
 import { useLivePulls } from "@/lib/usePullRuns";
 import { useModelsStore } from "@/stores/modelsStore";
 import { connectionOf, useOllamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { OLLAMA_ID, type ModelInfo } from "@/types";
-import { ModelCatalog, type CatalogFamily } from "./ModelRecommendation";
+import { ModelCatalog } from "./ModelCatalog";
 import { baseUrlProblem } from "@/components/settings/shared";
 import { OnboardingDefaultPicker, StatusPanel } from "./shared";
-
-// Recommended Ollama catalog. Sizes are rough disk-footprint estimates so
-// users can budget; exact bytes come back during the pull stream.
-//
-// Parameter sizes only: a family's quantization and format tags (q4_K_M, q8_0,
-// bf16, mlx, mxfp8, nvfp4, …) are deliberately left out. Several families ship
-// a single parameter size and a dozen quant variants of it, and listing those
-// would rebuild exactly the wall of near-identical options this step exists to
-// spare a newcomer — a one-variant family here is complete, not truncated.
-// The custom-tag field below covers anyone who wants a specific quant.
-const OLLAMA_CATALOG: CatalogFamily[] = [
-  {
-    family: "Gemma 4",
-    url: "https://ollama.com/library/gemma4",
-    variants: [
-      // The E-variants ("effective" parameters) are built for edge devices:
-      // their per-layer embeddings stay in system RAM, so the accelerator
-      // holds far less than the download suggests — E2B is 2.3B-effective
-      // out of 5.1B total, E4B 4.5B out of 8B. Judging them by download size
-      // declared a phone-class model too big for an 8 GB card. `residentGb`
-      // carries the commonly cited on-accelerator footprints (~2–3 GB and
-      // ~5 GB at this quantization); they're estimates — Ollama publishes no
-      // runtime memory numbers to pin them against.
-      { tag: "gemma4:e2b", label: "E2B", sizeGb: 7.2, residentGb: 2.5 },
-      { tag: "gemma4:e4b", label: "E4B", sizeGb: 7.6, residentGb: 5 },
-      { tag: "gemma4:12b", label: "12B", sizeGb: 7.6 },
-      { tag: "gemma4:26b", label: "26B (MoE)", sizeGb: 19, moe: true },
-      { tag: "gemma4:31b", label: "31B", sizeGb: 20 },
-    ],
-  },
-  {
-    family: "Qwen 3.5",
-    url: "https://ollama.com/library/qwen3.5",
-    variants: [
-      { tag: "qwen3.5:0.8b", label: "0.8B", sizeGb: 1 },
-      { tag: "qwen3.5:2b", label: "2B", sizeGb: 2.7 },
-      { tag: "qwen3.5:4b", label: "4B", sizeGb: 3.4 },
-      { tag: "qwen3.5:9b", label: "9B", sizeGb: 6.6 },
-      { tag: "qwen3.5:27b", label: "27B", sizeGb: 17 },
-      { tag: "qwen3.5:35b", label: "35B (MoE)", sizeGb: 24, moe: true },
-      { tag: "qwen3.5:122b", label: "122B (MoE)", sizeGb: 81, moe: true },
-    ],
-  },
-  {
-    family: "Qwen 3.6",
-    url: "https://ollama.com/library/qwen3.6",
-    variants: [
-      { tag: "qwen3.6:27b", label: "27B", sizeGb: 18 },
-      { tag: "qwen3.6:35b", label: "35B (MoE)", sizeGb: 23, moe: true },
-    ],
-  },
-  {
-    family: "Qwen 3.8",
-    url: "https://ollama.com/library/qwen3.8",
-    variants: [{ tag: "qwen3.8:27b", label: "27B", sizeGb: 18 }],
-  },
-  {
-    family: "Nemotron 3.5 Lightning",
-    url: "https://ollama.com/library/nemotron-3.5-lightning",
-    // NVIDIA's 30B MoE with 3B active per token, pitched at always-on agents
-    // on consumer hardware. All 30B of weights still have to be held (MoE
-    // cuts work per token, not residency), but with only 3B active the
-    // GPU/RAM split it lands in on most machines stays fast — which is
-    // exactly what the `moe` flag tells the classifier.
-    variants: [
-      { tag: "nemotron-3.5-lightning:30b", label: "30B (MoE)", sizeGb: 25, moe: true },
-    ],
-  },
-  {
-    family: "Muse Glimmer",
-    url: "https://ollama.com/library/muse-glimmer",
-    variants: [{ tag: "muse-glimmer:30b", label: "30B", sizeGb: 18 }],
-  },
-];
 
 type OllamaProbe =
   | { kind: "probing" }
@@ -117,7 +43,6 @@ export function OllamaPath({
   const setProviderDefault = useSettingsStore((s) => s.setProviderDefault);
   const pinnedModel = useSettingsStore((s) => s.default_model);
   const refreshModels = useModelsStore((s) => s.refresh);
-  const { host, gpuName } = useHostCapacity();
 
   const [probe, setProbe] = useState<OllamaProbe>({ kind: "probing" });
   const [editingUrl, setEditingUrl] = useState(false);
@@ -390,7 +315,7 @@ export function OllamaPath({
           exist we hide the catalog — the picker above is enough; if
           they want more they can pull from the Models page later. */}
       {probe.kind === "up" && probe.models.length === 0 && (
-        <ModelCatalog provider={OLLAMA_ID} families={OLLAMA_CATALOG} host={host} gpuName={gpuName} onPulled={onProvisioned} />
+        <ModelCatalog provider={OLLAMA_ID} families={OLLAMA_CATALOG} onPulled={onProvisioned} />
       )}
     </div>
   );

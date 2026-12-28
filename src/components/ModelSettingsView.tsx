@@ -14,6 +14,7 @@ import { isLocalKind, kindOf, useProvidersStore } from "@/stores/providersStore"
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
+import { deleteModelPrompt } from "@/lib/deleteModelPrompt";
 import { defaultNumCtx, parseModelParameters } from "@/lib/modelParams";
 import { hasField, paramsForKind, settingsKey, type ModelSettingsField } from "@/lib/modelSettings";
 import { modelDetails } from "@/lib/tauri";
@@ -174,13 +175,8 @@ export function ModelSettingsView() {
   };
 
   const handleDelete = async () => {
-    const ok = await confirm({
-      title: `Delete “${model}”?`,
-      body: "This removes the model files from disk and cannot be undone. Its settings here are kept, for if you download it again.",
-      confirmLabel: "Delete model",
-      destructive: true,
-    });
-    if (ok) await deleteModel(model, provider);
+    const listed = useModelsStore.getState().models.find((m) => m.provider === provider && m.id === model);
+    if (await confirm(deleteModelPrompt(model, listed?.checkpoint))) await deleteModel(model, provider);
   };
 
   const handleNewChat = async () => {

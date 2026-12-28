@@ -52,10 +52,10 @@ install, and no separate app to keep running.
   software blocking the engine, a port it couldn't open, a full disk, or a
   system that can't run it — with **Try again** and **Connect a provider
   instead**.
-- **Models** — onboarding and the Models page (§6) recommend models sized for
-  this computer (a curated list over Lemonade's own catalog), and any GGUF
-  model on Hugging Face can be added by its repository. Downloads can be
-  paused, resumed and cancelled. A model's big files come over several
+- **Models** — onboarding and the Models page (§6) list recommended models,
+  any GGUF model on Hugging Face can be added by its repository, and a GGUF
+  file already on this computer can be imported. Downloads can be paused,
+  resumed and cancelled. A model's big files come over several
   connections at once, up to 32 on a fast line and fewer on a slow one, as
   Hugging Face can hold a single connection to a small part of what your line
   takes.
@@ -1137,38 +1137,57 @@ The **Models** sidebar tab shows every model you can chat with, as tiles.
 
 ### 6.1 The Models page and Add model
 
-The page has one group per connection switched on, in the order
-**Settings → Providers** lists them, and the same tile for every model: its
-name, its size and context length where the provider says, and whether it can
-think, see images or hear audio.
+The switch at the top shows **All Providers**, or only **Built-in**,
+**Ollama** or **API** models, and the page remembers which. Below it is one
+group per connection switched on, in the order **Settings → Providers** lists
+them, and the same tile for every model: its name, where it comes from
+(**Built-in**, **Ollama**, or **API** with the connection's name, such as
+**API (OpenAI)**), its size and context length where the provider says, and
+whether it can think, see images or hear audio.
 
 - **New chat** starts a chat on it. An embedding model can't chat, so it says
   **For Library search** instead.
 - Click the tile for its **Model settings** (§6.2).
 - The **⋯** menu has both, and **Delete** for a model on this computer, which
-  removes its files for good.
+  removes its files for good. An imported GGUF file only leaves the list: the
+  file stays where it is.
 - A cloud connection shows its first 6 models, the provider's recommended
   ones on top and those that look like they can't chat last, with **Show all**
   for the rest.
 - A connection that can't list its models says why in its own group.
   **Refresh** re-lists every connection.
 
-**Add model** opens a dialog with a tab for each place models come from:
+**Add model** opens a dialog with the same switch, on the tab the page is on:
 
-- **Recommended** — a curated list over Lemonade's own catalog for the
-  built-in engine (§1.1), with the fit badges of §15.1 and the best one for
-  this machine first. Models that would run slowly or don't fit are behind
-  **Show more**. While the built-in engine isn't installed, this tab points
-  to its setup.
-- **Hugging Face** — paste a GGUF repository or its link, pick one of its
-  quantizations by size and fit, and the built-in engine downloads it as
-  `<repo>-<quantization>`, with the owner in front when you have another
-  owner's repository of that name. The engine reaches huggingface.co only
-  while a download you started runs.
-- **Ollama** — download any tag. Ollama keeps what it fetched, so
-  downloading the tag again resumes.
-- **Cloud** — the way to **Settings → Providers**, where a provider is
+- **Built-in** — the recommended models for the built-in engine (§1.1), each
+  with its download size and a link to its Hugging Face page. One the engine
+  can't run yet says so and has no **Download**. While the built-in engine
+  isn't installed, this tab points to its setup. Two more ways to add one:
+  - **Import from Hugging Face** — paste a GGUF repository or its link, pick
+    one of its quantizations by size, and the built-in engine downloads it as
+    `<repo>-<quantization>`, with the owner in front when you have another
+    owner's repository of that name. The engine reaches huggingface.co only
+    while a download you started runs.
+  - **Import GGUF** — pick a model file already on this computer. It runs from
+    where it is: nothing is copied, so moving or deleting the file breaks the
+    model until you import it again. For a split model, pick any of its parts.
+    A vision projector (`mmproj`) in the same folder is added with it, as long
+    as the folder holds no other model. On Windows a path with
+    accented or non-Latin letters goes to the engine by its short (8.3) name.
+    A drive without short names (exFAT, or one formatted without them) can't
+    do that, nor can a split model with such letters in its file names: Loach
+    says so instead of adding it.
+- **Ollama** — the same recommended models from Ollama's library, by the tag
+  each has there, and **Import from Ollama Library** for any other tag. Ollama
+  keeps what it fetched, so downloading a tag again resumes.
+- **API** — the way to **Settings → Providers**, where a provider is
   connected.
+
+The recommended families are Qwen 4, Qwen 3.8, Qwen 3.6, Qwen 3.5, Gemma 4,
+Mistral 5 Nano, Muse Glimmer 1.5, Ornith 1.5 and Nemotron 3.5, in builds of
+4 bits (or the library's only one) under 100 GB. The lists are
+`src/lib/builtinCatalog.ts` and `src/lib/ollamaCatalog.ts`; Loach doesn't
+judge which of them suit your computer.
 
 Starting a download closes the dialog. **Downloads**, at the top of the page,
 has a tile for each one with **Pause**, **Resume** and cancel (**✕**); once
@@ -2436,7 +2455,7 @@ still leaves the app in a consistent state.
    OpenAI-compatible server (the key is optional for local servers). The
    built-in path says what it will download, from where, how large and into
    which folders before anything downloads, installs the engine with its
-   progress shown, then offers models sized for this machine; every failure
+   progress shown, then lists recommended models; every failure
    offers **Connect a provider instead**. On a system that can't run the
    engine, its card says why. This is the only required step; the X / Esc
    on it, and on Welcome before it, routes through a "Skip setup?" confirm
@@ -2475,82 +2494,9 @@ it just isn't collected up front.
 ### 15.1 Choosing a model
 
 Once the built-in engine is installed, or when Ollama is running but has no
-models, the step reads the host's capacity
-(`system_info`) and leads with a single recommendation — the largest catalog
-entry (by its footprint on the GPU) that runs comfortably and fits on disk —
-or the smallest download when nothing runs comfortably or nothing fits the
-free disk space — instead of asking a newcomer to pick blind from seventeen
-tags.
-
-**It sizes against VRAM, not RAM, whenever a discrete GPU is present.** That is
-the number which decides whether a model is usable: Ollama loads what fits into
-VRAM and runs the remaining layers on the CPU, so an 18 GB model behind an 8 GB
-card technically "fits in RAM" and still generates at a crawl. Sizing on RAM
-alone both over-recommended on big-RAM/small-GPU machines and under-recommended
-on small-RAM/big-GPU ones. Detection lives in `src-tauri/src/gpu.rs`:
-
-- **Windows** — DXGI `DedicatedVideoMemory`, vendor-neutral across NVIDIA / AMD
-  / Intel, no external tooling.
-- **Linux** — `nvidia-smi` (on PATH, or WSL's own in `/usr/lib/wsl/lib`),
-  else the amdgpu sysfs node. Intel Arc is not covered and falls back to RAM.
-- **macOS** — deliberately none. Apple Silicon is unified memory, so system RAM
-  already *is* the GPU budget and a separate figure would double-count it.
-
-Adapters under 1 GB of dedicated memory — and any adapter that reports
-unified memory on Windows, or whose amdgpu metrics mark it as an APU on
-Linux — are ignored as integrated graphics, which carve out
-system RAM and are already covered by the RAM path. Every probe
-is best-effort: anything unreadable falls back to RAM, which stays correct for
-CPU-only and integrated setups.
-
-**A model's memory need is modeled, not equated with its download.** Each
-catalog variant is a `SizedVariant` (`src/lib/modelChoice.ts`) carrying up to
-three facts, because two architectures deliberately decouple the download from
-the memory that matters — in opposite directions:
-
-- `sizeGb`, the download. Billed to the disk check, and the bound for "runnable
-  at all": when a model overflows the GPU its weights are mmapped from system
-  RAM, so the download (not an inflated estimate) is what must fit there.
-- `residentGb`, set only where an architecture keeps part of itself off the
-  accelerator. Gemma's E-variants are the case: `gemma4:e2b` downloads 7.2 GB
-  but holds ~2.5 GB on the card (per-layer embeddings stay in system RAM), so
-  judging it by its download declared an edge-device model too big for the
-  8 GB cards it targets. The figures are estimates — Ollama publishes no
-  runtime memory numbers to validate them against.
-- `moe`, for mixture-of-experts models. Every expert must be held, so the
-  memory math is unchanged — but only a few billion parameters run per token,
-  which changes what overflowing VRAM *means*: a dense 31B spilling to RAM
-  crawls, while a 30B-A3B split across GPU and RAM is in the mode it was built
-  for and stays quick. The classifier reports that as `moeSplit` and the badge
-  reads "Runs well" instead of warning.
-
-Runtime overhead on top of the resident weights (KV cache, compute buffers) is
-a floor plus a small fraction, since it grows with layers and context rather
-than weight bytes. The flat ×1.2 it replaces charged a 25 GB MoE model 5 GB of
-phantom overhead — filing models that run well on a 32 GB / 8 GB-card machine
-under "won't fit" — while barely taxing tiny ones. There is also no separate
-VRAM reserve any more: the runner already keeps ~1 GB free when fitting layers
-to the card, and reserving on top of that pushed every verdict a tier down.
-
-Each variant carries a fit badge from the pure helpers in
-`src/lib/modelChoice.ts`. Labels are plain verdicts a first-time user can
-parse with no context — numbers and mechanics live in the tooltips:
-**Runs well** (comfortable — and MoE splits, whose tooltip explains why
-overflowing the GPU doesn't hurt them), **Runs OK** (fits with little
-headroom), **Runs slowly** (a dense model exceeding VRAM but fitting RAM),
-**Too big for this machine** (exceeds both; the ~N GB estimate lives in the
-tooltip), or **Not enough disk space**, which also disables its Pull button.
-Every evaluated row gets a badge — "good" is stated, not implied by absence —
-coloured green ("Runs well", with a tick) and amber / yellow / red ("Runs OK"
-/ "Runs slowly" / "Too big", each with an exclamation mark). The recommended
-pick carries no special row badge: the recommendation card above the list is
-its highlight, and the row shows the same honest verdict as any other. Rows within a family are ordered by resident
-footprint so the badge column reads monotonically. The card names the
-constraint it used — "Based on 8.0 GB VRAM · NVIDIA GeForce RTX 4060 · 412 GB
-free on disk" rather than a RAM figure — since telling a GPU owner about their
-RAM describes the
-wrong bottleneck. Outside the Tauri shell `system_info` returns null and the
-catalog renders unadorned.
+models, the step lists the recommended models of **Add model** (§6.1) by
+family, each with its download size and a link to its page. Ollama's list also
+has a box for any other tag.
 
 No provider path pins a default model silently. A download started here
 becomes the default; a built-in engine or Ollama that already has models
@@ -2879,9 +2825,9 @@ same database.
 System requirements depend on the local model you pick (Loach itself is
 small — a few hundred megabytes resident). For models on this computer, the
 built-in engine uses an NVIDIA GPU through CUDA, other GPUs through Vulkan
-(Metal on a Mac), or the CPU; onboarding and the
-Models page size their recommendations to the GPU's memory, else RAM.
-Ollama's own GPU requirements apply when running models there.
+(Metal on a Mac), or the CPU. A model runs best when it fits the GPU's
+memory; what doesn't fit runs from RAM, slower. Ollama's own GPU requirements
+apply when running models there.
 
 ---
 

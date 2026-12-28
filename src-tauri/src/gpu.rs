@@ -1,41 +1,32 @@
-//! Discrete-GPU detection for the onboarding model recommendation.
-//!
-//! Sizing a local model against system RAM is wrong for anyone with a discrete
-//! GPU: Ollama loads as many layers as fit into VRAM and runs the remainder on
-//! the CPU, so a model that "fits in RAM" but overflows an 8 GB card generates
-//! at a fraction of the speed. VRAM is the number that decides whether a model
-//! is pleasant to use, so we detect it where we can and let the caller size
-//! against the constraint that actually binds.
+//! Discrete-GPU detection for the built-in engine's setup, which names the
+//! GPU and its memory, and goes by it for the llama.cpp build it expects.
 //!
 //! Every path here is best-effort and returns `None` rather than failing: a
-//! machine we can't read just falls back to the RAM heuristic, which is what
-//! shipped before and is still correct for CPU-only and integrated setups.
+//! machine we can't read is shown by its RAM alone.
 //!
 //! Platform notes:
 //!   - **Windows** — DXGI. Vendor-neutral (NVIDIA / AMD / Intel alike) and
 //!     needs no external tooling.
 //!   - **Linux** — `nvidia-smi` when present (on PATH, or WSL's own copy),
 //!     else the amdgpu sysfs node.
-//!     Intel Arc is not covered; it reports as unknown and falls back to RAM.
+//!     Intel Arc is not covered; it reports as unknown.
 //!   - **macOS** — deliberately unimplemented. Apple Silicon is unified
 //!     memory, so system RAM already *is* the GPU's budget and reporting a
 //!     separate VRAM figure would double-count it.
 
-/// A discrete GPU worth sizing against.
+/// A discrete GPU.
 pub struct GpuInfo {
     /// Dedicated video memory in bytes. Integrated adapters never reach this
     /// struct — whether they report zero or a multi-gigabyte UMA carve-out,
-    /// that memory is system RAM, which the RAM path already covers, so they
-    /// are reported as absent rather than as a small GPU.
+    /// that memory is system RAM, so they are reported as absent rather than
+    /// as a small GPU.
     pub vram_bytes: u64,
     /// Adapter name for display, e.g. "NVIDIA GeForce RTX 4060".
     pub name: String,
 }
 
 /// Smallest dedicated VRAM we'll treat as a real discrete GPU. Below this the
-/// adapter is almost certainly integrated (or a virtual display adapter), and
-/// sizing against it would recommend absurdly small models to someone whose
-/// real budget is system RAM.
+/// adapter is almost certainly integrated (or a virtual display adapter).
 const MIN_DISCRETE_VRAM_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Probe for the most capable discrete GPU, or `None` when there isn't one we
@@ -140,7 +131,7 @@ fn detect_impl() -> Option<GpuInfo> {
 /// How long to wait for `nvidia-smi`. A wedged NVIDIA driver (a GPU that fell
 /// off the bus, a broken WSL passthrough) leaves the tool hung indefinitely,
 /// and `Command::output()` would wait with it — taking the whole `system_info`
-/// call, and with it onboarding's model recommendation, down with it.
+/// call down with it.
 #[cfg(target_os = "linux")]
 const NVIDIA_SMI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 

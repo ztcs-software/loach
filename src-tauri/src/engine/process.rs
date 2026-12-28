@@ -224,6 +224,13 @@ pub fn spawn(dirs: &Dirs, lemond: &Path, port: u16, keys: &Keys) -> Result<Spawn
         // CREATE_NO_WINDOW: a console child of a GUI app otherwise opens a
         // terminal window.
         cmd.creation_flags(0x0800_0000);
+        // The account's folders, whose accented letters `lemond` garbles for
+        // `llama-server`, and fails on when it downloads llama.cpp to TEMP.
+        for name in ["TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE"] {
+            if let Some(path) = std::env::var_os(name).and_then(|v| super::engine_path(Path::new(&v))) {
+                cmd.env(name, path);
+            }
+        }
     }
     #[cfg(unix)]
     {

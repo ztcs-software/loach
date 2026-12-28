@@ -1,5 +1,5 @@
-//! A downloaded model's chat template, read from its GGUF file: whether it
-//! takes a Thinking switch. Lemonade's `reasoning` label misses models that
+//! A model's metadata, read from its GGUF file: its architecture, and its
+//! chat template, which says whether it takes a Thinking switch. Lemonade's `reasoning` label misses models that
 //! think (Gemma 4, Qwen 3.5 and 3.6 in its catalog) and every Hugging Face
 //! download, while llama.cpp lets any model think whose template takes
 //! `enable_thinking` — and turns it on unless told otherwise.
@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 /// The GGUF metadata key holding the chat template.
 const TEMPLATE_KEY: &[u8] = b"tokenizer.chat_template";
-/// Longer keys or templates than these mean the file isn't what it says.
+/// Longer keys or values than these mean the file isn't what it says.
 const MAX_KEY: u64 = 64 * 1024;
-const MAX_TEMPLATE: u64 = 4 * 1024 * 1024;
+const MAX_VALUE: u64 = 4 * 1024 * 1024;
 
 /// Whether the model whose main checkpoint is `checkpoint` takes
 /// `enable_thinking`. False when its file isn't found or has no template.
@@ -26,8 +26,11 @@ pub fn takes_thinking(models_dir: &Path, checkpoint: &str) -> bool {
 /// name or a quantization) in `models_dir`, which `lemond` lays out like a
 /// Hugging Face cache: `models--owner--repo/snapshots/<revision>/…`. A
 /// sharded model's first shard, which holds the metadata; never the vision
-/// projector.
+/// projector. An imported file's checkpoint is its path.
 pub fn model_file(models_dir: &Path, checkpoint: &str) -> Option<PathBuf> {
+    if Path::new(checkpoint).is_absolute() {
+        return Some(checkpoint.into());
+    }
     let (repo, variant) = checkpoint.split_once(':').unwrap_or((checkpoint, ""));
     let (owner, name) = repo.split_once('/')?;
     if owner.is_empty() || name.is_empty() || name.contains('/') || repo.contains('\\') || repo.contains("..") {
@@ -58,7 +61,7 @@ pub fn model_file(models_dir: &Path, checkpoint: &str) -> Option<PathBuf> {
 }
 
 /// Every `.gguf` file in `dir`, and in its folders `depth` levels down.
-fn gguf_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+pub fn gguf_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -76,10 +79,17 @@ fn gguf_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 /// The chat template in the GGUF file at `path`, read from its metadata
 /// alone (the tensors after it are never reached).
 pub fn chat_template(path: &Path) -> Option<String> {
-    read_chat_template(&mut BufReader::new(File::open(path).ok()?)).ok().flatten()
+    read_string(&mut BufReader::new(File::open(path).ok()?), TEMPLATE_KEY).ok().flatten()
 }
 
-fn read_chat_template(r: &mut impl BufRead) -> io::Result<Option<String>> {
+/// The architecture the GGUF file at `path` names (`qwen35`, `gemma4`;
+/// `clip` for a vision projector). None when it isn't a GGUF model.
+pub fn architecture(path: &Path) -> Option<String> {
+    read_string(&mut BufReader::new(File::open(path).ok()?), b"general.architecture").ok().flatten()
+}
+
+/// The metadata's string `wanted`, if it has one.
+fn read_string(r: &mut impl BufRead, wanted: &[u8]) -> io::Result<Option<String>> {
     let mut magic = [0u8; 4];
     r.read_exact(&mut magic)?;
     // Version 1 counted in 32 bits; a big-endian file reads as a huge one.
@@ -91,8 +101,8 @@ fn read_chat_template(r: &mut impl BufRead) -> io::Result<Option<String>> {
     for _ in 0..pairs {
         let key = read_bytes(r, MAX_KEY)?;
         let kind = read_u32(r)?;
-        if key == TEMPLATE_KEY && kind == STRING {
-            return Ok(Some(String::from_utf8_lossy(&read_bytes(r, MAX_TEMPLATE)?).into_owned()));
+        if key == wanted && kind == STRING {
+            return Ok(Some(String::from_utf8_lossy(&read_bytes(r, MAX_VALUE)?).into_owned()));
         }
         skip_value(r, kind)?;
     }
@@ -225,16 +235,17 @@ mod tests {
     #[test]
     fn the_template_is_read_past_the_metadata_before_it() {
         let t = "{%- set enable_thinking = enable_thinking | default(false) -%}";
-        assert_eq!(read_chat_template(&mut gguf(Some(t)).as_slice()).unwrap().as_deref(), Some(t));
-        assert_eq!(read_chat_template(&mut gguf(None).as_slice()).unwrap(), None);
+        let read = |bytes: &[u8]| read_string(&mut &*bytes, TEMPLATE_KEY);
+        assert_eq!(read(&gguf(Some(t))).unwrap().as_deref(), Some(t));
+        assert_eq!(read(&gguf(None)).unwrap(), None);
         // Not GGUF, or a version this doesn't read: no template, no error.
-        assert_eq!(read_chat_template(&mut &b"GGML\x03\0\0\0"[..]).unwrap(), None);
+        assert_eq!(read(b"GGML\x03\0\0\0").unwrap(), None);
         let mut v1 = gguf(Some(t));
         v1[4] = 1;
-        assert_eq!(read_chat_template(&mut v1.as_slice()).unwrap(), None);
+        assert_eq!(read(&v1).unwrap(), None);
         // A cut-off file is an error, not a template.
         let whole = gguf(Some(t));
-        assert!(read_chat_template(&mut &whole[..whole.len() - 30]).is_err());
+        assert!(read(&whole[..whole.len() - 30]).is_err());
     }
 
     #[test]
@@ -259,5 +270,10 @@ mod tests {
         assert!(takes_thinking(dir.path(), "unsloth/Qwen3-0.6B-GGUF:Q4_0"));
         std::fs::write(snap.join("Qwen3-0.6B-Q4_0.gguf"), gguf(Some("{{ bos_token }}{% for m in messages %}…"))).unwrap();
         assert!(!takes_thinking(dir.path(), "unsloth/Qwen3-0.6B-GGUF:Q4_0"));
+
+        // An imported file, wherever it is.
+        let file = dir.path().join("mine.gguf");
+        std::fs::write(&file, gguf(Some("{% if enable_thinking %}<think>{% endif %}"))).unwrap();
+        assert!(takes_thinking(&dir.path().join("models"), file.to_str().unwrap()));
     }
 }

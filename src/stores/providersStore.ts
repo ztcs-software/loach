@@ -151,6 +151,21 @@ export function labelOf(id: ProviderId | null | undefined, connections?: Provide
   return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === BUILTIN_ID ? "Built-in" : id === ANTHROPIC_ID ? "Anthropic" : id);
 }
 
+/** Where models come from, as the Models page and its "Add model" group the
+ *  connections. */
+export type ModelSource = "builtin" | "ollama" | "api";
+
+export function sourceOf(kind: ProviderKind): ModelSource {
+  return kind === "builtin" || kind === "ollama" ? kind : "api";
+}
+
+/** Where a model of connection `id` comes from: "Built-in", "Ollama", or an
+ *  API by its connection's name, "API (OpenAI)". */
+export function sourceLabel(id: ProviderId, connections?: ProviderConnection[]): string {
+  const source = sourceOf(kindOf(id, connections));
+  return source === "builtin" ? "Built-in" : source === "ollama" ? "Ollama" : `API (${labelOf(id, connections)})`;
+}
+
 /** The model a chat on connection `id` starts on when nothing else names
  *  one: its preset's first recommendation the connection lists (Anthropic's
  *  current Opus, for Anthropic), else its first plausible chat model

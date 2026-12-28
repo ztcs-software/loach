@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { systemInfo } from "@/lib/tauri";
-import type { HostCapacity } from "@/lib/modelChoice";
+
+/** What the built-in engine's setup says of this computer. */
+export interface HostCapacity {
+  totalRamBytes: number;
+  freeDiskBytes: number | null;
+  /** Dedicated VRAM of a discrete GPU, or null when there is none (CPU-only,
+   *  integrated graphics, or Apple's unified memory). */
+  vramBytes: number | null;
+}
 
 /** Read the host's RAM / VRAM / free disk once per mount. Null while in flight,
- *  and stays null outside the Tauri shell or if the probe fails — every
- *  consumer treats that as "no fit hints", never as "zero RAM". `gpuName` is
- *  display-only, so it rides alongside rather than inside `HostCapacity`
- *  (which the pure sizing helpers own). */
+ *  and stays null outside the Tauri shell or if the probe fails. */
 export function useHostCapacity(): { host: HostCapacity | null; gpuName: string | null } {
   const [host, setHost] = useState<HostCapacity | null>(null);
   const [gpuName, setGpuName] = useState<string | null>(null);
@@ -23,7 +28,7 @@ export function useHostCapacity(): { host: HostCapacity | null; gpuName: string 
         setGpuName(info.gpu_name);
       })
       .catch(() => {
-        /* No hardware hints — the catalog still works unaided. */
+        /* The setup leaves the line out. */
       });
     return () => {
       cancelled = true;

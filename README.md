@@ -28,7 +28,7 @@ Loach is a desktop app for working with language models. It runs local models wi
 
 With a local model such as Qwen, Gemma, DeepSeek, GPT-OSS or Mistral, your chats stay on your computer. Loach has no telemetry and no account to create, works offline, and is free, with no subscription or usage limits.
 
-On first launch Loach offers to set up its built-in engine and a model sized for your hardware - nothing else to install - so you can start chatting right away. When you need more, there are project Spaces, a Library for your documents, memory and tools. With Agents and Skills you can save a setup for a kind of work - its instructions, model and tools - and install skills in the open [Agent Skills](https://agentskills.io) format, which the model loads when a task calls for one.
+On first launch Loach offers to set up its built-in engine and download a model - nothing else to install - so you can start chatting right away. When you need more, there are project Spaces, a Library for your documents, memory and tools. With Agents and Skills you can save a setup for a kind of work - its instructions, model and tools - and install skills in the open [Agent Skills](https://agentskills.io) format, which the model loads when a task calls for one.
 
 ![Loach UI: new chats explain a concept, call the calculate tool, write TypeScript, summarize an attached PDF, and run a Researcher agent that follows a plan and hands fact-checking to a sub-agent](docs/images/loach-demo.webp)
 
@@ -72,7 +72,7 @@ Each stable release comes with pre-built packages: `.exe` for Windows, `.deb`, `
 **👉 Download a pre-built package from the [latest stable release](https://github.com/ztcs-software/loach/releases/latest)**
 
 > [!NOTE]
-> For local models you don't need anything else: onboarding offers to install Loach's built-in engine and a model sized against your GPU's memory (or system RAM when there's no discrete GPU). Prefer [Ollama](https://ollama.com)? Pick it there instead - see [Getting started](#-getting-started).
+> For local models you don't need anything else: onboarding offers to install Loach's built-in engine and download one of its recommended models. Prefer [Ollama](https://ollama.com)? Pick it there instead - see [Getting started](#-getting-started).
 
 ### Install on Windows
 
@@ -166,7 +166,7 @@ Pick **Built-in engine** in onboarding, or press **Install** on its card in **Se
 
 - the engine, [Lemonade](https://github.com/lemonade-sdk/lemonade) (about 11 MB), from GitHub;
 - the [llama.cpp](https://github.com/ggml-org/llama.cpp) build for your computer, from GitHub: CUDA for an NVIDIA GPU (about 500-640 MB), Vulkan for other GPUs (about 40 MB), Metal on a Mac, or the CPU build (about 26 MB);
-- a model you choose, from Hugging Face, sized for your hardware.
+- a model you choose, from Hugging Face.
 
 Every download is checked against a checksum, and everything goes into Loach's local app-data folder. The engine runs only on your computer and stays offline except while a download you started runs.
 

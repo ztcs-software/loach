@@ -45,6 +45,7 @@ import {
   kindOf,
   labelOf,
   ollamaBaseUrl,
+  sourceLabel,
   suggestedModelFor,
   useProvidersStore,
 } from "./providersStore";
@@ -196,6 +197,18 @@ describe("which connections the model listing asks", () => {
     expect(isListable(anthropic(), { anthropic: true })).toBe(true);
     expect(isListable(anthropic({ options_json: '{"machine_auth":true}' }), {})).toBe(true);
     expect(isListable(anthropic({ enabled: false }), { anthropic: true })).toBe(false);
+  });
+});
+
+describe("sourceLabel", () => {
+  it("names the local providers, and an API by its connection", () => {
+    const conns = [
+      conn("ollama", { name: "Ollama" }),
+      conn("openai", { name: "OpenAI" }),
+      conn("anthropic", { kind: "anthropic", name: "Anthropic" }),
+      conn("builtin", { kind: "builtin", name: "Built-in engine" }),
+    ];
+    expect(conns.map((c) => sourceLabel(c.id, conns))).toEqual(["Ollama", "API (OpenAI)", "API (Anthropic)", "Built-in"]);
   });
 });
 

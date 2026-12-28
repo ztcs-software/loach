@@ -1,6 +1,6 @@
 // Onboarding's built-in path: install the engine (what it downloads, from
 // where and how large is said first; nothing downloads before Install), then
-// download a model sized for this machine. Continue unlocks as soon as a
+// download a recommended model. Continue unlocks as soon as a
 // download runs: it carries on through the rest of the wizard.
 
 import { useEffect, useMemo, useRef } from "react";
@@ -8,13 +8,12 @@ import { EngineSetup } from "@/components/EngineSetup";
 import { BUILTIN_CATALOG } from "@/lib/builtinCatalog";
 import { engineUsable } from "@/lib/engineSetup";
 import { isEmbeddingModel } from "@/lib/modelChoice";
-import { useHostCapacity } from "@/lib/useHostCapacity";
 import { useLivePulls } from "@/lib/usePullRuns";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { BUILTIN_ID, type ModelInfo } from "@/types";
-import { ModelCatalog } from "./ModelRecommendation";
+import { ModelCatalog } from "./ModelCatalog";
 import { OnboardingDefaultPicker } from "./shared";
 
 /** The engine's models a chat can run on. */
@@ -36,7 +35,6 @@ export function BuiltinPath({
   const installed = useMemo(() => chatModels(models), [models]);
   const pinnedModel = useSettingsStore((s) => s.default_model);
   const setProviderDefault = useSettingsStore((s) => s.setProviderDefault);
-  const { host, gpuName } = useHostCapacity();
   const livePulls = useLivePulls().filter((p) => p.run.provider === BUILTIN_ID).length;
 
   // Models already there (an engine kept from before): the first becomes the
@@ -84,7 +82,7 @@ export function BuiltinPath({
         />
       )}
       {usable && installed.length === 0 && (
-        <ModelCatalog provider={BUILTIN_ID} families={BUILTIN_CATALOG} host={host} gpuName={gpuName} onPulled={onProvisioned} />
+        <ModelCatalog provider={BUILTIN_ID} families={BUILTIN_CATALOG} onPulled={onProvisioned} />
       )}
     </div>
   );
