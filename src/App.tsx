@@ -544,11 +544,11 @@ export default function App() {
 
   // The chat is what the card shows (the last branch of its ternary). A new
   // one still waiting for its first message animates the background; any
-  // other chat (one loading counts, so switching chats doesn't flicker)
-  // settles it, dark at the top and warm at the bottom.
+  // other chat (one loading counts, so switching chats doesn't flicker) and
+  // every other page settles it, dark at the top and warm at the bottom.
   const chatView = !showLock && !probing && !viewingSpaceId && !viewingModel && sidebarTab === "chats";
   const newChatOpen = chatView && !!session && transcriptLoaded && !hasMessages;
-  const chatSettled = chatView && !newChatOpen;
+  const settled = !showLock && !probing && !newChatOpen;
 
   return (
     <>
@@ -572,7 +572,7 @@ export default function App() {
           backgroundStyle === "gradient" ? "app-mesh" : "app-solid",
         )}
         data-live={newChatOpen || undefined}
-        data-settled={chatSettled || undefined}
+        data-settled={settled || undefined}
         aria-hidden
       >
         {backgroundStyle === "gradient" && (
@@ -618,8 +618,16 @@ export default function App() {
           {/* Two layers: the title bar, sidebar and Parameters panel sit on
               the app background, and whatever this slot shows is one card in
               front of it — no dividing lines between them. On dark Aurora
-              the background around the card is darkened (`.shell-dim`). */}
-          <div ref={cardRef} className="surface-card shell-dim relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl">
+              the background around the card is darkened (`.shell-dim`). A
+              page other than the chat veils what shows through the card
+              (`.surface-page`). */}
+          <div
+            ref={cardRef}
+            className={cn(
+              "surface-card shell-dim relative mb-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-xl",
+              !chatView && "surface-page",
+            )}
+          >
           {/* Every boundary in this slot is keyed by what it shows. They all
               sit at the same position, so unkeyed React kept one instance
               across them and a crash's fallback stayed up on the next page,
@@ -930,9 +938,8 @@ function ChatLoadError({ message }: { message: string }) {
 
 function HeroComposer() {
   const insertDraft = useUIStore((s) => s.insertComposerDraft);
-  const bgStyle = useSettingsStore((s) => s.background_style);
   // No model to send to (setup skipped, nothing installed): say so and where
-  // to get one — "Ask anything" over a Send that did nothing was a dead end.
+  // to get one — a greeting over a Send that did nothing was a dead end.
   const noModel = useChatStore((s) => !s.sessions.find((x) => x.id === s.activeSessionId)?.model);
   // A chat with an agent that offers starter prompts shows those instead of
   // the general suggestions.
@@ -981,17 +988,10 @@ function HeroComposer() {
     <div className="flex flex-1 items-center justify-center px-6">
       <div className="w-full max-w-3xl -mt-10">
         <div className="mb-8 text-center">
-          <h1
-            className={cn(
-              "pb-1 text-4xl font-medium tracking-tight sm:text-5xl",
-              bgStyle === "gradient"
-                ? "bg-gradient-to-br from-foreground via-foreground/90 to-orange-500 bg-clip-text text-transparent"
-                : "text-foreground",
-            )}
-          >
+          <h1 className="text-4xl font-medium tracking-tight text-foreground sm:text-5xl">
             {headingText}
           </h1>
-          {noModel ? (
+          {noModel && (
             <div className="mt-3 flex flex-col items-center gap-3">
               <p className="text-sm text-foreground/65">
                 No model yet — pick one above, download one, or connect a provider.
@@ -1019,10 +1019,6 @@ function HeroComposer() {
                 </Button>
               </div>
             </div>
-          ) : (
-            <p className="mt-3 text-sm text-foreground/55">
-              Ask anything. Loach runs your local models privately and securely.
-            </p>
           )}
         </div>
         <ChatInput centered />
