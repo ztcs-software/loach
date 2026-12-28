@@ -6,7 +6,10 @@ import type { AdminProgress } from "@/stores/modelsStore";
  *  known, a pulse before that. One for every surface that shows a pull — the
  *  Models page's run chips and the wizard drew theirs as bare divs, which a
  *  screen reader said nothing about. */
-export function PullProgress({ run, className }: { run: AdminProgress; className?: string }) {
+export function PullProgress({ run, className }: {
+  run: Pick<AdminProgress, "target" | "total" | "completed">;
+  className?: string;
+}) {
   const pct = pullPercent(run);
   return (
     <div

@@ -1132,45 +1132,49 @@ travels with exports.
 
 ## 6. Models
 
-The **Models** sidebar tab has two tabs: **Your models**, every model you
-can chat with, and **Add models**, every way to get another. It opens on
-**Add models** while there are none.
+The **Models** sidebar tab shows every model you can chat with, as tiles.
+**Add model** is every way to get another.
 
-### 6.1 Your models and Add models
+### 6.1 The Models page and Add model
 
-**Your models** has one group per connection switched on, in the order
-**Settings → Providers** lists them, and the same row for every model:
+The page has one group per connection switched on, in the order
+**Settings → Providers** lists them, and the same tile for every model: its
+name, its size and context length where the provider says, and whether it can
+think, see images or hear audio.
 
 - **New chat** starts a chat on it. An embedding model can't chat, so it says
   **For Library search** instead.
-- Click the row for its **Model settings** (§6.2).
-- **Delete**, on a model on this computer, removes its files for good.
-- **Search by name** looks through all of them. A cloud connection shows its
-  first 8 models, the provider's recommended ones on top and those that look
-  like they can't chat last, with **Show all** for the rest.
+- Click the tile for its **Model settings** (§6.2).
+- The **⋯** menu has both, and **Delete** for a model on this computer, which
+  removes its files for good.
+- A cloud connection shows its first 6 models, the provider's recommended
+  ones on top and those that look like they can't chat last, with **Show all**
+  for the rest.
 - A connection that can't list its models says why in its own group.
   **Refresh** re-lists every connection.
 
-**Add models**:
+**Add model** opens a dialog with a tab for each place models come from:
 
-- **Recommended for this machine** — a curated list over Lemonade's own
-  catalog for the built-in engine (§1.1), with the fit badges of §15.1 and
-  the best one first. Models that would run slowly or don't fit are behind
-  **Show more**.
-- **From Hugging Face** — paste a GGUF repository or its link, pick one of
-  its quantizations by size and fit, and the built-in engine downloads it as
+- **Recommended** — a curated list over Lemonade's own catalog for the
+  built-in engine (§1.1), with the fit badges of §15.1 and the best one for
+  this machine first. Models that would run slowly or don't fit are behind
+  **Show more**. While the built-in engine isn't installed, this tab points
+  to its setup.
+- **Hugging Face** — paste a GGUF repository or its link, pick one of its
+  quantizations by size and fit, and the built-in engine downloads it as
   `<repo>-<quantization>`, with the owner in front when you have another
   owner's repository of that name. The engine reaches huggingface.co only
   while a download you started runs.
-- **From Ollama** — download any tag. Ollama keeps what it fetched, so
+- **Ollama** — download any tag. Ollama keeps what it fetched, so
   downloading the tag again resumes.
-- **Cloud models** — the way to **Settings → Providers**, where a provider is
-  connected. While the built-in engine isn't installed, a card points to its
-  setup there too.
+- **Cloud** — the way to **Settings → Providers**, where a provider is
+  connected.
 
-A download shows on both tabs, with **Pause**, **Resume** and **Cancel**. One
-that was paused or interrupted earlier has **Resume** and **Remove** (which
-deletes its partial files, never an installed model).
+Starting a download closes the dialog. **Downloads**, at the top of the page,
+has a tile for each one with **Pause**, **Resume** and cancel (**✕**); once
+it's done, the model's own tile takes its place. One that was paused or
+interrupted earlier has **Resume** and remove (the bin, which deletes its
+partial files, never an installed model).
 
 One engine quirk: while a second quantization of the same Hugging Face
 repository downloads (or sits paused or cancelled), the engine reports that

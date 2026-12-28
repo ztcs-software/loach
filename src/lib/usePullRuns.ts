@@ -136,7 +136,7 @@ export function getFailedPullFor(
 
 /** Completion percentage, or null while the daemon is still working out how
  *  much there is to fetch (both fields sit at 0 during manifest resolution). */
-export function pullPercent(run: AdminProgress): number | null {
+export function pullPercent(run: Pick<AdminProgress, "total" | "completed">): number | null {
   if (run.total <= 0) return null;
   return Math.min(100, Math.round((run.completed / run.total) * 100));
 }

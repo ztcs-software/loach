@@ -187,9 +187,9 @@ no Secret Service running.
 **Problem.** The built-in engine or Ollama is running but its list is empty.
 
 **Solution.** You haven't downloaded any models yet. In the **Models** tab,
-open **Add models** and download one from **Recommended for this machine**
-(built-in engine), or type a tag under **From Ollama** (for example
-`llama3.1:8b`), and wait for the download to finish. The list refreshes automatically.
+click **Add model** and download one from **Recommended** (built-in engine),
+or type a tag under **Ollama** (for example `llama3.1:8b`), and wait for the
+download to finish. The list refreshes automatically.
 
 ---
 
@@ -1195,7 +1195,7 @@ a new Modelfile-based model, use `ollama create` in a terminal.
 
 ### A model download is stuck
 
-**Problem.** The progress chip is hanging at the same percentage.
+**Problem.** Its tile on the Models page is hanging at the same percentage.
 
 **Solution.**
 
@@ -1217,8 +1217,8 @@ a new Modelfile-based model, use `ollama create` in a terminal.
 the lists while you download another quantization of the same repository.
 
 **Solution.** The engine counts that repository as incomplete while the
-second download runs or sits paused. Finish the download, or remove it
-(**Remove** on its row), and the model is back.
+second download runs or sits paused. Finish the download, or remove it (the
+bin on its tile), and the model is back.
 
 ### Can't delete a model
 

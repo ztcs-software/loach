@@ -1,26 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Ban,
-  CircleAlert,
-  Cpu,
-  Download,
-  Loader2,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Search,
-  Sliders,
-  Sparkles,
-  SquarePen,
-  Trash2,
-} from "lucide-react";
+import { Cpu, MoreHorizontal, Pause, Play, Plus, RefreshCw, Sliders, SquarePen, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { EmptyState, Page, PageHeader, PageToolbar, SectionHeading } from "@/components/ui/page";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { EmptyState, LoadingGrid, MetaChip, PAGE_GRID, Page, PageHeader, SectionHeading } from "@/components/ui/page";
+import { AddModelDialog } from "@/components/AddModelDialog";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { FitBadge } from "@/components/FitBadge";
 import { ConnTestResult } from "@/components/settings/ConnTest";
 import { useChatStore } from "@/stores/chatStore";
 import { useEngineStore } from "@/stores/engineStore";
@@ -28,183 +18,125 @@ import { useModelsStore } from "@/stores/modelsStore";
 import type { AdminProgress } from "@/stores/modelsStore";
 import { isLocalKind, rankedModels, useProvidersStore } from "@/stores/providersStore";
 import { useSpaceStore } from "@/stores/spaceStore";
+import { notifyOnFail } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
-import { BUILTIN_CATALOG, BUILTIN_VARIANTS, hfDownloadName, parseHfRepo } from "@/lib/builtinCatalog";
-import {
-  bytesToGb,
-  classifyFit,
-  formatGb,
-  fullOllamaTag,
-  isEmbeddingModel,
-  recommendVariant,
-  type HostCapacity,
-} from "@/lib/modelChoice";
-import { useHostCapacity } from "@/lib/useHostCapacity";
+import { formatTokens } from "@/lib/contextUsage";
+import { isEmbeddingModel } from "@/lib/modelChoice";
 import { pullPercent } from "@/lib/usePullRuns";
-import { builtinDownloadRemove, builtinDownloads, builtinVariants, openExternal } from "@/lib/tauri";
+import { builtinDownloadRemove, builtinDownloads } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
 import { cn } from "@/lib/utils";
-import type { BuiltinDownload, HfVariants, ModelInfo, ProviderConnection, ProviderId } from "@/types";
+import type { BuiltinDownload, ModelInfo, ProviderConnection, ProviderId } from "@/types";
 import { PullProgress } from "./PullProgress";
 
-const BYTES_PER_GIB = 1024 ** 3;
+/** How many of a cloud connection's models are shown before "Show all":
+ *  OpenRouter alone lists hundreds. Fills the grid's rows at two columns and
+ *  at three. */
+const CLOUD_TILES = 6;
 
-/** How many of a cloud connection's models are listed before "Show all":
- *  OpenRouter alone lists hundreds. */
-const CLOUD_ROWS = 8;
+const TILE = "group relative flex h-full flex-col rounded-2xl border p-5 transition-colors";
 
-/** A list of models: one bordered card, a row each. */
-const LIST = "divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.02]";
-
-/** The downloads `LeftoverDownloads` last saw running, kept while the page is
- *  closed: one gone since has finished, and the models are listed again. */
+/** The downloads `useLeftoverDownloads` last saw running, kept while the page
+ *  is closed: one gone since has finished, and the models are listed again. */
 let leftRunning: string[] = [];
 
-type ModelsTab = "yours" | "add";
-
 /**
- * The Models page, one tab for each thing it's opened for.
- *
- * - "Your models": every model there is to chat with, a group per connection
- *   in connection order, all as the same row: New chat, Model settings
- *   (`ModelSettingsView`), and Delete for one on this computer.
- * - "Add models": the built-in engine's curated catalog
- *   (`lib/builtinCatalog.ts`), a Hugging Face repo, an Ollama tag, and where
- *   cloud models come from.
- *
- * A download shows on both: where it was started, and with the models it
- * will join.
+ * The Models page: every model there is to chat with, as tiles, a group per
+ * connection in connection order. A tile opens the model's settings
+ * (`ModelSettingsView`). What's downloading comes first, a tile each, until
+ * the model is there. "Add model" (`AddModelDialog`) is every way to get
+ * another.
  */
 export function ModelsLibrary() {
   const loading = useModelsStore((s) => s.loading);
   const hydrate = useModelsStore((s) => s.hydrate);
   const refresh = useModelsStore((s) => s.refresh);
-  const hasModels = useModelsStore((s) => s.models.length > 0);
-  const [query, setQuery] = useState("");
-  // With no model yet, adding one is what the page was opened for.
-  const [tab, setTab] = useState<ModelsTab>(() => {
-    const s = useModelsStore.getState();
-    return s.models.length === 0 && !s.loading ? "add" : "yours";
-  });
+  const models = useModelsStore((s) => s.models);
+  const failed = useModelsStore((s) => s.failed);
+  const runs = useModelsStore((s) => s.runs);
+  const connections = useProvidersStore((s) => s.connections);
+  const [adding, setAdding] = useState(false);
 
   // Lazy hydrate on first mount.
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
+  // One that finished is the model's own tile by now.
+  const downloads = Object.entries(runs).filter(([, r]) => r.finished !== "ok");
+  const downloadingInto = (id: ProviderId) => downloads.some(([, r]) => r.provider === id);
+  const has = (id: ProviderId) => models.some((m) => m.provider === id);
+  // A cloud connection with nothing to show (no key yet) has no group, nor
+  // has a local one whose first model is on its way.
+  const groups = connections.filter(
+    (c) => c.enabled && (has(c.id) || c.id in failed || (isLocalKind(c.kind) && !downloadingInto(c.id))),
+  );
+  const nothing = models.length === 0 && Object.keys(failed).length === 0;
+  const add = () => setAdding(true);
+
   return (
-    <Page>
+    <Page after={<AddModelDialog open={adding} onOpenChange={setAdding} />}>
       <PageHeader
         icon={Cpu}
         title="Models"
         description="The models you can chat with. Open one to set its system prompt and defaults."
         actions={
-          <Button variant="outline" onClick={() => void refresh()} disabled={loading} title="Refresh model list">
-            <RefreshCw className={cn(loading && "animate-spin")} />
-            Refresh
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => void refresh()} disabled={loading} title="Refresh model list">
+              <RefreshCw className={cn(loading && "animate-spin")} />
+              Refresh
+            </Button>
+            <Button onClick={add}>
+              <Plus />
+              Add model
+            </Button>
+          </>
         }
       />
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as ModelsTab)}>
-        <PageToolbar>
-          <TabsList>
-            <TabsTrigger value="yours">Your models</TabsTrigger>
-            <TabsTrigger value="add">Add models</TabsTrigger>
-          </TabsList>
-          {tab === "yours" && hasModels && (
-            <div className="relative w-64">
-              <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label="Search your models by name"
-                placeholder="Search by name…"
-                className="h-9 rounded-xl border-foreground/10 bg-foreground/[0.03] pl-9"
-              />
-            </div>
-          )}
-        </PageToolbar>
-        <TabsContent value="yours" className="mt-0">
-          <YourModels query={hasModels ? query.trim() : ""} onAdd={() => setTab("add")} />
-        </TabsContent>
-        <TabsContent value="add" className="mt-0">
-          <AddModels />
-        </TabsContent>
-      </Tabs>
+      <div className="space-y-10">
+        <Downloads runs={downloads} builtin={connections.find((c) => c.enabled && c.kind === "builtin")} />
+        {!nothing ? (
+          groups.map((c) => <ModelGroup key={c.id} connection={c} onAdd={add} />)
+        ) : loading ? (
+          <LoadingGrid count={3} />
+        ) : (
+          downloads.length === 0 && (
+            <EmptyState
+              icon={<Cpu className="h-7 w-7 text-foreground/45" />}
+              title="No models yet"
+              description="Download one to run on this computer, or connect a cloud provider with your API key."
+              action={
+                <Button onClick={add}>
+                  <Plus />
+                  Add your first model
+                </Button>
+              }
+            />
+          )
+        )}
+      </div>
     </Page>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Your models
+// Models
 // ---------------------------------------------------------------------------
 
-function matches(m: ModelInfo, query: string): boolean {
-  const q = query.toLowerCase();
-  return m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q);
-}
-
-function YourModels({ query, onAdd }: { query: string; onAdd: () => void }) {
-  const connections = useProvidersStore((s) => s.connections);
-  const models = useModelsStore((s) => s.models);
-  const failed = useModelsStore((s) => s.failed);
-  // A cloud connection with nothing to show (no key yet) has no group; where
-  // its models come from is on "Add models".
-  const groups = connections.filter(
-    (c) => c.enabled && (isLocalKind(c.kind) || c.id in failed || models.some((m) => m.provider === c.id)),
-  );
-  if (groups.length === 0) {
-    return (
-      <EmptyState
-        icon={<Cpu className="h-7 w-7 text-foreground/45" />}
-        title="No models yet"
-        description="Download one to run on this computer, or connect a provider."
-        action={<AddButton onClick={onAdd} />}
-      />
-    );
-  }
-  if (query && !models.some((m) => matches(m, query))) {
-    return <p className="text-sm text-foreground/55">No model is called “{query}”.</p>;
-  }
-  return (
-    <div className="space-y-10">
-      {groups.map((c) => (
-        <ModelGroup key={c.id} connection={c} query={query} onAdd={onAdd} />
-      ))}
-    </div>
-  );
-}
-
-function AddButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button onClick={onClick}>
-      <Plus />
-      Add models
-    </Button>
-  );
-}
-
 /** One connection's models, under its name. */
-function ModelGroup({
-  connection,
-  query,
-  onAdd,
-}: {
-  connection: ProviderConnection;
-  query: string;
-  onAdd: () => void;
-}) {
-  const { models, failed } = useConnection(connection);
+function ModelGroup({ connection, onAdd }: { connection: ProviderConnection; onAdd: () => void }) {
+  const all = useModelsStore((s) => s.models);
+  const failed = useModelsStore((s) => s.failed[connection.id]);
   const loading = useModelsStore((s) => s.loading);
   const [showAll, setShowAll] = useState(false);
   const local = isLocalKind(connection.kind);
   // As the server lists them, a cloud connection's first few were whatever
   // came first: old, or image and speech models.
-  const ordered = useMemo(() => (local ? models : rankedModels(connection.id, models)), [local, models, connection.id]);
-  const found = query ? ordered.filter((m) => matches(m, query)) : ordered;
-  if (query && found.length === 0) return null;
-  const rows = local || query || showAll ? found : found.slice(0, CLOUD_ROWS);
+  const models = useMemo(
+    () => (local ? all.filter((m) => m.provider === connection.id) : rankedModels(connection.id, all)),
+    [local, all, connection.id],
+  );
 
   return (
     <section>
@@ -213,18 +145,22 @@ function ModelGroup({
         count={models.length}
         hint={connection.kind === "builtin" ? "Runs on this computer" : undefined}
       />
-      {local && !query && <ConnectionDownloads connection={connection} />}
-      {rows.length > 0 ? (
+      {models.length > 0 ? (
         <>
-          <ModelList models={rows} deletable={local} />
-          {!query && found.length > CLOUD_ROWS && !local && (
-            <Button variant="ghost" size="sm" className="mt-2" onClick={() => setShowAll((v) => !v)}>
-              {showAll ? "Show fewer" : `Show all ${found.length}`}
+          <div className={PAGE_GRID}>
+            {(local || showAll ? models : models.slice(0, CLOUD_TILES)).map((m) => (
+              <ModelTile key={m.id} model={m} deletable={local} />
+            ))}
+          </div>
+          {!local && models.length > CLOUD_TILES && (
+            <Button variant="ghost" size="sm" className="mt-3" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Show fewer" : `Show all ${models.length}`}
             </Button>
           )}
         </>
       ) : failed && connection.kind !== "builtin" ? (
-        <ListFailed connection={connection} error={failed} />
+        // Why there are none, as the connection's test says it.
+        <ConnTestResult result={{ kind: "error", error: failed }} kind={connection.kind} providerLabel={connection.name} />
       ) : (
         !loading && (
           <EmptyState
@@ -232,7 +168,14 @@ function ModelGroup({
             icon={<Cpu className="h-5 w-5 text-foreground/45" />}
             title={failed ? "The built-in engine couldn't list its models" : "No models downloaded yet"}
             description={failed ?? "Download one to run it on this computer."}
-            action={failed ? undefined : <AddButton onClick={onAdd} />}
+            action={
+              failed ? undefined : (
+                <Button variant="outline" onClick={onAdd}>
+                  <Plus />
+                  Add model
+                </Button>
+              )
+            }
           />
         )
       )}
@@ -240,144 +183,112 @@ function ModelGroup({
   );
 }
 
-/** Why a connection has no models to show, as its test says it. */
-function ListFailed({ connection, error }: { connection: ProviderConnection; error: string }) {
-  return <ConnTestResult result={{ kind: "error", error }} kind={connection.kind} providerLabel={connection.name} />;
+/** "262k", or "1M" for a million and up. */
+function contextLabel(tokens: number): string {
+  return tokens < 1_000_000 ? formatTokens(tokens) : `${Number((tokens / 1_000_000).toFixed(1))}M`;
 }
 
-/** A connection's models, and its runs. */
-function useConnection(connection: ProviderConnection) {
-  const allModels = useModelsStore((s) => s.models);
-  const allRuns = useModelsStore((s) => s.runs);
-  const models = useMemo(() => allModels.filter((m) => m.provider === connection.id), [allModels, connection.id]);
-  const runs = useMemo(
-    () => Object.entries(allRuns).filter(([, r]) => r.provider === connection.id),
-    [allRuns, connection.id],
-  );
-  const failed = useModelsStore((s) => s.failed[connection.id]);
-  return { models, runs, failed };
-}
-
-/** Open a new chat on `m`, from the chats canvas (no Space). */
-function useNewChatWithModel() {
-  const newSession = useChatStore((s) => s.newSession);
-  const setSidebarTab = useUIStore((s) => s.setSidebarTab);
-  const setViewingSpace = useSpaceStore((s) => s.setViewingSpace);
-  return (m: ModelInfo) => {
-    setViewingSpace(null);
-    setSidebarTab("chats");
-    void newSession({ spaceId: null, provider: m.provider as ProviderId, model: m.id });
-  };
-}
-
-function ModelList({ models, deletable }: { models: ModelInfo[]; deletable: boolean }) {
+function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean }) {
   const { confirm } = useConfirm();
   const setViewingModel = useModelsStore((s) => s.setViewingModel);
   const deleteModel = useModelsStore((s) => s.deleteModel);
-  const newChat = useNewChatWithModel();
-  return (
-    <ul className={LIST}>
-      {models.map((m) => (
-        <ModelRow
-          key={m.id}
-          model={m}
-          onOpen={() => setViewingModel({ provider: m.provider, model: m.id })}
-          onNewChat={() => newChat(m)}
-          onDelete={
-            deletable
-              ? async () => {
-                  const ok = await confirm({
-                    title: `Delete “${m.id}”?`,
-                    body: "This removes the model files from disk and cannot be undone. Its settings in Loach are kept, for if you download it again.",
-                    confirmLabel: "Delete model",
-                    destructive: true,
-                  });
-                  if (ok) void deleteModel(m.id, m.provider);
-                }
-              : undefined
-          }
-        />
-      ))}
-    </ul>
-  );
-}
-
-function ModelRow({
-  model,
-  onOpen,
-  onNewChat,
-  onDelete,
-}: {
-  model: ModelInfo;
-  onOpen: () => void;
-  onNewChat: () => void;
-  onDelete?: () => void;
-}) {
   // An Ollama model's come with its details, once something has asked.
   const capabilities = useModelsStore((s) => s.modelCapabilities[model.id]) ?? model.capabilities;
+  const context = useModelsStore((s) => s.modelContextMax[model.id]) ?? model.context_max;
   const embedding = isEmbeddingModel(model.id, capabilities, model.provider);
   const chips = (capabilities ?? []).filter((c) => c === "thinking" || c === "vision" || c === "audio");
+  const facts = [model.size && formatBytes(model.size), context && `${contextLabel(context)} context`].filter(Boolean);
+
+  const open = () => setViewingModel({ provider: model.provider, model: model.id });
+  // From the chats canvas, outside any Space.
+  const newChat = () => {
+    useSpaceStore.getState().setViewingSpace(null);
+    useUIStore.getState().setSidebarTab("chats");
+    void useChatStore.getState().newSession({ spaceId: null, provider: model.provider as ProviderId, model: model.id });
+  };
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Delete “${model.id}”?`,
+      body: "This removes the model files from disk and cannot be undone. Its settings in Loach are kept, for if you download it again.",
+      confirmLabel: "Delete model",
+      destructive: true,
+    });
+    if (ok) void deleteModel(model.id, model.provider);
+  };
+
   return (
-    <li className="relative flex items-center gap-3 px-4 py-2 transition-colors hover:bg-foreground/[0.04]">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate text-sm font-medium text-foreground/90">{model.label}</span>
-        {chips.map((c) => (
-          <Chip key={c}>{c}</Chip>
-        ))}
-      </div>
-      {!!model.size && (
-        <span className="shrink-0 text-xs tabular-nums text-foreground/50">{formatBytes(model.size)}</span>
-      )}
-      <div className="flex w-28 shrink-0 justify-end">
+    <article
+      className={cn(TILE, "border-foreground/10 bg-foreground/[0.025] hover:border-foreground/20 hover:bg-foreground/[0.04]")}
+    >
+      {/* Opening the model is a button stretched over the tile, under its
+          New chat and ⋯ buttons, as on a snippet's. */}
+      <button
+        type="button"
+        onClick={open}
+        aria-label={`Model settings: ${model.id}`}
+        title={model.id}
+        className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      <header className="flex items-start justify-between gap-3">
+        {/* Two lines: a name often ends in what tells it from the next one
+            (its size, its quantization). */}
+        <h3 className="line-clamp-2 min-w-0 flex-1 break-words text-md font-semibold text-foreground/90">{model.label}</h3>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={`Actions for ${model.id}`}
+              className="relative -m-1 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {!embedding && (
+              <DropdownMenuItem onSelect={newChat}>
+                <SquarePen className="h-4 w-4" /> New chat
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={open}>
+              <Sliders className="h-4 w-4" /> Model settings
+            </DropdownMenuItem>
+            {deletable && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => void remove()} className="text-destructive focus:text-destructive">
+                  <Trash2 className="h-4 w-4" /> Delete
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
+
+      {facts.length > 0 && <p className="mt-2 text-[13px] tabular-nums text-foreground/60">{facts.join(" · ")}</p>}
+
+      <div className="flex-1" />
+
+      <footer className="mt-4 flex min-h-11 items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {chips.map((c) => (
+            <MetaChip key={c}>{c}</MetaChip>
+          ))}
+        </div>
         {embedding ? (
           <span
-            className="relative z-10 text-xs text-foreground/50"
+            className="relative shrink-0 text-xs text-foreground/50"
             title="An embedding model: it can't chat. The Library uses one to search by meaning."
           >
             For Library search
           </span>
         ) : (
-          <Button size="sm" variant="outline" className="relative z-10" onClick={onNewChat}>
-            <SquarePen />
+          <Button size="sm" variant="outline" onClick={newChat} className="relative h-8 shrink-0 gap-1 rounded-lg px-3 text-xs">
+            <SquarePen className="h-3 w-3" />
             New chat
           </Button>
         )}
-      </div>
-      <div className="flex shrink-0 items-center">
-        {/* Its click area, and so its tooltip, is the whole row under the
-            row's other buttons. */}
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-8 w-8 text-foreground/55 after:absolute after:inset-0"
-          aria-label={`Model settings: ${model.id}`}
-          title={`Model settings: ${model.id}`}
-          onClick={onOpen}
-        >
-          <Sliders />
-        </Button>
-        {onDelete && (
-          <Button
-            size="icon"
-            variant="ghost"
-            className="relative z-10 h-8 w-8 text-foreground/55 hover:text-destructive"
-            aria-label={`Delete ${model.id}`}
-            title="Delete model"
-            onClick={onDelete}
-          >
-            <Trash2 />
-          </Button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function Chip({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-2xs font-medium text-foreground/65">
-      {children}
-    </span>
+      </footer>
+    </article>
   );
 }
 
@@ -385,154 +296,236 @@ function Chip({ children }: { children: React.ReactNode }) {
 // Downloads
 // ---------------------------------------------------------------------------
 
-/** What's downloading into a connection, or stopped on the way. */
-function ConnectionDownloads({ connection }: { connection: ProviderConnection }) {
-  const { models, runs } = useConnection(connection);
+/** What's downloading, or stopped on the way. */
+function Downloads({ runs, builtin }: { runs: [string, AdminProgress][]; builtin: ProviderConnection | undefined }) {
+  const leftovers = useLeftoverDownloads(builtin?.id);
+  const count = runs.length + leftovers.jobs.length;
+  if (count === 0) return null;
   return (
-    <>
-      <RunList runs={runs} />
-      {connection.kind === "builtin" && (
-        <LeftoverDownloads
-          provider={connection.id}
-          tracked={new Set(runs.map(([, r]) => r.target))}
-          installed={new Set(models.map((m) => m.id))}
-        />
-      )}
-    </>
+    <section>
+      <SectionHeading title="Downloads" count={count} />
+      <div className={PAGE_GRID}>
+        {runs.map(([id, run]) => (
+          <RunTile key={id} id={id} run={run} />
+        ))}
+        {builtin &&
+          leftovers.jobs.map((j) => (
+            <LeftoverTile key={j.model} job={j} provider={builtin.id} onRemoved={leftovers.reread} />
+          ))}
+      </div>
+    </section>
   );
 }
 
-/** This connection's downloads, one chip each. */
-function RunList({ runs }: { runs: [string, AdminProgress][] }) {
+function RunTile({ id, run }: { id: string; run: AdminProgress }) {
   const cancelRun = useModelsStore((s) => s.cancelRun);
   const pauseRun = useModelsStore((s) => s.pauseRun);
   const resumeRun = useModelsStore((s) => s.resumeRun);
   const dismissRun = useModelsStore((s) => s.dismissRun);
-  if (runs.length === 0) return null;
+  const running = run.finished === null;
+  const paused = run.finished === "paused";
   return (
-    <div className="mb-4 space-y-2">
-      {runs.map(([id, run]) => (
-        <RunChip
-          key={id}
-          run={run}
-          onPause={() => void pauseRun(id)}
-          onResume={() => void resumeRun(id)}
-          onCancel={() => void cancelRun(id)}
-          onDismiss={() => dismissRun(id)}
-        />
-      ))}
-    </div>
-  );
-}
-
-function RunChip({
-  run,
-  onPause,
-  onResume,
-  onCancel,
-  onDismiss,
-}: {
-  run: AdminProgress;
-  onPause: () => void;
-  onResume: () => void;
-  onCancel: () => void;
-  onDismiss: () => void;
-}) {
-  const terminal = run.finished;
-  // How far it is, once the size is known.
-  const amount = run.total > 0 ? `${formatBytes(run.completed)} of ${formatBytes(run.total)}` : null;
-  const status =
-    terminal === "paused"
-      ? `Paused${amount ? ` at ${amount}` : ""} — what it downloaded is kept`
-      : terminal === "cancelled"
-        ? "Cancelled"
-        : terminal === "ok"
-          ? "Downloaded"
-          : terminal === "error"
-            ? (run.error ?? "Couldn't download it")
-            : (amount ?? run.status);
-  return (
-    <div
-      className={cn(
-        "rounded-xl border px-3 py-2.5 text-[13px]",
-        terminal === "error"
-          ? "border-destructive/30 bg-destructive/[0.06] text-destructive"
-          : "border-foreground/10 bg-foreground/[0.04] text-foreground/75",
-      )}
-    >
-      <div className="flex items-center gap-2">
-        {terminal === null && <Download className="h-3.5 w-3.5 shrink-0 animate-pulse" />}
-        {terminal === "ok" && <Download className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
-        {terminal === "paused" && <Pause className="h-3.5 w-3.5 shrink-0 text-primary" />}
-        {terminal === "error" && <CircleAlert className="h-3.5 w-3.5 shrink-0" />}
-        {terminal === "cancelled" && <Ban className="h-3.5 w-3.5 shrink-0 text-foreground/45" />}
-        <span className="min-w-0 flex-1 truncate font-medium">{run.target}</span>
-        {terminal === null && (
-          <IconButton label={`Pause downloading ${run.target}`} onClick={onPause}>
-            <Pause className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-        {(terminal === "paused" || terminal === "error" || terminal === "cancelled") && (
-          <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={onResume}>
-            <Play className="h-3 w-3" />
-            {terminal === "paused" ? "Resume" : "Retry"}
-          </Button>
-        )}
-        <IconButton
-          label={`${terminal === null ? "Cancel" : "Dismiss"} ${run.target}`}
-          onClick={terminal === null ? onCancel : onDismiss}
+    <DownloadTile
+      name={run.target}
+      status={
+        run.finished === "error"
+          ? (run.error ?? "Couldn't download it")
+          : run.finished === "cancelled"
+            ? "Cancelled"
+            : paused
+              ? "Paused — what it downloaded is kept"
+              : run.total > 0
+                ? "Downloading"
+                : run.status
+      }
+      failed={run.finished === "error"}
+      // How far it is, once the size is known.
+      amount={(running || paused) && run.total > 0 ? amountOf(run) : null}
+      progress={(running || paused) && <PullProgress run={run} />}
+      close={
+        <TileButton
+          label={`${running ? "Cancel" : "Dismiss"} ${run.target}`}
+          onClick={() => (running ? void cancelRun(id) : dismissRun(id))}
         >
-          ✕
-        </IconButton>
-      </div>
-      {/* Truncated to one line: the whole of a long error on hover. */}
-      <div className="mt-1 truncate text-xs text-foreground/55" title={run.error ?? undefined}>
-        {status}
-      </div>
-      {(terminal === null || terminal === "paused") && <PullProgress run={run} className="mt-2" />}
-    </div>
+          <X className="h-4 w-4" />
+        </TileButton>
+      }
+      action={
+        running ? (
+          <TileAction verb="Pause" name={run.target} icon={<Pause className="h-3 w-3" />} onClick={() => void pauseRun(id)} />
+        ) : (
+          <TileAction
+            verb={paused ? "Resume" : "Retry"}
+            name={run.target}
+            icon={<Play className="h-3 w-3" />}
+            onClick={() => void resumeRun(id)}
+          />
+        )
+      }
+    />
   );
 }
 
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+/** A download the engine holds that no run here tracks (`useLeftoverDownloads`).
+ *  A stopped one can be resumed, or removed with its partial files. */
+function LeftoverTile({ job, provider, onRemoved }: { job: BuiltinDownload; provider: ProviderId; onRemoved: () => void }) {
+  const { confirm } = useConfirm();
+  const pullModel = useModelsStore((s) => s.pullModel);
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Remove the download of “${job.model}”?`,
+      body: "Its partial files are deleted; downloading it again starts from the beginning.",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (ok) notifyOnFail(builtinDownloadRemove(job.model).finally(onRemoved), "remove the download");
+  };
+  return (
+    <DownloadTile
+      name={job.model}
+      status={
+        job.running
+          ? "Downloading — started before this window reloaded"
+          : job.status === "paused"
+            ? "Paused"
+            : job.status === "error"
+              ? "Failed"
+              : "Stopped"
+      }
+      amount={job.total > 0 ? amountOf(job) : null}
+      progress={
+        job.total > 0 && <PullProgress run={{ target: job.model, total: job.total, completed: job.completed }} />
+      }
+      close={
+        !job.running && (
+          <TileButton label={`Remove the download of ${job.model}`} onClick={() => void remove()} destructive>
+            <Trash2 className="h-4 w-4" />
+          </TileButton>
+        )
+      }
+      action={
+        !job.running && (
+          <TileAction
+            verb="Resume"
+            name={job.model}
+            icon={<Play className="h-3 w-3" />}
+            onClick={() => void pullModel(job.model, provider)}
+          />
+        )
+      }
+    />
+  );
+}
+
+/** "1.2 GB of 5.9 GB · 20%". */
+function amountOf(d: { completed: number; total: number }): string {
+  return `${formatBytes(d.completed)} of ${formatBytes(d.total)} · ${pullPercent(d)}%`;
+}
+
+/** Drawn dashed, as a model that isn't there yet. */
+function DownloadTile({
+  name,
+  status,
+  failed = false,
+  amount,
+  progress,
+  close,
+  action,
+}: {
+  name: string;
+  status: string;
+  failed?: boolean;
+  amount: string | null;
+  progress: React.ReactNode;
+  close: React.ReactNode;
+  action: React.ReactNode;
+}) {
+  return (
+    <article className={cn(TILE, "border-dashed", failed ? "border-destructive/40 bg-destructive/[0.04]" : "border-foreground/15")}>
+      <header className="flex items-start justify-between gap-3">
+        <h3 title={name} className="line-clamp-2 min-w-0 flex-1 break-words text-md font-semibold text-foreground/90">
+          {name}
+        </h3>
+        {close}
+      </header>
+      {/* Cut to three lines: the whole of a long error on hover. */}
+      <p
+        title={failed ? status : undefined}
+        className={cn("mt-2 line-clamp-3 break-words text-[13px]", failed ? "text-destructive" : "text-foreground/60")}
+      >
+        {status}
+      </p>
+      <div className="flex-1" />
+      {progress && <div className="mt-4">{progress}</div>}
+      <footer className="mt-3 flex min-h-8 items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-2xs tabular-nums text-foreground/50">{amount}</span>
+        {action}
+      </footer>
+    </article>
+  );
+}
+
+function TileButton({
+  label,
+  onClick,
+  destructive = false,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  destructive?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-foreground/45 transition-colors hover:bg-foreground/10 hover:text-foreground"
+      className={cn(
+        "-m-1 shrink-0 rounded-md p-1 text-foreground/45 transition-colors hover:bg-foreground/10",
+        destructive ? "hover:text-destructive" : "hover:text-foreground",
+      )}
     >
       {children}
     </button>
   );
 }
 
-/** Downloads the engine holds that no chip here tracks: paused ones whose
- *  chip was dismissed, and ones a reload of the window lost (it keeps them
- *  while it runs; a restart of the engine forgets them, and their partial
- *  files stay for a later download to resume from). Stopped ones can be
- *  resumed or removed with their partial files, unless the model is
- *  installed after all. */
-function LeftoverDownloads({
-  provider,
-  tracked,
-  installed,
-}: {
-  provider: ProviderId;
-  tracked: Set<string>;
-  installed: Set<string>;
-}) {
-  const { confirm } = useConfirm();
-  const pullModel = useModelsStore((s) => s.pullModel);
+/** A tile's button; `name` tells a screen reader which download it's for. */
+function TileAction({ verb, name, icon, onClick }: { verb: string; name: string; icon: React.ReactNode; onClick: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={onClick}
+      aria-label={`${verb} ${name}`}
+      className="h-8 shrink-0 gap-1 rounded-lg px-3 text-xs"
+    >
+      {icon}
+      {verb}
+    </Button>
+  );
+}
+
+/** Downloads the engine holds that no run in the store tracks: paused ones
+ *  whose tile was dismissed, and ones a reload of the window lost (it keeps
+ *  them while it runs; a restart of the engine forgets them, and their
+ *  partial files stay for a later download to resume from). Not a stopped one
+ *  whose model is installed after all. `provider`: the built-in engine's
+ *  connection, while it has one. */
+function useLeftoverDownloads(provider: ProviderId | undefined): { jobs: BuiltinDownload[]; reread: () => void } {
+  const models = useModelsStore((s) => s.models);
+  const runs = useModelsStore((s) => s.runs);
+  const tracked = new Set(Object.values(runs).flatMap((r) => (r.provider === provider ? [r.target] : [])));
   const [jobs, setJobs] = useState<BuiltinDownload[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
-  // Read again at once when a chip comes or goes: one dismissed hands its
+  // Read again at once when a run comes or goes: one dismissed hands its
   // download to this list, which would otherwise show the last poll's state.
   const trackedKey = [...tracked].sort().join("\n");
 
   useEffect(() => {
+    if (!provider) return;
     let cancelled = false;
     const read = () =>
       builtinDownloads()
@@ -544,7 +537,6 @@ function LeftoverDownloads({
           // would start it.
           if (finished && useEngineStore.getState().status?.state === "ready") void useModelsStore.getState().refresh();
           setJobs(list);
-          setError(null);
         })
         .catch(() => {
           /* The engine stopped: nothing to list until it's back. */
@@ -557,455 +549,11 @@ function LeftoverDownloads({
     };
     // `tracked` is a new set each render: `trackedKey` stands for it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick, trackedKey]);
+  }, [provider, tick, trackedKey]);
 
-  const left = jobs.filter((j) => !tracked.has(j.model) && (j.running || !installed.has(j.model)));
-  if (left.length === 0 && !error) return null;
-  return (
-    <div className="mb-4 space-y-2">
-      {left.map((j) => {
-        const pct = j.total > 0 ? Math.round((j.completed / j.total) * 100) : null;
-        return (
-          <div key={j.model} className="rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2.5 text-[13px] text-foreground/75">
-            <div className="flex items-center gap-2">
-              {j.running ? <Download className="h-3.5 w-3.5 shrink-0 animate-pulse" /> : <Pause className="h-3.5 w-3.5 shrink-0" />}
-              <span className="min-w-0 flex-1 truncate font-medium">{j.model}</span>
-              {!j.running && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 px-2 text-xs"
-                    onClick={() => void pullModel(j.model, provider)}
-                  >
-                    <Play className="h-3 w-3" />
-                    Resume
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
-                    onClick={async () => {
-                      const ok = await confirm({
-                        title: `Remove the download of “${j.model}”?`,
-                        body: "Its partial files are deleted; downloading it again starts from the beginning.",
-                        confirmLabel: "Remove",
-                        destructive: true,
-                      });
-                      if (!ok) return;
-                      try {
-                        await builtinDownloadRemove(j.model);
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : String(e));
-                      }
-                      setTick((t) => t + 1);
-                    }}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    Remove
-                  </Button>
-                </>
-              )}
-            </div>
-            <div className="mt-1 text-xs text-foreground/55">
-              {j.running
-                ? "Downloading — started before this window reloaded"
-                : `${j.status === "paused" ? "Paused" : j.status === "error" ? "Failed" : "Stopped"}${
-                    j.total > 0 ? ` at ${formatBytes(j.completed)} of ${formatBytes(j.total)}` : ""
-                  }`}
-            </div>
-            {pct !== null && (
-              <div
-                className="mt-2 h-1 w-full overflow-hidden rounded-full bg-foreground/[0.08]"
-                role="progressbar"
-                aria-label={`Downloading ${j.model}`}
-                aria-valuenow={pct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Add models
-// ---------------------------------------------------------------------------
-
-function AddModels() {
-  const connections = useProvidersStore((s) => s.connections);
-  const builtin = connections.find((c) => c.enabled && c.kind === "builtin");
-  const ollama = connections.find((c) => c.enabled && c.kind === "ollama");
-  // The built-in engine has no connection until it's installed: say where
-  // it's set up instead, where this system can run it.
-  const engineOffer = useEngineStore((s) => s.status?.state === "not_installed");
-  const openProviders = () => useUIStore.getState().openSettingsTab("providers");
-  return (
-    <div className="space-y-10">
-      {engineOffer && (
-        <EmptyState
-          compact
-          icon={<Cpu className="h-5 w-5 text-foreground/45" />}
-          title="Run models on this computer"
-          description="Loach's built-in engine needs no separate app. It's downloaded once you set it up."
-          action={
-            <Button variant="outline" onClick={openProviders}>
-              Set it up in Settings
-            </Button>
-          }
-        />
-      )}
-      {builtin && <AddToBuiltin connection={builtin} />}
-      {ollama && <AddFromOllama connection={ollama} />}
-      <section>
-        <SectionHeading title="Cloud models" />
-        <EmptyState
-          compact
-          title="Connect OpenAI, Anthropic, Gemini or another provider"
-          description="Add it with your API key, and its models appear under Your models. Nothing is downloaded."
-          action={
-            <Button variant="outline" onClick={openProviders}>
-              Open Settings
-            </Button>
-          }
-        />
-      </section>
-    </div>
-  );
-}
-
-/** The end of a row in "Add models": Download, how far it is, or that it's
- *  here already. */
-function DownloadAction({
-  installed,
-  run,
-  primary = false,
-  title,
-  onDownload,
-}: {
-  installed: boolean;
-  /** Its download, while it runs or is paused. */
-  run: AdminProgress | undefined;
-  primary?: boolean;
-  title: string;
-  onDownload: () => void;
-}) {
-  if (run) {
-    const pct = pullPercent(run);
-    return (
-      <span className="shrink-0 text-xs tabular-nums text-foreground/65">
-        {run.finished === "paused" ? "Paused" : "Downloading"}
-        {pct !== null && ` · ${pct}%`}
-      </span>
-    );
-  }
-  if (installed) return <span className="shrink-0 text-xs text-foreground/45">Installed</span>;
-  return (
-    <Button size="sm" variant={primary ? "default" : "outline"} className="shrink-0" title={title} onClick={onDownload}>
-      <Download />
-      Download
-    </Button>
-  );
-}
-
-function AddToBuiltin({ connection }: { connection: ProviderConnection }) {
-  const { models, runs } = useConnection(connection);
-  const { host } = useHostCapacity();
-  const pullModel = useModelsStore((s) => s.pullModel);
-  const installed = useMemo(() => new Set(models.map((m) => m.id)), [models]);
-  const checkpoints = useMemo(
-    () =>
-      new Map([
-        ...models.flatMap((m) => (m.checkpoint ? [[m.id, m.checkpoint] as const] : [])),
-        ...runs.flatMap(([, r]) => (r.hf ? [[r.target, r.hf.checkpoint] as const] : [])),
-      ]),
-    [models, runs],
-  );
-  // A model already downloading (or paused) isn't offered again: a second
-  // pull of it would share its job.
-  const busy = useMemo(
-    () => new Map(runs.filter(([, r]) => r.finished === null || r.finished === "paused").map(([, r]) => [r.target, r])),
-    [runs],
-  );
-  const start = (name: string, hf?: Parameters<typeof pullModel>[2]) => {
-    if (busy.has(name)) return;
-    void pullModel(name, connection.id, hf);
+  const installed = new Set(models.flatMap((m) => (m.provider === provider ? [m.id] : [])));
+  return {
+    jobs: provider ? jobs.filter((j) => !tracked.has(j.model) && (j.running || !installed.has(j.model))) : [],
+    reread: () => setTick((t) => t + 1),
   };
-  return (
-    <>
-      <section>
-        <SectionHeading
-          title="Recommended for this machine"
-          hint={
-            host
-              ? `${host.vramBytes ? `${formatGb(bytesToGb(host.vramBytes))} of graphics memory, ` : ""}${formatGb(bytesToGb(host.totalRamBytes))} of RAM`
-              : undefined
-          }
-        />
-        <ConnectionDownloads connection={connection} />
-        <Recommended host={host} installed={installed} busy={busy} onDownload={(tag) => start(tag)} />
-      </section>
-      <HuggingFaceAdd host={host} installed={installed} checkpoints={checkpoints} busy={busy} onDownload={start} />
-    </>
-  );
-}
-
-/** The curated catalog's models that run well enough here, the best one
- *  first; the others on request. */
-function Recommended({
-  host,
-  installed,
-  busy,
-  onDownload,
-}: {
-  host: HostCapacity | null;
-  installed: Set<string>;
-  busy: Map<string, AdminProgress>;
-  onDownload: (tag: string) => void;
-}) {
-  const [showAll, setShowAll] = useState(false);
-  // Over the whole catalog, installed ones too: with the best one here
-  // already, the next best isn't a recommendation.
-  const pick = useMemo(() => (host ? recommendVariant(BUILTIN_VARIANTS, host) : null), [host]);
-  const all = BUILTIN_CATALOG.flatMap((fam) =>
-    fam.variants.map((v) => ({ v, name: `${fam.family} ${v.label}`, fit: host && classifyFit(v, host) })),
-  );
-  const suits = all.filter(
-    ({ v, fit }) =>
-      !fit ||
-      v === pick ||
-      installed.has(v.tag) ||
-      busy.has(v.tag) ||
-      (!fit.insufficientDisk && (fit.tier === "comfortable" || fit.tier === "tight" || fit.moeSplit)),
-  );
-  const rows = [...(showAll ? all : suits)].sort((a, b) => Number(b.v === pick) - Number(a.v === pick));
-  const others = all.length - suits.length;
-  return (
-    <>
-      <ul className={LIST}>
-        {rows.map(({ v, name, fit }) => (
-          <li key={v.tag} className="flex min-h-12 items-center gap-3 px-4 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="w-64 shrink-0 truncate text-sm font-medium text-foreground/90" title={v.tag}>
-                {name}
-              </span>
-              <FitBadge fit={fit} />
-              {v === pick && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary-text">
-                  <Sparkles className="h-2.5 w-2.5" />
-                  Best for this machine
-                </span>
-              )}
-            </div>
-            <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">
-              {formatBytes(v.catalogGb * 1e9)}
-            </span>
-            <div className="flex w-32 shrink-0 justify-end">
-              <DownloadAction
-                installed={installed.has(v.tag)}
-                run={busy.get(v.tag)}
-                primary={v === pick}
-                title={`Download ${v.tag} (${formatBytes(v.catalogGb * 1e9)}) from Hugging Face`}
-                onDownload={() => onDownload(v.tag)}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
-      {others > 0 && (
-        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? "Show only what suits this machine" : `Show ${others} more that run slowly or don't fit`}
-        </Button>
-      )}
-    </>
-  );
-}
-
-/** A Hugging Face GGUF repo: its quantizations with sizes and a fit badge
- *  each, any one downloaded and registered under its own name. */
-function HuggingFaceAdd({
-  host,
-  installed,
-  checkpoints,
-  busy,
-  onDownload,
-}: {
-  host: HostCapacity | null;
-  installed: Set<string>;
-  /** What each installed or downloading model was downloaded from. */
-  checkpoints: Map<string, string>;
-  busy: Map<string, AdminProgress>;
-  onDownload: (name: string, hf: { checkpoint: string; mmproj: string | null; embedding: boolean }) => void;
-}) {
-  const [input, setInput] = useState("");
-  const [looking, setLooking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [found, setFound] = useState<HfVariants | null>(null);
-
-  const lookUp = async () => {
-    const repo = parseHfRepo(input);
-    if (!repo) {
-      setError("Enter a repo as owner/name, e.g. unsloth/Qwen3-8B-GGUF, or paste its huggingface.co link.");
-      setFound(null);
-      return;
-    }
-    setLooking(true);
-    setError(null);
-    setFound(null);
-    try {
-      setFound(await builtinVariants(repo));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLooking(false);
-    }
-  };
-
-  const mmproj = found?.mmproj_files[0] ?? null;
-  const embedding = found?.suggested_labels.includes("embeddings") ?? false;
-
-  return (
-    <section>
-      <SectionHeading title="From Hugging Face" hint="Any GGUF model, run by the built-in engine" />
-      <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">
-        <div className="flex gap-2">
-          <Input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              // The Enter that confirms an IME candidate isn't a lookup.
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-              if (e.key === "Enter") void lookUp();
-            }}
-            placeholder="owner/name of a GGUF repo, e.g. unsloth/Qwen3-8B-GGUF"
-            aria-label="Hugging Face repo"
-            className="h-9 rounded-lg text-sm"
-          />
-          <Button className="h-9 gap-1.5 rounded-lg px-4" disabled={!input.trim() || looking} onClick={() => void lookUp()}>
-            {looking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-            Look up
-          </Button>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-foreground/50">
-          Lists the repo's versions, to download the one you pick. Find a repo on{" "}
-          <ExternalLink url="https://huggingface.co/models?library=gguf">huggingface.co</ExternalLink>.
-        </p>
-        {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
-        {found && (
-          <div className="mt-4">
-            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-foreground/60">
-              <span className="font-medium text-foreground/80">{found.checkpoint}</span>
-              {mmproj && <Chip>vision</Chip>}
-              {embedding && <Chip>embedding</Chip>}
-              <span>· {found.variants.length} variant{found.variants.length === 1 ? "" : "s"}</span>
-            </div>
-            {found.variants.length === 0 ? (
-              <p className="text-xs text-foreground/55">This repo has no variant the built-in engine can run.</p>
-            ) : (
-              <div className="max-h-96 divide-y divide-foreground/[0.05] overflow-y-auto rounded-xl border border-foreground/[0.08]">
-                {found.variants.map((v) => {
-                  const name = hfDownloadName(found, v.name, checkpoints);
-                  const sizeGb = v.size_bytes / BYTES_PER_GIB;
-                  return (
-                    <div key={v.name} className="flex items-center gap-2 px-3 py-2">
-                      <span className="w-32 shrink-0 truncate font-mono text-xs text-foreground/85" title={v.name}>
-                        {v.name}
-                      </span>
-                      <span className="w-16 shrink-0 text-xs tabular-nums text-foreground/50">
-                        {v.size_bytes > 0 ? formatBytes(v.size_bytes) : "—"}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        {host && v.size_bytes > 0 && <FitBadge fit={classifyFit({ sizeGb }, host)} />}
-                      </span>
-                      <DownloadAction
-                        installed={installed.has(name)}
-                        run={busy.get(name)}
-                        title={`Download as ${name}`}
-                        onDownload={() =>
-                          onDownload(name, { checkpoint: `${found.checkpoint}:${v.name}`, mmproj, embedding })
-                        }
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function ExternalLink({ url, children }: { url: string; children: string }) {
-  return (
-    <button
-      type="button"
-      onClick={() => void openExternal(url)}
-      className="text-foreground/70 underline underline-offset-2 hover:text-foreground"
-    >
-      {children}
-    </button>
-  );
-}
-
-function AddFromOllama({ connection }: { connection: ProviderConnection }) {
-  const { failed } = useConnection(connection);
-  const pullModel = useModelsStore((s) => s.pullModel);
-  const [tag, setTag] = useState("");
-
-  const start = async () => {
-    const name = tag.trim();
-    if (!name) return;
-    setTag("");
-    // Not a second pull of a tag already downloading — its chip is right
-    // below, and cancelling either would unpin the tag under the other. As
-    // onboarding's `startPull` guards it.
-    const live = Object.values(useModelsStore.getState().runs).some(
-      (r) => r.provider === connection.id && fullOllamaTag(r.target) === fullOllamaTag(name) && r.finished === null,
-    );
-    if (live) return;
-    await pullModel(name, connection.id);
-  };
-
-  return (
-    <section>
-      <SectionHeading title={`From ${connection.name}`} />
-      {failed && (
-        <div className="mb-4">
-          <ListFailed connection={connection} error={failed} />
-        </div>
-      )}
-      <div className="mb-4 rounded-2xl border border-foreground/10 bg-foreground/[0.02] p-4">
-        <div className="flex gap-2">
-          <Input
-            value={tag}
-            onChange={(e) => setTag(e.target.value)}
-            onKeyDown={(e) => {
-              // The Enter that confirms an IME candidate isn't a download.
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-              if (e.key === "Enter") void start();
-            }}
-            placeholder="Model tag, e.g. llama3.1:8b"
-            aria-label="Ollama model tag"
-            className="h-9 rounded-lg text-sm"
-          />
-          <Button className="h-9 gap-1.5 rounded-lg px-4" disabled={!tag.trim()} onClick={() => void start()}>
-            <Download className="h-3.5 w-3.5" />
-            Download
-          </Button>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-foreground/50">
-          Any tag from <ExternalLink url="https://ollama.com/library">ollama.com/library</ExternalLink>.
-        </p>
-      </div>
-      <ConnectionDownloads connection={connection} />
-    </section>
-  );
 }
