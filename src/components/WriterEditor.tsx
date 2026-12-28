@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { EditorView } from "@codemirror/view";
+import { EditorHost } from "@/components/EditorHost";
 import { TEXT_LANGUAGE } from "@/lib/writer";
 import { applyLanguage, createEditorState } from "@/lib/writerExtensions";
 import { cn } from "@/lib/utils";
@@ -45,8 +46,9 @@ export function WriterEditor({
   }, [id, language, viewRef]);
 
   return (
-    <div
+    <EditorHost
       ref={host}
+      viewRef={viewRef}
       className={cn(
         "min-h-0 flex-1 overflow-hidden",
         language === TEXT_LANGUAGE ? "text-base" : "[&_.cm-scroller]:font-mono [&_.cm-scroller]:text-[0.8125rem]",

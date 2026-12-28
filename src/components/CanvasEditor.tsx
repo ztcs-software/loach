@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { EditorView } from "@codemirror/view";
+import { EditorHost } from "@/components/EditorHost";
 import { applyLanguage, createCodeState, languageOfBlock } from "@/lib/writerExtensions";
 import { canvasDraft } from "@/stores/canvasStore";
 
@@ -44,8 +45,9 @@ export function CanvasEditor({
   }, [original, language, viewRef]);
 
   return (
-    <div
+    <EditorHost
       ref={host}
+      viewRef={viewRef}
       className="code-canvas min-h-0 flex-1 overflow-hidden [&_.cm-scroller]:font-mono [&_.cm-scroller]:text-[0.8125rem]"
     />
   );
