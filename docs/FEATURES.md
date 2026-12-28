@@ -1100,8 +1100,8 @@ that get filled in when the snippet is expanded:
 ### 5.2 New-chat pills
 
 The four pills under the message box on a new chat can hold your snippets.
-**Customize** under the pills, or **New-chat pills** on the Snippets page,
-opens the customizer:
+**Customize** in the bottom right corner, or **New-chat pills** on the
+Snippets page, opens the customizer:
 
 - A **preview** of the welcome screen's pills. Click a pill to pick its
   slot; pinned snippets show as solid pills, open slots as dashed suggestion

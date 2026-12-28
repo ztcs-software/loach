@@ -1036,21 +1036,20 @@ function HeroComposer() {
             </button>
           ))}
         </div>
-        {/* An agent's starters are its own; there's nothing to customize. */}
-        {starters.length === 0 && (
-          <div className="mt-3 flex justify-center">
-            <button
-              type="button"
-              onClick={() => useUIStore.getState().setPillCustomizerSet(suggestionSet)}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-foreground/45 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              Customize
-            </button>
-          </div>
-        )}
         <BuiltinOfferCard />
       </div>
+      {/* In the chat pane's corner. An agent's starters are its own; there's
+          nothing to customize. */}
+      {starters.length === 0 && (
+        <button
+          type="button"
+          onClick={() => useUIStore.getState().setPillCustomizerSet(suggestionSet)}
+          className="absolute bottom-4 right-4 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-foreground/45 transition-colors hover:bg-foreground/[0.05] hover:text-foreground/80"
+        >
+          <SlidersHorizontal className="h-3 w-3" />
+          Customize
+        </button>
+      )}
     </div>
   );
 }
