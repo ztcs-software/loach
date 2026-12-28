@@ -9,7 +9,9 @@ import { usePrivateChatStore } from "@/stores/privateChatStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSecurityStore } from "@/stores/securityStore";
 import { deleteChatConfirm } from "@/lib/confirmations";
+import { stepPage, trackPages } from "@/lib/pageHistory";
 import {
+  IS_MAC,
   matches,
   modalDialogOpen,
   SHORTCUTS,
@@ -39,6 +41,8 @@ import {
  * Same for `loach:open-chat-search` (the existing in-chat finder), which
  * we just dispatch via the global handler instead of re-implementing the
  * overlay.
+ *
+ * The mouse's back and forward buttons are here too, behind the same gates.
  */
 
 /** Is the chat view what's on screen? A Space's page, a model's page or
@@ -49,6 +53,32 @@ function chatOnScreen(): boolean {
     !useModelsStore.getState().viewingModel &&
     useUIStore.getState().sidebarTab === "chats"
   );
+}
+
+/** Does a surface above own the screen? `panic` is for `lock-now`. Reads
+ *  store state directly so we never get stale snapshots and don't have to
+ *  re-bind the listeners on every gate-state change. */
+function gated(panic = false): boolean {
+  const sec = useSecurityStore.getState();
+  const settings = useSettingsStore.getState();
+  const priv = usePrivateChatStore.getState();
+  const onboardingActive =
+    settings.hydrated && !settings.loadError && !settings.onboarding_completed;
+  // Until the security probe lands the lock isn't known: a configured
+  // lock still reads as unlocked, and Ctrl+N made a chat behind the blank
+  // screen App shows meanwhile. Nothing to lock yet either.
+  const probing = !sec.hydrated;
+  const locked = sec.status.configured && !sec.unlocked;
+  // `lock-now` deliberately survives the onboarding / private-chat gates:
+  // a panic key that goes dead on the most sensitive surface in the app
+  // (an off-the-record chat) is worse than not shipping one. It stays
+  // gated on `locked` because re-locking a locked app does nothing.
+  //
+  // The rest wait for an open dialog to close: they acted on the app
+  // behind it — Ctrl+Shift+Backspace under the Ctrl+K palette opened the
+  // delete confirm beneath it, with focus on its Delete button for the
+  // next Enter.
+  return probing || locked || ((onboardingActive || priv.open || modalDialogOpen()) && !panic);
 }
 
 export function KeyboardShortcuts() {
@@ -68,41 +98,14 @@ export function KeyboardShortcuts() {
       if (spec.action === "global-search") return;
 
       // Nor the keys Writer's editor has a use of its own for: Ctrl+F finds
-      // in the document, and Ctrl+/ comments out a line of code.
+      // in the document, Ctrl+/ comments out a line of code, and ⌘[ and ⌘]
+      // indent.
       const editor = (e.target as Element | null)?.closest?.(".cm-editor");
       if (editor && spec.action === "find-in-chat") return;
       if (editor?.querySelector("[data-code]") && spec.action === "show-shortcuts") return;
+      if (editor && IS_MAC && (spec.action === "go-back" || spec.action === "go-forward")) return;
 
-      // Gate. Read store state directly inside the handler so we never get
-      // stale snapshots and don't have to re-bind the listener on every
-      // gate-state change.
-      const sec = useSecurityStore.getState();
-      const settings = useSettingsStore.getState();
-      const priv = usePrivateChatStore.getState();
-      const onboardingActive =
-        settings.hydrated && !settings.loadError && !settings.onboarding_completed;
-      // Until the security probe lands the lock isn't known: a configured
-      // lock still reads as unlocked, and Ctrl+N made a chat behind the blank
-      // screen App shows meanwhile. Nothing to lock yet either.
-      const probing = !sec.hydrated;
-      const locked = sec.status.configured && !sec.unlocked;
-      // `lock-now` deliberately survives the onboarding / private-chat gates:
-      // a panic key that goes dead on the most sensitive surface in the app
-      // (an off-the-record chat) is worse than not shipping one. It stays
-      // gated on `locked` because re-locking a locked app does nothing.
-      //
-      // The rest wait for an open dialog to close: they acted on the app
-      // behind it — Ctrl+Shift+Backspace under the Ctrl+K palette opened the
-      // delete confirm beneath it, with focus on its Delete button for the
-      // next Enter.
-      const panic = spec.action === "lock-now";
-      if (
-        probing ||
-        locked ||
-        ((onboardingActive || priv.open || modalDialogOpen()) && !panic)
-      ) {
-        return;
-      }
+      if (gated(spec.action === "lock-now")) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -120,6 +123,16 @@ export function KeyboardShortcuts() {
           useModelsStore.getState().setViewingModel(null);
           useUIStore.getState().setSidebarTab("chats");
           await chat.newSession({ spaceId: null });
+          return;
+        }
+
+        case "go-back": {
+          stepPage(-1);
+          return;
+        }
+
+        case "go-forward": {
+          stepPage(1);
           return;
         }
 
@@ -200,6 +213,32 @@ export function KeyboardShortcuts() {
     return () =>
       window.removeEventListener("keydown", onKey, { capture: true });
   }, [confirm]);
+
+  useEffect(() => trackPages(), []);
+
+  useEffect(() => {
+    const isSide = (e: MouseEvent) => e.button === 3 || e.button === 4;
+    // Asked at the press too: that closes an open dialog, as a click beside
+    // it does, and the release then went back on the page behind it.
+    let gatedAtPress = false;
+    const onPress = (e: PointerEvent) => {
+      if (isSide(e)) gatedAtPress = gated();
+    };
+    const onRelease = (e: MouseEvent) => {
+      if (!isSide(e)) return;
+      // The webview would step through its own history, which pages in the
+      // canvas's preview add to.
+      e.preventDefault();
+      if (!gatedAtPress && !gated()) stepPage(e.button === 3 ? -1 : 1);
+      gatedAtPress = false;
+    };
+    window.addEventListener("pointerdown", onPress, { capture: true });
+    window.addEventListener("mouseup", onRelease, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onPress, { capture: true });
+      window.removeEventListener("mouseup", onRelease, { capture: true });
+    };
+  }, []);
 
   return (
     <ShortcutListDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

@@ -68,7 +68,7 @@ export function ShortcutListDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="-mr-4 max-h-[calc(100vh-9rem)] space-y-4 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
           {GROUP_ORDER.map((group) => {
             const items = grouped.get(group) ?? [];
             if (items.length === 0) return null;

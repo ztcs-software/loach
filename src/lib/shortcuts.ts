@@ -30,6 +30,8 @@ export const IS_LINUX = typeof navigator !== "undefined" && /linux/i.test(naviga
 export type ShortcutAction =
   | "global-search"
   | "new-chat"
+  | "go-back"
+  | "go-forward"
   | "find-in-chat"
   | "open-uploads"
   | "toggle-sidebar"
@@ -50,8 +52,8 @@ export type ShortcutGroup =
 
 /** Canonical, platform-independent description of a shortcut. The `mod`
  *  flag stands for Ctrl-on-PC / Cmd-on-Mac (the conventional primary
- *  modifier); `shift` is literal Shift; `key` is `event.key` (case-
- *  insensitive). */
+ *  modifier); `shift` is literal Shift and `alt` literal Alt; `key` is
+ *  `event.key` (case-insensitive). */
 export interface ShortcutSpec {
   action: ShortcutAction;
   /** User-facing label, e.g. "New chat". */
@@ -60,6 +62,7 @@ export interface ShortcutSpec {
   group: ShortcutGroup;
   mod: boolean;
   shift?: boolean;
+  alt?: boolean;
   /** event.key value(s) accepted (case-insensitive). Multiple entries means
    *  any of them triggers — used for Backspace/Delete on macOS. */
   keys: string[];
@@ -82,6 +85,24 @@ export const SHORTCUTS: ShortcutSpec[] = [
     group: "Navigation",
     mod: true,
     keys: ["n"],
+  },
+  // As in the platform's browsers: on macOS Option+arrow moves the caret by
+  // a word.
+  {
+    action: "go-back",
+    label: "Back to the previous page",
+    group: "Navigation",
+    mod: IS_MAC,
+    alt: !IS_MAC,
+    keys: [IS_MAC ? "[" : "ArrowLeft"],
+  },
+  {
+    action: "go-forward",
+    label: "Forward to the next page",
+    group: "Navigation",
+    mod: IS_MAC,
+    alt: !IS_MAC,
+    keys: [IS_MAC ? "]" : "ArrowRight"],
   },
   // Chat
   {
@@ -198,7 +219,7 @@ function keyFromCode(code: string): string | null {
  *  Shift (must match exactly) so Ctrl+S and Ctrl+Shift+S don't collide —
  *  except on a punctuation key, whose character may itself need Shift: `/`
  *  is Shift+7 on German and Nordic layouts, Shift+: on French. Strict on
- *  Alt/Option (must not be pressed) so Ctrl+Alt+K doesn't accidentally
+ *  Alt/Option (must match exactly) so Ctrl+Alt+K doesn't accidentally
  *  trigger Ctrl+K.
  *
  *  A layout without Latin letters (Cyrillic, Greek) reports its own
@@ -207,7 +228,7 @@ function keyFromCode(code: string): string | null {
 export function matches(spec: ShortcutSpec, e: KeyboardEvent): boolean {
   const mod = primaryMod(e);
   if (spec.mod !== mod) return false;
-  if (e.altKey) return false;
+  if (e.altKey !== !!spec.alt) return false;
   let k = e.key.toLowerCase();
   if (e.key.length === 1 && e.key.charCodeAt(0) > 0x7f) k = keyFromCode(e.code) ?? k;
   if (!spec.keys.some((target) => target.toLowerCase() === k)) return false;
@@ -230,11 +251,12 @@ export function modalDialogOpen(): boolean {
  *  "Ctrl K" on Windows/Linux. Used by both the title bar pill and the
  *  shortcut-list dialog. */
 export function formatShortcut(
-  spec: Pick<ShortcutSpec, "mod" | "shift" | "keys">,
+  spec: Pick<ShortcutSpec, "mod" | "shift" | "alt" | "keys">,
 ): string {
   const parts: string[] = [];
   if (spec.mod) parts.push(IS_MAC ? "⌘" : "Ctrl");
   if (spec.shift) parts.push(IS_MAC ? "⇧" : "Shift");
+  if (spec.alt) parts.push(IS_MAC ? "⌥" : "Alt");
   const k = spec.keys[0];
   // Pretty-print the primary key. macOS conventionally uses single-glyph
   // labels for arrows and special keys; on PC we spell them out so the
@@ -250,6 +272,10 @@ function prettyKey(key: string): string {
       return IS_MAC ? "⌫" : "Backspace";
     case "Delete":
       return IS_MAC ? "⌦" : "Delete";
+    case "ArrowLeft":
+      return "←";
+    case "ArrowRight":
+      return "→";
     case "/":
       return "/";
     default:

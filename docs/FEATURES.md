@@ -2736,8 +2736,8 @@ verification happens before the binary is replaced.
 
 ## 20. Keyboard reference
 
-Press `Cmd/Ctrl + /` to open an in-app cheat sheet of the nine app-wide
-shortcuts (the first nine below) and Writer's `Cmd/Ctrl + J`, grouped into
+Press `Cmd/Ctrl + /` to open an in-app cheat sheet of the eleven app-wide
+shortcuts (the first eleven below) and Writer's `Cmd/Ctrl + J`, grouped into
 Navigation, Chat, Writer, Layout, Security and Help; the composer and palette keys after them aren't in it.
 The dialog reads the same table as the shortcut handler, so the keys listed
 there are the keys the app actually listens for (`Cmd/Ctrl + K` is handled
@@ -2751,6 +2751,12 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
 
 - `Cmd/Ctrl + K` — global search palette.
 - `Cmd/Ctrl + N` — start a new chat.
+- `Alt + ←` and `Alt + →` (`Cmd + [` and `Cmd + ]` on macOS), or a mouse's
+  back and forward buttons — go back to the page visited before this one, or
+  forward again: a chat, a Space, a model's settings, a dataset, a document or
+  a section. Pages deleted since are passed over, and the list starts afresh
+  when Loach does. In Writer's editor on macOS, `Cmd + [` and `Cmd + ]` indent
+  instead.
 - `Cmd/Ctrl + F` — find within the current chat transcript.
 - `Cmd/Ctrl + U` — attach files to the current chat (opens the file picker).
 - `Cmd/Ctrl + Shift + Backspace` (or `Delete`) — delete the current chat,

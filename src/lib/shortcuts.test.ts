@@ -36,6 +36,34 @@ describe("primary modifier", () => {
   });
 });
 
+// Back and forward take the keys the platform's browsers do. On macOS
+// Option+arrow moves the caret by a word, so it's left to the text field.
+describe("back and forward", () => {
+  it("are Alt with an arrow on Windows and Linux", async () => {
+    const { SHORTCUTS, matches, formatShortcut } = await loadOn("Win32");
+    const back = SHORTCUTS.find((s) => s.action === "go-back")!;
+    expect(matches(back, press("ArrowLeft", { altKey: true }))).toBe(true);
+    expect(matches(back, press("ArrowLeft"))).toBe(false);
+    expect(matches(back, press("ArrowLeft", { altKey: true, ctrlKey: true }))).toBe(false);
+    expect(matches(back, press("ArrowLeft", { altKey: true, shiftKey: true }))).toBe(false);
+    expect(formatShortcut(back)).toBe("Alt ←");
+  });
+
+  it("are Cmd with a bracket on macOS", async () => {
+    const { SHORTCUTS, matches, formatShortcut } = await loadOn("MacIntel");
+    const forward = SHORTCUTS.find((s) => s.action === "go-forward")!;
+    expect(matches(forward, press("]", { metaKey: true }))).toBe(true);
+    expect(matches(forward, press("ArrowRight", { altKey: true }))).toBe(false);
+    expect(formatShortcut(forward)).toBe("⌘]");
+  });
+
+  it("leave the other shortcuts strict on Alt", async () => {
+    const { SHORTCUTS, matches } = await loadOn("Win32");
+    const newChat = SHORTCUTS.find((s) => s.action === "new-chat")!;
+    expect(matches(newChat, press("n", { ctrlKey: true, altKey: true }))).toBe(false);
+  });
+});
+
 // `/` needs Shift on German, Nordic and French layouts, and layouts without
 // Latin letters (Cyrillic, Greek) report their own character in `e.key`.
 describe("keyboard layouts", () => {
