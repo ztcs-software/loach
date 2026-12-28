@@ -1712,8 +1712,8 @@ Chat (§2.8).
   whole numbers up to about 9 quadrillion every digit.
 - **datetime** — parse, format, and do arithmetic on dates/times, with
   timezone conversion (the current time, and a time without an offset, are
-  in the zone the model names, your computer's by default) and
-  business-day counting. Differences
+  in the zone the model names, your computer's by default, whose UTC
+  offset is left out) and business-day counting. Differences
   count whole periods elapsed — a year only once the same date comes
   round — and days as wall-clock days in the chosen zone, or without one
   on the offset each time is written with.

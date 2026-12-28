@@ -148,13 +148,17 @@ fn op_now(args: &Value) -> McpCallResult {
         Ok(tz) => tz,
         Err(e) => return err(e),
     };
-    // RFC 3339 still, so the other operations read it back, but with a space
-    // and whole seconds: small models repeat it to the user as it is.
-    let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or("%Y-%m-%d %H:%M:%S%:z");
+    let now = Utc::now().with_timezone(&tz);
+    // Small models repeat this to the user as it is, so on the user's own
+    // clock it goes without the offset: the other operations read it back on
+    // that clock anyway.
+    let own_clock = now.fixed_offset().offset() == now.with_timezone(&chrono::Local).offset();
+    let plain = if own_clock { "%Y-%m-%d %H:%M:%S" } else { "%Y-%m-%d %H:%M:%S%:z" };
+    let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or(plain);
     if let Err(e) = validate_strftime(fmt) {
         return err(e);
     }
-    render(Utc::now().with_timezone(&tz).format(fmt), fmt)
+    render(now.format(fmt), fmt)
 }
 
 fn op_parse(args: &Value) -> McpCallResult {
@@ -233,7 +237,14 @@ fn op_add(args: &Value) -> McpCallResult {
     // `2026-01-31T00:30:00+01:00` was March 1 there.
     let shifted = match own_offset(args, input) {
         Some(offset) => add_unit(start, &offset, unit, amount).map(|dt| dt.with_timezone(&offset).to_rfc3339()),
-        None => add_unit(start, &tz, unit, amount).map(|dt| dt.with_timezone(&tz).to_rfc3339()),
+        None => add_unit(start, &tz, unit, amount).map(|dt| {
+            let dt = dt.with_timezone(&tz);
+            // No zone in, none out: like `now`, it's the user's own clock.
+            match args.get("timezone").and_then(|v| v.as_str()) {
+                Some(_) => dt.to_rfc3339(),
+                None => dt.naive_local().to_string(),
+            }
+        }),
     };
     match shifted {
         Ok(text) => ok(text),
@@ -702,22 +713,29 @@ mod tests {
     /// ten past one in Warsaw.
     #[test]
     fn now_is_the_users_local_time_to_the_second() {
-        let before = Utc::now().timestamp();
         let r = dispatch(&json!({"op": "now"}));
         assert!(!r.is_error, "{}", r.content_text);
-        let now = DateTime::parse_from_str(&r.content_text, "%Y-%m-%d %H:%M:%S%:z").unwrap();
-        assert!((before..=Utc::now().timestamp()).contains(&now.timestamp()), "{}", r.content_text);
-        assert_eq!(now.offset(), chrono::Local::now().offset());
-        // The other operations read it back, and a time without an offset is
-        // on the same clock.
+        let now = NaiveDateTime::parse_from_str(&r.content_text, "%Y-%m-%d %H:%M:%S").unwrap();
+        let since = (chrono::Local::now().naive_local() - now).num_seconds();
+        assert!((0..60).contains(&since), "{} is {since} s ago", r.content_text);
+        // The other operations read it back as the same moment.
         let diff = dispatch(&json!({
-            "op": "diff", "unit": "seconds", "from": r.content_text,
-            "to": now.format("%Y-%m-%d %H:%M:%S").to_string(),
+            "op": "diff", "unit": "seconds", "from": r.content_text, "to": Utc::now().to_rfc3339(),
         }));
-        assert_eq!(diff.content_text, "0");
-        // A `timezone` still wins.
-        let r = dispatch(&json!({"op": "now", "timezone": "Asia/Kolkata"}));
-        assert!(r.content_text.ends_with("+05:30"), "{}", r.content_text);
+        assert!((0..60).contains(&diff.content_text.parse::<i64>().unwrap()), "{}", diff.content_text);
+        // The user's own zone by name is the same clock; another one says so.
+        let r = dispatch(&json!({"op": "now", "timezone": local_tz().name()}));
+        assert_eq!(r.content_text.len(), "2026-12-28 13:10:22".len(), "{}", r.content_text);
+        let r = dispatch(&json!({"op": "now", "timezone": "Asia/Kathmandu"}));
+        assert!(r.content_text.ends_with("+05:45"), "{}", r.content_text);
+    }
+
+    #[test]
+    fn add_writes_an_offset_only_when_a_zone_was_named() {
+        let mut args = json!({"op": "add", "input": "2026-07-04 22:30:00", "unit": "hours", "amount": 3});
+        assert_eq!(dispatch(&args).content_text, "2026-07-05 01:30:00");
+        args["timezone"] = json!("Asia/Kathmandu");
+        assert_eq!(dispatch(&args).content_text, "2026-07-05T01:30:00+05:45");
     }
 
     #[test]
