@@ -141,6 +141,9 @@
        the page's own ground with a trace of the gradient left in it. Solid
        points it at `--background`. */
     --page-surface: var(--background) / 0.7;
+    /* The new-chat greeting: a warm near-black here, cream on dark Aurora,
+       plain text on Solid. */
+    --greeting: 20 35% 16%;
 
     /* Shared motion. `--settle`: the background and the chat easing into
        place after the first message. `--quick`: small state changes (the
@@ -215,6 +218,7 @@
     /* Lighter than the light theme's: the mesh behind the canvas is already
        dimmed by the chat card's `.shell-dim`. */
     --canvas-surface: 230 30% 6% / 0.45;
+    --greeting: 28 70% 93%;
   }
 
   /* Solid background → azure accent in both light and dark modes. The
@@ -239,6 +243,7 @@
     --ring-4: 210 100% 72%;
     --canvas-surface: var(--background);
     --page-surface: var(--background);
+    --greeting: var(--foreground);
   }
   /* Light Solid ground. `:root`'s `--background` is a WARM 30-hue off-white
      chosen to sit under Aurora's peach mesh; Solid shows it bare next to an

@@ -16,7 +16,7 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Greeting per scene; record.mjs sets window.__demoScene before each New chat.
-  const GREETINGS = [3, 0, 4, 1, 2]; // indexes into App.tsx's HERO_GREETINGS
+  const GREETINGS = [1, 0, 2]; // indexes into App.tsx's HERO_GREETINGS
   window.__demoScene = 0;
   window.__demoGreeting = () => GREETINGS[window.__demoScene % GREETINGS.length];
 

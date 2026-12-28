@@ -110,6 +110,7 @@ import { restoreMemoryTurns } from "@/lib/memory";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useAgentStore } from "@/stores/agentStore";
 import { agentStarters, findAgent } from "@/lib/agents";
+import { greetsByName, timeGreeting } from "@/lib/greeting";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
 import { expandAndPrimeSnippet, switchToSnippetModel } from "@/lib/runSnippet";
 import { BUILTIN_ID, OLLAMA_ID, type EngineStatus, type Snippet } from "@/types";
@@ -847,8 +848,6 @@ export default function App() {
 const HERO_GREETINGS = [
   "How can I help today?",
   "Where shall we begin?",
-  "What's on your mind today?",
-  "What can I do for you?",
   "What are we working on?",
 ];
 
@@ -955,6 +954,17 @@ function HeroComposer() {
   const [headingText] = useState(
     () => HERO_GREETINGS[Math.floor(Math.random() * HERO_GREETINGS.length)],
   );
+  // With a name set, the first new chat since the app started has the time of
+  // day and the name instead. The hour is read again when the window gets
+  // focus: a new chat can sit open overnight.
+  const chatId = useChatStore((s) => s.activeSessionId);
+  const userName = useSettingsStore((s) => s.user_name.trim());
+  const [hour, setHour] = useState(() => new Date().getHours());
+  useEffect(() => {
+    const refresh = () => setHour(new Date().getHours());
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
   // The suggestion set, picked the same way.
   const [suggestionSet] = useState(() => pickSuggestionSet());
 
@@ -988,8 +998,8 @@ function HeroComposer() {
     <div className="flex flex-1 items-center justify-center px-6">
       <div className="w-full max-w-3xl -mt-10">
         <div className="mb-8 text-center">
-          <h1 className="text-4xl font-medium tracking-tight text-foreground sm:text-5xl">
-            {headingText}
+          <h1 className="text-balance break-words text-4xl/[1.12] font-medium tracking-tight text-[hsl(var(--greeting))] sm:text-5xl/[1.12]">
+            {userName && chatId && greetsByName(chatId) ? `${timeGreeting(hour)}, ${userName}` : headingText}
           </h1>
           {noModel && (
             <div className="mt-3 flex flex-col items-center gap-3">

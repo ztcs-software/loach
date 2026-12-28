@@ -25,7 +25,7 @@ export function GeneralTab({ open }: { open: boolean }) {
           htmlFor="settings-user-name"
           description={
             <>
-              Optional. Fills in <span className="font-mono">{"{{USER_NAME}}"}</span> in custom instructions.
+              Optional. Greets you on the first new chat after Loach starts, and fills in <span className="font-mono">{"{{USER_NAME}}"}</span> in custom instructions.
             </>
           }
         >

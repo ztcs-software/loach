@@ -359,6 +359,12 @@ The input box at the bottom of every chat.
   switch. Greyed out, with the reason in its tooltip, for a model that
   can't think and on a Space's page before its chat exists; not shown in
   an Anthropic chat.
+- **Greeting** — above the message box of an empty chat: one of three lines
+  at random per visit. With **Settings → General → Your name** set, the first
+  new chat after Loach starts says "Good morning", "Good afternoon" (from
+  12:00) or "Good evening" (from 18:00 to 5:00) and the name instead, by the
+  computer's clock. On Aurora it is cream in dark and a deep brown in light;
+  on Solid it is plain text.
 - **Suggestion chips** — on the welcome hero screen of an empty chat, four
   pills seed the composer with a starter prompt. Like the greeting above
   them, each visit picks one of five sets at random; every set mixes
@@ -2458,8 +2464,8 @@ still leaves the app in a consistent state.
    model dropdown auto-opened so they can pick a model immediately.
 
 The wizard does not ask for a display name. `{{USER_NAME}}` still resolves
-from Settings → General; it just isn't collected up front, because the value
-only pays off for users who go on to write it into a custom instruction.
+from Settings → General, which also puts the name in the new-chat greeting;
+it just isn't collected up front.
 
 ### 15.1 Choosing a model
 
