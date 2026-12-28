@@ -19,7 +19,7 @@ export function CommandResultPanel({
     <div className="relative mb-3">
       <div
         className={cn(
-          "rounded-2xl border border-foreground/10",
+          "glass-popup rounded-2xl border border-foreground/10",
           "bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-xl",
         )}
       >

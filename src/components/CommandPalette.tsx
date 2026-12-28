@@ -90,7 +90,7 @@ export function CommandPalette({
     >
       <div
         className={cn(
-          "mx-auto w-full max-w-3xl rounded-2xl border border-foreground/10",
+          "glass-popup mx-auto w-full max-w-3xl rounded-2xl border border-foreground/10",
           "bg-popover/95 p-1.5 text-popover-foreground shadow-xl backdrop-blur-xl",
         )}
       >

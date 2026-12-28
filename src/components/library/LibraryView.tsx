@@ -1196,7 +1196,7 @@ function SelectionBar({
   const spaces = useSpaceStore((s) => s.spaces);
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-10 flex justify-center px-4">
-      <div className="glass-panel pointer-events-auto flex items-center gap-1.5 rounded-full py-1.5 pl-4 pr-1.5 shadow-xl">
+      <div className="glass-panel glass-popup pointer-events-auto flex items-center gap-1.5 rounded-full py-1.5 pl-4 pr-1.5 shadow-xl">
         <span className="mr-1 text-sm font-medium tabular-nums text-foreground/85">{count} selected</span>
         {selectAll && (
           <Button size="sm" variant="ghost" className="rounded-full text-foreground/70" onClick={selectAll}>

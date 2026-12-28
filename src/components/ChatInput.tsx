@@ -1954,7 +1954,7 @@ const TextareaContextMenu = React.forwardRef<HTMLDivElement, TextareaContextMenu
             ? { left: pos.left, top: pos.top }
             : { left: 0, top: 0, visibility: "hidden" }
         }
-        className="fixed z-50 min-w-[200px] overflow-hidden rounded-md border border-foreground/10 bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl"
+        className="glass-popup fixed z-50 min-w-[200px] overflow-hidden rounded-md border border-foreground/10 bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl"
       >
         <CtxItem
           icon={<Scissors className="h-4 w-4" />}

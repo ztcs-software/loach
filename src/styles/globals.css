@@ -634,6 +634,20 @@
     );
   }
 
+  /* Dialogs on light Aurora: a clearer sheet. The scrim behind it is what
+     turned a clearer one grey, so the backdrop is brightened back to about
+     what it was before the 55% black, and the mesh's colours come through.
+     Only for a panel beside its scrim: one inside it (onboarding) has just
+     the scrim's black as its backdrop. */
+  .bg-gradient:not(.dark) .glass-dialog {
+    background: linear-gradient(
+      180deg,
+      rgb(var(--glass-tint) / 0.72) 0%,
+      rgb(var(--glass-tint) / 0.6) 100%
+    );
+    backdrop-filter: blur(36px) brightness(2.1) saturate(160%);
+  }
+
   /* Menus — every DropdownMenuContent / SubContent. The flat, transparent
      `foreground/8` wash the message-action menus always had — in dark mode
      this stays glassy on purpose, with no opaque ground behind it.
@@ -655,6 +669,38 @@
     background:
       linear-gradient(hsl(var(--foreground) / 0.08), hsl(var(--foreground) / 0.08)),
       hsl(var(--popover) / 0.95);
+  }
+
+  /* Aurora: clearer glass, for the menus and for whatever else opens over
+     the page (`.glass-popup`: the composer's lists and right-click menu,
+     search, find in chat, context usage). `.glass-popup` does nothing on
+     Solid, where these keep the fill they set themselves.
+     In the dark the backdrop is dimmed rather than covered, and the text
+     has a faint dark halo: the mesh's colours stay, and a white picture
+     behind the menu no longer drowns its labels. The popups add a half
+     ground for their small, muted text. */
+  .bg-gradient.dark .glass-menu,
+  .bg-gradient.dark .glass-popup {
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.03));
+    backdrop-filter: blur(20px) saturate(170%) brightness(0.7);
+    box-shadow:
+      0 1px 0 0 rgb(255 255 255 / 0.22) inset,
+      0 -1px 0 0 rgb(255 255 255 / 0.07) inset,
+      var(--glass-shadow);
+    text-shadow:
+      0 0 4px rgb(0 0 0 / 0.5),
+      0 1px 2px rgb(0 0 0 / 0.35);
+  }
+  .bg-gradient.dark .glass-popup {
+    background-color: hsl(var(--popover) / 0.5);
+  }
+  .bg-gradient:not(.dark) .glass-menu,
+  .bg-gradient:not(.dark) .glass-popup {
+    background: hsl(var(--popover) / 0.6);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow:
+      0 1px 0 0 rgb(255 255 255 / var(--glass-highlight)) inset,
+      var(--glass-shadow);
   }
 
   /* Premium prompt-bar glass */

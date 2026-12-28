@@ -464,7 +464,7 @@ const ContextUsagePopover = ({
       role="dialog"
       aria-label="Context usage details"
       className={cn(
-        "glass-panel absolute bottom-full left-1/2 z-30 mb-2 w-[320px] -translate-x-1/2",
+        "glass-panel glass-popup absolute bottom-full left-1/2 z-30 mb-2 w-[320px] -translate-x-1/2",
         "rounded-2xl p-3.5 text-foreground shadow-xl",
       )}
     >

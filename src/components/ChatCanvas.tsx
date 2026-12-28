@@ -872,7 +872,7 @@ export function ChatCanvas() {
             ask for. Match counter, prev/next, close — all in one row. */}
         {searchOpen && (
           <div className="absolute right-4 top-2 z-20">
-            <div className="flex items-center gap-1 rounded-lg border border-foreground/[0.14] bg-popover/90 px-1.5 py-1 shadow-lg backdrop-blur-xl">
+            <div className="glass-popup flex items-center gap-1 rounded-lg border border-foreground/[0.14] bg-popover/90 px-1.5 py-1 shadow-lg backdrop-blur-xl">
               <Search className="ml-1 h-3.5 w-3.5 shrink-0 text-foreground/45" aria-hidden />
               <input
                 ref={searchInputRef}

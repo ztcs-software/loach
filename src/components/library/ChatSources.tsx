@@ -468,7 +468,7 @@ export function MentionPalette({
   }, [highlightIndex]);
   return (
     <div className="absolute bottom-full left-0 right-0 z-30 mb-2" onMouseDown={(e) => e.preventDefault()}>
-      <div className="mx-auto w-full max-w-3xl rounded-2xl border border-foreground/10 bg-popover/95 p-1.5 text-popover-foreground shadow-xl backdrop-blur-xl">
+      <div className="glass-popup mx-auto w-full max-w-3xl rounded-2xl border border-foreground/10 bg-popover/95 p-1.5 text-popover-foreground shadow-xl backdrop-blur-xl">
         {/* Outside the listbox, which holds options only. */}
         <div className="flex items-baseline justify-between px-3 pb-1 pt-1.5">
           <span className="eyebrow text-foreground/40">

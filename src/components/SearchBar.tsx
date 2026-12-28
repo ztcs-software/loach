@@ -934,7 +934,7 @@ export function SearchBar() {
         className="fixed left-1/2 top-[12%] z-[56] w-full max-w-xl -translate-x-1/2 px-4"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="overflow-hidden rounded-2xl border border-foreground/10 bg-popover/95 shadow-2xl backdrop-blur-2xl">
+        <div className="glass-popup overflow-hidden rounded-2xl border border-foreground/10 bg-popover/95 shadow-2xl backdrop-blur-2xl">
           {/* Input row */}
           <div className="flex items-center gap-3 border-b border-foreground/[0.06] px-4 py-3">
             <Search className="h-4 w-4 shrink-0 text-foreground/45" aria-hidden />

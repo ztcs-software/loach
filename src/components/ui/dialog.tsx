@@ -93,7 +93,7 @@ const DialogContent = React.forwardRef<
     <DialogFrame
       ref={ref}
       className={cn(
-        "glass-panel fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl p-6 text-foreground",
+        "glass-panel glass-dialog fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl p-6 text-foreground",
         className,
       )}
       onPointerDownOutside={(e) => {
