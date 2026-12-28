@@ -742,6 +742,24 @@
     animation: reply-in var(--quick-duration) var(--quick-ease) 60ms backwards;
   }
 
+  /* The rail's tile for an open page from More (see Sidebar): it opens and
+     closes in height, so More slides, and fades. Hidden once closed, so the
+     keyboard and screen readers skip it. */
+  .rail-tile {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition-property: grid-template-rows, opacity, visibility;
+    transition-duration: var(--quick-duration);
+    transition-timing-function: var(--quick-ease);
+  }
+  .rail-tile[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+  }
+
   .glass-prompt:focus-within {
     border-color: hsl(var(--foreground) / 0.24);
     box-shadow:

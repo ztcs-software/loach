@@ -81,7 +81,8 @@ import type { Folder, Session } from "@/types";
  *
  * That's the default: right-clicking the rail, or More's Customize, picks
  * which entries sit on the rail and which under More, and their order
- * (`SidebarCustomizer`). Chats stays first and Settings at the foot.
+ * (`SidebarCustomizer`). Chats stays first and Settings at the foot. An entry
+ * under More sits on the rail too, just above More, while its page is open.
  */
 export function Sidebar() {
   const section = useSection();
@@ -113,6 +114,10 @@ export function Sidebar() {
   const routineNews = useChatStore((s) => s.sessions.some((x) => !!x.routine_id && !x.archived_at && !!s.unread[x.id]));
   const news = (id: NavId) => id === "routines" && routineNews;
   const more = moreEntries(layout);
+  const openFromMore = more.find((id) => NAV_ITEMS[id].section === section);
+  // The last one open, so its tile still has its contents while it closes.
+  const [tile, setTile] = useState(openFromMore);
+  if (openFromMore && openFromMore !== tile) setTile(openFromMore);
 
   // z-10: above the chat card's `.shell-dim`, which darkens the background
   // under the rail but must not dim its contents.
@@ -144,14 +149,30 @@ export function Sidebar() {
             onClick={() => open(id)}
           />
         ))}
+        {/* Always there, so it can open and close. The margins, in and out,
+            are half the list's gap: they take it up while it's closed, and
+            leave room for the focus ring. */}
+        <div data-open={!!openFromMore} className="rail-tile -my-[0.1875rem] w-full">
+          <div className="min-h-0 overflow-hidden">
+            {tile && (
+              <RailItem
+                icon={NAV_ITEMS[tile].icon}
+                label={NAV_ITEMS[tile].label}
+                active={tile === openFromMore}
+                news={news(tile)}
+                onClick={() => open(tile)}
+                className="mx-auto my-[0.1875rem]"
+              />
+            )}
+          </div>
+        </div>
         {/* There with nothing under it too: it's the way to Customize. */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <RailItem
               icon={MoreHorizontal}
               label="More"
-              active={more.some((id) => NAV_ITEMS[id].section === section)}
-              news={more.some(news)}
+              news={more.some((id) => id !== openFromMore && news(id))}
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="right" align="start" className="grid min-w-0 grid-cols-2 gap-1.5">
