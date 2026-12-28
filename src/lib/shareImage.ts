@@ -17,7 +17,7 @@ const LABEL_SIZE = 13;
 /** Long replies would otherwise produce a mile-high PNG no one can read. */
 const MAX_LINES = 48;
 /** Matches the app's Tailwind `font-sans` stack so the image looks like the
- *  window it came from (Inter when installed, system UI font otherwise). */
+ *  window it came from. */
 const FONT_STACK = '"Inter", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif';
 
 export interface ShareImage {

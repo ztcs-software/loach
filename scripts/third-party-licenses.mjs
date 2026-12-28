@@ -194,6 +194,8 @@ const EXTRA = [
       ),
     ],
   },
+  // The Inter font.
+  npmPackage("inter-ui"),
   { name: "Liberation Sans fonts", license: "OFL-1.1", url: "https://github.com/liberationfonts", texts: [liberation] },
   {
     // As the fonts' own name tables say it; the package's MIT text is for its code.

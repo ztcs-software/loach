@@ -2,6 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Shipped with the app, so it looks the same where Inter isn't installed (a
+   declared family is used instead of an installed one of the same name).
+   `block`: the files are local, so text waits a few ms for them rather than
+   showing in the system font first and then shifting. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url("inter-ui/variable/InterVariable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: block;
+  src: url("inter-ui/variable/InterVariable-Italic.woff2") format("woff2");
+}
+
 @layer base {
   :root {
     /* Light palette — used when <html> has no `dark` class.
@@ -271,6 +291,9 @@
     background-color: hsl(var(--background));
     font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
     font-feature-settings: "rlig" 1, "calt" 1;
+    /* Inter's text cut at every size. Left alone, browsers move anything over
+       14px towards its Display cut, which is narrower and tighter. */
+    font-variation-settings: "opsz" 14;
     -webkit-font-smoothing: antialiased;
   }
 
