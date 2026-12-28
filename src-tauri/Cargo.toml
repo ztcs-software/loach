@@ -58,6 +58,9 @@ chrono = { version = "0.4", features = ["serde"] }
 # IANA timezone database for the built-in `datetime` tool (DST-aware
 # tz conversions, "47 business days from today"-style arithmetic).
 chrono-tz = "0.10"
+# The computer's own timezone by IANA name, that tool's default (chrono's
+# `Local` only knows the offset). chrono uses it too, on Linux and macOS.
+iana-time-zone = "0.1"
 base64 = "0.23"
 anyhow = "1"
 tracing = "0.1"

@@ -2688,6 +2688,7 @@ dependencies = [
  "futures-util",
  "glob",
  "gtk",
+ "iana-time-zone",
  "ipnet",
  "keyring",
  "keyring-core",

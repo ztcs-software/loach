@@ -47,7 +47,7 @@ const NAIVE_FORMATS: &[&str] = &[
 pub fn tool_description() -> &'static str {
     "Date, time and timezone maths. Use this rather than working out \
      weekdays, DST shifts or business days yourself. Operations: \
-     `now`; \
+     `now` (the user's local time); \
      `parse` (to RFC 3339); \
      `format` (with a strftime pattern); \
      `add` (`amount` of a `unit`, negative to subtract: days and longer keep \
@@ -76,8 +76,8 @@ pub fn input_schema() -> Value {
             "input": { "type": "string", "description": "The datetime, for every operation but `now` and `diff`." },
             "from": { "type": "string", "description": "For `diff`." },
             "to": { "type": "string", "description": "For `diff`." },
-            "timezone": { "type": "string", "description": "IANA name, e.g. `Europe/Warsaw`: the timezone of the result, and of an input without an offset. Default: the input's own offset, else UTC (`parse`: always UTC)." },
-            "source_timezone": { "type": "string", "description": "For `tz_convert`: the timezone of an `input` without an offset. Default UTC." },
+            "timezone": { "type": "string", "description": "IANA name, e.g. `Europe/Warsaw`: the timezone of the result, and of an input without an offset. Default: the input's own offset, else the user's timezone (`parse`: always the user's)." },
+            "source_timezone": { "type": "string", "description": "For `tz_convert`: the timezone of an `input` without an offset. Default: the user's." },
             "unit": {
                 "type": "string",
                 "enum": ["years", "months", "weeks", "days", "hours", "minutes", "seconds", "business_days"],
@@ -148,14 +148,13 @@ fn op_now(args: &Value) -> McpCallResult {
         Ok(tz) => tz,
         Err(e) => return err(e),
     };
-    let now = Utc::now().with_timezone(&tz);
-    if let Some(fmt) = args.get("format").and_then(|v| v.as_str()) {
-        if let Err(e) = validate_strftime(fmt) {
-            return err(e);
-        }
-        return render(now.format(fmt), fmt);
+    // RFC 3339 still, so the other operations read it back, but with a space
+    // and whole seconds: small models repeat it to the user as it is.
+    let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or("%Y-%m-%d %H:%M:%S%:z");
+    if let Err(e) = validate_strftime(fmt) {
+        return err(e);
     }
-    ok(now.to_rfc3339())
+    render(Utc::now().with_timezone(&tz).format(fmt), fmt)
 }
 
 fn op_parse(args: &Value) -> McpCallResult {
@@ -295,8 +294,8 @@ fn op_tz_convert(args: &Value) -> McpCallResult {
         Ok(tz) => tz,
         Err(e) => return err(e),
     };
-    // Naïve inputs to tz_convert are interpreted in `source_timezone` (UTC
-    // when absent), never in the *target* tz — that would silently read
+    // Naïve inputs to tz_convert are interpreted in `source_timezone` (the
+    // user's when absent), never in the *target* tz — that would silently read
     // `2026-05-25T14:30:00` as wall-clock time where it's being converted
     // to, which is the bug we're trying to prevent.
     let source_tz = match resolve_tz(args.get("source_timezone").and_then(|v| v.as_str())) {
@@ -362,8 +361,8 @@ fn op_business_days_from(args: &Value) -> McpCallResult {
 /// The offset `input` states itself (`…T00:30:00+01:00`, RFC 2822's
 /// `+0100`), when no `timezone` was given: the calendar to read a weekday,
 /// a date or a format off. `2026-11-16T00:30:00+01:00` is a Monday — taken
-/// in UTC, the default `timezone`, it was the Sunday before, so a
-/// datetime `now` returned in a zone came back a day off from `weekday`.
+/// in another zone, such as UTC, it was the Sunday before, so a datetime
+/// `now` returned in a zone came back a day off from `weekday`.
 fn own_offset(args: &Value, input: &str) -> Option<FixedOffset> {
     if args.get("timezone").and_then(|v| v.as_str()).is_some() {
         return None;
@@ -440,8 +439,16 @@ fn resolve_naive(naive: NaiveDateTime, tz: &Tz) -> Result<DateTime<Utc>, String>
     }
 }
 
+/// This computer's timezone, or UTC when the system doesn't name one we know.
+fn local_tz() -> Tz {
+    iana_time_zone::get_timezone().ok().and_then(|n| n.parse().ok()).unwrap_or(Tz::UTC)
+}
+
+/// The timezone called `name`. Without one it's the user's: a model that
+/// leaves it out is after their time, and UTC came back to them as an
+/// answer hours off.
 fn resolve_tz(name: Option<&str>) -> Result<Tz, String> {
-    let n = name.unwrap_or("UTC");
+    let Some(n) = name else { return Ok(local_tz()) };
     n.parse::<Tz>()
         .map_err(|_| format!("unknown timezone `{n}` — use an IANA name like `America/New_York`"))
 }
@@ -690,6 +697,29 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Models call `now` with nothing else, and a small one repeats what it
+    /// got: a routine answered with `2026-12-28T12:10:22.100776900+00:00` at
+    /// ten past one in Warsaw.
+    #[test]
+    fn now_is_the_users_local_time_to_the_second() {
+        let before = Utc::now().timestamp();
+        let r = dispatch(&json!({"op": "now"}));
+        assert!(!r.is_error, "{}", r.content_text);
+        let now = DateTime::parse_from_str(&r.content_text, "%Y-%m-%d %H:%M:%S%:z").unwrap();
+        assert!((before..=Utc::now().timestamp()).contains(&now.timestamp()), "{}", r.content_text);
+        assert_eq!(now.offset(), chrono::Local::now().offset());
+        // The other operations read it back, and a time without an offset is
+        // on the same clock.
+        let diff = dispatch(&json!({
+            "op": "diff", "unit": "seconds", "from": r.content_text,
+            "to": now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        }));
+        assert_eq!(diff.content_text, "0");
+        // A `timezone` still wins.
+        let r = dispatch(&json!({"op": "now", "timezone": "Asia/Kolkata"}));
+        assert!(r.content_text.ends_with("+05:30"), "{}", r.content_text);
+    }
+
     #[test]
     fn weekday_is_correct_for_a_known_date() {
         // 2026-05-25 is a Monday in any sane calendar.
@@ -736,7 +766,7 @@ mod tests {
         assert_eq!(run(json!({"op": "weekday"})), "Monday");
         assert_eq!(run(json!({"op": "format", "format": "%Y-%m-%d %H:%M %z"})), "2026-11-16 00:30 +0100");
         assert_eq!(run(json!({"op": "business_days_from", "amount": 1})), "2026-11-17");
-        // A `timezone` still wins, and an input without an offset is UTC.
+        // A `timezone` still wins, and an input without an offset is read as it is.
         assert_eq!(run(json!({"op": "weekday", "timezone": "UTC"})), "Sunday");
         let r = dispatch(&json!({"op": "weekday", "input": "2026-11-16T00:30:00"}));
         assert_eq!(r.content_text, "Monday");
@@ -846,7 +876,7 @@ mod tests {
         assert_eq!(diff("2026-01-31", "2026-03-30", "months", "UTC"), "1");
         assert_eq!(diff("2026-01-31", "2026-03-31", "months", "UTC"), "2");
         assert_eq!(diff("2028-02-29", "2029-02-28", "years", "UTC"), "1");
-        let added = dispatch(&json!({ "op": "add", "input": "2026-01-31", "unit": "months", "amount": 1 }));
+        let added = dispatch(&json!({ "op": "add", "input": "2026-01-31", "unit": "months", "amount": 1, "timezone": "UTC" }));
         assert_eq!(added.content_text, "2026-02-28T00:00:00+00:00");
     }
 
@@ -958,8 +988,8 @@ mod tests {
         assert!(r.content_text.starts_with("2026-07-04T08:00:00-04:00"), "got: {}", r.content_text);
     }
 
-    /// An offset-less input is read in `source_timezone` — UTC without one,
-    /// never the target `timezone` — and an explicit offset wins over it.
+    /// An offset-less input is read in `source_timezone` — the user's without
+    /// one, never the target `timezone` — and an explicit offset wins over it.
     #[test]
     fn tz_convert_reads_a_naive_input_in_the_source_timezone() {
         let convert = |args: Value| {
@@ -976,7 +1006,10 @@ mod tests {
         );
         assert_eq!(
             convert(json!({ "op": "tz_convert", "input": "2026-07-04T09:00:00", "timezone": "America/New_York" })),
-            "2026-07-04T05:00:00-04:00"
+            convert(json!({
+                "op": "tz_convert", "input": "2026-07-04T09:00:00",
+                "source_timezone": local_tz().name(), "timezone": "America/New_York",
+            }))
         );
         assert_eq!(
             convert(json!({
