@@ -1,4 +1,4 @@
-import logo from "@/assets/loach-logo.png";
+import logo from "@/assets/loach-logo.svg";
 import { cn } from "@/lib/utils";
 
 export function Logo({

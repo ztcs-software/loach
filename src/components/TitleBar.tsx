@@ -12,7 +12,7 @@ import { saveWriter } from "@/stores/writerStore";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useSection } from "@/components/Sidebar";
 import { ProfileSwitcher } from "@/components/ProfileSwitcher";
-import topBarLogo from "@/assets/loach-icon.png";
+import topBarLogo from "@/assets/loach-icon.svg";
 
 // The search pill's key label, from the binding SearchBar listens for.
 const SEARCH_SHORTCUT = formatShortcut(SHORTCUTS.find((s) => s.action === "global-search")!);
@@ -192,8 +192,8 @@ export function TitleBar() {
       )}
 
       {/* App identity — Loach mark + wordmark + version. The mark uses a
-          dedicated top-bar asset (src/assets/loach-icon.png) imported
-          inline; other surfaces (onboarding, settings) keep using the
+          simpler drawing made for 16 px (src/assets/loach-icon.svg)
+          imported inline; other surfaces (onboarding, settings) keep using the
           shared Logo component. The version sits next to the wordmark in a
           muted monospace tone so it reads as metadata, not branding.
           pointer-events-none keeps the drag region underneath intact
@@ -203,8 +203,8 @@ export function TitleBar() {
           src={topBarLogo}
           alt=""
           aria-hidden
-          width={14}
-          height={14}
+          width={16}
+          height={16}
           draggable={false}
           className="inline-block self-center"
         />

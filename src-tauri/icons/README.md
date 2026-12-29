@@ -20,3 +20,7 @@ npm run tauri icon src-tauri/icons/source.png
 `tauri icon` also writes Android, iOS, Windows Store (`Square*Logo.png`,
 `StoreLogo.png`) and extra PNG sizes. Loach ships none of those targets, so
 delete them after regenerating rather than committing them.
+
+It also draws every size from `source.png`. The committed `icon.ico` (16, 20 and
+24 px) and `icon.icns` (16 px) use the simpler small drawing instead,
+`src/assets/loach-icon.svg`: one band and no smile.

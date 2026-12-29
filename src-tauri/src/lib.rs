@@ -532,7 +532,7 @@ pub fn run() {
                 // masks taken from the alpha channel — so they auto-invert in
                 // light vs. dark menu bars. That rules out the app icon there: it
                 // is an opaque rounded square, so its mask is a solid blob. macOS
-                // gets `icons/tray-template.png` instead, the fish line art in
+                // gets `icons/tray-template.png` instead, the fish alone in
                 // black on transparent. It is 36 px tall because tray-icon draws
                 // the image 18 pt tall, so it maps 2:1 onto a Retina menu bar.
                 let _tray = {
