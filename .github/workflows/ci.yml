@@ -169,7 +169,7 @@ jobs:
       - run: cargo check --locked --all-targets
         working-directory: src-tauri
 
-  # The built-in engine for real: the `#[ignore]`d smoke test in
+  # Loach Engine for real: the `#[ignore]`d smoke test in
   # src/engine/mod.rs installs the pinned Lemonade engine and the llama.cpp
   # backend it picks for the runner (CPU on Windows and Linux, ~25 MiB;
   # Metal on macOS, ~16 MiB), checks the config and backend digests Loach

@@ -34,18 +34,18 @@ import { useProvidersStore, type ModelSource } from "@/stores/providersStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import {
-  BUILTIN_CATALOG,
+  ENGINE_CATALOG,
   hfDownloadName,
   parseHfRepo,
   quantOf,
   searchLemonade,
   type CatalogFamily,
   type CatalogModel,
-} from "@/lib/builtinCatalog";
+} from "@/lib/engineCatalog";
 import { fullOllamaTag } from "@/lib/modelChoice";
 import { OLLAMA_CATALOG } from "@/lib/ollamaCatalog";
 import { pullPercent } from "@/lib/usePullRuns";
-import { builtinCatalog, builtinImportGguf, builtinVariants, openExternal } from "@/lib/tauri";
+import { engineCatalog, engineImportGguf, engineVariants, openExternal } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
 import { cn } from "@/lib/utils";
 import { OLLAMA_ID, type HfSource, type HfVariants, type LemonadeModel, type ProviderConnection } from "@/types";
@@ -56,8 +56,8 @@ const RECOMMENDED_HINT = "An up-to-date selection of smaller LLMs for personal h
 const LIST = "divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.02]";
 
 /**
- * "Add model" on the Models page, a tab for each kind of provider: the
- * built-in engine's recommended models (`lib/builtinCatalog.ts`), and "Import from…"
+ * "Add model" on the Models page, a tab for each kind of provider:
+ * Loach Engine's recommended models (`lib/engineCatalog.ts`), and "Import from…"
  * for any other; Ollama's (`lib/ollamaCatalog.ts`) or any
  * tag of its library; and the way to an API provider's setup.
  *
@@ -88,9 +88,9 @@ export function AddModelDialog({
 
 function Sources({ source, onClose }: { source?: ModelSource; onClose: () => void }) {
   const connections = useProvidersStore((s) => s.connections);
-  const builtin = connections.find((c) => c.enabled && c.kind === "builtin");
+  const engine = connections.find((c) => c.enabled && c.kind === "engine");
   const ollama = connections.find((c) => c.enabled && c.kind === "ollama");
-  const engine = useEngineStore((s) => s.status);
+  const status = useEngineStore((s) => s.status);
 
   const openProviders = () => {
     onClose();
@@ -98,23 +98,23 @@ function Sources({ source, onClose }: { source?: ModelSource; onClose: () => voi
   };
 
   return (
-    <Tabs defaultValue={source ?? (builtin || !ollama ? "builtin" : "ollama")}>
+    <Tabs defaultValue={source ?? (engine || !ollama ? "engine" : "ollama")}>
       <TabsList>
-        <TabsTrigger value="builtin">Built-in</TabsTrigger>
+        <TabsTrigger value="engine">Loach Engine</TabsTrigger>
         <TabsTrigger value="ollama">Ollama</TabsTrigger>
         <TabsTrigger value="api">Cloud & API</TabsTrigger>
       </TabsList>
       {/* One height for every tab, or the centred dialog would jump. The
           padding keeps focus rings from being cut off. */}
       <div className="-mx-1 mt-3 h-[440px] max-h-[60vh] overflow-y-auto p-1">
-        <TabsContent value="builtin" className="mt-0">
-          {builtin ? (
-            <Builtin connection={builtin} onClose={onClose} />
-          ) : engine?.state === "unsupported" ? (
+        <TabsContent value="engine" className="mt-0">
+          {engine ? (
+            <LoachEngine connection={engine} onClose={onClose} />
+          ) : status?.state === "unsupported" ? (
             <EmptyState
               icon={<Cpu className="h-7 w-7 text-foreground/45" />}
-              title="The built-in engine can't run here"
-              description={engine.reason}
+              title="Loach Engine can't run here"
+              description={status.reason}
             />
           ) : (
             // It has no connection until it's installed, or one that's
@@ -122,7 +122,7 @@ function Sources({ source, onClose }: { source?: ModelSource; onClose: () => voi
             <EmptyState
               icon={<Cpu className="h-7 w-7 text-foreground/45" />}
               title="Run models on this computer"
-              description="Loach's built-in engine needs no separate app. Set it up, or switch it on, in Settings."
+              description="Loach Engine (llama.cpp + Lemonade) needs no separate app. Set it up, or switch it on, in Settings."
               action={<Button onClick={openProviders}>Open Settings</Button>}
             />
           )}
@@ -355,7 +355,7 @@ const IMPORTS: Record<ImportKind, { label: string; description: string; icon: Co
   },
 };
 
-function Builtin({ connection, onClose }: { connection: ProviderConnection; onClose: () => void }) {
+function LoachEngine({ connection, onClose }: { connection: ProviderConnection; onClose: () => void }) {
   const pullModel = useModelsStore((s) => s.pullModel);
   const { installed, busy, checkpoints } = useLocalModels(connection.id);
   // Which pop-up; it keeps its contents while it fades out.
@@ -404,7 +404,7 @@ function Builtin({ connection, onClose }: { connection: ProviderConnection; onCl
         }
       />
       <Recommended
-        families={BUILTIN_CATALOG}
+        families={ENGINE_CATALOG}
         installed={installed}
         busy={busy}
         site="Hugging Face"
@@ -452,7 +452,7 @@ function Lemonade({
   const [models, setModels] = useState<LemonadeModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    builtinCatalog().then(setModels, (e) => setError(e instanceof Error ? e.message : String(e)));
+    engineCatalog().then(setModels, (e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
   const found = useMemo(() => searchLemonade(models ?? [], input), [models, input]);
 
@@ -530,7 +530,7 @@ function GgufFile({ onImported }: { onImported: () => void }) {
     setImporting(true);
     setError(null);
     try {
-      const name = await builtinImportGguf();
+      const name = await engineImportGguf();
       if (!name) return;
       onImported();
       await useModelsStore.getState().refresh();
@@ -590,7 +590,7 @@ function HuggingFace({
     setError(null);
     setFound(null);
     try {
-      setFound(await builtinVariants(repo));
+      setFound(await engineVariants(repo));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -623,7 +623,7 @@ function HuggingFace({
         </Button>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-foreground/50">
-        The built-in engine runs GGUF models; find a repo on{" "}
+        Loach Engine runs GGUF models; find a repo on{" "}
         <ExternalLink url="https://huggingface.co/models?library=gguf">huggingface.co</ExternalLink>.
       </p>
       {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
@@ -635,7 +635,7 @@ function HuggingFace({
             <span>· {found.variants.length} variant{found.variants.length === 1 ? "" : "s"}</span>
           </div>
           {found.variants.length === 0 ? (
-            <p className="text-xs text-foreground/55">This repo has no variant the built-in engine can run.</p>
+            <p className="text-xs text-foreground/55">This repo has no variant Loach Engine can run.</p>
           ) : (
             <ul className={cn(LIST, "max-h-[45vh] overflow-y-auto")}>
               {found.variants.map((v) => {

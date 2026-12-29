@@ -6,7 +6,7 @@
 //! are `profiles/<id>/loach.db`. Each keeps its own API keys too (`secrets`
 //! puts the keyring accounts of the others under their id). Shared by all:
 //! the app lock, when it locks by itself and Internet cutoff
-//! (`SHARED_SETTINGS`), the built-in engine and its models, the skill folders.
+//! (`SHARED_SETTINGS`), Loach Engine and its models, the skill folders.
 //!
 //! Which profiles exist, their names and the open one are in
 //! `profiles.json` next to `loach.db`. Without a readable one, they are found

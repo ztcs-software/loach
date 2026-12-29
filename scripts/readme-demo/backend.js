@@ -70,7 +70,7 @@
 
   const SETTINGS = {
     onboarding_completed: "true",
-    default_provider: "builtin",
+    default_provider: "engine",
     default_model: "Qwen3.5-9B-GGUF",
     calculate_tool_enabled: "true",
     plan_checklist_enabled: "true",
@@ -232,11 +232,11 @@
       vram_bytes: 8 * 2 ** 30,
       gpu_name: "GPU",
     }),
-    // One connection, the built-in engine (its row as the engine install
+    // One connection, Loach Engine (its row as the engine install
     // adds it), running and serving one model.
     providersList: async () => [
       {
-        id: "builtin", kind: "builtin", preset: null, name: "Built-in", base_url: "",
+        id: "engine", kind: "engine", preset: null, name: "Loach Engine", base_url: "",
         enabled: true, sort_order: -1, options_json: null, created_at: NOW, updated_at: NOW,
       },
     ],
@@ -249,12 +249,12 @@
       backend: "cuda",
     }),
     providerModels: async (id) =>
-      id === "builtin"
+      id === "engine"
         ? [
             {
               id: "Qwen3.5-9B-GGUF",
               label: "Qwen3.5-9B-GGUF",
-              provider: "builtin",
+              provider: "engine",
               family: null,
               size: 6.88 * 2 ** 30,
               capabilities: ["thinking", "tools", "vision"],

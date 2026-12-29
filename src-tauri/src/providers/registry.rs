@@ -19,10 +19,10 @@ use crate::db::{Database, ProviderConnection};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
-    /// The built-in engine (`engine`): Lemonade's `lemond` on a private
+    /// Loach Engine (`engine`): Lemonade's `lemond` on a private
     /// loopback port that changes with every launch, so its row holds no URL
     /// and every call asks the engine for the current one.
-    Builtin,
+    Engine,
     /// Ollama's native API (`/api/chat`, `/api/tags`, …).
     Ollama,
     /// Any OpenAI-compatible endpoint (`/chat/completions`, `/models`):
@@ -38,7 +38,7 @@ pub enum ProviderKind {
 impl ProviderKind {
     pub fn parse(kind: &str) -> Option<Self> {
         match kind {
-            "builtin" => Some(Self::Builtin),
+            "engine" => Some(Self::Engine),
             "ollama" => Some(Self::Ollama),
             "openai" => Some(Self::OpenAi),
             "anthropic" => Some(Self::Anthropic),
@@ -48,7 +48,7 @@ impl ProviderKind {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Builtin => "builtin",
+            Self::Engine => "engine",
             Self::Ollama => "ollama",
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
@@ -59,7 +59,7 @@ impl ProviderKind {
     /// a kind that may have many.
     pub fn singleton_id(self) -> Option<&'static str> {
         match self {
-            Self::Builtin => Some(BUILTIN_ID),
+            Self::Engine => Some(ENGINE_ID),
             Self::Ollama => Some(OLLAMA_ID),
             Self::Anthropic => Some(ANTHROPIC_ID),
             Self::OpenAi => None,
@@ -69,7 +69,7 @@ impl ProviderKind {
     /// Whether the kind sends an API key.
     pub fn takes_key(self) -> bool {
         match self {
-            Self::Builtin | Self::Ollama => false,
+            Self::Engine | Self::Ollama => false,
             Self::OpenAi | Self::Anthropic => true,
         }
     }
@@ -77,7 +77,7 @@ impl ProviderKind {
     /// Whether models run on this machine, in its VRAM: what Private Chat
     /// accepts, and the two sides that unload each other (`local_side`).
     pub fn is_local(self) -> bool {
-        matches!(self, Self::Builtin | Self::Ollama)
+        matches!(self, Self::Engine | Self::Ollama)
     }
 }
 
@@ -86,10 +86,10 @@ impl ProviderKind {
 pub const OLLAMA_ID: &str = "ollama";
 /// The OpenAI-compatible connection 1.8.0 had, seeded from `openai_base_url`.
 pub const LEGACY_OPENAI_ID: &str = "openai";
-/// The built-in engine's connection id. Fixed, like Ollama's: the engine
+/// Loach Engine's connection id. Fixed, like Ollama's: the engine
 /// install adds the row and an uninstall removes it, and a reinstall puts it
 /// back under the same id, so chats on it resolve again.
-pub const BUILTIN_ID: &str = "builtin";
+pub const ENGINE_ID: &str = "engine";
 /// The Anthropic connection's id. Fixed: a removal and a re-add land on the
 /// same id, so chats on it resolve again.
 pub const ANTHROPIC_ID: &str = "anthropic";
@@ -101,9 +101,9 @@ pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 /// every row records its server.
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 
-/// Ids kept for the singleton kinds: Ollama's, the built-in engine's and
+/// Ids kept for the singleton kinds: Ollama's, Loach Engine's and
 /// Anthropic's. A new OpenAI-compatible connection never takes one.
-pub const RESERVED_IDS: &[&str] = &[OLLAMA_ID, BUILTIN_ID, ANTHROPIC_ID];
+pub const RESERVED_IDS: &[&str] = &[OLLAMA_ID, ENGINE_ID, ANTHROPIC_ID];
 
 /// The presets the Providers tab offers. UI only, apart from naming a new
 /// connection's id: re-adding a preset reuses its id, so references to a
@@ -260,17 +260,17 @@ pub fn legacy_connections(setting: impl Fn(&str) -> Option<String>, now: i64) ->
     ]
 }
 
-/// The built-in engine's row, as the engine install adds it. Its base URL
+/// Loach Engine's row, as the engine install adds it. Its base URL
 /// is empty: the engine's port changes with every launch, so the URL is
-/// asked of the engine per request (`providers::builtin`), and the Library's
+/// asked of the engine per request (`providers::lemonade`), and the Library's
 /// index key, which names the server, stays the same across launches
 /// (`rag::embed::EmbedConfig::model_key`). First in the pickers.
-pub fn builtin_connection(now: i64) -> ProviderConnection {
+pub fn engine_connection(now: i64) -> ProviderConnection {
     ProviderConnection {
-        id: BUILTIN_ID.into(),
-        kind: ProviderKind::Builtin.as_str().into(),
+        id: ENGINE_ID.into(),
+        kind: ProviderKind::Engine.as_str().into(),
         preset: None,
-        name: "Built-in".into(),
+        name: "Loach Engine".into(),
         base_url: String::new(),
         enabled: true,
         sort_order: -1,
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(new_id(None, "  ", none), "custom");
         assert_eq!(new_id(Some("not-a-preset"), "LM box", none), "lm-box");
         // Taken: numbered. Reserved: never handed out, so later phases find
-        // `builtin` and `anthropic` free.
+        // `engine` and `anthropic` free.
         let taken = |id: &str| id == "openai" || id == "openai-2";
         assert_eq!(new_id(Some("openai"), "OpenAI", taken), "openai-3");
         assert_eq!(new_id(Some("custom"), "Anthropic", none), "anthropic-2");
@@ -334,20 +334,20 @@ mod tests {
 
     #[test]
     fn kinds_round_trip_and_know_their_singletons() {
-        for k in [ProviderKind::Builtin, ProviderKind::Ollama, ProviderKind::OpenAi, ProviderKind::Anthropic] {
+        for k in [ProviderKind::Engine, ProviderKind::Ollama, ProviderKind::OpenAi, ProviderKind::Anthropic] {
             assert_eq!(ProviderKind::parse(k.as_str()), Some(k));
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
         }
         assert_eq!(ProviderKind::parse("gemini"), None);
         assert_eq!(ProviderKind::Anthropic.singleton_id(), Some("anthropic"));
         assert!(ProviderKind::Anthropic.takes_key() && !ProviderKind::Anthropic.is_local());
-        assert_eq!(ProviderKind::Builtin.singleton_id(), Some("builtin"));
-        assert!(!ProviderKind::Builtin.takes_key());
-        assert!(ProviderKind::Builtin.is_local() && ProviderKind::Ollama.is_local());
+        assert_eq!(ProviderKind::Engine.singleton_id(), Some("engine"));
+        assert!(!ProviderKind::Engine.takes_key());
+        assert!(ProviderKind::Engine.is_local() && ProviderKind::Ollama.is_local());
         assert!(!ProviderKind::OpenAi.is_local());
         // The row holds no URL, so nothing port-shaped reaches the index key.
-        let row = builtin_connection(1);
-        assert_eq!((row.id.as_str(), row.kind.as_str(), row.base_url.as_str()), ("builtin", "builtin", ""));
+        let row = engine_connection(1);
+        assert_eq!((row.id.as_str(), row.kind.as_str(), row.base_url.as_str()), ("engine", "engine", ""));
         assert_eq!(ProviderKind::Ollama.singleton_id(), Some("ollama"));
         assert_eq!(ProviderKind::OpenAi.singleton_id(), None);
         assert!(!ProviderKind::Ollama.takes_key());

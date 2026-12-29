@@ -1,5 +1,5 @@
 pub mod anthropic;
-pub mod builtin;
+pub mod lemonade;
 pub mod ollama;
 pub mod openai;
 pub mod registry;
@@ -743,7 +743,7 @@ pub(crate) async fn send(base_url: &str, req: reqwest::RequestBuilder) -> anyhow
 /// a server on this computer the one that never uses a proxy (`http`, where
 /// neither is set up). reqwest exempts no address by
 /// itself, so with a proxy set (`HTTP_PROXY`, `ALL_PROXY` or the system's)
-/// requests to the built-in engine or a local Ollama went to the proxy,
+/// requests to Loach Engine or a local Ollama went to the proxy,
 /// prompts included, and usually failed there. With Internet cutoff on, no
 /// server is reached through one: a proxy may be outside the local network.
 pub(crate) fn http_for(http: &reqwest::Client, base_url: &str) -> reqwest::Client {
@@ -987,19 +987,19 @@ pub struct ModelInfo {
     #[serde(default)]
     pub size: Option<u64>,
     /// What the model can do (`thinking`, `tools`, `vision`, `embedding`),
-    /// when the listing says: the built-in engine's does, from its labels.
+    /// when the listing says: Loach Engine's does, from its labels.
     /// Ollama's comes from `model_details`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<String>>,
-    /// How its weights are stored (`Q4_K_M`), as Ollama lists it. The
-    /// built-in engine's is part of its `checkpoint`.
+    /// How its weights are stored (`Q4_K_M`), as Ollama lists it.
+    /// Loach Engine's is part of its `checkpoint`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantization: Option<String>,
     /// The longest context the model takes, in tokens, when the listing
-    /// says (the built-in engine's `max_context_window`).
+    /// says (Loach Engine's `max_context_window`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_max: Option<u32>,
-    /// Where the built-in engine got the model: `owner/repo:VARIANT`.
+    /// Where Loach Engine got the model: `owner/repo:VARIANT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<String>,
 }
@@ -1009,7 +1009,7 @@ pub struct ModelInfo {
 #[derive(Debug, Serialize, Clone, Default, PartialEq)]
 pub struct ModelDetails {
     /// The provider's own defaults for the model, one `name value` per line
-    /// (an Ollama model's PARAMETER lines); none for the built-in engine.
+    /// (an Ollama model's PARAMETER lines); none for Loach Engine.
     pub parameters: Option<String>,
     /// What the model can do (`thinking`, `tools`, `vision`, …); `None` when
     /// the provider doesn't say.
@@ -1017,7 +1017,7 @@ pub struct ModelDetails {
     /// The longest context it takes, in tokens, when known.
     pub context_max: Option<u32>,
     /// Short facts for display: family, parameter size, quantization and
-    /// format for Ollama; the checkpoint for the built-in engine.
+    /// format for Ollama; the checkpoint for Loach Engine.
     pub facts: Vec<String>,
 }
 
@@ -1186,8 +1186,8 @@ pub struct ChatRequest {
     /// never by the renderer.
     #[serde(skip)]
     pub unattended: Option<crate::routines::Unattended>,
-    /// Not a turn but one ahead of time (`builtin::prime`): the chat as its
-    /// next send will have it, for the built-in engine to load the model and
+    /// Not a turn but one ahead of time (`lemonade::prime`): the chat as its
+    /// next send will have it, for Loach Engine to load the model and
     /// read the prompt while the user is still typing. Nothing is answered,
     /// and no tool runs.
     #[serde(default)]

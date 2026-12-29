@@ -2019,11 +2019,11 @@ impl Database {
         Ok(())
     }
 
-    /// Add the built-in engine's connection if it isn't there: the engine
+    /// Add Loach Engine's connection if it isn't there: the engine
     /// install calls this (`provider_save` refuses a singleton kind), and so
     /// does startup with the engine installed. Whether it was added.
-    pub fn ensure_builtin_connection(&self) -> Result<bool> {
-        let c = crate::providers::registry::builtin_connection(Utc::now().timestamp_millis());
+    pub fn ensure_engine_connection(&self) -> Result<bool> {
+        let c = crate::providers::registry::engine_connection(Utc::now().timestamp_millis());
         let conn = self.conn.lock();
         let n = conn.execute(
             "INSERT OR IGNORE INTO provider_connections
@@ -6459,7 +6459,7 @@ mod tests {
             .unwrap()
             .expect("stored");
         assert_eq!(saved.system_prompt.as_deref(), Some("Be brief."));
-        db.save_model_settings("builtin", "Qwen3.5-2B-GGUF", None, Some(r#"{"think":true}"#)).unwrap();
+        db.save_model_settings("engine", "Qwen3.5-2B-GGUF", None, Some(r#"{"think":true}"#)).unwrap();
         // Same model id on another connection is another row.
         db.save_model_settings("openai", "qwen3:4b", None, Some(r#"{"num_ctx":65536}"#)).unwrap();
         assert_eq!(db.list_model_settings().unwrap().len(), 3);
@@ -6487,7 +6487,7 @@ mod tests {
     fn model_settings_round_trip_through_an_export() {
         let (db, _dir) = fresh_db();
         db.save_model_settings("ollama", "gemma4:e2b", Some("Answer in French."), Some(r#"{"top_k":20}"#)).unwrap();
-        db.save_model_settings("builtin", "Qwen3.5-2B-GGUF", None, Some(r#"{"think":false}"#)).unwrap();
+        db.save_model_settings("engine", "Qwen3.5-2B-GGUF", None, Some(r#"{"think":false}"#)).unwrap();
         let mut snap = db.snapshot().unwrap();
         assert!(serde_json::to_string(&snap).unwrap().contains("\"model_settings\""));
         snap.data.model_settings.push(ModelSettings {

@@ -10,11 +10,11 @@ import { pullPercent, useLivePullFor } from "@/lib/usePullRuns";
 import { cn } from "@/lib/utils";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useModelsStore } from "@/stores/modelsStore";
-import { labelOf, useProvidersStore } from "@/stores/providersStore";
+import { labelOf, pickerLabel, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
 import { logger } from "@/lib/logger";
-import { BUILTIN_ID, OLLAMA_ID, type ProviderId } from "@/types";
+import { ENGINE_ID, OLLAMA_ID, type ProviderId } from "@/types";
 import { SectionTitle, SettingsCard, SettingsRow } from "./shared";
 
 /** Embedding models worth suggesting on Ollama. Tags only — sizes change
@@ -28,9 +28,9 @@ const OLLAMA_SUGGESTIONS: { tag: string; note: string }[] = [
   { tag: "bge-m3", note: "Multilingual, handles long passages" },
   { tag: "nomic-embed-text", note: "Compact, English-focused" },
 ];
-/** The built-in engine's: names from its catalog (Lemonade's
+/** Loach Engine's: names from its catalog (Lemonade's
  *  `server_models.json`), smallest first. */
-const BUILTIN_SUGGESTIONS: { tag: string; note: string }[] = [
+const ENGINE_SUGGESTIONS: { tag: string; note: string }[] = [
   { tag: "nomic-embed-text-v1-GGUF", note: "Tiny (78 MB), English-focused — a good default" },
   { tag: "Qwen3-Embedding-0.6B-GGUF", note: "Multilingual, strong on retrieval" },
   { tag: "nomic-embed-text-v2-moe-GGUF", note: "Multilingual" },
@@ -41,7 +41,7 @@ const OPENAI_SUGGESTIONS: { tag: string; note: string }[] = [
 ];
 
 /** Strip `:latest` so `nomic-embed-text` and `nomic-embed-text:latest`
- *  compare equal, as Ollama treats them (no built-in engine name ends so). */
+ *  compare equal, as Ollama treats them (no name in Loach Engine ends so). */
 function sameModel(a: string, b: string): boolean {
   const norm = (s: string) => s.trim().replace(/:latest$/, "");
   return norm(a) === norm(b);
@@ -71,11 +71,11 @@ export function LibraryTab() {
   const pullModel = useModelsStore((s) => s.pullModel);
   const connections = useProvidersStore((s) => s.connections);
   // With no model chosen, the saved provider is only the default, Ollama:
-  // start on the built-in engine instead when it's there. Saved with the
+  // start on Loach Engine instead when it's there. Saved with the
   // first model chosen on it.
   const [unset, setUnset] = useState(savedProvider === OLLAMA_ID && !model);
   const provider =
-    unset && connections.some((c) => c.id === BUILTIN_ID && c.enabled) ? BUILTIN_ID : savedProvider;
+    unset && connections.some((c) => c.id === ENGINE_ID && c.enabled) ? ENGINE_ID : savedProvider;
   // One choice per switched-on connection, and the one in use whatever its
   // switch says, so the toggle never shows nothing selected. Not Anthropic,
   // which has no embedding models.
@@ -91,8 +91,8 @@ export function LibraryTab() {
 
   useEffect(() => setDraft(model), [model]);
 
-  // Models Loach downloads itself: the built-in engine's and Ollama's.
-  const local = provider === OLLAMA_ID || provider === BUILTIN_ID;
+  // Models Loach downloads itself: Loach Engine's and Ollama's.
+  const local = provider === OLLAMA_ID || provider === ENGINE_ID;
   const livePull = useLivePullFor(local ? provider : null, model || null);
   // A finished download of the chosen model: nudge the indexer right away
   // instead of waiting out its retry timer. Re-writing the setting wakes it.
@@ -160,7 +160,7 @@ export function LibraryTab() {
   };
 
   const suggestions =
-    provider === OLLAMA_ID ? OLLAMA_SUGGESTIONS : provider === BUILTIN_ID ? BUILTIN_SUGGESTIONS : OPENAI_SUGGESTIONS;
+    provider === OLLAMA_ID ? OLLAMA_SUGGESTIONS : provider === ENGINE_ID ? ENGINE_SUGGESTIONS : OPENAI_SUGGESTIONS;
   const installedEmbedders = installed.filter(
     (m) =>
       local &&
@@ -266,8 +266,8 @@ export function LibraryTab() {
           description={
             provider === OLLAMA_ID
               ? "Runs on your Ollama. Changing it re-embeds every source in the background."
-              : provider === BUILTIN_ID
-                ? "Runs on the built-in engine. Changing it re-embeds every source in the background."
+              : provider === ENGINE_ID
+                ? "Runs on Loach Engine. Changing it re-embeds every source in the background."
                 : `Sends your sources and searches to ${providerName} (Settings → Providers).`
           }
         >
@@ -284,7 +284,7 @@ export function LibraryTab() {
                     provider === c.id ? "bg-foreground/[0.10] text-foreground" : "text-foreground/55 hover:text-foreground",
                   )}
                 >
-                  {c.name}
+                  {pickerLabel(c.id, connections)}
                 </button>
               ))}
             </div>
@@ -302,7 +302,7 @@ export function LibraryTab() {
                 placeholder={
                   provider === OLLAMA_ID
                     ? "e.g. embeddinggemma"
-                    : provider === BUILTIN_ID
+                    : provider === ENGINE_ID
                       ? "e.g. nomic-embed-text-v1-GGUF"
                       : "e.g. text-embedding-3-small"
                 }
@@ -330,8 +330,8 @@ export function LibraryTab() {
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 {connection
                   ? `${providerName} is switched off in Settings → Providers`
-                  : provider === BUILTIN_ID
-                    ? "The built-in engine isn't installed"
+                  : provider === ENGINE_ID
+                    ? "Loach Engine isn't installed"
                     : "This connection was removed"}
                 , so your Library is searched by keyword only.
               </p>

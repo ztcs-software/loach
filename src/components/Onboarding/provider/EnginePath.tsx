@@ -1,27 +1,27 @@
-// Onboarding's built-in path: install the engine (what it downloads, from
+// Onboarding's Loach Engine path: install the engine (what it downloads, from
 // where and how large is said first; nothing downloads before Install), then
 // download a recommended model. Continue unlocks as soon as a
 // download runs: it carries on through the rest of the wizard.
 
 import { useEffect, useMemo, useRef } from "react";
 import { EngineSetup } from "@/components/EngineSetup";
-import { BUILTIN_CATALOG } from "@/lib/builtinCatalog";
+import { ENGINE_CATALOG } from "@/lib/engineCatalog";
 import { engineUsable } from "@/lib/engineSetup";
 import { isEmbeddingModel } from "@/lib/modelChoice";
 import { useLivePulls } from "@/lib/usePullRuns";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { BUILTIN_ID, type ModelInfo } from "@/types";
+import { ENGINE_ID, type ModelInfo } from "@/types";
 import { ModelCatalog } from "./ModelCatalog";
 import { OnboardingDefaultPicker } from "./shared";
 
 /** The engine's models a chat can run on. */
 function chatModels(models: ModelInfo[]): ModelInfo[] {
-  return models.filter((m) => m.provider === BUILTIN_ID && !isEmbeddingModel(m.id, m.capabilities, BUILTIN_ID));
+  return models.filter((m) => m.provider === ENGINE_ID && !isEmbeddingModel(m.id, m.capabilities, ENGINE_ID));
 }
 
-export function BuiltinPath({
+export function EnginePath({
   onProvisioned,
   onUnprovisioned,
   onConnectProvider,
@@ -35,7 +35,7 @@ export function BuiltinPath({
   const installed = useMemo(() => chatModels(models), [models]);
   const pinnedModel = useSettingsStore((s) => s.default_model);
   const setProviderDefault = useSettingsStore((s) => s.setProviderDefault);
-  const livePulls = useLivePulls().filter((p) => p.run.provider === BUILTIN_ID).length;
+  const livePulls = useLivePulls().filter((p) => p.run.provider === ENGINE_ID).length;
 
   // Models already there (an engine kept from before): the first becomes the
   // default unless one of them already is, or another provider's model is (see
@@ -44,9 +44,9 @@ export function BuiltinPath({
     if (!usable || installed.length === 0) return;
     const s = useSettingsStore.getState();
     const alreadyPinned =
-      s.default_provider === BUILTIN_ID ? installed.some((m) => m.id === s.default_model) : !!s.default_model;
+      s.default_provider === ENGINE_ID ? installed.some((m) => m.id === s.default_model) : !!s.default_model;
     if (!alreadyPinned) {
-      void setProviderDefault(BUILTIN_ID, installed[0].id);
+      void setProviderDefault(ENGINE_ID, installed[0].id);
     }
     onProvisioned();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -77,12 +77,12 @@ export function BuiltinPath({
         <OnboardingDefaultPicker
           models={installed}
           value={pinnedModel}
-          onSelect={(id) => void setProviderDefault(BUILTIN_ID, id)}
+          onSelect={(id) => void setProviderDefault(ENGINE_ID, id)}
           hint="Used for new chats. Change it any time from the model dropdown."
         />
       )}
       {usable && installed.length === 0 && (
-        <ModelCatalog provider={BUILTIN_ID} families={BUILTIN_CATALOG} onPulled={onProvisioned} />
+        <ModelCatalog provider={ENGINE_ID} families={ENGINE_CATALOG} onPulled={onProvisioned} />
       )}
     </div>
   );

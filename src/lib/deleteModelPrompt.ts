@@ -1,4 +1,4 @@
-import { isImportedFile } from "@/lib/builtinCatalog";
+import { isImportedFile } from "@/lib/engineCatalog";
 
 /** What to ask before deleting a local model: from the Models page and from
  *  its settings. An imported GGUF is only taken off the list. */

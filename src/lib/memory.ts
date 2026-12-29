@@ -432,7 +432,7 @@ async function extractRun(
   );
 
   // Sized like the chat's own requests to this model, so the local server
-  // (Ollama, the built-in engine) keeps the model it loaded.
+  // (Ollama, Loach Engine) keeps the model it loaded.
   const runner: RunnerOptions =
     isLocalProvider(provider) && runnerOptions ? await runnerOptions(sessionId, model, provider) : {};
 

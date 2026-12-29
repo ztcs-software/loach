@@ -55,7 +55,7 @@ import { useSpaceStore } from "@/stores/spaceStore";
 import { useRoutineStore } from "@/stores/routineStore";
 import { useUIStore } from "@/stores/uiStore";
 import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
-import { labelOf, ollamaBaseUrl, useProvidersStore } from "@/stores/providersStore";
+import { ollamaBaseUrl, pickerLabel, useProvidersStore } from "@/stores/providersStore";
 import { cn } from "@/lib/utils";
 import { exportSession, ollamaStart } from "@/lib/tauri";
 import { EyeOff, Layers } from "lucide-react";
@@ -95,7 +95,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
   const openSettingsTab = useUIStore((s) => s.openSettingsTab);
   const setViewingSpace = useSpaceStore((s) => s.setViewingSpace);
   const { groups, loading, refresh } = useProviderModels();
-  const providerLabel = useProvidersStore((s) => labelOf(session?.provider, s.connections));
+  const providerLabel = useProvidersStore((s) => pickerLabel(session?.provider, s.connections));
 
   /** Controlled open state for the model picker. Mostly self-driven, but the
    *  onboarding-finish path sets a `pendingOpenModelPicker` flag on uiStore so
@@ -397,7 +397,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
     }
   };
 
-  // The connection's own name; `session.provider` is its id.
+  // `session.provider` is the connection's id.
   const currentLabel = session
     ? `${session.model || "(no model)"} · ${providerLabel}`
     : "Select a chat";
@@ -571,7 +571,7 @@ export function ChatHeader({ session }: { session: Session | undefined }) {
               ) : (
                 <Fragment key={g.connection.id}>
                   <DropdownMenuSeparator />
-                  <DropdownMenuLabel>{g.connection.name}</DropdownMenuLabel>
+                  <DropdownMenuLabel>{pickerLabel(g.connection.id)}</DropdownMenuLabel>
                   {g.models.length === 0 && (
                     <DropdownMenuItem disabled>{emptyConnectionLabel(g)}</DropdownMenuItem>
                   )}

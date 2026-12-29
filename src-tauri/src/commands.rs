@@ -1344,7 +1344,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "background_style",
     "font_size",
     "ollama_auto_launch",
-    "builtin_offer_dismissed",
+    "engine_offer_dismissed",
     "global_system_prompt",
     "default_provider",
     "default_model",
@@ -1536,18 +1536,18 @@ fn same_server(a: &str, b: &str) -> bool {
 
 /// Add or save a connection. A new one is OpenAI-compatible, with an id from
 /// its preset or name (`registry::new_id`), or the one Anthropic connection
-/// (Ollama and the built-in engine add their own). One moved to another
+/// (Ollama and Loach Engine add their own). One moved to another
 /// server loses its key.
 #[tauri::command]
 pub async fn provider_save(
     state: State<'_, AppState>,
     input: ProviderInput,
 ) -> Result<crate::db::ProviderConnection, String> {
-    // The built-in engine's row has no URL to edit (its port changes with
+    // Loach Engine's row has no URL to edit (its port changes with
     // every launch), nor has Anthropic's: only their names, switches and
     // (Anthropic's) options are saved.
     let fixed_url = match input.id.as_deref().or(input.kind.as_deref()) {
-        Some(registry::BUILTIN_ID) => Some(String::new()),
+        Some(registry::ENGINE_ID) => Some(String::new()),
         Some(registry::ANTHROPIC_ID) => Some(registry::ANTHROPIC_BASE_URL.to_string()),
         _ => None,
     };
@@ -1646,8 +1646,8 @@ pub async fn provider_delete(state: State<'_, AppState>, id: String) -> Result<(
     if id == registry::OLLAMA_ID {
         return Err("Ollama can be switched off, not removed.".into());
     }
-    if id == registry::BUILTIN_ID {
-        return Err("The built-in engine can be switched off here; uninstalling it removes it.".into());
+    if id == registry::ENGINE_ID {
+        return Err("Loach Engine can be switched off here; uninstalling it removes it.".into());
     }
     let Some(row) = state.db.get_provider_connection(&id).map_err(err)? else {
         return Ok(());
@@ -1765,8 +1765,8 @@ pub struct ProviderTestArgs {
 #[tauri::command]
 pub async fn provider_test(state: State<'_, AppState>, args: ProviderTestArgs) -> Result<Vec<ModelInfo>, String> {
     let kind = ProviderKind::parse(&args.kind).ok_or("Unknown kind of connection.")?;
-    if kind == ProviderKind::Builtin {
-        return Err("The built-in engine has no URL to test: its card in Settings shows how it's doing.".into());
+    if kind == ProviderKind::Engine {
+        return Err("Loach Engine has no URL to test: its card in Settings shows how it's doing.".into());
     }
     let base_url = args.base_url.trim().to_string();
     let typed = args.api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
@@ -1810,7 +1810,7 @@ async fn list_connection_models(
     match kind {
         // Starts the engine if it's stopped: the process may run before an
         // app lock is answered, as long as nothing is loaded into VRAM.
-        ProviderKind::Builtin => providers::builtin::list_models(&state.engine).await,
+        ProviderKind::Engine => providers::lemonade::list_models(&state.engine).await,
         ProviderKind::Ollama => providers::ollama::list_models(http, base_url).await.map_err(err),
         ProviderKind::OpenAi => providers::openai::list_models(http, base_url, key, provider).await.map_err(err),
         ProviderKind::Anthropic => providers::anthropic::list_models(http, options, key, provider).await,
@@ -1906,21 +1906,21 @@ async fn open_profile(state: &AppState, id: &str) -> Result<(), String> {
     crate::mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;
     crate::mcp::drop_all_sessions();
     state.approvals.revoke_all();
-    sync_builtin_connection(&state.db, state.engine.is_installed());
+    sync_engine_connection(&state.db, state.engine.is_installed());
     state.indexer.wake();
     Ok(())
 }
 
-/// The built-in engine's connection is in every profile exactly while an
+/// Loach Engine's connection is in every profile exactly while an
 /// engine is installed, as `lib.rs` keeps it in the open one.
-fn sync_builtin_connection(db: &crate::db::Database, installed: bool) {
+fn sync_engine_connection(db: &crate::db::Database, installed: bool) {
     let row = if installed {
-        db.ensure_builtin_connection().map(drop)
+        db.ensure_engine_connection().map(drop)
     } else {
-        db.delete_provider_connection(registry::BUILTIN_ID)
+        db.delete_provider_connection(registry::ENGINE_ID)
     };
     if let Err(e) = row {
-        tracing::warn!("couldn't update the built-in engine's connection: {e:#}");
+        tracing::warn!("couldn't update Loach Engine's connection: {e:#}");
     }
 }
 
@@ -2028,7 +2028,7 @@ pub async fn security_clear(args: Option<SecurityClearArgs>) -> Result<(), Strin
 
 // ---------- host hardware ----------
 
-/// Coarse machine capacity, which the built-in engine's setup shows before an
+/// Coarse machine capacity, which Loach Engine's setup shows before an
 /// install.
 #[derive(Debug, Serialize)]
 pub struct SystemInfo {
@@ -2098,13 +2098,13 @@ pub async fn ollama_start(state: State<'_, AppState>, base_url: String) -> Resul
 // ------------ models, on any local connection ------------
 //
 // Connection-generic model commands: the renderer names the connection, and
-// its server comes from its row (Ollama) or from the running engine (the
-// built-in one), never from the renderer. Pulls stream progress frames on
+// its server comes from its row (Ollama) or from the running engine
+// (Loach Engine), never from the renderer. Pulls stream progress frames on
 // `admin://{stream_id}`, through the same StreamRegistry as chat, so
 // `admin_cancel` stops one; `model_pull_control` also pauses one.
 
 /// The connection `provider` names, if it's a local kind, whose models
-/// Loach manages: the built-in engine or Ollama.
+/// Loach manages: Loach Engine or Ollama.
 fn local_endpoint(state: &AppState, provider: &str) -> Result<registry::Endpoint, String> {
     let endpoint = registry::endpoint(&state.db, provider)?;
     if !endpoint.kind.is_local() {
@@ -2124,11 +2124,11 @@ pub async fn model_details(
 ) -> Result<providers::ModelDetails, String> {
     let endpoint = registry::endpoint(&state.db, &provider)?;
     match endpoint.kind {
-        ProviderKind::Builtin => providers::builtin::model_details(&state.engine, &model).await,
+        ProviderKind::Engine => providers::lemonade::model_details(&state.engine, &model).await,
         ProviderKind::Ollama => {
             let show = providers::ollama::show_model(&state.http, &endpoint.base_url, &model).await.map_err(err)?;
             Ok(providers::ModelDetails {
-                context_max: providers::builtin::ollama_context_max(show.model_info.as_ref()),
+                context_max: providers::lemonade::ollama_context_max(show.model_info.as_ref()),
                 facts: show.facts(),
                 parameters: show.parameters,
                 capabilities: show.capabilities,
@@ -2146,7 +2146,7 @@ pub async fn model_details(
 pub async fn model_delete(state: State<'_, AppState>, provider: String, model: String) -> Result<(), String> {
     let endpoint = local_endpoint(&state, &provider)?;
     match endpoint.kind {
-        ProviderKind::Builtin => providers::builtin::delete(&state.engine, &model).await,
+        ProviderKind::Engine => providers::lemonade::delete(&state.engine, &model).await,
         _ => providers::ollama::delete_model(&state.http, &endpoint.base_url, &model).await.map_err(err),
     }
 }
@@ -2154,7 +2154,7 @@ pub async fn model_delete(state: State<'_, AppState>, provider: String, model: S
 /// Load a model ahead of a send (the startup preload, the typing warm-up),
 /// sized like the send will be (`num_ctx`, and Ollama's `num_gpu` and
 /// `num_thread`), so the send doesn't load it again. Best-effort for Ollama;
-/// a built-in load that fails says why.
+/// a Loach Engine load that fails says why.
 #[tauri::command]
 pub async fn model_preload(
     state: State<'_, AppState>,
@@ -2166,11 +2166,11 @@ pub async fn model_preload(
 ) -> Result<(), String> {
     let endpoint = local_endpoint(&state, &provider)?;
     match endpoint.kind {
-        ProviderKind::Builtin => providers::builtin::preload(&state.http, &state.db, &state.engine, &model, num_ctx, false)
+        ProviderKind::Engine => providers::lemonade::preload(&state.http, &state.db, &state.engine, &model, num_ctx, false)
             .await
             .map(drop),
         _ => {
-            providers::builtin::hand_over(&state.http, &state.db, &state.engine, ProviderKind::Ollama).await;
+            providers::lemonade::hand_over(&state.http, &state.db, &state.engine, ProviderKind::Ollama).await;
             let keep_alive = state
                 .db
                 .get_setting("ollama_keep_alive")
@@ -2191,7 +2191,7 @@ pub async fn model_preload(
 pub async fn model_unload(state: State<'_, AppState>, provider: String, model: String) -> Result<(), String> {
     let endpoint = local_endpoint(&state, &provider)?;
     match endpoint.kind {
-        ProviderKind::Builtin => providers::builtin::unload(&state.engine, &model).await,
+        ProviderKind::Engine => providers::lemonade::unload(&state.engine, &model).await,
         _ => providers::ollama::unload_model(&state.http, &endpoint.base_url, &model).await.map_err(err),
     }
 }
@@ -2227,26 +2227,26 @@ pub async fn model_settings_save(
         .map_err(err)
 }
 
-// ------------ built-in engine: Hugging Face, downloads, storage ------------
+// ------------ Loach Engine: Hugging Face, downloads, storage ------------
 
 /// The variants (quantizations) a Hugging Face GGUF repo offers, with their
 /// sizes, for "Import from Hugging Face". The engine goes online for the call.
 #[tauri::command]
-pub async fn builtin_variants(state: State<'_, AppState>, repo: String) -> Result<crate::engine::client::Variants, String> {
-    providers::builtin::variants(&state.engine, &repo).await
+pub async fn engine_variants(state: State<'_, AppState>, repo: String) -> Result<crate::engine::client::Variants, String> {
+    providers::lemonade::variants(&state.engine, &repo).await
 }
 
-/// The models of Lemonade's catalog the built-in engine can download, for
+/// The models of Lemonade's catalog Loach Engine can download, for
 /// "Import from Lemonade catalog".
 #[tauri::command]
-pub async fn builtin_catalog(state: State<'_, AppState>) -> Result<Vec<providers::builtin::CatalogModel>, String> {
-    providers::builtin::catalog(&state.engine).await
+pub async fn engine_catalog(state: State<'_, AppState>) -> Result<Vec<providers::lemonade::CatalogModel>, String> {
+    providers::lemonade::catalog(&state.engine).await
 }
 
-/// Pick a GGUF file on this computer for the built-in engine to run from
+/// Pick a GGUF file on this computer for Loach Engine to run from
 /// where it is. Returns the name it's listed by; `None` when they cancel.
 #[tauri::command]
-pub async fn builtin_import_gguf(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+pub async fn engine_import_gguf(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
@@ -2259,28 +2259,28 @@ pub async fn builtin_import_gguf(app: AppHandle, state: State<'_, AppState>) -> 
     .map_err(|e| format!("open dialog task failed: {e}"))?;
     let Some(chosen) = picked else { return Ok(None) };
     let path = chosen.into_path().map_err(|e| format!("invalid path returned from dialog: {e}"))?;
-    providers::builtin::import_gguf(&state.engine, path).await.map(Some)
+    providers::lemonade::import_gguf(&state.engine, path).await.map(Some)
 }
 
 /// The engine's unfinished model downloads: paused ones, and ones a reload
 /// of the window lost track of. Empty while it isn't running.
 #[tauri::command]
-pub async fn builtin_downloads(state: State<'_, AppState>) -> Result<Vec<providers::builtin::Download>, String> {
-    providers::builtin::downloads(&state.engine).await
+pub async fn engine_downloads(state: State<'_, AppState>) -> Result<Vec<providers::lemonade::Download>, String> {
+    providers::lemonade::downloads(&state.engine).await
 }
 
 /// Remove a stopped download and its partial files.
 #[tauri::command]
-pub async fn builtin_download_remove(state: State<'_, AppState>, model: String) -> Result<(), String> {
-    providers::builtin::remove_download(&state.engine, &model).await
+pub async fn engine_download_remove(state: State<'_, AppState>, model: String) -> Result<(), String> {
+    providers::lemonade::remove_download(&state.engine, &model).await
 }
 
-/// The built-in engine's models folder and its size on disk, for the
+/// Loach Engine's models folder and its size on disk, for the
 /// Storage tile.
 #[tauri::command]
-pub async fn builtin_models_storage(state: State<'_, AppState>) -> Result<providers::builtin::Storage, String> {
+pub async fn engine_models_storage(state: State<'_, AppState>) -> Result<providers::lemonade::Storage, String> {
     let engine = state.engine.clone();
-    tokio::task::spawn_blocking(move || providers::builtin::storage(&engine))
+    tokio::task::spawn_blocking(move || providers::lemonade::storage(&engine))
         .await
         .map_err(|e| format!("storage task panicked: {e}"))
 }
@@ -2301,10 +2301,10 @@ fn require_stream_id(id: String) -> Result<String, String> {
 
 #[derive(Debug, Deserialize)]
 pub struct ModelPullArgs {
-    /// The connection to download into: the built-in engine or Ollama.
+    /// The connection to download into: Loach Engine or Ollama.
     pub provider: String,
     pub name: String,
-    /// The built-in engine only: a Hugging Face model to register under
+    /// Loach Engine only: a Hugging Face model to register under
     /// `name` (as `user.<name>`, listed as `name`) and download.
     #[serde(default)]
     pub hf: Option<crate::engine::client::HfSource>,
@@ -2315,14 +2315,14 @@ pub struct ModelPullArgs {
 
 /// Download a model. Progress on `admin://{stream_id}`, ending in `done`,
 /// `paused`, `cancelled` or `error`. A paused download resumes when the same
-/// model is pulled again: the built-in engine and Ollama both keep what they
+/// model is pulled again: Loach Engine and Ollama both keep what they
 /// fetched.
 #[tauri::command]
 pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelPullArgs) -> Result<StreamHandle, String> {
     let stream_id = require_stream_id(args.stream_id)?;
     let endpoint = local_endpoint(&state, &args.provider)?;
-    if args.hf.is_some() && endpoint.kind != ProviderKind::Builtin {
-        return Err("Only the built-in engine downloads from Hugging Face.".into());
+    if args.hf.is_some() && endpoint.kind != ProviderKind::Engine {
+        return Err("Only Loach Engine downloads from Hugging Face.".into());
     }
     let registry = state.streams.clone();
     // Registered SYNCHRONOUSLY, before spawning — same reasoning as
@@ -2341,8 +2341,8 @@ pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelP
     let (http, engine, sid, name, hf) = (state.http.clone(), state.engine.clone(), stream_id.clone(), args.name, args.hf);
     tauri::async_runtime::spawn(async move {
         match endpoint.kind {
-            ProviderKind::Builtin => {
-                providers::builtin::pull(app, registry, engine, name, hf, sid, cancel, pause_id, pause).await;
+            ProviderKind::Engine => {
+                providers::lemonade::pull(app, registry, engine, name, hf, sid, cancel, pause_id, pause).await;
             }
             _ => {
                 let result = providers::ollama::pull_model(
@@ -2386,7 +2386,7 @@ pub async fn admin_cancel(state: State<'_, AppState>, stream_id: String) -> Resu
     Ok(())
 }
 
-// ---------- built-in engine ----------
+// ---------- Loach Engine ----------
 //
 // Lemonade's `lemond`, downloaded on demand and supervised by `engine`.
 // Every state change also goes out as `engine://status`.
@@ -3960,7 +3960,7 @@ pub async fn chat_stream(
     // hit an empty registry and was silently lost — the chat then ran to
     // completion anyway. Registering here closes that window.
     let cancel = registry.register_chat(stream_id.clone());
-    providers::builtin::make_way(request.prime.is_some().then_some(&cancel));
+    providers::lemonade::make_way(request.prime.is_some().then_some(&cancel));
 
     tauri::async_runtime::spawn(async move {
         let channel = crate::stream::event_channel(&request.stream_id);
@@ -3978,8 +3978,8 @@ pub async fn chat_stream(
             }
         };
         request.base_url = endpoint.base_url.clone();
-        // Only the built-in engine is asked to read a prompt ahead.
-        if request.prime.is_some() && endpoint.kind != ProviderKind::Builtin {
+        // Only Loach Engine is asked to read a prompt ahead.
+        if request.prime.is_some() && endpoint.kind != ProviderKind::Engine {
             registry.finish_own(&request.stream_id, &cancel);
             return;
         }
@@ -4319,20 +4319,20 @@ pub async fn chat_stream(
         let (on_panic_app, on_panic_registry, on_panic_cancel) = (app.clone(), registry.clone(), cancel.clone());
         let (on_panic_id, on_panic_channel) = (request.stream_id.clone(), channel.clone());
         let res = std::panic::AssertUnwindSafe(async move { match endpoint.kind {
-            ProviderKind::Builtin if request.prime.is_some() => {
+            ProviderKind::Engine if request.prime.is_some() => {
                 let id = request.stream_id.clone();
-                let read = providers::builtin::prime(http, db, &cancel, request, engine).await;
+                let read = providers::lemonade::prime(http, db, &cancel, request, engine).await;
                 registry.finish_own(&id, &cancel);
                 read
             }
-            ProviderKind::Builtin => {
-                providers::builtin::chat_stream(app, http, registry, db, cancel, approvals, request, engine)
+            ProviderKind::Engine => {
+                providers::lemonade::chat_stream(app, http, registry, db, cancel, approvals, request, engine)
                     .await
             }
             ProviderKind::Ollama => {
-                // The built-in engine's chat models out of the VRAM, when the
+                // Loach Engine's chat models out of the VRAM, when the
                 // last local reply ran there.
-                if !providers::builtin::hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Ollama, &cancel).await {
+                if !providers::lemonade::hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Ollama, &cancel).await {
                     let _ = app.emit(&crate::stream::event_channel(&request.stream_id), crate::stream::StreamEvent::Cancelled);
                     registry.finish_own(&request.stream_id, &cancel);
                     return Ok(());
@@ -5721,13 +5721,13 @@ pub async fn import_data_with_dialog(
             kept.urls_kept.join(", ")
         );
     }
-    // The built-in engine's row follows the engine on this machine, not the
+    // Loach Engine's row follows the engine on this machine, not the
     // backup's: there while one is installed here, as it is here.
-    let builtin_here = installed_connections.iter().find(|c| c.id == registry::BUILTIN_ID).cloned();
-    connections.retain(|c| c.id != registry::BUILTIN_ID);
+    let engine_here = installed_connections.iter().find(|c| c.id == registry::ENGINE_ID).cloned();
+    connections.retain(|c| c.id != registry::ENGINE_ID);
     if state.engine.is_installed() {
         connections.push(
-            builtin_here.unwrap_or_else(|| registry::builtin_connection(chrono::Utc::now().timestamp_millis())),
+            engine_here.unwrap_or_else(|| registry::engine_connection(chrono::Utc::now().timestamp_millis())),
         );
     }
     snap.data.provider_connections = connections;
@@ -6092,7 +6092,7 @@ pub async fn factory_reset(
     check_destructive_auth(auth).await?;
     let keys = wipe_default_profile(&state).await?;
     // The engine stays installed, so its connection does too.
-    sync_builtin_connection(&state.db, state.engine.is_installed());
+    sync_engine_connection(&state.db, state.engine.is_installed());
     // Same reason as in `wipe_user_data`: the MCP rows are gone, so the
     // in-process tool catalogue has to go with them.
     crate::mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;
@@ -6687,7 +6687,7 @@ mod tests {
             conn("ollama", "ollama", "http://localhost:11434"),
             conn("ollama-2", "ollama", "http://x"),     // Ollama under another id
             conn("ollama", "openai", "http://x"),       // another kind under Ollama's
-            conn("builtin", "openai", "http://x"),      // an id kept for a later kind
+            conn("engine", "openai", "http://x"),      // an id kept for a later kind
             conn("Bad Id", "openai", "http://x"),
             conn("anthropic-x", "anthropic", "http://x"), // Anthropic under another id
             conn("anthropic", "anthropic", "https://api.anthropic.com"),

@@ -1,4 +1,4 @@
-//! Discrete-GPU detection for the built-in engine's setup, which names the
+//! Discrete-GPU detection for Loach Engine's setup, which names the
 //! GPU and its memory, and goes by it for the llama.cpp build it expects.
 //!
 //! Every path here is best-effort and returns `None` rather than failing: a

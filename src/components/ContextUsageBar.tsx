@@ -76,7 +76,7 @@ export function ContextUsageBar() {
       : EMPTY_MESSAGES,
   );
   const globalSystemPrompt = useSettingsStore((s) => s.global_system_prompt);
-  // The built-in engine and Ollama load the model with the chat's context
+  // Loach Engine and Ollama load the model with the chat's context
   // length; an OpenAI-compatible server keeps its own.
   const local = useProvidersStore((s) => isLocalProvider(session?.provider, s.connections));
   // The model's own settings (Model settings): its window and system prompt.

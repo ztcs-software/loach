@@ -45,6 +45,7 @@ import {
   kindOf,
   labelOf,
   ollamaBaseUrl,
+  pickerLabel,
   sourceLabel,
   suggestedModelFor,
   useProvidersStore,
@@ -200,15 +201,22 @@ describe("which connections the model listing asks", () => {
   });
 });
 
+describe("pickerLabel", () => {
+  it("keeps a local connection's own name, and puts any other under Cloud & API", () => {
+    const conns = [conn("ollama", { name: "Living room PC" }), conn("c1", { name: "OpenAI" })];
+    expect(["ollama", "c1", null].map((id) => pickerLabel(id, conns))).toEqual(["Living room PC", "Cloud & API (OpenAI)", ""]);
+  });
+});
+
 describe("sourceLabel", () => {
   it("names the local providers, and any other by its connection", () => {
     const conns = [
       conn("ollama", { name: "Ollama" }),
       conn("openai", { name: "OpenAI" }),
       conn("anthropic", { kind: "anthropic", name: "Anthropic" }),
-      conn("builtin", { kind: "builtin", name: "Built-in engine" }),
+      conn("engine", { kind: "engine", name: "Loach Engine" }),
     ];
-    expect(conns.map((c) => sourceLabel(c.id, conns))).toEqual(["Ollama", "Cloud & API (OpenAI)", "Cloud & API (Anthropic)", "Built-in"]);
+    expect(conns.map((c) => sourceLabel(c.id, conns))).toEqual(["Ollama", "Cloud & API (OpenAI)", "Cloud & API (Anthropic)", "Loach Engine"]);
   });
 });
 

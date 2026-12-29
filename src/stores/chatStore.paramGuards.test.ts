@@ -102,25 +102,25 @@ describe("the panel's merge", () => {
     expect(layerParams({ ...base, provider: "lm-studio" }).num_ctx).toBe(OPENAI_COMPAT_NUM_CTX);
     expect(layerParams({ ...base, provider: "ollama" }).num_ctx).toBe(8192);
   });
-  // The built-in engine reports its model's real window, so it never takes
+  // Loach Engine reports its model's real window, so it never takes
   // the assumed 32k; like Ollama, it takes the Thinking default.
-  it("gives a built-in model the app's window and the Thinking default, not the assumed window", () => {
-    const p = layerParams({ ...base, provider: "builtin", modelDefaults: {} });
+  it("gives a Loach Engine model the app's window and the Thinking default, not the assumed window", () => {
+    const p = layerParams({ ...base, provider: "engine", modelDefaults: {} });
     expect(p.num_ctx).toBe(8192);
     expect(p.think).toBe(true);
   });
-  it("sends a built-in chat its model's window, Thinking only when it can think, and no GPU layers", async () => {
+  it("sends a Loach Engine chat its model's window, Thinking only when it can think, and no GPU layers", async () => {
     useModelsStore.setState({
       modelDefaults: { "Qwen3-0.6B-GGUF": {}, "Qwen3.5-2B-GGUF": {} },
       modelCapabilities: { "Qwen3-0.6B-GGUF": ["thinking"], "Qwen3.5-2B-GGUF": ["vision", "tools"] },
       modelContextMax: { "Qwen3-0.6B-GGUF": 4096 },
     });
     useSettingsStore.setState({ default_num_ctx: 16384, thinking_default: false });
-    const thinker = await paramsFor({ ...chat({ num_gpu: 20 }), provider: "builtin", model: "Qwen3-0.6B-GGUF" });
+    const thinker = await paramsFor({ ...chat({ num_gpu: 20 }), provider: "engine", model: "Qwen3-0.6B-GGUF" });
     expect(thinker.num_ctx).toBe(4096);
     expect(thinker.think).toBe(false);
     expect(thinker).not.toHaveProperty("num_gpu");
-    const other = await paramsFor({ ...chat({}), provider: "builtin", model: "Qwen3.5-2B-GGUF" });
+    const other = await paramsFor({ ...chat({}), provider: "engine", model: "Qwen3.5-2B-GGUF" });
     expect(other.num_ctx).toBe(16384);
     expect(other).not.toHaveProperty("think");
   });
@@ -189,7 +189,7 @@ describe("the model settings layer", () => {
       params: { temperature: 0.3, num_gpu: 20, num_thread: 8, think: true },
       systemPrompt: "Be brief.",
     });
-    expect(modelSettingsLayer(r, "builtin").params).toEqual({ temperature: 0.3, think: true });
+    expect(modelSettingsLayer(r, "engine").params).toEqual({ temperature: 0.3, think: true });
     expect(modelSettingsLayer(r, "openai").params).toEqual({ temperature: 0.3 });
     expect(modelSettingsLayer(undefined, "ollama")).toEqual({ params: {}, systemPrompt: "" });
   });
@@ -201,19 +201,19 @@ describe("the model settings layer", () => {
     expect(modelCanThink(undefined, { think: false })).toBe(true);
   });
 
-  it("is sent: a built-in Qwen3.5 with a Thinking default thinks, threads stay Ollama's, the prompt joins", async () => {
+  it("is sent: Loach Engine's Qwen3.5 with a Thinking default thinks, threads stay Ollama's, the prompt joins", async () => {
     await useModelsStore.getState().ensureModelSettings();
     useModelsStore.setState({
       modelDefaults: { "Qwen3.5-2B-GGUF": {}, "qwen3:4b": {} },
       modelCapabilities: { "Qwen3.5-2B-GGUF": ["vision", "tools"], "qwen3:4b": ["thinking"] },
       modelContextMax: {},
       modelSettings: {
-        "builtin/Qwen3.5-2B-GGUF": row("builtin", "Qwen3.5-2B-GGUF", { think: false, num_thread: 4, temperature: 0.4 }, "Answer in French."),
+        "engine/Qwen3.5-2B-GGUF": row("engine", "Qwen3.5-2B-GGUF", { think: false, num_thread: 4, temperature: 0.4 }, "Answer in French."),
         "ollama/qwen3:4b": row("ollama", "qwen3:4b", { num_thread: 6, num_ctx: 12288 }),
       },
     });
     useSettingsStore.setState({ default_num_ctx: 16384, thinking_default: true, global_system_prompt: "Global." });
-    const built = { ...chat({}), provider: "builtin", model: "Qwen3.5-2B-GGUF" };
+    const built = { ...chat({}), provider: "engine", model: "Qwen3.5-2B-GGUF" };
     const { request } = await __testing.buildTaskRequest(built, built.id, [], "hi", []);
     expect(request.params.think).toBe(false);
     expect(request.params.temperature).toBe(0.4);

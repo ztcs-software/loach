@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { LemonadeModel } from "@/types";
-import { BUILTIN_CATALOG, hfDownloadName, hfModelName, isImportedFile, parseHfRepo, quantOf, searchLemonade } from "./builtinCatalog";
+import { ENGINE_CATALOG, hfDownloadName, hfModelName, isImportedFile, parseHfRepo, quantOf, searchLemonade } from "./engineCatalog";
 import { deleteModelPrompt } from "./deleteModelPrompt";
 import { OLLAMA_CATALOG } from "./ollamaCatalog";
 
@@ -17,13 +17,13 @@ const read = (...p: string[]) => readFileSync(path.join(root, ...p), "utf8");
 const pinned: string = JSON.parse(read("src-tauri", "engine-manifest.json")).lemonade.version;
 const snapshotFile = `lemonade-${pinned}-server_models.json`;
 
-describe("the built-in catalog against the pinned engine's", () => {
+describe("Loach Engine's catalog against the pinned engine's", () => {
   const catalog = JSON.parse(read("tests", "fixtures", snapshotFile)) as Record<
     string,
     { recipe?: string; size?: number; labels?: string[]; checkpoint?: string; checkpoints?: Record<string, string> }
   >;
   const repoOf = (e: (typeof catalog)[string]) => (e.checkpoint ?? e.checkpoints?.main ?? "").split(":")[0];
-  const models = BUILTIN_CATALOG.flatMap((f) => f.models);
+  const models = ENGINE_CATALOG.flatMap((f) => f.models);
 
   it.each(models.filter((m) => !m.hf).map((m) => [m.tag, m] as const))("lists %s, a llama.cpp chat model", (tag, model) => {
     const entry = catalog[tag];
@@ -46,7 +46,7 @@ describe("the built-in catalog against the pinned engine's", () => {
 });
 
 it.each([
-  ["built-in", BUILTIN_CATALOG],
+  ["Loach Engine", ENGINE_CATALOG],
   ["Ollama", OLLAMA_CATALOG],
 ])("the %s list has each model once, smallest first in its family", (_, families) => {
   const tags = families.flatMap((f) => f.models.map((m) => m.tag));

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { systemInfo } from "@/lib/tauri";
 
-/** What the built-in engine's setup says of this computer. */
+/** What Loach Engine's setup says of this computer. */
 export interface HostCapacity {
   totalRamBytes: number;
   freeDiskBytes: number | null;

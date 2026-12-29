@@ -105,6 +105,7 @@ import { DatasetIcon, ItemIcon } from "@/components/library/libraryUi";
 import { useAgentStore } from "@/stores/agentStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useLibraryStore } from "@/stores/libraryStore";
+import { pickerLabel } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSkillStore } from "@/stores/skillStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -442,7 +443,7 @@ function AgentCard({
         {/* Above the stretched button, so the chips' tooltips show; a click
             on them still opens the agent. */}
         <div onClick={onOpen} className="relative flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5 text-2xs">
-          <MetaChip icon={<Cpu className="h-2.5 w-2.5 shrink-0" />} title={agent.model ? `${agent.provider} · ${agent.model}` : undefined}>
+          <MetaChip icon={<Cpu className="h-2.5 w-2.5 shrink-0" />} title={agent.model ? `${pickerLabel(agent.provider)} · ${agent.model}` : undefined}>
             {agent.model ?? CHATS_MODEL_LABEL}
           </MetaChip>
           <MetaChip icon={<Wrench className="h-2.5 w-2.5 shrink-0" />}>{toolsLabel(agent)}</MetaChip>

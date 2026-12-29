@@ -49,7 +49,7 @@ export function rankChatModels(models: ModelInfo[], preferred: readonly string[]
  *  can't chat: its capabilities say "embedding" — or, from Ollama's
  *  `/api/show`, lack "completion" — or, before they're known (or when they
  *  came back empty), its name says so (`bge-m3`, which the Library offers,
- *  and `all-minilm` don't say "embed"). The built-in engine's never list
+ *  and `all-minilm` don't say "embed"). Loach Engine's never list
  *  "completion": they say what else a model can do. */
 export function isEmbeddingModel(id: string, capabilities: string[] | undefined, provider: ProviderId = OLLAMA_ID): boolean {
   if (capabilities?.includes("embedding")) return true;

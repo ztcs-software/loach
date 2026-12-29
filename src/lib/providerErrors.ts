@@ -14,7 +14,7 @@
 // natural place for the upgrade. The fallthrough keeps the original message
 // so we never lose information.
 
-import { BUILTIN_ID, type ProviderId } from "@/types";
+import { ENGINE_ID, type ProviderId } from "@/types";
 
 interface Mapping {
   /** Substrings searched in the raw error message (lowercased). The order of
@@ -68,11 +68,11 @@ const MAPPINGS: Mapping[] = [
     match: ["internet cutoff is on"],
     build: (raw) => raw,
   },
-  // The built-in engine's errors are worded by the backend already, with a
-  // hint per Lemonade error code (`providers/builtin.rs::describe_error`):
+  // Loach Engine's errors are worded by the backend already, with a
+  // hint per Lemonade error code (`providers/lemonade.rs::describe_error`):
   // passed through, or `model_not_found` would read as a URL to check.
   {
-    match: ["built-in engine"],
+    match: ["loach engine"],
     build: (raw) => raw,
   },
   // Worded by the backend too, with Anthropic's own reason
@@ -131,9 +131,9 @@ const MAPPINGS: Mapping[] = [
     match: ["tls", "ssl", "certificate", "invalid peer", "x509"],
     build: () => "TLS/certificate error. The endpoint's HTTPS configuration may be broken.",
   },
-  // The server went away mid-reply (the built-in engine or Ollama crashed or
-  // was stopped): reqwest reports the cut-off body as a decoding error. The
-  // built-in engine restarts on its own, so sending again is the fix.
+  // The server went away mid-reply (Loach Engine or Ollama crashed or
+  // was stopped): reqwest reports the cut-off body as a decoding error.
+  // Loach Engine restarts on its own, so sending again is the fix.
   {
     match: ["error decoding response body"],
     build: () => "the connection dropped during the reply. Send again to retry.",
@@ -205,9 +205,9 @@ export const ROUNDS_NOTE =
  *  every request and can take most of a small window on their own. An
  *  OpenAI-compatible server ignores Loach's Context Length. */
 export function contextFullNote(opts: { provider: ProviderId; tools: boolean }): string {
-  // Ollama and the built-in engine load the model with Loach's Context Length.
+  // Ollama and Loach Engine load the model with Loach's Context Length.
   const fix =
-    opts.provider === "ollama" || opts.provider === BUILTIN_ID
+    opts.provider === "ollama" || opts.provider === ENGINE_ID
       ? "raise Context Length in Parameters"
       : "raise the model's context length on its server";
   const tools = opts.tools ? ", or turn off tools you don't use in Settings → Tools" : "";

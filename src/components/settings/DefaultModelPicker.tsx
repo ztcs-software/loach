@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { installedIn, resolveDefaultModelChoice, useChatStore } from "@/stores/chatStore";
 import { Fragment, useMemo } from "react";
 import { useModelsStore } from "@/stores/modelsStore";
-import { isLocalProvider, labelOf, suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
+import { isLocalProvider, labelOf, pickerLabel, suggestedModelFor, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { decodeModelChoice } from "@/lib/modelChoice";
 import { useProviderModels } from "@/lib/useProviderModels";
@@ -44,7 +44,7 @@ function describeChoice(
   const decoded = decodeModelChoice(choice);
   if (decoded.kind === "recent") return "Use most recent";
   if (decoded.kind === "provider") {
-    return `Use last ${labelOf(decoded.provider, connections)} model`;
+    return `Use last ${pickerLabel(decoded.provider, connections)} model`;
   }
   // Show the model's friendly label if we have it; fall back to the raw id
   // so a model that's currently unreachable still reads as something
@@ -99,7 +99,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
         {groups.map(({ connection: c }) => (
           <DropdownMenuItem key={c.id} onSelect={() => set(`provider:${c.id}`)}>
             <ChoiceCheck active={choice === `provider:${c.id}`} />
-            Use last {c.name} model
+            Use last {pickerLabel(c.id)} model
           </DropdownMenuItem>
         ))}
 
@@ -108,7 +108,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
             list.length > 0 && (
               <Fragment key={c.id}>
                 <div className="px-2 pb-1 pt-2 eyebrow text-foreground/45">
-                  {c.name} models
+                  {pickerLabel(c.id)} models
                 </div>
                 {list.map((m) => {
                   const v = `model:${c.id}:${m.id}`;
@@ -128,7 +128,7 @@ export function DefaultModelPicker({ className }: { className?: string }) {
 }
 
 /* Toggle that asks the app to warm the resolved default model into VRAM at
- * startup. Only meaningful for the built-in engine's and Ollama's models —
+ * startup. Only meaningful for Loach Engine's and Ollama's models —
  * cloud providers have no preload step — so the switch is forced off and
  * disabled when the resolved choice points at another connection (or at a
  * not-yet-known model), or at one that's switched off or uninstalled.
@@ -158,7 +158,7 @@ export function DefaultModelPreloadToggle() {
     [choice, recentProvider, recentModel, sessions, models, connections],
   );
 
-  // Ollama's models and the built-in engine's load into VRAM.
+  // Ollama's models and Loach Engine's load into VRAM.
   const isLocal = isLocalProvider(resolved.provider, connections);
   const connection = connections.find((c) => c.id === resolved.provider);
   const canPreload = isLocal && connection?.enabled === true && !!resolved.model;
@@ -173,7 +173,7 @@ export function DefaultModelPreloadToggle() {
           ? "Loads the default model into VRAM when Loach starts."
           : isLocal && !connection?.enabled
             ? `${labelOf(resolved.provider, connections)} ${connection ? "is switched off" : "isn't installed"}, so the default model can't be preloaded.`
-            : "Needs a default model from the built-in engine or Ollama. Pick one in Settings → Chats."
+            : "Needs a default model from Loach Engine or Ollama. Pick one in Settings → Chats."
       }
       checked={canPreload && enabled}
       disabled={!canPreload}

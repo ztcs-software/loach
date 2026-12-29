@@ -351,7 +351,7 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
       if (error) setError(error);
     }
   }, [read, draftKey]);
-  // An image needs the model's vision part, which the built-in engine loads
+  // An image needs the model's vision part, which Loach Engine loads
   // only then: started as the image comes in, not once it's sent.
   const hasImage = attachments.some((a) => a.kind === "image");
   useEffect(() => {

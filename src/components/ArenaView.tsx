@@ -48,7 +48,7 @@ import {
   type ArenaSideId,
   type ArenaVote,
 } from "@/stores/arenaStore";
-import { labelOf, useProvidersStore } from "@/stores/providersStore";
+import { pickerLabel, useProvidersStore } from "@/stores/providersStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import type { Attachment } from "@/types";
@@ -195,7 +195,7 @@ function ArenaModelPicker({ side: id }: { side: ArenaSideId }) {
   const running = useArenaStore((s) => s.running);
   const hidden = useArenaStore(modelsHidden);
   const setModel = useArenaStore((s) => s.setModel);
-  const providerName = useProvidersStore((s) => labelOf(provider, s.connections));
+  const providerName = useProvidersStore((s) => pickerLabel(provider, s.connections));
   const openSettingsTab = useUIStore((s) => s.openSettingsTab);
   const { groups, loading, refresh } = useProviderModels();
 
@@ -218,7 +218,8 @@ function ArenaModelPicker({ side: id }: { side: ArenaSideId }) {
           {model ? (
             <>
               <span className="truncate">{model}</span>
-              <span className="shrink-0 text-xs text-foreground/45">{providerName}</span>
+              {/* Cut short before the model's name is. */}
+              <span className="min-w-0 shrink-[9999] truncate text-xs text-foreground/45">{providerName}</span>
             </>
           ) : (
             <span className="text-foreground/55">Pick a model</span>
@@ -243,7 +244,7 @@ function ArenaModelPicker({ side: id }: { side: ArenaSideId }) {
         {groups.map((g) => (
           <Fragment key={g.connection.id}>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>{g.connection.name}</DropdownMenuLabel>
+            <DropdownMenuLabel>{pickerLabel(g.connection.id)}</DropdownMenuLabel>
             {g.models.length === 0 && (
               <DropdownMenuItem disabled>
                 {g.connection.kind === "ollama"

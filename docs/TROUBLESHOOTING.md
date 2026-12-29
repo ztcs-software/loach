@@ -10,9 +10,9 @@ that reproduce it are usually enough to file a useful bug report.
 
 ## 1. Providers and connections
 
-### The built-in engine won't install
+### Loach Engine won't install
 
-**Problem.** **Install** on the built-in engine (in onboarding, or on its
+**Problem.** **Install** on Loach Engine (in onboarding, or on its
 card in **Settings → Providers**) stops with an error.
 
 **Solution.** The setup names what went wrong; each case has its own fix,
@@ -34,12 +34,12 @@ and **Connect a provider instead** is always there.
 
 Cancelling partway is safe: nothing is left half-installed. A cancel or a
 failure during the llama.cpp step leaves the engine installed, and its card
-offers **Finish setting up**. After an update, built-in models need that
+offers **Finish setting up**. After an update, its models need that
 step before they reply again.
 
-### "This computer can't run the built-in engine"
+### "This computer can't run Loach Engine"
 
-**Problem.** Onboarding's **Built-in engine** card is greyed out, or the
+**Problem.** Onboarding's **Loach Engine** card is greyed out, or the
 setup shows this message with a reason.
 
 **Solution.** On Linux the engine needs glibc 2.38 or newer, OpenSSL 3 and
@@ -54,13 +54,13 @@ missing:
   **Install**).
 - **libdrm** — install `libdrm` (`libdrm-amdgpu1` on Debian and Ubuntu).
 
-The built-in engine isn't available on Intel Macs, Windows on ARM or Linux
+Loach Engine isn't available on Intel Macs, Windows on ARM or Linux
 on ARM.
 
-### The built-in engine stopped after an error
+### Loach Engine stopped after an error
 
 **Problem.** Its card in **Settings → Providers** reads **Stopped after an
-error**, or replies fail with "The built-in engine stopped answering".
+error**, or replies fail with "Loach Engine stopped answering".
 
 **Solution.** The engine restarts by itself after a crash, three times; after
 that it waits for you. Press **Start** on its card. **Open logs** opens the
@@ -184,10 +184,10 @@ no Secret Service running.
 
 ### Models list shows no models
 
-**Problem.** The built-in engine or Ollama is running but its list is empty.
+**Problem.** Loach Engine or Ollama is running but its list is empty.
 
 **Solution.** You haven't downloaded any models yet. In the **Models** tab,
-click **Add model**, download one from the **Built-in** or **Ollama** tab, and
+click **Add model**, download one from the **Loach Engine** or **Ollama** tab, and
 wait for the download to finish. The list refreshes automatically.
 
 ---
@@ -391,7 +391,7 @@ launch, turn on **Preload on startup** under **Settings → Local
 models** (available when the default model is an Ollama model). Only that
 model is warmed, at the cost of pinning VRAM as soon as Loach opens, and it
 stays loaded only as long as **Keep model loaded** allows (5 minutes by
-default). Loach also starts loading a chat's Ollama or built-in engine model
+default). Loach also starts loading a chat's Ollama or Loach Engine model
 as you click into the message box or begin typing, so the load usually
 overlaps your typing; a prompt pasted and sent at once still waits for it.
 
@@ -936,9 +936,9 @@ shows the reason:
 - *error sending request* — Ollama, or the OpenAI-compatible endpoint, isn't
   running or can't be reached. Start it, check the base URL under
   **Settings → Providers**, then click **Retry**.
-- *The built-in engine is stopped*, or *stopped after an error* — the Library
+- *Loach Engine is stopped*, or *stopped after an error* — the Library
   doesn't start it again by itself then. Press **Start** on its card in
-  **Settings → Providers**, or message a built-in model.
+  **Settings → Providers**, or message a Loach Engine model.
 - *HTTP 429* — the endpoint's rate limit. Indexing goes on by itself.
 - The endpoint answers but rejects the model — pick one it serves for
   embeddings; a chat model won't do.
@@ -1167,20 +1167,20 @@ a new Modelfile-based model, use `ollama create` in a terminal.
 **Solution.**
 
 1. Pause the download and resume it, or cancel it and start it again:
-   both the built-in engine and Ollama keep what they already fetched, so
+   both Loach Engine and Ollama keep what they already fetched, so
    it resumes from there.
 2. For Ollama, confirm it's still reachable — when it isn't, the model
    picker in the chat header shows an amber warning next to **Ollama**,
    "Not running" and a **Start Ollama** button.
-3. Check disk space on the drive the models go to (the built-in engine's
+3. Check disk space on the drive the models go to (Loach Engine's
    models folder is on its card in **Settings → Providers**).
-4. A built-in download that was paused when Loach closed isn't listed
+4. A Loach Engine download that was paused when Loach closed isn't listed
    after a restart, but its files stay: downloading the same model again
    resumes from them.
 
 ### A model disappeared while another downloads
 
-**Problem.** A built-in model from a Hugging Face repository drops out of
+**Problem.** A Loach Engine model from a Hugging Face repository drops out of
 the lists while you download another quantization of the same repository.
 
 **Solution.** The engine counts that repository as incomplete while the

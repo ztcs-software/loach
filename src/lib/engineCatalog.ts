@@ -1,11 +1,11 @@
-// The built-in engine's recommended models, 4-bit builds up to 74B, by
+// Loach Engine's recommended models, 4-bit builds up to 74B, by
 // family. Most are Lemonade's own catalog names: a download is
-// `modelPull(tag, "builtin")`, and Lemonade supplies the checkpoint, the
+// `modelPull(tag, "engine")`, and Lemonade supplies the checkpoint, the
 // vision projector, the labels (Thinking, vision, tools) and the context
 // maximum. One its catalog doesn't have carries the Hugging Face source it's
 // registered from (`hf`).
 //
-// `builtinCatalog.test.ts` checks every one against a snapshot of the pinned
+// `engineCatalog.test.ts` checks every one against a snapshot of the pinned
 // engine's `server_models.json` (tests/fixtures), named after the version
 // `src-tauri/engine-manifest.json` pins, so re-pinning Lemonade fails the
 // test until the snapshot is refreshed and any renamed or dropped entry here
@@ -16,7 +16,7 @@
 
 import type { HfSource, HfVariants, LemonadeModel } from "@/types";
 
-/** A recommended model, of the built-in engine's or of Ollama's. */
+/** A recommended model, of Loach Engine's or of Ollama's. */
 export interface CatalogModel {
   /** What it's downloaded and listed by: Lemonade's catalog name,
    *  `hfModelName`'s for one from Hugging Face, or an Ollama tag. */
@@ -58,7 +58,7 @@ function fromHf(repo: string, label: string, sizeGb: number, mmproj: string): Ca
   };
 }
 
-export const BUILTIN_CATALOG: CatalogFamily[] = [
+export const ENGINE_CATALOG: CatalogFamily[] = [
   {
     family: "Qwen 4",
     models: [own("Qwen4-35B-A3B-GGUF", "35B", 37.1, "unsloth/Qwen4-35B-A3B-GGUF")],

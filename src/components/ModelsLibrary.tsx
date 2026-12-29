@@ -31,6 +31,7 @@ import {
   isCloudModel,
   isLocalKind,
   kindOf,
+  pickerLabel,
   rankedModels,
   sourceLabel,
   sourceOf,
@@ -41,14 +42,14 @@ import { useSpaceStore } from "@/stores/spaceStore";
 import { notifyOnFail } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import { formatTokens } from "@/lib/contextUsage";
-import { quantOf } from "@/lib/builtinCatalog";
+import { quantOf } from "@/lib/engineCatalog";
 import { deleteModelPrompt } from "@/lib/deleteModelPrompt";
 import { isEmbeddingModel } from "@/lib/modelChoice";
 import { pullPercent } from "@/lib/usePullRuns";
-import { builtinDownloadRemove, builtinDownloads } from "@/lib/tauri";
+import { engineDownloadRemove, engineDownloads } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
 import { cn } from "@/lib/utils";
-import { OLLAMA_ID, type BuiltinDownload, type ModelInfo, type ProviderConnection, type ProviderId } from "@/types";
+import { OLLAMA_ID, type EngineDownload, type ModelInfo, type ProviderConnection, type ProviderId } from "@/types";
 import { PullProgress } from "./PullProgress";
 
 /** How many of a cloud connection's models are shown before "Show all":
@@ -64,7 +65,7 @@ type ModelsTab = "all" | ModelSource;
 function readTab(): ModelsTab {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    return t === "builtin" || t === "ollama" || t === "api" ? t : "all";
+    return t === "engine" || t === "ollama" || t === "api" ? t : "all";
   } catch {
     return "all";
   }
@@ -76,9 +77,9 @@ const EMPTY: Record<ModelsTab, { title: string; description: string }> = {
     title: "No models yet",
     description: "Download one to run on this computer, or connect a cloud provider with your API key.",
   },
-  builtin: {
-    title: "No built-in models yet",
-    description: "Download one, and Loach's own engine runs it on this computer.",
+  engine: {
+    title: "No Loach Engine models yet",
+    description: "Download one, and Loach Engine (llama.cpp + Lemonade) runs it on this computer.",
   },
   ollama: { title: "No Ollama models yet", description: "Models you download with Ollama appear here." },
   api: {
@@ -167,7 +168,7 @@ export function ModelsLibrary() {
         <PageToolbar>
           <TabsList>
             <TabsTrigger value="all">All Providers</TabsTrigger>
-            <TabsTrigger value="builtin">Built-in</TabsTrigger>
+            <TabsTrigger value="engine">Loach Engine</TabsTrigger>
             <TabsTrigger value="ollama">Ollama</TabsTrigger>
             <TabsTrigger value="api">Cloud & API</TabsTrigger>
           </TabsList>
@@ -175,7 +176,7 @@ export function ModelsLibrary() {
         <TabsContent value={tab} className="mt-0 space-y-10">
           <Downloads
             runs={downloads}
-            builtin={connections.find((c) => c.enabled && c.kind === "builtin" && inTab(c.id))}
+            engine={connections.find((c) => c.enabled && c.kind === "engine" && inTab(c.id))}
           />
           {!nothing ? (
             groups.map((c) => <ModelGroup key={c.id} connection={c} onAdd={() => add(sourceOf(c.kind))} />)
@@ -222,9 +223,9 @@ function ModelGroup({ connection, onAdd }: { connection: ProviderConnection; onA
   return (
     <section>
       <SectionHeading
-        title={connection.name}
+        title={pickerLabel(connection.id)}
         count={models.length}
-        hint={connection.kind === "builtin" ? "Runs on this computer" : undefined}
+        hint={connection.kind === "engine" ? "Runs on this computer" : undefined}
       />
       {models.length > 0 ? (
         <>
@@ -239,7 +240,7 @@ function ModelGroup({ connection, onAdd }: { connection: ProviderConnection; onA
             </Button>
           )}
         </>
-      ) : failed && connection.kind !== "builtin" ? (
+      ) : failed && connection.kind !== "engine" ? (
         // Why there are none, as the connection's test says it.
         <ConnTestResult result={{ kind: "error", error: failed }} kind={connection.kind} providerLabel={connection.name} />
       ) : (
@@ -247,7 +248,7 @@ function ModelGroup({ connection, onAdd }: { connection: ProviderConnection; onA
           <EmptyState
             compact
             icon={<Cpu className="h-5 w-5 text-foreground/45" />}
-            title={failed ? "The built-in engine couldn't list its models" : "No models downloaded yet"}
+            title={failed ? "Loach Engine couldn't list its models" : "No models downloaded yet"}
             description={failed ?? "Download one to run it on this computer."}
             action={
               failed ? undefined : (
@@ -387,8 +388,8 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
 // ---------------------------------------------------------------------------
 
 /** What's downloading, or stopped on the way. */
-function Downloads({ runs, builtin }: { runs: [string, AdminProgress][]; builtin: ProviderConnection | undefined }) {
-  const leftovers = useLeftoverDownloads(builtin?.id);
+function Downloads({ runs, engine }: { runs: [string, AdminProgress][]; engine: ProviderConnection | undefined }) {
+  const leftovers = useLeftoverDownloads(engine?.id);
   const count = runs.length + leftovers.jobs.length;
   if (count === 0) return null;
   return (
@@ -398,9 +399,9 @@ function Downloads({ runs, builtin }: { runs: [string, AdminProgress][]; builtin
         {runs.map(([id, run]) => (
           <RunTile key={id} id={id} run={run} />
         ))}
-        {builtin &&
+        {engine &&
           leftovers.jobs.map((j) => (
-            <LeftoverTile key={j.model} job={j} provider={builtin.id} onRemoved={leftovers.reread} />
+            <LeftoverTile key={j.model} job={j} provider={engine.id} onRemoved={leftovers.reread} />
           ))}
       </div>
     </section>
@@ -459,7 +460,7 @@ function RunTile({ id, run }: { id: string; run: AdminProgress }) {
 
 /** A download the engine holds that no run here tracks (`useLeftoverDownloads`).
  *  A stopped one can be resumed, or removed with its partial files. */
-function LeftoverTile({ job, provider, onRemoved }: { job: BuiltinDownload; provider: ProviderId; onRemoved: () => void }) {
+function LeftoverTile({ job, provider, onRemoved }: { job: EngineDownload; provider: ProviderId; onRemoved: () => void }) {
   const { confirm } = useConfirm();
   const pullModel = useModelsStore((s) => s.pullModel);
   const remove = async () => {
@@ -469,7 +470,7 @@ function LeftoverTile({ job, provider, onRemoved }: { job: BuiltinDownload; prov
       confirmLabel: "Remove",
       destructive: true,
     });
-    if (ok) notifyOnFail(builtinDownloadRemove(job.model).finally(onRemoved), "remove the download");
+    if (ok) notifyOnFail(engineDownloadRemove(job.model).finally(onRemoved), "remove the download");
   };
   return (
     <DownloadTile
@@ -611,13 +612,13 @@ function TileAction({ verb, name, icon, onClick }: { verb: string; name: string;
  *  whose tile was dismissed, and ones a reload of the window lost (it keeps
  *  them while it runs; a restart of the engine forgets them, and their
  *  partial files stay for a later download to resume from). Not a stopped one
- *  whose model is installed after all. `provider`: the built-in engine's
+ *  whose model is installed after all. `provider`: Loach Engine's
  *  connection, while it has one. */
-function useLeftoverDownloads(provider: ProviderId | undefined): { jobs: BuiltinDownload[]; reread: () => void } {
+function useLeftoverDownloads(provider: ProviderId | undefined): { jobs: EngineDownload[]; reread: () => void } {
   const models = useModelsStore((s) => s.models);
   const runs = useModelsStore((s) => s.runs);
   const tracked = new Set(Object.values(runs).flatMap((r) => (r.provider === provider ? [r.target] : [])));
-  const [jobs, setJobs] = useState<BuiltinDownload[]>([]);
+  const [jobs, setJobs] = useState<EngineDownload[]>([]);
   const [tick, setTick] = useState(0);
   // Read again at once when a run comes or goes: one dismissed hands its
   // download to this list, which would otherwise show the last poll's state.
@@ -627,7 +628,7 @@ function useLeftoverDownloads(provider: ProviderId | undefined): { jobs: Builtin
     if (!provider) return;
     let cancelled = false;
     const read = () =>
-      builtinDownloads()
+      engineDownloads()
         .then((list) => {
           if (cancelled) return;
           const finished = leftRunning.some((m) => !list.some((j) => j.model === m));

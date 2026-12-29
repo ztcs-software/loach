@@ -113,7 +113,7 @@ import {
 import {
   DEFAULT_PARAMS,
   OPENAI_COMPAT_NUM_CTX,
-  BUILTIN_ID,
+  ENGINE_ID,
   type Attachment,
   type ChatLabel,
   type ChatMessageIn,
@@ -923,7 +923,7 @@ export function parseOverrides(json: string | null): Partial<GenerationParams> {
 }
 
 /** Load the model details `readSessionParams` reads for a local chat: an
- *  Ollama model's Modelfile defaults and capabilities, a built-in model's
+ *  Ollama model's Modelfile defaults and capabilities, a Loach Engine model's
  *  capabilities and context maximum. Only `newSession`, a model switch and
  *  the parameter panel warmed that cache, so a chat reopened after a restart
  *  sent DEFAULT_PARAMS over its model's Modelfile (num_ctx 8192 instead of
@@ -964,7 +964,7 @@ function sessionModelSettings(session: Pick<Session, "provider" | "model">) {
  *  Thinking default included), the Space's, the chat's own. One merge for
  *  the send (`readSessionParams`) and the Parameters panel, which kept its
  *  own copy and drifted — an OpenAI chat's panel read and, on any touch,
- *  saved a context length of 8K where the send assumed 32K. A built-in model
+ *  saved a context length of 8K where the send assumed 32K. A Loach Engine model
  *  has no Modelfile (its defaults are the app's) and reports its real
  *  window, so it never takes the assumed one. */
 export function layerParams(l: {
@@ -980,7 +980,7 @@ export function layerParams(l: {
   overrides: Partial<GenerationParams>;
 }): GenerationParams {
   const kind = l.provider ? kindOf(l.provider) : undefined;
-  const local = kind === "ollama" || kind === "builtin";
+  const local = kind === "ollama" || kind === "engine";
   return {
     ...DEFAULT_PARAMS,
     num_ctx: l.defaultNumCtx,
@@ -1051,7 +1051,7 @@ export function resolveTurnParams(
   overrides: Partial<GenerationParams>,
 ): GenerationParams {
   const kind = kindOf(provider);
-  const local = kind === "ollama" || kind === "builtin";
+  const local = kind === "ollama" || kind === "engine";
   const modelsState = local || kind === "anthropic" ? useModelsStore.getState() : null;
   const settingsState = useSettingsStore.getState();
   const own = sessionModelSettings({ provider, model }).params;
@@ -1070,14 +1070,14 @@ export function resolveTurnParams(
   // answers any other model (llama3, gemma, …) with a 400, and the retry
   // without the field cost a second request on every message. Capabilities
   // not loaded (the `/api/show` above failed) count as no — leaving the field
-  // out lets the model use its own default. The built-in engine takes it as
+  // out lets the model use its own default. Loach Engine takes it as
   // `enable_thinking`, from its `reasoning` label or its chat template — or
   // from a Thinking default in the model's settings, for one neither shows.
   if (local && !modelCanThink(modelsState?.modelCapabilities[model], own)) {
     delete merged.think;
   }
-  // GPU layers are Ollama's: the built-in engine offloads on its own.
-  if (kind === "builtin") delete merged.num_gpu;
+  // GPU layers are Ollama's: Loach Engine offloads on its own.
+  if (kind === "engine") delete merged.num_gpu;
   if (kind !== "ollama") delete merged.num_thread;
   return merged;
 }
@@ -1087,7 +1087,7 @@ export function resolveTurnParams(
 let lastTypingWarm: { key: string; at: number } | null = null;
 const TYPING_WARM_INTERVAL_MS = 60_000;
 
-/** Start loading a local chat's model (the built-in engine's or Ollama's) as
+/** Start loading a local chat's model (Loach Engine's or Ollama's) as
  *  the user types into its composer, so the load overlaps the typing instead
  *  of holding up the reply. Sized with the context (and Ollama's runner
  *  options) the send will carry, so it isn't loaded twice; a model that's
@@ -1095,7 +1095,7 @@ const TYPING_WARM_INTERVAL_MS = 60_000;
  *  warmed model would wait for it and then evict the one the reply's memory
  *  extraction runs on.
  *
- *  The built-in engine also reads the chat's prompt meanwhile (`primeChat`).
+ *  Loach Engine also reads the chat's prompt meanwhile (`primeChat`).
  *  `images`: the message will carry some, for which it loads the model with
  *  its vision part. */
 export async function warmModelForTyping(sessionId: string, images = false): Promise<void> {
@@ -1108,7 +1108,7 @@ export async function warmModelForTyping(sessionId: string, images = false): Pro
   const sized = () => {
     const { num_ctx, num_gpu, num_thread } = readSessionParams(session);
     const prompt =
-      session.provider === BUILTIN_ID
+      session.provider === ENGINE_ID
         ? [sessionId, state.messages[sessionId]?.at(-1)?.id, session.system_prompt, session.agent_id, images]
         : [];
     return {
@@ -1129,14 +1129,14 @@ export async function warmModelForTyping(sessionId: string, images = false): Pro
   if (recent(key)) return;
   lastTypingWarm = { key, at: Date.now() };
   // A transcript still loading: only the model can be got ready.
-  if (session.provider === BUILTIN_ID && state.messages[sessionId]) {
+  if (session.provider === ENGINE_ID && state.messages[sessionId]) {
     await primeChat(session, images).catch((e) => logger.warn("couldn't read the prompt ahead", e));
     return;
   }
   await modelPreload(session.provider, session.model, num_ctx, num_gpu, num_thread).catch(() => {});
 }
 
-/** Have the built-in engine read a chat's prompt — system prompt, tools and
+/** Have Loach Engine read a chat's prompt — system prompt, tools and
  *  history, built as its next send builds them — while the user is still
  *  writing the message. */
 async function primeChat(session: Session, images: boolean): Promise<void> {
@@ -3867,7 +3867,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         .catch(() => {});
     }
 
-    // Unload the previous local model (the built-in engine's or Ollama's)
+    // Unload the previous local model (Loach Engine's or Ollama's)
     // from VRAM to free resources. Not while a reply — running or waiting, in
     // any chat — is on it: it would be dropped as soon as the request ended,
     // and the next one paid a cold load from disk. (Switching between the

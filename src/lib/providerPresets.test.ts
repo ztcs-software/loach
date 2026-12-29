@@ -33,7 +33,7 @@ describe("PROVIDER_PRESETS", () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) {
       expect(isProviderId(id), id).toBe(true);
-      expect(["ollama", "builtin", "anthropic"]).not.toContain(id);
+      expect(["ollama", "engine", "anthropic"]).not.toContain(id);
     }
   });
 

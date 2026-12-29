@@ -1,6 +1,6 @@
 // The recommended models onboarding offers for a local provider, by family,
-// each download with its size and progress. The built-in engine's path
-// (`BUILTIN_CATALOG`) and Ollama's (`OLLAMA_CATALOG`, with a custom-tag box)
+// each download with its size and progress. Loach Engine's path
+// (`ENGINE_CATALOG`) and Ollama's (`OLLAMA_CATALOG`, with a custom-tag box)
 // share it.
 
 import { useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { openExternal } from "@/lib/tauri";
-import type { CatalogFamily, CatalogModel } from "@/lib/builtinCatalog";
+import type { CatalogFamily, CatalogModel } from "@/lib/engineCatalog";
 import { formatBytes } from "@/lib/engineSetup";
 import { fullOllamaTag } from "@/lib/modelChoice";
 import { cn, prefersReducedMotion } from "@/lib/utils";
@@ -25,13 +25,13 @@ export function ModelCatalog({
   families,
   onPulled,
 }: {
-  /** Where the downloads go: the built-in engine or Ollama. */
+  /** Where the downloads go: Loach Engine or Ollama. */
   provider: ProviderId;
   families: CatalogFamily[];
   onPulled: () => void;
 }) {
   const ollama = provider === OLLAMA_ID;
-  // Ollama's `llama3` is `llama3:latest`; the built-in engine's names are as
+  // Ollama's `llama3` is `llama3:latest`; Loach Engine's names are as
   // they are.
   const same = (a: string, b: string) => (ollama ? fullOllamaTag(a) === fullOllamaTag(b) : a === b);
   const pullModel = useModelsStore((s) => s.pullModel);
@@ -205,7 +205,7 @@ function VariantRow({
 }: {
   model: CatalogModel;
   run: AdminProgress | undefined;
-  /** "Pull" for Ollama, "Download" for the built-in engine. */
+  /** "Pull" for Ollama, "Download" for Loach Engine. */
   verb: string;
   onPull: () => void;
 }) {

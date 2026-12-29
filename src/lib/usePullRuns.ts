@@ -38,8 +38,8 @@ export function useLivePulls(): LivePull[] {
  *  Two qualifiers, because a run's `target` is only a string and "a pull is
  *  running for this name" isn't the same as "this model can't answer yet":
  *
- *    * the run has to be on the session's own connection — only the built-in
- *      engine and Ollama create pull runs, and an OpenAI-compatible endpoint
+ *    * the run has to be on the session's own connection — only
+ *      Loach Engine and Ollama create pull runs, and an OpenAI-compatible endpoint
  *      can serve a model id spelled like a tag;
  *    * the model must not already be installed there — re-pulling a resident
  *      tag is how Ollama updates it, and it keeps serving the existing copy
@@ -53,7 +53,7 @@ function pullsOf(
 ): AdminProgress[] | null {
   if (!model || !provider) return null;
   // `llama3` and `llama3:latest` are one Ollama model, however each was
-  // typed; the built-in engine's names compare as they are.
+  // typed; Loach Engine's names compare as they are.
   const norm = (id: string) => (provider === OLLAMA_ID ? fullOllamaTag(id) : id);
   const name = norm(model);
   if (installed.some((m) => m.provider === provider && norm(m.id) === name)) return null;

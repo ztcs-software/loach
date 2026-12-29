@@ -1476,11 +1476,11 @@ async function runUnload(): Promise<CommandResult> {
   if (!session.model) throw new Error("This chat has no model yet.");
   if (!isLocalProvider(session.provider)) {
     throw new Error(
-      `Only models on this machine (the built-in engine's, Ollama's) can be unloaded — ${labelOf(session.provider)} manages its own.`,
+      `Only models on this machine (Loach Engine's, Ollama's) can be unloaded — ${labelOf(session.provider)} manages its own.`,
     );
   }
   // Ollama expires the runner without loading anything first; if a reply is
-  // still using the model, it goes once that reply ends. The built-in engine
+  // still using the model, it goes once that reply ends. Loach Engine
   // unloads it now.
   await modelUnload(session.provider, session.model);
   return ok("Unloaded model", `${session.model} — it loads again on your next message`);

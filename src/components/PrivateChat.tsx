@@ -56,7 +56,7 @@ import {
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpeechStore } from "@/stores/speechStore";
 import {
-  BUILTIN_ID,
+  ENGINE_ID,
   DEFAULT_PARAMS,
   OLLAMA_ID,
   type Attachment,
@@ -71,7 +71,7 @@ import { cn } from "@/lib/utils";
 //
 // A 90% viewport, dark-only surface for ephemeral conversations. Bypasses
 // SQLite entirely (no createSession / appendMessage / updateMessage calls).
-// Only local models (the built-in engine's and Ollama's) are allowed. On close, all messages, attachments, and any
+// Only local models (Loach Engine's and Ollama's) are allowed. On close, all messages, attachments, and any
 // persona / tone / instructions the user picked are wiped.
 //
 // Layout (when params sidebar is open):
@@ -188,7 +188,7 @@ function PrivateChatHeader() {
 }
 
 // ---------------------------------------------------------------------------
-// Model picker — local models only: the built-in engine's and Ollama's
+// Model picker — local models only: Loach Engine's and Ollama's
 // ---------------------------------------------------------------------------
 
 /** One section of the picker: a local connection and what it lists. */
@@ -225,9 +225,9 @@ function ModelPicker() {
   const provider = usePrivateChatStore((s) => s.provider);
   const setModel = usePrivateChatStore((s) => s.setModel);
   const ollamaBaseUrl = useOllamaBaseUrl();
-  // The built-in engine's section, while it's installed (its row exists)
+  // Loach Engine's section, while it's installed (its row exists)
   // and switched on.
-  const builtinOn = useProvidersStore((s) => s.connections.some((c) => c.id === BUILTIN_ID && c.enabled));
+  const engineOn = useProvidersStore((s) => s.connections.some((c) => c.id === ENGINE_ID && c.enabled));
 
   const [groups, setGroups] = useState<PickerGroup[]>([]);
   const [loading, setLoading] = useState(false);
@@ -238,7 +238,7 @@ function ModelPicker() {
       const id = ++reqId.current;
       setLoading(true);
       try {
-        const ids: ProviderId[] = builtinOn ? [BUILTIN_ID, OLLAMA_ID] : [OLLAMA_ID];
+        const ids: ProviderId[] = engineOn ? [ENGINE_ID, OLLAMA_ID] : [OLLAMA_ID];
         // A listing that fails is a server that's down (or switched off).
         const listed = await Promise.all(ids.map((p) => providerModels(p).catch(() => null)));
         if (id !== reqId.current) return;
@@ -273,7 +273,7 @@ function ModelPicker() {
         setLoading(false);
       }
     },
-    [setModel, builtinOn],
+    [setModel, engineOn],
   );
 
   // Again whenever the Ollama connection's server changes.
@@ -424,7 +424,7 @@ function PrivateChatBody() {
   const isStreaming = usePrivateChatStore((s) => s.isStreaming);
   const streamingId = usePrivateChatStore((s) => s.streamingMessageId);
   const ollamaBaseUrl = useOllamaBaseUrl();
-  const builtinOn = useProvidersStore((s) => s.connections.some((c) => c.id === BUILTIN_ID && c.enabled));
+  const engineOn = useProvidersStore((s) => s.connections.some((c) => c.id === ENGINE_ID && c.enabled));
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -468,13 +468,13 @@ function PrivateChatBody() {
             <br />
             {/* Sends go to whatever Ollama server is configured, so "local"
                 is only true when that's this machine. */}
-            {builtinOn
+            {engineOn
               ? isLoopbackUrl(ollamaBaseUrl)
-                ? "Only models on this machine can be used here: the built-in engine's and Ollama's."
-                : `Only the built-in engine's models and Ollama's can be used here; messages to Ollama go to its server at ${ollamaBaseUrl}.`
+                ? "Only models on this machine can be used here: Loach Engine's and Ollama's."
+                : `Only Loach Engine's models and Ollama's can be used here; messages to Ollama go to its server at ${ollamaBaseUrl}.`
               : isLoopbackUrl(ollamaBaseUrl)
-                ? "Only models on this machine can be used here: Ollama's, or the built-in engine's once it's set up in Settings → Providers."
-                : `Only Ollama's models can be used here, and messages go to its server at ${ollamaBaseUrl}. The built-in engine's can too, once it's set up in Settings → Providers.`}
+                ? "Only models on this machine can be used here: Ollama's, or Loach Engine's once it's set up in Settings → Providers."
+                : `Only Ollama's models can be used here, and messages go to its server at ${ollamaBaseUrl}. Loach Engine's can too, once it's set up in Settings → Providers.`}
           </p>
         </div>
       </div>

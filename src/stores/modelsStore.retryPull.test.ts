@@ -56,7 +56,7 @@ describe("pulling a model again", () => {
         paused: pull("qwen3", "paused"),
         done: pull("qwen3", "ok"),
         otherTag: pull("qwen3:0.6b", "error"),
-        otherConnection: pull("qwen3", "error", "builtin"),
+        otherConnection: pull("qwen3", "error", "engine"),
       },
     });
 

@@ -5,17 +5,17 @@ import { useEngineStore } from "@/stores/engineStore";
 import { PROVIDER_PRESETS, type ProviderPreset } from "@/lib/providerPresets";
 import { StepShell } from "./StepShell";
 import { AnthropicPath, KeyPath } from "./provider/ApiPath";
-import { BuiltinPath } from "./provider/BuiltinPath";
+import { EnginePath } from "./provider/EnginePath";
 import { OllamaPath } from "./provider/OllamaPath";
 import { PathSwitch, ProviderCard } from "./provider/shared";
 
 /**
  * Provider configuration — the only step the user can't skip past without
- * consequence. The first screen recommends the built-in engine (Lemonade
- * running llama.cpp, which Loach downloads and runs itself) and offers to
- * connect a provider instead:
+ * consequence. The first screen recommends Loach Engine (llama.cpp +
+ * Lemonade, which Loach downloads and runs itself) and offers to connect a
+ * provider instead:
  *
- *   - Built-in (`provider/BuiltinPath`): what the install downloads, from
+ *   - Loach Engine (`provider/EnginePath`): what the install downloads, from
  *     where, how large and into which folder, then the install, then a
  *     recommended model. Nothing downloads before Install.
  *   - Connect a provider: Ollama (`provider/OllamaPath`: find it, start it or
@@ -29,7 +29,7 @@ import { PathSwitch, ProviderCard } from "./provider/shared";
  * confirmation; the local state stays intact if the user cancels the dismiss.
  */
 
-type Phase = "choose" | "builtin" | "connect";
+type Phase = "choose" | "engine" | "connect";
 
 /** What "Connect a provider" sets up. */
 type Target = "ollama" | "anthropic" | "openai" | "gemini" | "custom";
@@ -69,13 +69,13 @@ export function ProviderStep({ onClose }: { onClose: () => void }) {
     <StepShell
       step="provider"
       title="Pick a provider"
-      subtitle="Run models on this computer with Loach's built-in engine, or connect Ollama, Anthropic, OpenAI, Gemini or any OpenAI-compatible server."
+      subtitle="Run models on this computer with Loach Engine, or connect Ollama, Anthropic, OpenAI, Gemini or any OpenAI-compatible server."
       primaryLabel="Continue"
       primaryDisabled={!provisioned}
       // Say why Continue is dead instead of leaving a greyed-out mystery.
       // The ✕ route through "Skip setup?" stays available on every branch.
       primaryHint={
-        phase === "builtin"
+        phase === "engine"
           ? "Continue unlocks once a model is downloading — or close (✕) to finish setup later."
           : phase === "connect" && target === "ollama"
             ? "Continue unlocks once Ollama has a model — or close (✕) to finish setup later."
@@ -91,13 +91,13 @@ export function ProviderStep({ onClose }: { onClose: () => void }) {
       {phase === "choose" ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <ProviderCard
-            title="Built-in engine"
+            title="Loach Engine"
             tagline="On this computer · private · free"
-            description="Loach downloads and runs its own engine (Lemonade with llama.cpp). Nothing else to install."
+            description="llama.cpp + Lemonade, downloaded and run by Loach. Nothing else to install."
             icon={<Cpu className="h-5 w-5" />}
             recommended={!unsupported}
             disabledReason={unsupported ?? undefined}
-            onClick={() => open("builtin")}
+            onClick={() => open("engine")}
           />
           <ProviderCard
             title="Connect a provider"
@@ -113,13 +113,13 @@ export function ProviderStep({ onClose }: { onClose: () => void }) {
             label="Provider"
             value={phase}
             options={[
-              { id: "builtin" as const, label: "Built-in engine", icon: <Cpu className="h-3.5 w-3.5" /> },
+              { id: "engine" as const, label: "Loach Engine", icon: <Cpu className="h-3.5 w-3.5" /> },
               { id: "connect" as const, label: "Connect a provider", icon: <HardDrive className="h-3.5 w-3.5" /> },
             ]}
             onChange={open}
           />
-          {phase === "builtin" ? (
-            <BuiltinPath {...paths} onConnectProvider={() => open("connect")} />
+          {phase === "engine" ? (
+            <EnginePath {...paths} onConnectProvider={() => open("connect")} />
           ) : (
             <>
               <PathSwitch

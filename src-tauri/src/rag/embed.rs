@@ -1,5 +1,5 @@
 //! Embedding calls for the retrieval index: Ollama's `/api/embed`, an
-//! OpenAI-compatible `/embeddings`, or the built-in engine's, on the
+//! OpenAI-compatible `/embeddings`, or Loach Engine's, on the
 //! connection chosen in Settings → Library.
 //!
 //! Both go through the shared provider client with the same guards the chat
@@ -92,7 +92,7 @@ impl EmbedConfig {
     /// What `rag_chunks.embed_model` records, so switching provider, model
     /// or server marks every existing vector stale: the same tag on another
     /// server can be another build of the model, with vectors of the same
-    /// length that don't compare. The built-in engine's row holds no URL
+    /// length that don't compare. Loach Engine's row holds no URL
     /// (its port changes with every launch), so its key holds no port and a
     /// launch doesn't re-embed the Library.
     pub fn model_key(&self) -> String {
@@ -137,7 +137,7 @@ pub fn document_input(cfg: &EmbedConfig, title: &str, text: &str) -> String {
 }
 
 /// Embed one search query, unit-length. The time limit covers everything a
-/// send waits for: the built-in engine starting and the model loading took
+/// send waits for: Loach Engine starting and the model loading took
 /// minutes behind a big chat model's load. Both go on past it (the work has
 /// its own task), so a later message finds them ready.
 pub async fn embed_query(http: &reqwest::Client, cfg: &EmbedConfig, query: &str) -> Result<Vec<f32>, EmbedError> {
@@ -186,8 +186,8 @@ async fn embed(
     inputs: &[String],
     timeout: Duration,
 ) -> Result<Vec<Vec<f32>>, EmbedError> {
-    if cfg.kind == ProviderKind::Builtin {
-        return embed_builtin(http, cfg, inputs, timeout).await;
+    if cfg.kind == ProviderKind::Engine {
+        return embed_engine(http, cfg, inputs, timeout).await;
     }
     // Dropped if Internet cutoff is switched on meanwhile: the inputs are the
     // user's documents.
@@ -262,19 +262,19 @@ async fn embed_at_url(
     Ok(vectors.into_iter().map(super::normalize).collect())
 }
 
-/// Embed on the built-in engine: its `/v1/embeddings`, at the URL and with
+/// Embed on Loach Engine: its `/v1/embeddings`, at the URL and with
 /// the key of the launch running now (asked of the engine per request, never
 /// kept). The engine is started if it isn't running, unless the user stopped
 /// it or it gave up; llama.cpp isn't downloaded for this (a send does that),
 /// and nothing is loaded before the app lock is answered: each is reported as
 /// a failure, which the indexer retries.
-async fn embed_builtin(
+async fn embed_engine(
     http: &reqwest::Client,
     cfg: &EmbedConfig,
     inputs: &[String],
     timeout: Duration,
 ) -> Result<Vec<Vec<f32>>, EmbedError> {
-    let engine = crate::engine::global().ok_or_else(|| "the built-in engine isn't set up".to_string())?;
+    let engine = crate::engine::global().ok_or_else(|| "Loach Engine isn't set up".to_string())?;
     let client = engine
         .ensure_ready(crate::engine::Need::Library, &tokio::sync::Notify::new(), &|_| {})
         .await?;
@@ -283,7 +283,7 @@ async fn embed_builtin(
     engine
         .ensure_loaded(&client, &cfg.model, None, true, "", false)
         .await
-        .map_err(|e| crate::providers::builtin::describe(&e))?;
+        .map_err(|e| crate::providers::lemonade::describe(&e))?;
     let (base, key) = client.openai_base();
     let resp = crate::providers::http_for(http, &base)
         .post(format!("{base}/embeddings"))
@@ -417,23 +417,23 @@ mod tests {
         assert_eq!(EmbedConfig::from_db(&db).unwrap().kind, ProviderKind::OpenAi);
     }
 
-    /// The built-in engine's port changes with every launch; its key mustn't,
+    /// Loach Engine's port changes with every launch; its key mustn't,
     /// or every launch re-embeds the whole Library.
     #[test]
-    fn the_builtin_index_key_holds_no_port() {
-        let (db, _dir) = upgraded_db(&[("embedding_provider", "builtin"), ("embedding_model", "nomic-embed-text-v1-GGUF")]);
+    fn the_engine_index_key_holds_no_port() {
+        let (db, _dir) = upgraded_db(&[("embedding_provider", "engine"), ("embedding_model", "nomic-embed-text-v1-GGUF")]);
         // No engine, no row: keyword-only, as for any missing connection.
         assert_eq!(EmbedConfig::from_db(&db), None);
-        db.ensure_builtin_connection().unwrap();
+        db.ensure_engine_connection().unwrap();
         let cfg = EmbedConfig::from_db(&db).expect("the engine's row is there");
-        assert_eq!(cfg.kind, ProviderKind::Builtin);
-        assert_eq!(cfg.model_key(), "builtin:nomic-embed-text-v1-GGUF@");
+        assert_eq!(cfg.kind, ProviderKind::Engine);
+        assert_eq!(cfg.model_key(), "engine:nomic-embed-text-v1-GGUF@");
         // Added again (a reinstall, a later launch): the same key.
-        db.delete_provider_connection("builtin").unwrap();
-        db.ensure_builtin_connection().unwrap();
+        db.delete_provider_connection("engine").unwrap();
+        db.ensure_engine_connection().unwrap();
         assert_eq!(EmbedConfig::from_db(&db).unwrap().model_key(), cfg.model_key());
         // Renaming or switching it back on doesn't move it either.
-        db.update_provider_connection("builtin", "My engine", "", true).unwrap();
+        db.update_provider_connection("engine", "My engine", "", true).unwrap();
         assert_eq!(EmbedConfig::from_db(&db).unwrap().model_key(), cfg.model_key());
     }
 

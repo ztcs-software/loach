@@ -342,19 +342,19 @@ pub fn parse_glibc(version: &str) -> Option<(u32, u32)> {
 
 fn needs_newer_glibc() -> String {
     format!(
-        "The built-in engine needs a newer Linux: glibc {}.{} or later, as in Ubuntu 24.04, Debian 13 or Fedora 39 and newer.",
+        "Loach Engine needs a newer Linux: glibc {}.{} or later, as in Ubuntu 24.04, Debian 13 or Fedora 39 and newer.",
         GLIBC_FLOOR.0, GLIBC_FLOOR.1
     )
 }
 
-/// Why the built-in engine can't run on a system with this glibc, or `None`
+/// Why Loach Engine can't run on a system with this glibc, or `None`
 /// when it can.
 #[cfg(any(target_os = "linux", test))]
 pub fn glibc_reason(found: Option<(u32, u32)>) -> Option<String> {
     match found {
         Some(v) if v >= GLIBC_FLOOR => None,
         Some((major, minor)) => Some(format!("{} This system has glibc {major}.{minor}.", needs_newer_glibc())),
-        None => Some("The built-in engine needs a Linux system with glibc (Ubuntu 24.04, Debian 13, Fedora 39 or newer).".to_string()),
+        None => Some("Loach Engine needs a Linux system with glibc (Ubuntu 24.04, Debian 13, Fedora 39 or newer).".to_string()),
     }
 }
 
@@ -396,20 +396,20 @@ pub fn explain_start_failure(output: &str) -> String {
         return needs_newer_glibc();
     }
     if (wants("GLIBCXX_") || wants("CXXABI_")) && wants("not found") {
-        return "The built-in engine needs a newer C++ runtime (libstdc++ from GCC 13, as in Ubuntu 24.04 or newer).".into();
+        return "Loach Engine needs a newer C++ runtime (libstdc++ from GCC 13, as in Ubuntu 24.04 or newer).".into();
     }
     if wants("libssl.so.3") || wants("libcrypto.so.3") {
-        return "The built-in engine needs OpenSSL 3. On Fedora 45 and newer, install the openssl3-libs package.".into();
+        return "Loach Engine needs OpenSSL 3. On Fedora 45 and newer, install the openssl3-libs package.".into();
     }
     if wants("libdrm_amdgpu.so.1") {
-        return "The built-in engine needs libdrm (the libdrm package, or libdrm-amdgpu1 on Debian and Ubuntu).".into();
+        return "Loach Engine needs libdrm (the libdrm package, or libdrm-amdgpu1 on Debian and Ubuntu).".into();
     }
     if let Some(lib) = output
         .split("error while loading shared libraries: ")
         .nth(1)
         .and_then(|rest| rest.split(':').next())
     {
-        return format!("The built-in engine needs a library this system doesn't have: {}.", lib.trim());
+        return format!("Loach Engine needs a library this system doesn't have: {}.", lib.trim());
     }
     match last_error_line(output).or_else(|| output.lines().rev().map(str::trim).find(|l| !l.is_empty())) {
         Some(last) => format!("The engine stopped while starting: {last}"),
@@ -616,7 +616,7 @@ mod tests {
         let bare = "/eng/lemond: error while loading shared libraries: libdrm_amdgpu.so.1: cannot open shared object file: No such file or directory";
         assert!(explain_start_failure(bare).contains("libdrm-amdgpu1"), "{}", explain_start_failure(bare));
         let other = "./lemond: error while loading shared libraries: libzstd.so.1: cannot open shared object file: No such file or directory";
-        assert_eq!(explain_start_failure(other), "The built-in engine needs a library this system doesn't have: libzstd.so.1.");
+        assert_eq!(explain_start_failure(other), "Loach Engine needs a library this system doesn't have: libzstd.so.1.");
         assert_eq!(explain_start_failure("starting\nport in use\n"), "The engine stopped while starting: port in use");
         let logged = "2026-12-19 04:12:02.400 [Error] (Server) Failed to bind 127.0.0.1:5000\n2026-12-19 04:12:02.432 [Info] (Server) Cleanup complete";
         assert_eq!(

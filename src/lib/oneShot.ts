@@ -6,8 +6,8 @@ import type { ChatRequest, GenerationParams, ProviderId } from "@/types";
 
 /** `think: false` for a model that takes it, else nothing. Reasoning would be
  *  generated and thrown away (only `token` frames are kept), inside the call's
- *  time limit and token cap. On a local model (Ollama's, the built-in
- *  engine's) only when it can think (`modelCanThink`): Ollama answers any
+ *  time limit and token cap. On a local model (Ollama's,
+ *  Loach Engine's) only when it can think (`modelCanThink`): Ollama answers any
  *  other with a 400 (`readSessionParams` avoids it the same way). */
 export function thinkingOff(provider: ProviderId, model: string): Pick<GenerationParams, "think"> {
   const { modelCapabilities, modelSettings } = useModelsStore.getState();

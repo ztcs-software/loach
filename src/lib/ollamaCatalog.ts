@@ -1,14 +1,14 @@
-// Ollama's recommended models: the families of `builtinCatalog.ts`, by the
+// Ollama's recommended models: the families of `engineCatalog.ts`, by the
 // tags of ollama.com/library. Sizes are what each tag's manifest adds up to
 // (registry.ollama.ai, 2026-12-28), in decimal GB, and quantizations its
-// config's `file_type`: Ollama's own builds, not the built-in engine's files,
+// config's `file_type`: Ollama's own builds, not Loach Engine's files,
 // though some of both are Q4_K_M.
 //
 // Parameter sizes only: a family's quantization and format tags (q4_K_M, q8_0,
 // bf16, mlx, …) are left out, or the list would be a wall of near-identical
 // rows. Any of them can be downloaded by its tag.
 
-import type { CatalogFamily, CatalogModel } from "@/lib/builtinCatalog";
+import type { CatalogFamily, CatalogModel } from "@/lib/engineCatalog";
 
 function m(tag: string, label: string, sizeGb: number, quant = "Q4_K_M"): CatalogModel {
   return { tag, label, sizeGb, url: `https://ollama.com/library/${tag.split(":")[0]}`, quant };

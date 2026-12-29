@@ -1,4 +1,4 @@
-//! Settings -> Local models: how the built-in engine and Ollama run their
+//! Settings -> Local models: how Loach Engine and Ollama run their
 //! models. No other provider reads any of these, which the page says once.
 
 import { Brain, Clock, Gauge } from "lucide-react";
@@ -13,7 +13,7 @@ export function LocalModelsTab() {
     <>
       <SectionTitle>Local models</SectionTitle>
       <p className="-mt-3 text-[13px] text-foreground/55">
-        For the built-in engine's and Ollama's models. Other providers ignore these.
+        For Loach Engine's and Ollama's models. Other providers ignore these.
       </p>
 
       <SettingsCard>
@@ -41,7 +41,7 @@ export function LocalModelsTab() {
           icon={Clock}
           title="Keep models loaded"
           description="How long a model stays in VRAM after a reply. Longer saves reloading it, but keeps the VRAM in use."
-          details="Always keeps it loaded until you unload it. Quitting Loach unloads the built-in engine's models, not Ollama's, and switching between the two unloads the other's."
+          details="Always keeps it loaded until you unload it. Quitting Loach unloads Loach Engine's models, not Ollama's, and switching between the two unloads the other's."
         >
           <KeepAliveSwitch
             value={settings.ollama_keep_alive}

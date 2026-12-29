@@ -373,7 +373,7 @@ const out = `# Third-party software in Loach
 Loach is built with the open-source software listed here. Each package is under
 its own license; the texts follow the list.
 
-The built-in engine (Lemonade and llama.cpp) isn't part of Loach's installers:
+Loach Engine (llama.cpp + Lemonade) isn't part of Loach's installers:
 Loach downloads it from its GitHub releases, with its own license files.
 
 Under the Mozilla Public License 2.0, unmodified, with the source code at:

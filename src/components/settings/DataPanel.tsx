@@ -537,7 +537,7 @@ function EraseDialog({
                 <strong>API keys</strong>.
                 {profileName && <> Every profile but Default is deleted, with all its data and keys.</>}{" "}
                 The app will look like a fresh install; skill folders on disk stay, and so do
-                the built-in engine and its models (uninstall it in Settings → Providers).
+                Loach Engine and its models (uninstall it in Settings → Providers).
               </>
             }
           />

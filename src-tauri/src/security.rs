@@ -354,7 +354,7 @@ fn verify(secret: &str, phc: &str) -> bool {
 
 /// Whether this process may load a model into VRAM: the app lock, if one is
 /// set, was answered (or set, or removed) since Loach started. Nothing is
-/// loaded before that (the built-in engine checks it before every load, as
+/// loaded before that (Loach Engine checks it before every load, as
 /// `preload.rs` holds back the startup preload): the model isn't user data,
 /// but spinning up VRAM before authentication crosses a sensible boundary.
 /// Startup sets it at once when no lock is configured

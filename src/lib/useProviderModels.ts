@@ -77,9 +77,9 @@ export function useProviderModels() {
 
 /** What an OpenAI-compatible connection's empty section in a picker says. */
 export function emptyConnectionLabel(g: ProviderModelGroup): string {
-  // The built-in engine: started on demand, its models downloaded in Loach.
-  if (g.connection.kind === "builtin") {
-    return g.up === false ? "The built-in engine isn't running" : g.up ? "No chat models downloaded" : "Checking…";
+  // Loach Engine: started on demand, its models downloaded in Loach.
+  if (g.connection.kind === "engine") {
+    return g.up === false ? "Loach Engine isn't running" : g.up ? "No chat models downloaded" : "Checking…";
   }
   if (g.up === false) return "Couldn't connect";
   return g.keySet || g.up ? "No chat models" : "Not connected";

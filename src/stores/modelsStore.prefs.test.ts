@@ -176,9 +176,9 @@ describe("the old per-model Thinking defaults", () => {
 
   it("save only what's set, and drop the row when nothing is", async () => {
     const { useModelsStore } = await import("./modelsStore");
-    await useModelsStore.getState().saveModelSettings("builtin", "Qwen3.5-2B-GGUF", "  ", { think: true });
-    expect(rows.get("builtin/Qwen3.5-2B-GGUF")).toMatchObject({ system_prompt: null, params_json: '{"think":true}' });
-    await useModelsStore.getState().saveModelSettings("builtin", "Qwen3.5-2B-GGUF", "", {});
-    expect(useModelsStore.getState().modelSettings["builtin/Qwen3.5-2B-GGUF"]).toBeUndefined();
+    await useModelsStore.getState().saveModelSettings("engine", "Qwen3.5-2B-GGUF", "  ", { think: true });
+    expect(rows.get("engine/Qwen3.5-2B-GGUF")).toMatchObject({ system_prompt: null, params_json: '{"think":true}' });
+    await useModelsStore.getState().saveModelSettings("engine", "Qwen3.5-2B-GGUF", "", {});
+    expect(useModelsStore.getState().modelSettings["engine/Qwen3.5-2B-GGUF"]).toBeUndefined();
   });
 });

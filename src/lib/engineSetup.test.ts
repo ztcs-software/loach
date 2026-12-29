@@ -1,4 +1,4 @@
-// What the built-in engine's setup screen says (`engineSetup.ts`): the step
+// What Loach Engine's setup screen says (`engineSetup.ts`): the step
 // a progress frame is on, the download summary, and what each kind of failed
 // install tells the user, from the messages `engine/install.rs` and
 // `engine/process.rs` actually produce.
@@ -78,14 +78,14 @@ describe("a failed install", () => {
     );
     expect(installFailure("couldn't find a free port for the engine").kind).toBe("port");
     expect(installFailure("couldn't write C:/x/engine/current.json: There is not enough space on the disk. (os error 112)").kind).toBe("disk");
-    expect(installFailure("The built-in engine needs OpenSSL 3. On Fedora 45 and newer, install the openssl3-libs package.").kind).toBe(
+    expect(installFailure("Loach Engine needs OpenSSL 3. On Fedora 45 and newer, install the openssl3-libs package.").kind).toBe(
       "unsupported",
     );
     expect(installFailure("something nobody planned for").kind).toBe("other");
   });
 
   it("shows an unsupported system's own reason as what to do", () => {
-    const why = "The built-in engine needs a newer C++ runtime (libstdc++ from GCC 13, as in Ubuntu 24.04 or newer).";
+    const why = "Loach Engine needs a newer C++ runtime (libstdc++ from GCC 13, as in Ubuntu 24.04 or newer).";
     expect(installFailure(why).hint).toBe(why);
   });
 });

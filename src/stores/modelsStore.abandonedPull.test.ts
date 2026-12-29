@@ -45,7 +45,7 @@ beforeEach(() => {
   useProvidersStore.setState({
     connections: [
       {
-        id: "builtin", kind: "builtin", preset: null, name: "Built-in", base_url: "",
+        id: "engine", kind: "engine", preset: null, name: "Loach Engine", base_url: "",
         enabled: true, sort_order: -1, options_json: null, created_at: 0, updated_at: 0,
       },
       {
@@ -85,24 +85,24 @@ describe("a pull that held the default and failed", () => {
   });
 });
 
-describe("a built-in engine pull that held the default", () => {
+describe("a Loach Engine pull that held the default", () => {
   beforeEach(() => {
-    useSettingsStore.setState({ default_provider: "builtin", default_model: "Qwen3.5-2B-GGUF" });
+    useSettingsStore.setState({ default_provider: "engine", default_model: "Qwen3.5-2B-GGUF" });
   });
 
-  it("hands the default back to a built-in model pulled before it — not an Ollama one", async () => {
+  it("hands the default back to a Loach Engine model pulled before it — not an Ollama one", async () => {
     listed.models = [
-      { id: "Qwen3-0.6B-GGUF", label: "Qwen3-0.6B-GGUF", provider: "builtin" },
+      { id: "Qwen3-0.6B-GGUF", label: "Qwen3-0.6B-GGUF", provider: "engine" },
       { id: "qwen3.5:4b", label: "qwen3.5:4b", provider: "ollama" },
     ];
     useModelsStore.setState({
-      runs: { first: pull("Qwen3-0.6B-GGUF", "ok", "builtin"), other: pull("qwen3.5:4b", "ok") },
+      runs: { first: pull("Qwen3-0.6B-GGUF", "ok", "engine"), other: pull("qwen3.5:4b", "ok") },
     });
 
-    await useModelsStore.getState().pullModel("Qwen3.5-2B-GGUF", "builtin");
+    await useModelsStore.getState().pullModel("Qwen3.5-2B-GGUF", "engine");
 
     expect(useSettingsStore.getState().default_model).toBe("Qwen3-0.6B-GGUF");
-    expect(useSettingsStore.getState().default_provider).toBe("builtin");
+    expect(useSettingsStore.getState().default_provider).toBe("engine");
   });
 
   it("keeps the default while the download is only paused", async () => {
@@ -110,10 +110,10 @@ describe("a built-in engine pull that held the default", () => {
     listed.end = { kind: "paused" };
     useModelsStore.setState({ runs: {} });
 
-    await useModelsStore.getState().pullModel("Qwen3.5-2B-GGUF", "builtin");
+    await useModelsStore.getState().pullModel("Qwen3.5-2B-GGUF", "engine");
 
     const run = Object.values(useModelsStore.getState().runs)[0];
-    expect(run).toMatchObject({ provider: "builtin", target: "Qwen3.5-2B-GGUF", finished: "paused" });
+    expect(run).toMatchObject({ provider: "engine", target: "Qwen3.5-2B-GGUF", finished: "paused" });
     expect(useSettingsStore.getState().default_model).toBe("Qwen3.5-2B-GGUF");
   });
 });

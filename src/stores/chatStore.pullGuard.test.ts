@@ -12,7 +12,7 @@
 // serves the resident copy until the new manifest lands), and an OpenAI-
 // compatible session whose model id happens to equal a tag being pulled.
 //
-// Pulls run on the built-in engine too: a run counts only for its own
+// Pulls run on Loach Engine too: a run counts only for its own
 // connection, and a paused download holds the send like a failed one.
 
 import { describe, it, expect, beforeEach } from "vitest";
@@ -143,28 +143,28 @@ describe("sendUserMessage model-download guard", () => {
   });
 });
 
-describe("the guard on the built-in engine", () => {
+describe("the guard on Loach Engine", () => {
   const model = "Qwen3.5-2B-GGUF";
 
-  it("blocks a built-in chat while its model downloads, and not an Ollama one of that name", async () => {
-    setup({ provider: "builtin", model });
-    useModelsStore.setState({ runs: { "run-1": livePull(model, "builtin") } } as never);
+  it("blocks a Loach Engine chat while its model downloads, and not an Ollama one of that name", async () => {
+    setup({ provider: "engine", model });
+    useModelsStore.setState({ runs: { "run-1": livePull(model, "engine") } } as never);
     expect(await sendError()).toMatch(/still downloading \(42%\)/);
 
     setup({ provider: "ollama", model });
-    useModelsStore.setState({ runs: { "run-1": livePull(model, "builtin") } } as never);
+    useModelsStore.setState({ runs: { "run-1": livePull(model, "engine") } } as never);
     expect(await sendError()).not.toMatch(/still downloading/);
   });
 
   it("says a paused download needs resuming", async () => {
-    setup({ provider: "builtin", model });
-    useModelsStore.setState({ runs: { "run-1": { ...livePull(model, "builtin"), finished: "paused" } } } as never);
+    setup({ provider: "engine", model });
+    useModelsStore.setState({ runs: { "run-1": { ...livePull(model, "engine"), finished: "paused" } } } as never);
     expect(await sendError()).toMatch(/paused partway through downloading/);
   });
 
   it("lets the send through once the engine lists the model", async () => {
-    setup({ provider: "builtin", model }, [installed(model, "builtin")]);
-    useModelsStore.setState({ runs: { "run-1": livePull(model, "builtin") } } as never);
+    setup({ provider: "engine", model }, [installed(model, "engine")]);
+    useModelsStore.setState({ runs: { "run-1": livePull(model, "engine") } } as never);
     expect(await sendError()).not.toMatch(/still downloading|paused/);
   });
 });

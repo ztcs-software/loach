@@ -36,6 +36,7 @@ import { useTrayAvailable } from "@/lib/useTrayAvailable";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/stores/chatStore";
 import { useMcpStore } from "@/stores/mcpStore";
+import { pickerLabel } from "@/stores/providersStore";
 import { useRoutineStore } from "@/stores/routineStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useToastStore } from "@/stores/toastStore";
@@ -261,7 +262,7 @@ function RoutineCard({ routine, now, paused }: { routine: Routine; now: number; 
 
       <footer className="mt-4 flex items-end gap-2 border-t border-foreground/[0.06] pt-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 whitespace-nowrap text-2xs text-foreground/60">
-          <span className="inline-flex max-w-[16ch] items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2 py-0.5" title={`${routine.provider} · ${routine.model}`}>
+          <span className="inline-flex max-w-[16ch] items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2 py-0.5" title={`${pickerLabel(routine.provider)} · ${routine.model}`}>
             <Cpu className="h-2.5 w-2.5 shrink-0" />
             <span className="truncate">{routine.model}</span>
           </span>

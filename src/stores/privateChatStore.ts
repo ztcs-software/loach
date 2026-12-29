@@ -61,7 +61,7 @@ interface PrivateChatState {
    *  it along with everything else. Reopens start blank and re-pick a
    *  default in `ModelPicker.refresh`. */
   model: string;
-  /** The local connection `model` is on: the built-in engine or Ollama, the
+  /** The local connection `model` is on: Loach Engine or Ollama, the
    *  only two Private Chat talks to (models on this machine). */
   provider: ProviderId;
   params: Partial<GenerationParams>;
@@ -259,7 +259,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     cancelMemoryExtraction();
 
     // Ollama's URL, for error messages: the backend resolves where the
-    // request goes itself. The built-in engine has none worth showing.
+    // request goes itself. Loach Engine has none worth showing.
     const settings = useSettingsStore.getState();
     const provider = state.provider;
     const baseUrl = provider === OLLAMA_ID ? ollamaBaseUrl() : undefined;
@@ -361,7 +361,7 @@ export const usePrivateChatStore = create<PrivateChatState>((set, get) => ({
     // a model that can think (`modelCanThink`) — any other answers it with a
     // 400.
     if (!modelCanThink(models.modelCapabilities[state.model], own.params)) delete params.think;
-    // GPU layers are Ollama's: the built-in engine offloads on its own.
+    // GPU layers are Ollama's: Loach Engine offloads on its own.
     if (provider !== OLLAMA_ID) delete params.num_gpu;
 
     // Update helper that mutates only the assistant placeholder. Identity

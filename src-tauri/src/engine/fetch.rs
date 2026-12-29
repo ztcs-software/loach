@@ -2,7 +2,7 @@
 //! downloads over one, and Hugging Face's CDN can hold one to about 2 MB/s
 //! whatever the line takes (measured 2026-12-24 on 1 Gb/s: 2 MB/s over one
 //! connection, 62 MB/s over 32). So once `lemond` has worked out what a
-//! model needs, `providers::builtin` pauses its job, has this module fetch
+//! model needs, `providers::lemonade` pauses its job, has this module fetch
 //! the files, and starts the job again: `lemond` finds them in place, checks
 //! their hashes and finishes the model.
 //!

@@ -1,6 +1,6 @@
 //! Typed calls to a running `lemond`, over its private loopback port with
 //! the keys of this launch: what the supervisor uses, and the model calls
-//! the built-in provider (`providers::builtin`) makes. A client is good for
+//! Loach Engine's provider (`providers::lemonade`) makes. A client is good for
 //! one launch only: the port and keys change with every start, restarts
 //! included, so callers ask the engine for it per request.
 
@@ -416,7 +416,7 @@ impl Client {
 
     /// A model call: JSON in, JSON out, a refusal as an [`ApiError`].
     async fn call(&self, req: reqwest::RequestBuilder) -> Result<Value> {
-        let resp = req.send().await.context("the built-in engine didn't answer")?;
+        let resp = req.send().await.context("Loach Engine didn't answer")?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -425,7 +425,7 @@ impl Client {
         if text.trim().is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(&text).context("the built-in engine's answer isn't JSON")
+        serde_json::from_str(&text).context("Loach Engine's answer isn't JSON")
     }
 
     /// The downloaded models, or with `show_all` the whole catalog too.
@@ -436,14 +436,14 @@ impl Client {
             Value::Object(mut o) => o.remove("data").unwrap_or(Value::Array(Vec::new())),
             other => other,
         };
-        serde_json::from_value(list).context("the built-in engine's model list didn't parse")
+        serde_json::from_value(list).context("Loach Engine's model list didn't parse")
     }
 
     /// What's loaded now.
     pub async fn loaded(&self) -> Result<Vec<Loaded>> {
         let v = self.call(self.request(Method::GET, "/v1/health").timeout(Duration::from_secs(5))).await?;
         let list = v.get("all_models_loaded").cloned().unwrap_or(Value::Array(Vec::new()));
-        serde_json::from_value(list).context("the built-in engine's health check didn't parse")
+        serde_json::from_value(list).context("Loach Engine's health check didn't parse")
     }
 
     /// Load `model`, with `ctx_size` tokens of context when given, and
@@ -543,7 +543,7 @@ impl Client {
                     .timeout(Duration::from_secs(60)),
             )
             .await?;
-        serde_json::from_value(v).context("the built-in engine's list of variants didn't parse")
+        serde_json::from_value(v).context("Loach Engine's list of variants didn't parse")
     }
 
     /// Every download job `lemond` knows of.
@@ -553,7 +553,7 @@ impl Client {
             Value::Object(mut o) => o.remove("downloads").or_else(|| o.remove("data")).unwrap_or(Value::Array(Vec::new())),
             other => other,
         };
-        serde_json::from_value(list).context("the built-in engine's download list didn't parse")
+        serde_json::from_value(list).context("Loach Engine's download list didn't parse")
     }
 
     /// `pause`, `cancel` or `remove` a download job.

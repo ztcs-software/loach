@@ -1,13 +1,13 @@
-// Typing into a chat's composer starts loading its local model — the built-in
-// engine's or Ollama's (`warmModelForTyping`):
+// Typing into a chat's composer starts loading its local model —
+// Loach Engine's or Ollama's (`warmModelForTyping`):
 //
 //   - sized with the context (and Ollama's runner options) the send will
 //     carry, so the send doesn't reload it — and once per stretch of typing,
 //     not per keystroke, also when the model's details can't be read;
-//   - for a built-in model, at Settings' default context length capped at the
+//   - for a Loach Engine model, at Settings' default context length capped at the
 //     model's real maximum, and never with GPU layers (the engine offloads on
 //     its own);
-//   - a built-in model also reads the chat's prompt, the same text its next
+//   - a Loach Engine model also reads the chat's prompt, the same text its next
 //     send has up to the message being typed;
 //   - never while a reply streams, nor for an OpenAI-compatible chat.
 
@@ -52,9 +52,9 @@ describe("warmModelForTyping", () => {
     mocks.details.mockClear();
     mocks.prime.mockClear();
     __testing.resetForTests();
-    // The Ollama connection's server, wherever it is, and the built-in engine.
+    // The Ollama connection's server, wherever it is, and Loach Engine.
     useProvidersStore.setState({
-      connections: [connection("builtin", "builtin", ""), connection("ollama", "ollama", "http://gpu-box:11434")],
+      connections: [connection("engine", "engine", ""), connection("ollama", "ollama", "http://gpu-box:11434")],
     });
     useModelsStore.setState({ modelDefaults: { "test-model": { num_ctx: 32768 } } });
     useChatStore.setState({ sessions: [chat({})], isStreaming: false });
@@ -106,25 +106,25 @@ describe("warmModelForTyping", () => {
     expect(mocks.preload).toHaveBeenCalledTimes(1);
   });
 
-  it("loads a built-in model at the default context capped at its maximum, without GPU layers", async () => {
+  it("loads a Loach Engine model at the default context capped at its maximum, without GPU layers", async () => {
     useSettingsStore.setState({ default_num_ctx: 65536 });
-    // What the built-in engine's listing filled in (`modelsStore.refresh`).
+    // What Loach Engine's listing filled in (`modelsStore.refresh`).
     useModelsStore.setState({
       modelDefaults: { "Qwen3-0.6B-GGUF": {} },
       modelCapabilities: { "Qwen3-0.6B-GGUF": ["thinking"] },
       modelContextMax: { "Qwen3-0.6B-GGUF": 40960 },
     });
-    useChatStore.setState({ sessions: [chat({ provider: "builtin", model: "Qwen3-0.6B-GGUF" })] });
+    useChatStore.setState({ sessions: [chat({ provider: "engine", model: "Qwen3-0.6B-GGUF" })] });
     await warmModelForTyping("c1");
     await warmModelForTyping("c1");
     expect(mocks.preload).toHaveBeenCalledTimes(1);
-    expect(mocks.preload).toHaveBeenCalledWith("builtin", "Qwen3-0.6B-GGUF", 40960, undefined, undefined);
+    expect(mocks.preload).toHaveBeenCalledWith("engine", "Qwen3-0.6B-GGUF", 40960, undefined, undefined);
     // Its details came from the listing: nothing asked for them.
     expect(mocks.details).not.toHaveBeenCalled();
   });
 
-  describe("with a built-in chat open", () => {
-    const session = chat({ provider: "builtin", model: "Gemma", system_prompt: "Be brief.", params_json: null });
+  describe("with a Loach Engine chat open", () => {
+    const session = chat({ provider: "engine", model: "Gemma", system_prompt: "Be brief.", params_json: null });
     const said = (id: string, role: Message["role"], content: string) =>
       ({ id, session_id: "c1", role, content, created_at: 0 }) as Message;
     beforeEach(() => {

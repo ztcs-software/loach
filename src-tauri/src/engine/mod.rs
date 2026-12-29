@@ -1,5 +1,5 @@
-//! The built-in engine: Lemonade's embeddable `lemond`, which installs and
-//! runs llama.cpp, downloaded on demand (A1), kept under
+//! Loach Engine, llama.cpp + Lemonade: Lemonade's embeddable `lemond`
+//! installs and runs llama.cpp. It's downloaded on demand (A1), kept under
 //! `app_local_data_dir` (A5), pinned per Loach release (A7), and supervised
 //! here. The status goes out as `engine://status` on every change.
 //!
@@ -431,7 +431,7 @@ impl Engine {
         let opens = engine_path(&root);
         let unopenable = opens.is_none().then(|| {
             format!(
-                "The built-in engine can't run from {}: the path has accented or non-Latin letters, and its drive keeps no short names for them. Connect a provider instead.",
+                "Loach Engine can't run from {}: the path has accented or non-Latin letters, and its drive keeps no short names for them. Connect a provider instead.",
                 root.display()
             )
         });
@@ -1034,24 +1034,24 @@ impl Engine {
             match state {
                 EngineState::Unsupported { reason } => return Err(reason),
                 EngineState::NotInstalled => {
-                    return Err("The built-in engine isn't installed. Install it in Settings → Providers, or pick another model.".into())
+                    return Err("Loach Engine isn't installed. Install it in Settings → Providers, or pick another model.".into())
                 }
                 EngineState::Installing { .. } => {
-                    return Err("The built-in engine is being installed. Try again once it's done.".into())
+                    return Err("Loach Engine is being installed. Try again once it's done.".into())
                 }
                 EngineState::Stopped if need == Need::Library && stopped_by_user => {
-                    return Err("The built-in engine is stopped. Start it in Settings → Providers.".into())
+                    return Err("Loach Engine is stopped. Start it in Settings → Providers.".into())
                 }
                 EngineState::Failed { .. } if need == Need::Library => {
-                    return Err("The built-in engine stopped after an error. Start it in Settings → Providers.".into())
+                    return Err("Loach Engine stopped after an error. Start it in Settings → Providers.".into())
                 }
                 EngineState::Stopped | EngineState::Failed { .. } => {
                     let engine = self.clone();
                     let started = tauri::async_runtime::spawn(async move { engine.start().await });
                     match started.await {
                         Ok(Ok(_)) => {}
-                        Ok(Err(e)) => return Err(format!("The built-in engine couldn't start: {e}")),
-                        Err(_) => return Err("The built-in engine couldn't start.".into()),
+                        Ok(Err(e)) => return Err(format!("Loach Engine couldn't start: {e}")),
+                        Err(_) => return Err("Loach Engine couldn't start.".into()),
                     }
                 }
                 EngineState::Starting => {}
@@ -1062,7 +1062,7 @@ impl Engine {
                 }
             }
             if Instant::now() > deadline {
-                return Err("The built-in engine didn't come up in time. Restart it in Settings → Providers.".into());
+                return Err("Loach Engine didn't come up in time. Restart it in Settings → Providers.".into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
@@ -1071,7 +1071,7 @@ impl Engine {
             Need::Process => Ok(client),
             _ if has_backend => Ok(client),
             Need::BackendIfThere | Need::Library => Err(
-                "The built-in engine's llama.cpp backend isn't set up yet. Send a message to a built-in model, or finish the install in Settings → Providers."
+                "Loach Engine's llama.cpp backend isn't set up yet. Send a message to a Loach Engine model, or finish the install in Settings → Providers."
                     .into(),
             ),
             Need::Backend => {
@@ -1080,11 +1080,11 @@ impl Engine {
                     if install::is_cancelled(&e) {
                         return Err(CANCELLED.into());
                     }
-                    return Err(format!("The built-in engine couldn't set up llama.cpp: {e:#}"));
+                    return Err(format!("Loach Engine couldn't set up llama.cpp: {e:#}"));
                 }
                 // The backend step runs on the client it was given; a crash
                 // meanwhile means a new one.
-                self.client().await.ok_or_else(|| "The built-in engine stopped.".to_string())
+                self.client().await.ok_or_else(|| "Loach Engine stopped.".to_string())
             }
         }
     }
@@ -1112,7 +1112,7 @@ impl Engine {
         let running = self.run.lock().await.as_ref().map(|r| r.client.clone());
         if let Some(client) = running {
             if let Err(e) = client.set(json!({ "offline": true })).await {
-                tracing::warn!("couldn't put the built-in engine back offline: {e:#}");
+                tracing::warn!("couldn't put Loach Engine back offline: {e:#}");
             }
         }
     }
@@ -1121,7 +1121,7 @@ impl Engine {
     /// with the size `lemond` gave the same request before). `any_size`:
     /// a background task (memory extraction, compaction) takes the model as
     /// it's loaded, whatever its size, rather than reload it. `args`: what
-    /// its `llama-server` starts with (`builtin::server_args`), and `images`:
+    /// its `llama-server` starts with (`lemonade::server_args`), and `images`:
     /// whether it's about to be sent one, for which a model loaded without
     /// its vision projector is loaded again. Nothing loads while an app lock
     /// is unanswered (`security::model_loads_allowed`).
@@ -1158,7 +1158,7 @@ impl Engine {
         if let Some(want) = ctx_size {
             let have = client.loaded().await.ok().and_then(|l| l.into_iter().find(|l| l.model_name == model)?.ctx_size());
             if let Some(have) = have.filter(|&h| h != want) {
-                tracing::info!("the built-in engine loaded {model} with {have} tokens of context, not {want}");
+                tracing::info!("Loach Engine loaded {model} with {have} tokens of context, not {want}");
                 self.models.lock().effective_ctx.insert((model.to_string(), want), have);
             }
         }
@@ -1217,7 +1217,7 @@ impl Engine {
                 continue;
             }
             match client.unload(Some(&model)).await {
-                Ok(()) => tracing::info!("keep-alive: unloaded {model} from the built-in engine"),
+                Ok(()) => tracing::info!("keep-alive: unloaded {model} from Loach Engine"),
                 // Not loaded any more (evicted by another): nothing to do.
                 Err(e) if e.downcast_ref::<client::ApiError>().is_some_and(|a| a.status == 404) => {}
                 Err(e) => {
@@ -1242,10 +1242,10 @@ impl Engine {
         for l in loaded.into_iter().filter(Loaded::is_llm) {
             match client.unload(Some(&l.model_name)).await {
                 Ok(()) => {
-                    tracing::info!("unloaded {} from the built-in engine for Ollama", l.model_name);
+                    tracing::info!("unloaded {} from Loach Engine for Ollama", l.model_name);
                     self.forget_loaded(Some(&l.model_name));
                 }
-                Err(e) => tracing::warn!("couldn't unload {} from the built-in engine: {e:#}", l.model_name),
+                Err(e) => tracing::warn!("couldn't unload {} from Loach Engine: {e:#}", l.model_name),
             }
         }
     }
@@ -1255,7 +1255,7 @@ impl Engine {
 /// backend download, so it can end as cancelled rather than failed.
 pub const CANCELLED: &str = "cancelled";
 
-/// The `ollama_keep_alive` setting as the built-in engine reads it: how long
+/// The `ollama_keep_alive` setting as Loach Engine reads it: how long
 /// a model stays loaded after its last use, or `None` to keep it loaded
 /// until unloaded. Ollama's spellings: a Go duration (`5m`, `1h30m`, `90s`),
 /// whole seconds, a negative number for "until unloaded". Empty, or
@@ -1310,7 +1310,7 @@ pub fn global() -> Option<Arc<Engine>> {
 /// Why the engine can't run here, before anything is downloaded.
 fn unsupported_reason(target: Option<&Target>) -> Option<String> {
     if target.is_none() {
-        return Some("The built-in engine isn't available for this platform. Connect a provider instead.".into());
+        return Some("Loach Engine isn't available for this platform. Connect a provider instead.".into());
     }
     process::platform_gate()
 }
@@ -1638,7 +1638,7 @@ mod live {
 
         engine.inner.lock().state = S::Ready { port: 1 };
         engine.stop().await.unwrap();
-        assert!(ask().await.contains("engine is stopped"));
+        assert!(ask().await.contains("Loach Engine is stopped"));
         assert_eq!(engine.status().state, S::Stopped);
         engine.inner.lock().state = S::Failed { error: "gave up".into() };
         assert!(ask().await.contains("after an error"));
@@ -1807,7 +1807,7 @@ mod live {
     #[ignore = "downloads the engine, a backend and 1 GB of models"]
     async fn a_model_downloads_over_many_connections() {
         use crate::engine::client::HfSource;
-        use crate::providers::builtin::{downloads, remove_download, run_pull};
+        use crate::providers::lemonade::{downloads, remove_download, run_pull};
         use crate::stream::AdminEvent as E;
         let root = tempfile::tempdir().unwrap();
         let (engine, _) = new_engine(root.path());

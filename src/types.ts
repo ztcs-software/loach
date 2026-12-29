@@ -4,18 +4,18 @@
 export type ProviderId = string;
 
 /** How Loach talks to a connection. Mirrors
- *  `src-tauri/src/providers/registry.rs::ProviderKind`. `builtin` is the
- *  built-in engine (Lemonade's llama.cpp), which runs on this machine like
+ *  `src-tauri/src/providers/registry.rs::ProviderKind`. `engine` is
+ *  Loach Engine (llama.cpp + Lemonade), which runs on this machine like
  *  Ollama; `anthropic` is Anthropic's Messages API. */
-export type ProviderKind = "builtin" | "ollama" | "openai" | "anthropic";
+export type ProviderKind = "engine" | "ollama" | "openai" | "anthropic";
 
 /** The Ollama connection's id. Fixed: Ollama is a singleton, and every
  *  Ollama-only feature looks it up by this id. */
 export const OLLAMA_ID = "ollama";
 
-/** The built-in engine's connection id. Fixed too: the engine install adds
+/** Loach Engine's connection id. Fixed too: the engine install adds
  *  the row, an uninstall removes it, and a reinstall puts it back. */
-export const BUILTIN_ID = "builtin";
+export const ENGINE_ID = "engine";
 
 /** The Anthropic connection's id. Fixed: there's one, and a re-add takes the
  *  same id, so chats on it resolve again. */
@@ -674,14 +674,14 @@ export interface ModelInfo {
   family?: string | null;
   size?: number | null;
   /** What the model can do (`thinking`, `tools`, `vision`, `embedding`),
-   *  when the listing says — the built-in engine's does. */
+   *  when the listing says — Loach Engine's does. */
   capabilities?: string[];
-  /** How its weights are stored (`Q4_K_M`), as Ollama lists it. The built-in
-   *  engine's is part of its `checkpoint`. */
+  /** How its weights are stored (`Q4_K_M`), as Ollama lists it.
+   *  Loach Engine's is part of its `checkpoint`. */
   quantization?: string;
   /** The longest context it takes, in tokens, when the listing says. */
   context_max?: number;
-  /** Where the built-in engine got it: `owner/repo:VARIANT`. */
+  /** Where Loach Engine got it: `owner/repo:VARIANT`. */
   checkpoint?: string;
 }
 
@@ -797,7 +797,7 @@ export interface ChatRequest {
   /** The routine run this turn is: the backend reads the run's approval
    *  rule by it. An id, never the rule itself. */
   routine_run?: string;
-  /** Not a turn but one ahead of time: the built-in engine loads the model
+  /** Not a turn but one ahead of time: Loach Engine loads the model
    *  and reads the prompt, and answers nothing (`chatPrime`). `images`: the
    *  send will carry some, which aren't sent ahead. */
   prime?: { images: boolean };
@@ -930,9 +930,9 @@ export interface Settings {
    *  button in the model picker does the same thing on demand and ignores
    *  this setting. */
   ollama_auto_launch: boolean;
-  /** The one-time "Built-in engine available" card (A4) was dismissed, or
+  /** The one-time "Loach Engine available" card (A4) was dismissed, or
    *  its Install taken: it never shows again. */
-  builtin_offer_dismissed: boolean;
+  engine_offer_dismissed: boolean;
   /** Free-text instructions injected as the system prompt of every new chat.
    *  Keyed `global_system_prompt` for backwards compat with the on-disk KV
    *  table; the UI now surfaces it as "Custom instructions". */
@@ -1147,7 +1147,7 @@ export const DEFAULT_SETTINGS: Settings = {
   background_style: "gradient",
   font_size: "normal",
   ollama_auto_launch: false,
-  builtin_offer_dismissed: false,
+  engine_offer_dismissed: false,
   global_system_prompt: "",
   default_provider: "ollama",
   default_model: "",
@@ -1205,8 +1205,8 @@ export const DEFAULT_SETTINGS: Settings = {
   writer_suggestions: false,
 };
 
-/** Coarse host capacity from the Rust `system_info` command, which the
- *  built-in engine's setup shows. Kept in sync with `src-tauri/src/commands.rs::SystemInfo`. */
+/** Coarse host capacity from the Rust `system_info` command, which
+ *  Loach Engine's setup shows. Kept in sync with `src-tauri/src/commands.rs::SystemInfo`. */
 export interface SystemInfo {
   total_ram_bytes: number;
   available_ram_bytes: number;
@@ -1235,15 +1235,15 @@ export interface FetchedPage {
 }
 
 // ---------------------------------------------------------------------------
-// Models — details, Loach's own settings, the built-in engine's downloads
+// Models — details, Loach's own settings, Loach Engine's downloads
 // ---------------------------------------------------------------------------
 
 /** What `model_details` says of a model. Mirrors
  *  `src-tauri/src/providers/mod.rs::ModelDetails`. */
 export interface ModelDetails {
   /** The provider's own defaults, one `name value` per line (an Ollama
-   *  model's PARAMETER lines, read by `lib/modelParams.ts`); null for the
-   *  built-in engine and OpenAI-compatible servers. */
+   *  model's PARAMETER lines, read by `lib/modelParams.ts`); null for
+   *  Loach Engine and OpenAI-compatible servers. */
   parameters: string | null;
   /** Capability tags (`thinking`, `tools`, `vision`, …); null when the
    *  provider doesn't say — features gated on one then count it as off. */
@@ -1251,7 +1251,7 @@ export interface ModelDetails {
   /** The longest context the model takes, in tokens, when known. */
   context_max: number | null;
   /** Short facts for display: family, parameter size, quantization and
-   *  format (Ollama); the checkpoint (built-in engine). */
+   *  format (Ollama); the checkpoint (Loach Engine). */
   facts: string[];
 }
 
@@ -1269,14 +1269,14 @@ export interface ModelSettings {
 }
 
 /** A variant (quantization) of a Hugging Face repo, as
- *  `builtin_variants` lists it. */
+ *  `engine_variants` lists it. */
 export interface HfVariant {
   name: string;
   size_bytes: number;
   sharded: boolean;
 }
 
-/** What a Hugging Face GGUF repo offers the built-in engine. Mirrors
+/** What a Hugging Face GGUF repo offers Loach Engine. Mirrors
  *  `src-tauri/src/engine/client.rs::Variants`. */
 export interface HfVariants {
   checkpoint: string;
@@ -1288,8 +1288,8 @@ export interface HfVariants {
   variants: HfVariant[];
 }
 
-/** A model of Lemonade's catalog the built-in engine can download by its
- *  name. Mirrors `src-tauri/src/providers/builtin.rs::CatalogModel`. */
+/** A model of Lemonade's catalog Loach Engine can download by its
+ *  name. Mirrors `src-tauri/src/providers/lemonade.rs::CatalogModel`. */
 export interface LemonadeModel {
   id: string;
   /** `owner/repo:variant`. */
@@ -1308,9 +1308,9 @@ export interface HfSource {
   embedding?: boolean;
 }
 
-/** An unfinished download the built-in engine holds (paused, or one a
- *  reload lost track of). Mirrors `providers/builtin.rs::Download`. */
-export interface BuiltinDownload {
+/** An unfinished download Loach Engine holds (paused, or one a
+ *  reload lost track of). Mirrors `providers/lemonade.rs::Download`. */
+export interface EngineDownload {
   model: string;
   status: string;
   running: boolean;
@@ -1318,8 +1318,8 @@ export interface BuiltinDownload {
   completed: number;
 }
 
-/** The built-in engine's models folder and its size on disk. */
-export interface BuiltinStorage {
+/** Loach Engine's models folder and its size on disk. */
+export interface EngineStorage {
   path: string;
   bytes: number;
 }
@@ -1346,7 +1346,7 @@ export type AdminEvent =
   | { kind: "paused" }
   | { kind: "error"; message: string };
 
-/** The built-in engine's state (`src-tauri/src/engine/mod.rs::EngineState`).
+/** Loach Engine's state (`src-tauri/src/engine/mod.rs::EngineState`).
  *  `unsupported` carries why this system can't run it (no build for the
  *  platform, or Linux below glibc 2.38); `starting` also covers the backoff
  *  before a restart after a crash. */

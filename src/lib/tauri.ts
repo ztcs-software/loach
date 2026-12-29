@@ -40,8 +40,8 @@ import type {
   HfSource,
   HfVariants,
   LemonadeModel,
-  BuiltinDownload,
-  BuiltinStorage,
+  EngineDownload,
+  EngineStorage,
   ProviderConnection,
   ProviderId,
   ProviderInput,
@@ -1139,7 +1139,7 @@ export function ollamaStart(baseUrl: string): Promise<void> {
 // ------------ models, on any local connection ------------
 //
 // The connection is named, never its URL: the backend reads Ollama's from its
-// row and asks the built-in engine for its own port.
+// row and asks Loach Engine for its own port.
 
 /** Unload `model` from VRAM now. */
 export function modelUnload(provider: ProviderId, model: string): Promise<void> {
@@ -1211,43 +1211,43 @@ export function modelSettingsSave(args: {
 }
 
 /** The variants (quantizations) a Hugging Face GGUF repo (`owner/name`)
- *  offers the built-in engine, with their sizes. */
-export function builtinVariants(repo: string): Promise<HfVariants> {
+ *  offers Loach Engine, with their sizes. */
+export function engineVariants(repo: string): Promise<HfVariants> {
   if (!isTauri) return Promise.reject(new Error("Hugging Face downloads need the desktop app."));
-  return invoke("builtin_variants", { repo });
+  return invoke("engine_variants", { repo });
 }
 
-/** The models of Lemonade's catalog the built-in engine can download. */
-export function builtinCatalog(): Promise<LemonadeModel[]> {
+/** The models of Lemonade's catalog Loach Engine can download. */
+export function engineCatalog(): Promise<LemonadeModel[]> {
   if (!isTauri) return Promise.reject(new Error("Lemonade's catalog needs the desktop app."));
-  return invoke("builtin_catalog");
+  return invoke("engine_catalog");
 }
 
-/** Pick a GGUF file for the built-in engine to run from where it is.
+/** Pick a GGUF file for Loach Engine to run from where it is.
  *  Resolves with the name it's listed by, or null when the user cancels. */
-export function builtinImportGguf(): Promise<string | null> {
+export function engineImportGguf(): Promise<string | null> {
   if (!isTauri) return Promise.reject(new Error("Importing a file needs the desktop app."));
-  return invoke("builtin_import_gguf");
+  return invoke("engine_import_gguf");
 }
 
-/** The built-in engine's unfinished model downloads (paused, or lost by a
+/** Loach Engine's unfinished model downloads (paused, or lost by a
  *  reload). Empty while the engine isn't running. */
-export function builtinDownloads(): Promise<BuiltinDownload[]> {
+export function engineDownloads(): Promise<EngineDownload[]> {
   if (!isTauri) return notInTauri([]);
-  return invoke("builtin_downloads");
+  return invoke("engine_downloads");
 }
 
-/** Remove a stopped built-in download and its partial files. */
-export function builtinDownloadRemove(model: string): Promise<void> {
+/** Remove a stopped Loach Engine download and its partial files. */
+export function engineDownloadRemove(model: string): Promise<void> {
   if (!isTauri) return notInTauri(undefined);
-  return invoke("builtin_download_remove", { model });
+  return invoke("engine_download_remove", { model });
 }
 
-/** The built-in engine's models folder and its size on disk. Null outside
+/** Loach Engine's models folder and its size on disk. Null outside
  *  the desktop app. */
-export function builtinModelsStorage(): Promise<BuiltinStorage | null> {
-  if (!isTauri) return notInTauri<BuiltinStorage | null>(null);
-  return invoke("builtin_models_storage");
+export function engineModelsStorage(): Promise<EngineStorage | null> {
+  if (!isTauri) return notInTauri<EngineStorage | null>(null);
+  return invoke("engine_models_storage");
 }
 
 /** Delete a downloaded model. Irreversible. */
@@ -1954,8 +1954,8 @@ export async function startChatStream(
   };
 }
 
-/** Have the built-in engine load a chat's model and read its prompt before
- *  the send (`providers::builtin::prime`). Nothing comes back, and any other
+/** Have Loach Engine load a chat's model and read its prompt before
+ *  the send (`providers::lemonade::prime`). Nothing comes back, and any other
  *  request stops it. */
 export async function chatPrime(request: ChatRequest): Promise<void> {
   if (!isTauri) return;
@@ -2252,19 +2252,19 @@ export function trayAvailable(): Promise<boolean> {
   return invoke("tray_available");
 }
 
-// ------------ built-in engine ------------
+// ------------ Loach Engine ------------
 
 /** What the engine reports outside the Tauri shell, where it can't run. */
 const ENGINE_OUTSIDE_TAURI: EngineStatus = {
   state: "unsupported",
-  reason: "The built-in engine needs the desktop app.",
+  reason: "Loach Engine needs the desktop app.",
   version: null,
   pinned_version: "",
   update_available: false,
   backend: null,
 };
 
-/** The built-in engine's status. Changes after this arrive through
+/** Loach Engine's status. Changes after this arrive through
  *  {@link onEngineStatus}. */
 export function engineStatus(): Promise<EngineStatus> {
   if (!isTauri) return notInTauri(ENGINE_OUTSIDE_TAURI);

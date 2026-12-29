@@ -1,5 +1,5 @@
 //! Settings -> About: the version in use, updates, where to read more, and
-//! what the built-in engine is made of.
+//! what Loach Engine is made of.
 
 import type { ReactNode } from "react";
 import { BookOpen, Heart } from "lucide-react";
@@ -104,11 +104,11 @@ export function AboutTab() {
         />
       </div>
       <p className="text-xs leading-relaxed text-foreground/55">
-        Loach is open source under the Apache License 2.0. The built-in engine is{" "}
-        <TextLink onClick={() => void openExternal("https://github.com/lemonade-sdk/lemonade")}>Lemonade</TextLink>{" "}
-        (Apache License 2.0) running{" "}
+        Loach is open source under the Apache License 2.0. Loach Engine is{" "}
         <TextLink onClick={() => void openExternal("https://github.com/ggml-org/llama.cpp")}>llama.cpp</TextLink> (MIT
-        License), both downloaded from GitHub when you install it. See all{" "}
+        License) +{" "}
+        <TextLink onClick={() => void openExternal("https://github.com/lemonade-sdk/lemonade")}>Lemonade</TextLink>{" "}
+        (Apache License 2.0), both downloaded from GitHub when you install it. See all{" "}
         <TextLink
           onClick={() =>
             void openThirdPartyLicenses().catch((e) =>

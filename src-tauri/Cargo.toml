@@ -1,7 +1,7 @@
 [package]
 name = "loach"
 version = "1.8.0"
-description = "Native LLM chat client (built-in engine, Ollama, Anthropic, OpenAI-compatible)."
+description = "Native LLM chat client (Loach Engine, Ollama, Anthropic, OpenAI-compatible)."
 authors = ["Loach"]
 license = "Apache-2.0"
 edition = "2021"
@@ -82,7 +82,7 @@ rfd = { version = "0.17", default-features = false }
 # afterwards (`skills/script.rs`). Already in the tree through
 # tauri-plugin-updater; the test suites use it for scratch folders too.
 tempfile = "3"
-# Unpacking the built-in engine's archive (`engine/install.rs`): a `.zip` on
+# Unpacking Loach Engine's archive (`engine/install.rs`): a `.zip` on
 # Windows, a `.tar.gz` on Linux and macOS. All three are already in the tree
 # through tauri-plugin-updater; the zip there has no inflate support, so the
 # `deflate-flate2` feature is the one addition. Both formats compile on every

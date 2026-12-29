@@ -1,4 +1,4 @@
-// What the built-in engine's setup screen (`EngineSetup`) says: which steps an
+// What Loach Engine's setup screen (`EngineSetup`) says: which steps an
 // install goes through, what it will download, and what a failed install
 // means for the user, from the backend's own messages (`engine/install.rs`,
 // `engine/process.rs`).
@@ -97,7 +97,7 @@ export function installFailure(message: string): { kind: InstallFailureKind; tit
     };
   }
   if (/needs a newer|needs openssl|needs libdrm|needs a library|isn't available for this platform|glibc|c\+\+ runtime/.test(m)) {
-    return { kind: "unsupported", title: "This computer can't run the built-in engine", hint: message };
+    return { kind: "unsupported", title: "This computer can't run Loach Engine", hint: message };
   }
   if (/antivirus|access is denied|os error 5\b|os error 225\b|virus|operation not permitted|permission denied/.test(m)) {
     return {

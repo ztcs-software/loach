@@ -41,7 +41,7 @@ export function ArenaParams({ side: id }: { side: ArenaSideId }) {
   const setSystemPrompt = useArenaStore((s) => s.setSystemPrompt);
 
   const kind = useProvidersStore((s) => (provider ? kindOf(provider, s.connections) : undefined));
-  const local = kind === "ollama" || kind === "builtin";
+  const local = kind === "ollama" || kind === "engine";
   const modelDefaults = useModelsStore((s) => (local && model ? s.modelDefaults[model] : undefined));
   const capabilities = useModelsStore((s) => (local && model ? s.modelCapabilities[model] : undefined));
   const settingsRow = useModelsStore((s) => (provider && model ? s.modelSettings[settingsKey(provider, model)] : undefined));
@@ -222,7 +222,7 @@ export function ArenaParams({ side: id }: { side: ArenaSideId }) {
               </Section>
             )}
 
-            {/* GPU layers are Ollama's: the built-in engine offloads on its own. */}
+            {/* GPU layers are Ollama's: Loach Engine offloads on its own. */}
             {kind === "ollama" && (
               <Section title="Performance">
                 <GpuLayersRow

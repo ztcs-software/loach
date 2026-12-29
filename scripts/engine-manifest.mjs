@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fills src-tauri/engine-manifest.json, the pinned built-in engine that Loach
+// Fills src-tauri/engine-manifest.json, the pinned Loach Engine that Loach
 // compiles in, from a Lemonade release tag. Maintainer tool: run it when the
 // engine is re-pinned (once per Loach release at most), review the diff, and
 // commit the JSON. Loach itself never contacts the GitHub API.

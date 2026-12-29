@@ -13,7 +13,7 @@ import {
 } from "@/lib/tauri";
 import {
   ANTHROPIC_ID,
-  BUILTIN_ID,
+  ENGINE_ID,
   DEFAULT_OLLAMA_BASE_URL,
   OLLAMA_ID,
   type ModelInfo,
@@ -117,19 +117,19 @@ export function connectionOf(id: ProviderId | null | undefined): ProviderConnect
 }
 
 /** How `id` is talked to. One that isn't loaded (yet, or any more) reads as
- *  Ollama, the built-in engine or Anthropic only under their own ids — a
+ *  Ollama, Loach Engine or Anthropic only under their own ids — a
  *  singleton's id never changes. */
 export function kindOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): ProviderKind {
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
   if (c) return c.kind;
-  return id === OLLAMA_ID ? "ollama" : id === BUILTIN_ID ? "builtin" : id === ANTHROPIC_ID ? "anthropic" : "openai";
+  return id === OLLAMA_ID ? "ollama" : id === ENGINE_ID ? "engine" : id === ANTHROPIC_ID ? "anthropic" : "openai";
 }
 
-/** Whether models of this kind run on this machine, in its VRAM: the built-in
- *  engine and Ollama. Their models have details Loach reads (capabilities,
+/** Whether models of this kind run on this machine, in its VRAM:
+ *  Loach Engine and Ollama. Their models have details Loach reads (capabilities,
  *  context maximum), load and unload, and are all Private Chat accepts. */
 export function isLocalKind(kind: ProviderKind): boolean {
-  return kind === "builtin" || kind === "ollama";
+  return kind === "engine" || kind === "ollama";
 }
 
 /** {@link isLocalKind} of the connection `id` names. */
@@ -148,22 +148,30 @@ export function isCloudModel(id: string): boolean {
 export function labelOf(id: ProviderId | null | undefined, connections?: ProviderConnection[]): string {
   if (!id) return "";
   const c = (connections ?? useProvidersStore.getState().connections).find((x) => x.id === id);
-  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === BUILTIN_ID ? "Built-in" : id === ANTHROPIC_ID ? "Anthropic" : id);
+  return c?.name ?? (id === OLLAMA_ID ? "Ollama" : id === ENGINE_ID ? "Loach Engine" : id === ANTHROPIC_ID ? "Anthropic" : id);
+}
+
+/** {@link labelOf} wherever a model is picked, grouped or tagged by where it
+ *  comes from: a local connection's own name, "Cloud & API (OpenAI)" for any
+ *  other. A message about one connection names it plainly. */
+export function pickerLabel(id: ProviderId | null | undefined, connections?: ProviderConnection[]): string {
+  const name = labelOf(id, connections);
+  return !id || isLocalProvider(id, connections) ? name : `Cloud & API (${name})`;
 }
 
 /** Where models come from, as the Models page and its "Add model" group the
  *  connections. */
-export type ModelSource = "builtin" | "ollama" | "api";
+export type ModelSource = "engine" | "ollama" | "api";
 
 export function sourceOf(kind: ProviderKind): ModelSource {
-  return kind === "builtin" || kind === "ollama" ? kind : "api";
+  return kind === "engine" || kind === "ollama" ? kind : "api";
 }
 
-/** Where a model of connection `id` comes from: "Built-in", "Ollama", or
+/** Where a model of connection `id` comes from: "Loach Engine", "Ollama", or
  *  any other by its connection's name, "Cloud & API (OpenAI)". */
 export function sourceLabel(id: ProviderId, connections?: ProviderConnection[]): string {
   const source = sourceOf(kindOf(id, connections));
-  return source === "builtin" ? "Built-in" : source === "ollama" ? "Ollama" : `Cloud & API (${labelOf(id, connections)})`;
+  return source === "engine" ? "Loach Engine" : source === "ollama" ? "Ollama" : pickerLabel(id, connections);
 }
 
 /** The model a chat on connection `id` starts on when nothing else names
@@ -214,7 +222,7 @@ export function useOllamaBaseUrl(): string {
 export function isListable(c: ProviderConnection, keySet: Record<string, boolean>): boolean {
   if (!c.enabled) return false;
   if (c.kind === "anthropic") return !!keySet[c.id] || anthropicOptions(c).machine_auth;
-  // The built-in engine's row exists only while an engine is installed;
+  // Loach Engine's row exists only while an engine is installed;
   // listing starts it if it's stopped.
   if (isLocalKind(c.kind) || keySet[c.id]) return true;
   const url = c.base_url.trim().replace(/\/+$/, "");

@@ -96,7 +96,7 @@ export function FeaturesStep({ onClose }: { onClose: () => void }) {
         <FeatureRow
           icon={<Brain className="h-4 w-4" />}
           title="Thinking"
-          description="Default for the per-chat Thinking toggle. Only takes effect on thinking-capable models running on this computer (the built-in engine's and Ollama's). Other providers ignore it."
+          description="Default for the per-chat Thinking toggle. Only takes effect on thinking-capable models running on this computer (Loach Engine's and Ollama's). Other providers ignore it."
           checked={draft.thinking_default}
           onChange={(v) => set("thinking_default", v)}
         />
@@ -109,7 +109,7 @@ export function FeaturesStep({ onClose }: { onClose: () => void }) {
             <p className="mt-0.5 text-xs leading-relaxed text-foreground/55">
               How much of the conversation the model can see at once. Bigger remembers more but
               uses more VRAM, and replies slow down once it no longer fits. For models on this computer
-              (the built-in engine's and Ollama's).
+              (Loach Engine's and Ollama's).
             </p>
             <ContextLengthSwitch
               value={draft.default_num_ctx}

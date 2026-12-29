@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { emptyConnectionLabel, useProviderModels } from "@/lib/useProviderModels";
 import { cn } from "@/lib/utils";
-import { labelOf, useProvidersStore } from "@/stores/providersStore";
+import { pickerLabel, useProvidersStore } from "@/stores/providersStore";
 import type { ProviderId } from "@/types";
 
 /** What a snippet or Space without a pinned model shows — on its card, its
@@ -50,8 +50,8 @@ export function DefaultModelPicker({
   className?: string;
 }) {
   const { groups, loading, refresh } = useProviderModels();
-  // As the chat header's model button names it: the connection's name.
-  const providerName = useProvidersStore((s) => labelOf(provider, s.connections));
+  // As the chat header's model button names it.
+  const providerName = useProvidersStore((s) => pickerLabel(provider, s.connections));
   const pinned = !!(provider && model);
   const isCurrent = (p: ProviderId, id: string) => provider === p && model === id;
 
@@ -69,7 +69,8 @@ export function DefaultModelPicker({
           {pinned ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-foreground/90">{model}</span>
-              <span className="shrink-0 text-xs text-foreground/45">{providerName}</span>
+              {/* Cut short before the model's name is. */}
+              <span className="min-w-0 shrink-[9999] truncate text-xs text-foreground/45">{providerName}</span>
             </span>
           ) : (
             <span className="text-foreground/55">{unpinnedLabel}</span>
@@ -130,7 +131,7 @@ export function DefaultModelPicker({
               </>
             ) : (
               <>
-                <DropdownMenuLabel>{g.connection.name}</DropdownMenuLabel>
+                <DropdownMenuLabel>{pickerLabel(g.connection.id)}</DropdownMenuLabel>
                 {g.models.length === 0 && <DropdownMenuItem disabled>{emptyConnectionLabel(g)}</DropdownMenuItem>}
               </>
             )}

@@ -31,6 +31,7 @@ import { SpaceSubmenu } from "@/components/ChatSpaceMenu";
 import { DEFAULT_MODEL_LABEL } from "@/components/DefaultModelPicker";
 import { SnippetVariablesPanel } from "@/components/SnippetVariablesPanel";
 import { useChatStore } from "@/stores/chatStore";
+import { pickerLabel } from "@/stores/providersStore";
 import { useSnippetStore } from "@/stores/snippetStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -271,7 +272,7 @@ function SnippetCard({
           {snippet.provider && snippet.model ? (
             <span
               className="inline-flex max-w-[16ch] items-center gap-1 truncate rounded-full bg-foreground/[0.06] px-2 py-0.5 text-foreground/65"
-              title={`${snippet.provider} · ${snippet.model}`}
+              title={`${pickerLabel(snippet.provider)} · ${snippet.model}`}
             >
               <Cpu className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">{snippet.model}</span>

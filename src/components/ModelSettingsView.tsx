@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { layerParams, parseOverrides, useChatStore } from "@/stores/chatStore";
 import { useModelsStore } from "@/stores/modelsStore";
-import { isLocalKind, kindOf, useProvidersStore } from "@/stores/providersStore";
+import { isLocalKind, kindOf, pickerLabel, useProvidersStore } from "@/stores/providersStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSpaceStore } from "@/stores/spaceStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -203,7 +203,7 @@ export function ModelSettingsView() {
         title={model}
         meta={
           <>
-            {connection && <MetaChip>{connection.name}</MetaChip>}
+            {connection && <MetaChip>{pickerLabel(connection.id)}</MetaChip>}
             {(details?.facts ?? []).map((f) => (
               <MetaChip key={f} title={f}>
                 {f}

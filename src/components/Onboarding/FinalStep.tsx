@@ -32,7 +32,7 @@ export function FinalStep({ onClose }: { onClose: () => void }) {
   );
   const downloading = useLivePulls().length > 0;
   // A download that failed or was cancelled, and no local model (the
-  // built-in engine's or Ollama's) to chat with instead.
+  // Loach Engine's or Ollama's) to chat with instead.
   const stalled = useModelsStore(
     (s) =>
       !s.models.some((m) => isLocalProvider(m.provider)) &&

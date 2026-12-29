@@ -1,7 +1,7 @@
 # Loach — Feature Documentation
 
-A native desktop chat client for language models: on this computer with its
-own built-in engine or Ollama, or through Anthropic and any OpenAI-compatible
+A native desktop chat client for language models: on this computer with
+Loach Engine or Ollama, or through Anthropic and any OpenAI-compatible
 API. Loach runs as a Tauri 2 app on Windows, Linux and macOS, stores
 everything locally in SQLite, and keeps API keys and the app-lock hash in the
 OS credential store.
@@ -15,17 +15,17 @@ they leak through the UX.
 
 ## 1. Providers
 
-Loach is a chat client, not a model. It needs at least one provider: its own
-**built-in engine**, which runs models on this computer, or a connection to
+Loach is a chat client, not a model. It needs at least one provider:
+**Loach Engine**, which runs models on this computer, or a connection to
 **Ollama**, **Anthropic** or any **OpenAI-compatible** server. **Settings →
 Providers** lists them all; each model picker shows the models of every
 connection switched on there, one group per connection.
 
-### 1.1 Built-in engine (on this computer)
+### 1.1 Loach Engine (on this computer)
 
-Loach can download and run its own engine: **Lemonade** (its embeddable
-`lemond` server), which runs models with **llama.cpp**. Nothing else to
-install, and no separate app to keep running.
+Loach Engine is **llama.cpp** + **Lemonade**: llama.cpp runs the models, and
+Lemonade (its embeddable `lemond` server) manages it. Loach downloads and
+runs both. Nothing else to install, and no separate app to keep running.
 
 - **Setting it up** — in onboarding (§15) or from the engine card at the top
   of **Settings → Providers**. Before anything downloads, the setup says what
@@ -67,9 +67,9 @@ install, and no separate app to keep running.
   server on this computer never go through a proxy (`HTTP(S)_PROXY`,
   `ALL_PROXY` or the system's). It starts when a chat or the Library needs
   it (once you've pressed **Stop**, or it gave up after an error, the Library
-  waits for **Start** or a message to a built-in model), unloads models after **Settings → Local models →
-  Keep models loaded**, and switching between it and Ollama unloads the
-  other side's models so they don't compete for graphics memory. Nothing is
+  waits for **Start** or a message to a Loach Engine model), unloads models
+  after **Settings → Local models → Keep models loaded**, and switching
+  between it and Ollama unloads the other side's models so they don't compete for graphics memory. Nothing is
   loaded into memory while the app lock (§13) is unanswered.
 - **Speed** — clicking into the message box, typing or attaching an image
   loads the chat's model and has it read the conversation so far, so a send
@@ -86,8 +86,8 @@ install, and no separate app to keep running.
   only when Loach updates; the card offers **Update the engine** then. An
   update that fails says why, and the installed engine keeps working. One
   that stops at the llama.cpp step leaves the new engine without its build:
-  the card offers **Finish setting up**, and the next message to a built-in
-  model finishes it too.
+  the card offers **Finish setting up**, and the next message to a Loach
+  Engine model finishes it too.
 - **Shutting down** — quitting Loach stops the engine and the llama.cpp
   processes it started. If Loach itself crashes or is killed, they stop too:
   a job object on Windows, a watchdog pipe on Linux and macOS.
@@ -97,8 +97,8 @@ install, and no separate app to keep running.
   system that can't run it, the setup says why and offers the other
   providers instead.
 
-Existing installs keep their provider: Loach doesn't move them to the
-built-in engine. The empty chat screen shows a one-time **Built-in engine
+Existing installs keep their provider: Loach doesn't move them to
+Loach Engine. The empty chat screen shows a one-time **Loach Engine
 available** card; **Set it up** opens the engine card, and either button puts
 the card away for good.
 
@@ -222,7 +222,8 @@ to Anthropic's Messages API through Anthropic's official SDK.
 ### 1.5 Model picker
 
 Every chat shows a model dropdown in its header that lists the catalogs of
-every connection switched on, one group per connection (each group lists
+every connection switched on, one group per connection, headed with its name,
+or **Cloud & API (OpenAI)** for one that isn't local (each group lists
 every model its server offers, except embedding models, which can't chat —
 the menu scrolls, and typing a model's first letters jumps to it), with a
 tick on the chat's own. Switching a chat's model:
@@ -608,7 +609,7 @@ while a dialog such as Settings is open).
   the moment the overlay closes (along with the picked model, persona,
   tone, per-chat instructions, and parameters panel state). Locking Loach
   (§13) ends the session the same way.
-- **Models on this computer only** — the built-in engine's (§1.1) and
+- **Models on this computer only** — Loach Engine's (§1.1) and
   Ollama's. Cloud and OpenAI-compatible providers aren't shown in the model
   picker — their data path crosses too many intermediaries to honour the
   "leaves no trace" promise. Ollama's cloud models (`…:cloud` tags) are left
@@ -676,7 +677,7 @@ Commands are grouped the way `/help` lists them:
   or `/model openai/<id>` picks one. `/set <param> <value>` sets a
   generation parameter (§8) within the panel's own ranges, `/set reset`
   drops the chat's overrides, and `/unload` unloads the chat's model from
-  memory (the built-in engine's or Ollama's).
+  memory (Loach Engine's or Ollama's).
 - **Listings** — `/list models | agents | spaces | snippets | mcp |
   providers | memories`.
 - **Prompts** — `/instructions [text|clear]` (set or clear the per-chat
@@ -725,7 +726,7 @@ token for Chinese, Japanese and Korean text; tool definitions, being JSON,
 count at a little under four. MCP tools count once they have been listed —
 which Loach does as you start typing a message, or when one is sent; the
 bar itself never starts a server.
-On a chat with a model on this computer (the built-in engine's or Ollama's)
+On a chat with a model on this computer (Loach Engine's or Ollama's)
 the popover's **Expand context window** button doubles this chat's context
 length, up to the most the model takes, and isn't offered once the chat is
 there. An OpenAI-compatible server ignores that setting, so there the bar
@@ -1032,9 +1033,9 @@ it; use an embedding model for those languages.
 
 **Settings → Library** adds an **embedding model** for **search by
 meaning**, which finds passages that answer a question even when they don't
-share its words. With no model chosen yet, the tab opens on the built-in
-engine while it's installed and switched on. The model runs on the built-in
-engine (suggested:
+share its words. With no model chosen yet, the tab opens on
+Loach Engine while it's installed and switched on. The model runs on
+Loach Engine (suggested:
 `nomic-embed-text-v1-GGUF`, `Qwen3-Embedding-0.6B-GGUF`,
 `nomic-embed-text-v2-moe-GGUF`), on Ollama (suggested: `embeddinggemma`,
 `embeddinggemma-2:270m` — newer and better with code, on a recent Ollama —
@@ -1052,7 +1053,7 @@ connection is switched off or gone. Searches then fall back to
 keywords and the reply's sources chip says so. After a message's search
 couldn't reach the model, the next minute's messages go straight to
 keywords instead of each waiting on it. A message waits at most 20 seconds,
-the built-in engine's start and the model's load included. A passage the
+Loach Engine's start and the model's load included. A passage the
 model refuses or fails on by itself is set aside for keyword search rather
 than holding up the rest; a server over its rate limit is asked again a
 minute later instead.
@@ -1066,7 +1067,7 @@ the opening part of each source instead.
 
 With an OpenAI-compatible embedding endpoint, the text of your sources —
 and of each message that searches them, in chats with a local model too —
-is sent to that endpoint. With the built-in engine or a local Ollama it
+is sent to that endpoint. With Loach Engine or a local Ollama it
 stays on your machine.
 
 ---
@@ -1139,12 +1140,12 @@ The **Models** sidebar tab shows every model you can chat with, as tiles.
 
 ### 6.1 The Models page and Add model
 
-The switch at the top shows **All Providers**, or only **Built-in**, **Ollama**
+The switch at the top shows **All Providers**, or only **Loach Engine**, **Ollama**
 or **Cloud & API** models, and the page remembers which. An Ollama cloud model
 counts as Ollama's. Below the switch is one group per connection switched on,
 in the order **Settings → Providers** lists them, and the same tile for every
 model: its name and who made it ("by Google"), where it comes from
-(**Built-in**, **Ollama**, or **Cloud & API** with the connection's name, such
+(**Loach Engine**, **Ollama**, or **Cloud & API** with the connection's name, such
 as **Cloud & API (OpenAI)**), its size and context length where the provider
 says, and its quantization, such as `Q4_K_M`: how compactly it is stored. Only
 models on this computer have one. The maker is told from how the model's name
@@ -1166,16 +1167,16 @@ no logo for gets a plain chip.
 
 **Add model** opens a dialog with the same switch, on the tab the page is on:
 
-- **Built-in** — the recommended models for the built-in engine (§1.1),
+- **Loach Engine** — the recommended models for the engine (§1.1),
   one row per family. A row says how many of its models are installed or being
   downloaded, and opens to list them, each with its quantization, its download
-  size and a link to its Hugging Face page. While the built-in engine
+  size and a link to its Hugging Face page. While Loach Engine
   isn't installed, this tab points to its setup.
   **Import from…** has three more ways to add one, each in a pop-up of its
   own. The bar under the list links to the same three, for a model or
   quantization the list doesn't have:
   - **Hugging Face** — paste a GGUF repository or its link, pick
-    one of its quantizations by size, and the built-in engine downloads it as
+    one of its quantizations by size, and Loach Engine downloads it as
     `<repo>-<quantization>`, with the owner in front when you have another
     owner's repository of that name. The engine reaches huggingface.co only
     while you look up a repository or a download you started runs.
@@ -1198,16 +1199,16 @@ no logo for gets a plain chip.
 - **Ollama** — the same recommended models from Ollama's library, by the tag
   each has there, and **Import from Ollama Library** for any other tag, which
   the bar under the list links to as well. Ollama keeps what it fetched, so
-  downloading a tag again resumes. These are Ollama's own builds, not the
-  built-in engine's files, so a model's quantization and size can differ
+  downloading a tag again resumes. These are Ollama's own builds, not
+  Loach Engine's files, so a model's quantization and size can differ
   between the two tabs.
 - **Cloud & API** — the way to **Settings → Providers**, where a provider is
   connected.
 
 The recommended families are Qwen 4, Qwen 3.8, Qwen 3.6, Qwen 3.5, Gemma 4,
-Ornith 1.5 and Nemotron 3.5, up to 74B: 4-bit builds for the built-in engine,
+Ornith 1.5 and Nemotron 3.5, up to 74B: 4-bit builds for Loach Engine,
 and the build Ollama gives for each tag. The lists are
-`src/lib/builtinCatalog.ts` and `src/lib/ollamaCatalog.ts`; Loach doesn't
+`src/lib/engineCatalog.ts` and `src/lib/ollamaCatalog.ts`; Loach doesn't
 judge which of them suit your computer, and has the engine's own limit (no
 model over 80% of its memory) switched off.
 
@@ -1235,7 +1236,7 @@ applies them at send time (§8):
   and for Ollama GPU layers and CPU threads. An empty field shows the value
   it follows: the app default, Settings' context length held to the model's
   maximum, or the provider's own defaults (an Ollama Modelfile's).
-- What each kind takes: the built-in engine and Ollama, everything (GPU
+- What each kind takes: Loach Engine and Ollama, everything (GPU
   layers and threads are Ollama's); OpenAI-compatible connections, all but
   Thinking; Anthropic, the system prompt and Max Tokens.
 - **Save** / **Revert** in the header, **Delete** for a local model, **New
@@ -1422,7 +1423,7 @@ The parameter merge order, top to bottom (later layers win):
    length**, held to the most the model takes. An Anthropic chat takes the
    model's own window and Max Tokens 64,000 here instead.
 2. **Global Thinking default** — the **Settings → Local models → Thinking**
-   switch (models on this computer: the built-in engine's and Ollama's).
+   switch (models on this computer: Loach Engine's and Ollama's).
 3. **Provider defaults** — an Ollama model's Modelfile PARAMETER block,
    cached after the first chat with that model. An OpenAI-compatible chat
    gets the 32k window Loach assumes (§1.3) here instead.
@@ -1438,11 +1439,11 @@ the per-session overrides and falls back to the merged defaults.
 
 ### 8.1 Thinking toggle
 
-For models on this computer that can think: a built-in model whose catalog
+For models on this computer that can think: a Loach Engine model whose catalog
 labels say it reasons, an Ollama model whose `capabilities` include
 `"thinking"`, or any local model whose Model settings set a Thinking default
-(§6.2). Sent as `think` to Ollama and as `enable_thinking` to the built-in
-engine; ignored by OpenAI-compatible providers. Anthropic has no switch
+(§6.2). Sent as `think` to Ollama and as `enable_thinking` to
+Loach Engine; ignored by OpenAI-compatible providers. Anthropic has no switch
 (§1.4). A chat that hasn't set its own follows the model's Model settings,
 else **Settings → Local models → Thinking**. A chat sets its own from the
 composer's **Think** (§2.2), the Parameters panel or
@@ -2372,7 +2373,7 @@ it off. While it's on:
 
 - **Refused** — cloud providers, Ollama's cloud models (which your own
   Ollama runs on ollama.com), web search, links in messages and in the
-  Library, MCP servers outside your network, installing the built-in engine,
+  Library, MCP servers outside your network, installing Loach Engine,
   model downloads (Ollama's too), and checking for or installing updates.
   A server's name isn't even looked up. The error says that Internet cutoff
   is on.
@@ -2382,7 +2383,7 @@ it off. While it's on:
 - **Hidden** — voice dictation (§2.2), whose audio can leave the computer.
   An HTML preview's scripts stay off too (§11): on Windows until Loach is
   restarted, on macOS and Linux for as long as the cutoff is on.
-- **Still working** — the built-in engine, and Ollama, other model servers
+- **Still working** — Loach Engine, and Ollama, other model servers
   and HTTP MCP servers on this computer or your local network. Those are
   reached by a private address (`192.168.…`, `10.…`), or by a name without a
   dot (`nas`) or ending in `.local`, `.lan`, `.home`, `.home.arpa` or
@@ -2431,7 +2432,7 @@ this?" is answered before you reach for a destructive one:
   included), and **Other** (snippets, snippet
   variables and saved fill-ins, global memories, MCP servers, settings, and
   each chat's title, instructions and parameters).
-- **Built-in engine models** — how many there are, the engine's models folder
+- **Loach Engine models** — how many there are, the engine's models folder
   and its size on disk (unfinished downloads included): these are Loach's
   own, in its local app-data folder. Each one's size and **Delete** are on
   the Models page. Models kept by an uninstall stay here as one size, with
@@ -2504,7 +2505,7 @@ Below it sit the actions:
 
 Neither erase touches the skill folders (§9.5): imported skills stay in
 Loach's skills folder — delete them from **Agents & Skills → Skills → Open
-folder**. Nor do they touch the built-in engine and its models, often several
+folder**. Nor do they touch Loach Engine and its models, often several
 GB: **Uninstall** in **Settings → Providers** removes those (§1.1).
 
 Both erases, and an import, stop any reply or memory extraction still
@@ -2522,10 +2523,10 @@ still leaves the app in a consistent state.
 
 1. **Welcome** — intro card, plus *Restore from backup* for users arriving
    from another install.
-2. **Provider** — the **Built-in engine** (recommended, §1.1) or **Connect
+2. **Provider** — **Loach Engine** (recommended, §1.1) or **Connect
    a provider**: Ollama, Anthropic, OpenAI, Google Gemini, or another
    OpenAI-compatible server (the key is optional for local servers). The
-   built-in path says what it will download, from where, how large and into
+   Loach Engine path says what it will download, from where, how large and into
    which folders before anything downloads, installs the engine with its
    progress shown, then lists recommended models; every failure
    offers **Connect a provider instead**. On a system that can't run the
@@ -2565,17 +2566,17 @@ it just isn't collected up front.
 
 ### 15.1 Choosing a model
 
-Once the built-in engine is installed, or when Ollama is running but has no
+Once Loach Engine is installed, or when Ollama is running but has no
 models, the step lists the recommended models of **Add model** (§6.1) by
 family, each with its quantization, its download size and a link to its page.
 Ollama's list also has a box for any other tag.
 
 No provider path pins a default model silently. A download started here
-becomes the default; a built-in engine or Ollama that already has models
+becomes the default; Loach Engine or Ollama, when it already has models,
 shows a picker of them, without its embedding models, which can't chat; the
 API paths rank the server's catalog so a chat model leads (the preset's
 recommended model first — §1.3, §1.4 — and an embedding or audio model never)
-and show the pick in the same picker. Looking at the built-in engine or Ollama
+and show the pick in the same picker. Looking at Loach Engine or Ollama
 leaves a default already set on another provider as it is.
 
 ### 15.2 Downloads that outlive the wizard
@@ -2584,7 +2585,7 @@ Pulls started here keep running while the user finishes setup, so the
 download is surfaced the whole way:
 
 - A progress strip pinned to the bottom of every remaining wizard step, with
-  pause and stop buttons per download (both the built-in engine and Ollama
+  pause and stop buttons per download (both Loach Engine and Ollama
   keep what they already fetched, so a re-pull resumes from it).
 - The final screen swaps "You're all set" for "Setup complete / still
   downloading" rather than claiming readiness it doesn't have — or, when
@@ -2661,15 +2662,15 @@ models on this computer): on app launch Loach loads the resolved default
 model into memory ahead of your first real prompt — not before the app lock
 is answered. Pins graphics memory even if you open Loach just to read old
 chats, so the toggle is opt-in. It's greyed out while the default model's
-connection is switched off, or the built-in engine is uninstalled.
+connection is switched off, or Loach Engine is uninstalled.
 
 **Keep models loaded** (**Settings → Local models**) — how long a model stays in
 memory after a reply: **5 min** (shown by default), **30 min**, **1 hour** or
-**Always**. The built-in engine unloads it after that; for Ollama, until you
+**Always**. Loach Engine unloads it after that; for Ollama, until you
 pick an option Loach sends nothing and the daemon's own `OLLAMA_KEEP_ALIVE`
 (or Ollama's 5-minute default) applies, and once you pick one — 5 min
 included — it's sent as `keep_alive` with every request, so it overrides
-`OLLAMA_KEEP_ALIVE`. Quitting Loach unloads the built-in engine's models
+`OLLAMA_KEEP_ALIVE`. Quitting Loach unloads Loach Engine's models
 whatever this says, but not Ollama's.
 
 ---
@@ -2722,8 +2723,8 @@ verification happens before the binary is replaced.
 ## 19. Storage and privacy posture
 
 - **Everything except API keys and the app-lock hash and hint lives in a
-  local SQLite database** under the user's app-data directory (apart from the
-  built-in engine and its models, in the local app-data folder — on Windows
+  local SQLite database** under the user's app-data directory (apart from
+  Loach Engine and its models, in the local app-data folder — on Windows
   `%LOCALAPPDATA%`, never the roaming profile — and never exported; scratch
   files written for the canvas's **VS Code**
   button; skills, which are folders — Loach's own `skills` folder next to
@@ -2756,7 +2757,7 @@ verification happens before the binary is replaced.
   read the app-data directory can read them.
 - **No telemetry** — Loach makes no outbound network requests beyond
   the providers the user configures (an embedding model for the Library
-  included — §4.5), the built-in engine's downloads (below), the optional URL
+  included — §4.5), Loach Engine's downloads (below), the optional URL
   fetches the user triggers (Library links included), the MCP servers the
   user wires up, and the in-app updater check against the GitHub releases
   endpoint. A script you allow
@@ -2764,7 +2765,7 @@ verification happens before the binary is replaced.
   dictation (§2.2) uses the system's speech recognition, which on some
   systems is an online service. **Internet cutoff** (§13.5) blocks all of
   these.
-- **The built-in engine** (§1.1) downloads only when you ask: the engine
+- **Loach Engine** (§1.1) downloads only when you ask: the engine
   and its llama.cpp build from GitHub when you press **Install** (or
   **Update the engine**), and models from Hugging Face when you download
   one. Every download is checked against a checksum before use. The rest of
@@ -2891,7 +2892,7 @@ key's position, and `Cmd/Ctrl + /` works where `/` itself needs Shift
   bypass — see the README "Install on macOS" section. Intel Macs are not
   supported.
 
-**The built-in engine** (§1.1) runs on Windows x86_64, on Linux x86_64 with
+**Loach Engine** (§1.1) runs on Windows x86_64, on Linux x86_64 with
 glibc 2.38 or newer, OpenSSL 3 and libdrm (Ubuntu 24.04, Debian 13 and
 Fedora 39 or newer; Fedora 45 and newer need the `openssl3-libs` package —
 on Ubuntu 22.04 or Debian 12 Loach runs, but offers the other providers
@@ -2903,8 +2904,8 @@ forward — out of the tray too — instead of starting a second copy over the
 same database.
 
 System requirements depend on the local model you pick (Loach itself is
-small — a few hundred megabytes resident). For models on this computer, the
-built-in engine uses an NVIDIA GPU through CUDA, other GPUs through Vulkan
+small — a few hundred megabytes resident). For models on this computer,
+Loach Engine uses an NVIDIA GPU through CUDA, other GPUs through Vulkan
 (Metal on a Mac), or the CPU. A model runs best when it fits the GPU's
 memory; what doesn't fit runs from RAM, slower. Ollama's own GPU requirements
 apply when running models there.
@@ -3080,8 +3081,8 @@ one, it's the model a new chat starts on.
 - **Suggestions while typing** do the same without the first Tab: pause for
   half a second in a sentence of three words or more, at the end of a
   paragraph. They're off until you turn on **Settings → Chats → Suggest while
-  typing in Writer**, and only come from a model on Ollama or the built-in
-  engine, never from a cloud one. The model works at every such pause. On a
+  typing in Writer**, and only come from a model on Ollama or
+  Loach Engine, never from a cloud one. The model works at every such pause. On a
   graphics card that takes about half a second, on the processor several.
 - **Proofread** (`⋯` menu, text only) goes through the whole document for
   spelling mistakes, a paragraph at a time, while you go on writing.

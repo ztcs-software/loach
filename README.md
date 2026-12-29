@@ -4,7 +4,7 @@
 
 **A native, local-first AI workspace for desktops**
 
-Run local LLMs with its own built-in engine or [Ollama](https://ollama.com), or connect Anthropic and any OpenAI-compatible API side-by-side, with a focused UX and native apps for Windows, Linux and macOS.
+Run local LLMs with Loach Engine or [Ollama](https://ollama.com), or connect Anthropic and any OpenAI-compatible API side-by-side, with a focused UX and native apps for Windows, Linux and macOS.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
@@ -24,11 +24,11 @@ Run local LLMs with its own built-in engine or [Ollama](https://ollama.com), or 
 
 ## 🔭 Overview
 
-Loach is a desktop app for working with language models. It runs local models with its own built-in engine ([Lemonade](https://github.com/lemonade-sdk/lemonade) with [llama.cpp](https://github.com/ggml-org/llama.cpp), downloaded when you ask) or through Ollama, and connects to Anthropic and any OpenAI-compatible endpoint, including OpenAI, Google Gemini, OpenRouter, llama.cpp, LM Studio, vLLM and LiteLLM.
+Loach is a desktop app for working with language models. It runs local models with Loach Engine ([llama.cpp](https://github.com/ggml-org/llama.cpp) + [Lemonade](https://github.com/lemonade-sdk/lemonade), downloaded when you ask) or through Ollama, and connects to Anthropic and any OpenAI-compatible endpoint, including OpenAI, Google Gemini, OpenRouter, llama.cpp, LM Studio, vLLM and LiteLLM.
 
 With a local model such as Qwen, Gemma, DeepSeek, GPT-OSS or Mistral, your chats stay on your computer. Loach has no telemetry and no account to create, works offline, and is free, with no subscription or usage limits.
 
-On first launch Loach offers to set up its built-in engine and download a model - nothing else to install - so you can start chatting right away. When you need more, there are project Spaces, a Library for your documents, memory and tools. With Agents and Skills you can save a setup for a kind of work - its instructions, model and tools - and install skills in the open [Agent Skills](https://agentskills.io) format, which the model loads when a task calls for one.
+On first launch Loach offers to set up Loach Engine and download a model - nothing else to install - so you can start chatting right away. When you need more, there are project Spaces, a Library for your documents, memory and tools. With Agents and Skills you can save a setup for a kind of work - its instructions, model and tools - and install skills in the open [Agent Skills](https://agentskills.io) format, which the model loads when a task calls for one.
 
 ![Loach UI: new chats explain a concept, call the calculate tool, write TypeScript, summarize an attached PDF, and run a Researcher agent that follows a plan and hands fact-checking to a sub-agent](docs/images/loach-demo.webp)
 
@@ -36,7 +36,7 @@ On first launch Loach offers to set up its built-in engine and download a model 
 
 ## ✨ Features
 
-- **Local and cloud models, side by side** - the built-in engine, Ollama, Anthropic and any number of OpenAI-compatible connections, each model picker listing them all. Download, pause and delete local models from inside the app (any GGUF model on Hugging Face included), give any model its own system prompt and defaults, and set parameters per chat.
+- **Local and cloud models, side by side** - Loach Engine, Ollama, Anthropic and any number of OpenAI-compatible connections, each model picker listing them all. Download, pause and delete local models from inside the app (any GGUF model on Hugging Face included), give any model its own system prompt and defaults, and set parameters per chat.
 - **Agents** - save a setup for a kind of work - instructions, a model, the tools it may use - and pick it for a chat by typing `@`. Agents such as Code Reviewer and Translator come built in, and the model can hand a self-contained task to one of your agents as a sub-agent.
 - **Spaces** - group chats around a project, with shared instructions, reference sources and memory.
 - **Library** - keep texts, files and web links in one place and attach them to any chat or Space. Big sources are searched by keyword, or by meaning with an optional embedding model, and each reply shows which sources it used.
@@ -72,7 +72,7 @@ Each stable release comes with pre-built packages: `.exe` for Windows, `.deb`, `
 **👉 Download a pre-built package from the [latest stable release](https://github.com/ztcs-software/loach/releases/latest)**
 
 > [!NOTE]
-> For local models you don't need anything else: onboarding offers to install Loach's built-in engine and download one of its recommended models. Prefer [Ollama](https://ollama.com)? Pick it there instead - see [Getting started](#-getting-started).
+> For local models you don't need anything else: onboarding offers to install Loach Engine and download one of its recommended models. Prefer [Ollama](https://ollama.com)? Pick it there instead - see [Getting started](#-getting-started).
 
 ### Install on Windows
 
@@ -90,7 +90,7 @@ From the folder you downloaded the package to:
 - **Fedora / RHEL / openSUSE (`.rpm`)**: `sudo dnf install ./Loach-*.x86_64.rpm` (or `sudo zypper install ./Loach-*.x86_64.rpm`)
 - **Any distro (`.AppImage`)**: `chmod +x Loach_*_amd64.AppImage && ./Loach_*_amd64.AppImage`
 
-Builds target **glibc 2.35**, which makes **Ubuntu 22.04** and **Debian 12** the oldest supported distributions. The built-in engine needs **glibc 2.38**, OpenSSL 3 and libdrm (**Ubuntu 24.04**, **Debian 13**, **Fedora 39** or newer; Fedora 45 and newer need the `openssl3-libs` package); on older systems Loach runs and offers Ollama and the API providers instead.
+Builds target **glibc 2.35**, which makes **Ubuntu 22.04** and **Debian 12** the oldest supported distributions. Loach Engine needs **glibc 2.38**, OpenSSL 3 and libdrm (**Ubuntu 24.04**, **Debian 13**, **Fedora 39** or newer; Fedora 45 and newer need the `openssl3-libs` package); on older systems Loach runs and offers Ollama and the API providers instead.
 
 ### Install on macOS
 
@@ -160,9 +160,9 @@ This rewrites [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the license te
 
 Loach needs a provider. Onboarding asks which one; **Settings → Providers** adds, edits and removes them later.
 
-### Built-in engine
+### Loach Engine
 
-Pick **Built-in engine** in onboarding, or press **Install** on its card in **Settings → Providers**. Before anything downloads, Loach shows what it will fetch and where it goes:
+Loach Engine is llama.cpp + Lemonade, which Loach downloads and runs for you. Pick **Loach Engine** in onboarding, or press **Install** on its card in **Settings → Providers**. Before anything downloads, Loach shows what it will fetch and where it goes:
 
 - the engine, [Lemonade](https://github.com/lemonade-sdk/lemonade) (about 11 MB), from GitHub;
 - the [llama.cpp](https://github.com/ggml-org/llama.cpp) build for your computer, from GitHub: CUDA for an NVIDIA GPU (about 500-640 MB), Vulkan for other GPUs (about 40 MB), Metal on a Mac, or the CPU build (about 26 MB);
@@ -211,9 +211,9 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 | Icons | `lucide-react` |
 | State | Zustand (in-memory; backed by SQLite for persistence where appropriate) |
 | Storage | SQLite via `rusqlite` (bundled feature - no system dependency) |
-| Built-in engine | [Lemonade](https://github.com/lemonade-sdk/lemonade) (`lemond`, embeddable build) running [llama.cpp](https://github.com/ggml-org/llama.cpp), downloaded on demand, pinned and checksum-verified |
+| Loach Engine | [llama.cpp](https://github.com/ggml-org/llama.cpp) + [Lemonade](https://github.com/lemonade-sdk/lemonade) (`lemond`, embeddable build), downloaded on demand, pinned and checksum-verified |
 | Anthropic | Anthropic's official Rust SDK (`anthropic` crate) over the same `reqwest` client |
-| Library search | SQLite FTS5 keyword index + optional embeddings (built-in engine, Ollama or OpenAI-compatible), merged by reciprocal-rank fusion |
+| Library search | SQLite FTS5 keyword index + optional embeddings (Loach Engine, Ollama or OpenAI-compatible), merged by reciprocal-rank fusion |
 | Secrets | `keyring` crate → Windows Credential Manager / Linux Secret Service / macOS Keychain |
 | Argon2id | `argon2` (for app-lock hashing) |
 | HTTP | `reqwest` with streaming + `rustls-tls` |
@@ -232,7 +232,7 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 |---|---|
 | Chats, messages, folders, spaces (instructions, reference sources, memories), the Library (texts, files, links, datasets and their search index), global memories, agents, routines and their run history, Writer documents and their earlier versions, which skills each chat has loaded, snippets, snippet variables and saved fill-ins, provider connections, each model's settings, MCP servers (including their headers and environment variables), app settings | SQLite at `<app-data-dir>/loach.db`, unencrypted |
 | API keys (one per connection) | OS credential manager (Windows Credential Manager / Linux Secret Service / macOS Keychain) |
-| The built-in engine, its llama.cpp build and its models | Loach's local app-data folder: `%LOCALAPPDATA%\dev.loach.app\` on Windows (not the roaming profile), the app data dir below on Linux and macOS; never exported |
+| Loach Engine, its llama.cpp build and its models | Loach's local app-data folder: `%LOCALAPPDATA%\dev.loach.app\` on Windows (not the roaming profile), the app data dir below on Linux and macOS; never exported |
 | App-lock hash + hint | OS credential manager - same store, separate entry |
 | App-lock marker (whether a lock is set, its method, PIN length and whether it has a hint - no hashes) and failed-unlock count | `app_lock.json` and `app_lock_attempts.json` next to `loach.db` |
 | Skills you import | `skills` folder next to `loach.db`; skills in `~/.agents/skills` are read where they are |
@@ -245,15 +245,15 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 
 `loach.db` is plain, unencrypted SQLite: anyone who can read your user account's files can read your chats, memories and MCP credentials, with or without the app lock, which gates Loach's own window only. On a laptop, full-disk encryption (BitLocker, FileVault, LUKS) with an OS login is what keeps that data private if the machine is lost or stolen.
 
-Loach launches and works completely offline as long as you stick to local providers. The **Models** library, **Spaces**, the **Library**, **Snippets**, search, parameter sidebar, app lock, and chat history are all available without network access. Only chat generations against remote endpoints (Anthropic, OpenAI, Gemini, OpenRouter, …), installing the built-in engine and downloading models, links in your messages and in the Library, embeddings from a remote endpoint, remote MCP servers (and the first launch of an `npx`/`uvx` one, which downloads its package), update checks and, depending on your system, voice dictation require an internet connection. **Settings → Security → Internet cutoff** blocks all of them, along with scripts and local MCP servers, which could go online by themselves; models on your computer or your own network keep working.
+Loach launches and works completely offline as long as you stick to local providers. The **Models** library, **Spaces**, the **Library**, **Snippets**, search, parameter sidebar, app lock, and chat history are all available without network access. Only chat generations against remote endpoints (Anthropic, OpenAI, Gemini, OpenRouter, …), installing Loach Engine and downloading models, links in your messages and in the Library, embeddings from a remote endpoint, remote MCP servers (and the first launch of an `npx`/`uvx` one, which downloads its package), update checks and, depending on your system, voice dictation require an internet connection. **Settings → Security → Internet cutoff** blocks all of them, along with scripts and local MCP servers, which could go online by themselves; models on your computer or your own network keep working.
 
-The built-in engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face or, for a few marked so, ModelScope - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent off your computer, and it accepts connections only from your computer. On Windows it also holds two UDP sockets, one of them open on all network addresses, which its WebSocket library uses only to send itself one-byte wake-up messages over loopback; Windows Firewall doesn't ask about them.
+Loach Engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face or, for a few marked so, ModelScope - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent off your computer, and it accepts connections only from your computer. On Windows it also holds two UDP sockets, one of them open on all network addresses, which its WebSocket library uses only to send itself one-byte wake-up messages over loopback; Windows Firewall doesn't ask about them.
 
 ---
 
 ## 🙏 Credits
 
-The built-in engine is [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apache License 2.0), which runs models with [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT License). Loach downloads both from their GitHub releases when you install the engine; neither is bundled in Loach's installers.
+Loach Engine is [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT License) + [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apache License 2.0): llama.cpp runs the models, Lemonade manages it. Loach downloads both from their GitHub releases when you install the engine; neither is bundled in Loach's installers.
 
 ---
 

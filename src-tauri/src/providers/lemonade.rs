@@ -1,5 +1,5 @@
-//! The built-in provider: chats, model listing, downloads and loads on the
-//! built-in engine (`engine`), Lemonade's `lemond` running llama.cpp.
+//! Loach Engine's provider: chats, model listing, downloads and loads on
+//! the engine (`engine`), llama.cpp + Lemonade's `lemond`.
 //!
 //! Chat goes over the OpenAI wire in its Lemonade dialect
 //! (`openai::Dialect::Lemonade`); what this module adds around it is the
@@ -34,7 +34,7 @@ const POLL_EVERY: Duration = Duration::from_millis(500);
 /// How long a paused or cancelled job gets to stop its worker.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
-/// The context size a built-in model is loaded with: the chat's (Settings'
+/// The context size a Loach Engine model is loaded with: the chat's (Settings'
 /// default when it sets none), never over what the model takes.
 pub fn context_size(requested: Option<u32>, model_max: Option<u32>) -> u32 {
     let want = requested.filter(|&n| n > 0).unwrap_or(super::ollama::DEFAULT_NUM_CTX);
@@ -46,7 +46,7 @@ pub fn context_size(requested: Option<u32>, model_max: Option<u32>) -> u32 {
 
 /// What a download that doesn't fit on the disk says.
 const DISK_FULL: &str =
-    "Not enough disk space for the built-in engine's download. Free up space on the drive Loach keeps its models on, then try again.";
+    "Not enough disk space for Loach Engine's download. Free up space on the drive Loach keeps its models on, then try again.";
 
 /// Where the engine's message says the disk is full, if it does. `lemond`
 /// refuses a download that won't fit ("Insufficient disk space: download
@@ -63,7 +63,7 @@ fn disk_full_at(message: &str) -> Option<usize> {
 }
 
 /// A refusal from the engine in words the user can act on. Every message
-/// says "built-in engine", which the frontend's `formatProviderError` passes
+/// says "Loach Engine", which the frontend's `formatProviderError` passes
 /// through as it is.
 pub fn describe_error(e: &ApiError) -> String {
     // From what the engine said about the disk on: not "HTTP 500", nor the
@@ -74,19 +74,19 @@ pub fn describe_error(e: &ApiError) -> String {
     }
     let hint = match (e.code.as_deref(), e.status) {
         (Some("model_not_found" | "unknown_model" | "model_not_supported"), _) => {
-            "The built-in engine doesn't have this model. Download it on the Models page, or pick another model."
+            "Loach Engine doesn't have this model. Download it on the Models page, or pick another model."
         }
         (Some("model_load_error" | "model_load_refused"), _) => {
-            "The built-in engine couldn't load the model; it may not fit in memory. Try a shorter context length or a smaller model."
+            "Loach Engine couldn't load the model; it may not fit in memory. Try a shorter context length or a smaller model."
         }
-        (Some("lemond_offline"), _) => "The built-in engine is offline, so it can't download anything right now.",
-        (Some("registry_unavailable"), _) => "Hugging Face isn't answering the built-in engine right now. Try again in a minute.",
+        (Some("lemond_offline"), _) => "Loach Engine is offline, so it can't download anything right now.",
+        (Some("registry_unavailable"), _) => "Hugging Face isn't answering Loach Engine right now. Try again in a minute.",
         (Some("router_residency_conflict" | "slots_pinned_error"), _) => {
-            "The built-in engine is busy with another model. Try again in a moment."
+            "Loach Engine is busy with another model. Try again in a moment."
         }
-        (_, 501) => "This model can't make embeddings in the built-in engine. Pick an embedding model in Settings → Library.",
-        (_, 404) => "The built-in engine doesn't have this model. Download it on the Models page, or pick another model.",
-        _ => "The built-in engine refused the request.",
+        (_, 501) => "This model can't make embeddings in Loach Engine. Pick an embedding model in Settings → Library.",
+        (_, 404) => "Loach Engine doesn't have this model. Download it on the Models page, or pick another model.",
+        _ => "Loach Engine refused the request.",
     };
     // Its first sentence: `model_not_found` goes on to list catalog models
     // and CLI commands the user has no use for.
@@ -106,7 +106,7 @@ pub fn describe_error(e: &ApiError) -> String {
 pub fn describe(e: &anyhow::Error) -> String {
     match e.downcast_ref::<ApiError>() {
         Some(api) => describe_error(api),
-        None => format!("The built-in engine couldn't do that: {e:#}"),
+        None => format!("Loach Engine couldn't do that: {e:#}"),
     }
 }
 
@@ -144,7 +144,7 @@ pub async fn chat_stream(
                 &channel,
                 StreamEvent::Notice {
                     text: format!(
-                        "The built-in engine is setting up llama.cpp before this reply: a one-time download of about {mb} MB from GitHub."
+                        "Loach Engine is setting up llama.cpp before this reply: a one-time download of about {mb} MB from GitHub."
                     ),
                 },
             );
@@ -168,7 +168,7 @@ pub async fn chat_stream(
     };
 
     // Ollama's models out of the VRAM when the last local reply was there.
-    if !hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Builtin, &cancel).await {
+    if !hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Engine, &cancel).await {
         end(StreamEvent::Cancelled);
         return Ok(());
     }
@@ -306,7 +306,7 @@ pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String>
             .filter(|m| m.downloaded)
             .map(|m| ModelInfo {
                 label: m.id.clone(),
-                provider: super::registry::BUILTIN_ID.into(),
+                provider: super::registry::ENGINE_ID.into(),
                 family: None,
                 size: m.bytes(),
                 capabilities: Some(capabilities(&dir, &m)),
@@ -363,13 +363,13 @@ fn shown_checkpoint(checkpoint: String) -> String {
     dunce::canonicalize(&checkpoint).map_or(checkpoint, |p| p.to_string_lossy().into_owned())
 }
 
-/// What `model_details` says of a built-in model: its capabilities, context
+/// What `model_details` says of a Loach Engine model: its capabilities, context
 /// maximum and checkpoint.
 pub async fn model_details(engine: &Arc<Engine>, model: &str) -> Result<super::ModelDetails, String> {
     let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
     let entry = model_entry(&client, model)
         .await
-        .ok_or_else(|| format!("The built-in engine doesn't have {model}."))?;
+        .ok_or_else(|| format!("Loach Engine doesn't have {model}."))?;
     let dir = engine.models_dir();
     let (caps, entry) = tokio::task::spawn_blocking(move || (capabilities(&dir, &entry), entry))
         .await
@@ -396,7 +396,7 @@ pub async fn preload(
     images: bool,
 ) -> Result<(Client, u32), String> {
     let client = engine.ensure_ready(Need::BackendIfThere, &Notify::new(), &|_| {}).await?;
-    hand_over(http, db, engine, ProviderKind::Builtin).await;
+    hand_over(http, db, engine, ProviderKind::Engine).await;
     let entry = model_entry(&client, model).await;
     let args = server_args(entry.as_ref(), images);
     let max = entry.and_then(|m| m.max_context_window).and_then(|n| u32::try_from(n).ok());
@@ -652,7 +652,7 @@ pub(crate) async fn run_pull(
             // A completed job stays listed for 30 s; gone means it ended
             // some other way. The model list says which.
             let have = client.models(false).await.ok().and_then(|m| m.into_iter().find(|m| m.id == model)).is_some_and(|m| m.downloaded);
-            break if have { AdminEvent::Done } else { AdminEvent::Error { message: "The built-in engine lost track of the download. Try again.".into() } };
+            break if have { AdminEvent::Done } else { AdminEvent::Error { message: "Loach Engine lost track of the download. Try again.".into() } };
         };
         misses = 0;
         match job_end(&job) {
@@ -699,7 +699,7 @@ pub(crate) async fn run_pull(
                         break AdminEvent::Paused;
                     }
                     Ok(Some(Stop::EngineGone)) => {
-                        break failed("The built-in engine stopped, and the download with it. Download the model again to carry on from where it was.".into());
+                        break failed("Loach Engine stopped, and the download with it. Download the model again to carry on from where it was.".into());
                     }
                 }
                 if let Err(e) = client.start_pull(&named, None).await {
@@ -833,14 +833,14 @@ pub fn hf_checkpoint_ok(checkpoint: &str, with_variant: bool) -> bool {
 /// aside as `builtin.<name>` (what Lemonade does with a clash).
 async fn check_hf_pull(client: &Client, model: &str, src: &HfSource) -> Result<(), String> {
     if !hf_name_ok(model) {
-        return Err(format!("“{model}” can't be a model name in the built-in engine."));
+        return Err(format!("“{model}” can't be a model name in Loach Engine."));
     }
     if !hf_checkpoint_ok(&src.checkpoint, true) {
         return Err(format!("“{}” isn't a Hugging Face repo and variant.", src.checkpoint));
     }
     let catalog = client.models(true).await.map_err(|e| describe(&e))?;
     if catalog.iter().any(|m| m.id == model && !m.user_registered) {
-        return Err(format!("The built-in engine's catalog already has a model named {model}. Add that one with Import from Lemonade catalog."));
+        return Err(format!("Loach Engine's catalog already has a model named {model}. Add that one with Import from Lemonade catalog."));
     }
     Ok(())
 }
@@ -859,11 +859,11 @@ pub async fn variants(engine: &Arc<Engine>, repo: &str) -> Result<Variants, Stri
     online.release().await;
     let found = found?.map_err(|e| match e.downcast_ref::<ApiError>() {
         Some(api) if api.status == 404 => format!("Hugging Face has no repo named {repo}."),
-        Some(api) if api.status == 400 => format!("The built-in engine can't run {repo}: {}", api.message.chars().take(200).collect::<String>()),
+        Some(api) if api.status == 400 => format!("Loach Engine can't run {repo}: {}", api.message.chars().take(200).collect::<String>()),
         _ => describe(&e),
     })?;
     if found.repo_kind != "gguf" || found.recipe != "llamacpp" {
-        return Err(format!("{repo} isn't a GGUF repo; the built-in engine runs GGUF models."));
+        return Err(format!("{repo} isn't a GGUF repo; Loach Engine runs GGUF models."));
     }
     Ok(found)
 }
@@ -908,20 +908,20 @@ fn read_gguf_file(picked: &Path) -> Result<GgufFile, String> {
     }
     let main = parts[0].clone();
     let Some(architecture) = gguf::architecture(&main) else {
-        return Err(format!("{} isn't a GGUF model the built-in engine can read.", file_name(&main)));
+        return Err(format!("{} isn't a GGUF model Loach Engine can read.", file_name(&main)));
     };
     if architecture == "clip" {
         return Err("That's a vision projector, not a model. Pick the model's own file: a projector in the same folder is added with it.".into());
     }
     let Some(main) = engine_path(&main) else {
         return Err(format!(
-            "The built-in engine can't open this file, as its path has accented or non-Latin letters and its drive keeps no short names for them: {}. Move it to a folder such as C:\\Models, then import it from there.",
+            "Loach Engine can't open this file, as its path has accented or non-Latin letters and its drive keeps no short names for them: {}. Move it to a folder such as C:\\Models, then import it from there.",
             main.display()
         ));
     };
     if parts.len() > 1 && main.file_name() != parts[0].file_name() {
         // llama.cpp finds the other parts by the first one's name.
-        return Err("The built-in engine can't open a split model whose file names have accented or non-Latin letters. Rename its files without them, then import it again.".into());
+        return Err("Loach Engine can't open a split model whose file names have accented or non-Latin letters. Rename its files without them, then import it again.".into());
     }
     // A projector is this model's when the folder holds no other model.
     let mut beside = Vec::new();
@@ -1049,7 +1049,7 @@ fn job_of<'a>(jobs: &'a [Job], model: &str) -> Option<&'a Job> {
 /// after its worker has stopped. Refused too for a model that is all there,
 /// which `/v1/delete` would delete.
 pub async fn remove_download(engine: &Arc<Engine>, model: &str) -> Result<(), String> {
-    let client = engine.client().await.ok_or_else(|| "The built-in engine isn't running.".to_string())?;
+    let client = engine.client().await.ok_or_else(|| "Loach Engine isn't running.".to_string())?;
     let jobs = client.downloads().await.map_err(|e| describe(&e))?;
     let job = job_of(&jobs, model);
     let installed = client.models(false).await.map_err(|e| describe(&e))?.iter().any(|m| m.id == model && m.downloaded);
@@ -1076,7 +1076,7 @@ pub async fn remove_download(engine: &Arc<Engine>, model: &str) -> Result<(), St
     Ok(())
 }
 
-/// The built-in engine's models folder and what it holds on disk, partial
+/// Loach Engine's models folder and what it holds on disk, partial
 /// downloads included.
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub struct Storage {
@@ -1138,7 +1138,7 @@ pub async fn hand_over(http: &reqwest::Client, db: &Database, engine: &Arc<Engin
     }
     let unload = async {
         match to {
-            ProviderKind::Builtin => {
+            ProviderKind::Engine => {
                 let Ok(Some(row)) = db.get_provider_connection(super::registry::OLLAMA_ID) else {
                     return;
                 };
@@ -1150,7 +1150,7 @@ pub async fn hand_over(http: &reqwest::Client, db: &Database, engine: &Arc<Engin
                 let running = super::ollama::running_models(http, &row.base_url).await.unwrap_or_default();
                 for m in running.into_iter().filter(|m| Some(tag(m)) != keep) {
                     match super::ollama::unload_model(http, &row.base_url, &m).await {
-                        Ok(()) => tracing::info!("unloaded {m} from Ollama for the built-in engine"),
+                        Ok(()) => tracing::info!("unloaded {m} from Ollama for Loach Engine"),
                         Err(e) => tracing::warn!("couldn't unload {m} from Ollama: {e:#}"),
                     }
                 }
@@ -1236,7 +1236,7 @@ mod tests {
         let cancel = Notify::new();
         cancel.notify_one();
         let http = reqwest::Client::new();
-        let went_on = hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Builtin, &cancel);
+        let went_on = hand_over_unless_stopped(&http, &db, &engine, ProviderKind::Engine, &cancel);
         assert!(!tokio::time::timeout(Duration::from_secs(2), went_on).await.expect("Stop was ignored"));
         // It's done all the same: the next send finds it so.
         tokio::time::timeout(Duration::from_secs(5), ollama.accept()).await.expect("dropped with the reply").unwrap();
@@ -1395,7 +1395,7 @@ mod tests {
     fn lemonade_codes_get_their_own_hints() {
         let err = |status, code: Option<&str>, message: &str| ApiError { status, code: code.map(str::to_string), message: message.into() };
         let missing = describe_error(&err(404, Some("model_not_found"), "Model Qwen3-8B-GGUF not found"));
-        assert!(missing.starts_with("The built-in engine doesn't have this model."), "{missing}");
+        assert!(missing.starts_with("Loach Engine doesn't have this model."), "{missing}");
         assert!(missing.ends_with("(model_not_found: Model Qwen3-8B-GGUF not found)"), "{missing}");
         // Only the engine's first sentence: the rest is a catalog listing.
         let listed = describe_error(&err(
@@ -1412,11 +1412,11 @@ mod tests {
         // An unknown code still names the engine (the frontend passes such
         // messages through) and keeps what the engine said.
         let other = describe_error(&err(400, Some("invalid_argument"), "ctx_size must be positive"));
-        assert_eq!(other, "The built-in engine refused the request. (invalid_argument: ctx_size must be positive)");
+        assert_eq!(other, "Loach Engine refused the request. (invalid_argument: ctx_size must be positive)");
         let plain = describe_error(&err(502, None, "bad gateway"));
         assert!(plain.ends_with("(HTTP 502: bad gateway)"), "{plain}");
         // Not a refusal: still names the engine.
-        assert!(describe(&anyhow::anyhow!("connection refused")).contains("built-in engine"));
+        assert!(describe(&anyhow::anyhow!("connection refused")).contains("Loach Engine"));
     }
 
     #[test]
@@ -1431,7 +1431,7 @@ mod tests {
             refused,
             format!("{DISK_FULL} (Insufficient disk space: download requires 0.4 GB but only 0.2 GB is available on /data/models)")
         );
-        assert!(refused.contains("built-in engine"), "the frontend passes it through: {refused}");
+        assert!(refused.contains("Loach Engine"), "the frontend passes it through: {refused}");
         // Stopped partway, read back from the job.
         let stopped = Job {
             status: "error".into(),
@@ -1450,7 +1450,7 @@ mod tests {
         assert!(os.starts_with(DISK_FULL), "{os}");
         // Anything else is as it was.
         let other = describe_error(&ApiError { status: 500, code: None, message: "Disk read error".into() });
-        assert!(other.starts_with("The built-in engine refused the request."), "{other}");
+        assert!(other.starts_with("Loach Engine refused the request."), "{other}");
     }
 
     #[test]
@@ -1495,7 +1495,7 @@ mod tests {
         }
         let failed = Job { status: "error".into(), error: Some("hash mismatch".into()), ..starting };
         match job_end(&failed) {
-            JobEnd::Failed(m) => assert!(m.contains("built-in engine") && m.contains("hash mismatch"), "{m}"),
+            JobEnd::Failed(m) => assert!(m.contains("Loach Engine") && m.contains("hash mismatch"), "{m}"),
             other => panic!("{other:?}"),
         }
     }

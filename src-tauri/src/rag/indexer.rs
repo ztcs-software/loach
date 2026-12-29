@@ -83,7 +83,7 @@ impl Indexer {
         self.notify.notify_one();
     }
 
-    /// The built-in engine is up: embed what waited for it, and let the next
+    /// Loach Engine is up: embed what waited for it, and let the next
     /// search try it too instead of sitting out the cooldown.
     pub fn engine_ready(&self) {
         *self.query_cooldown.lock() = QueryCooldown::default();

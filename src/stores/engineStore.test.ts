@@ -1,4 +1,4 @@
-// The built-in engine's install as the renderer runs it (`engineStore`): one
+// Loach Engine's install as the renderer runs it (`engineStore`): one
 // install at a time, its progress kept where every setup screen reads it, and
 // how it ended — through a mocked `@/lib/tauri`.
 

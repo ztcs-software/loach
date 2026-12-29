@@ -22,7 +22,7 @@ export type ModelSettingsField =
  *  Anthropic's models take no sampling settings, always think, and report
  *  their own context window. */
 export const MODEL_SETTINGS_FIELDS: Record<ProviderKind, readonly ModelSettingsField[]> = {
-  builtin: ["system_prompt", "sampling", "max_tokens", "num_ctx", "think"],
+  engine: ["system_prompt", "sampling", "max_tokens", "num_ctx", "think"],
   ollama: ["system_prompt", "sampling", "max_tokens", "num_ctx", "think", "num_gpu", "num_thread"],
   openai: ["system_prompt", "sampling", "max_tokens", "num_ctx"],
   anthropic: ["system_prompt", "max_tokens"],

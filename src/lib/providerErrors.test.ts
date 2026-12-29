@@ -108,12 +108,12 @@ describe("formatProviderError", () => {
   });
 
   it("says so when the server went away mid-reply", () => {
-    // What a reply read when the built-in engine was killed during it.
+    // What a reply read when Loach Engine was killed during it.
     const out = formatProviderError({
-      provider: "builtin", label: "Built-in",
+      provider: "engine", label: "Loach Engine",
       raw: "stream error: error decoding response body",
     });
-    expect(out).toBe("Built-in — the connection dropped during the reply. Send again to retry.");
+    expect(out).toBe("Loach Engine — the connection dropped during the reply. Send again to retry.");
   });
 
   it("adds the server's own reason to a status code's advice", () => {

@@ -1,6 +1,6 @@
-// The built-in engine's setup: what an install downloads, from where, how
+// Loach Engine's setup: what an install downloads, from where, how
 // large and into which folder; nothing downloads before Install. Then the
-// install's steps, and a way forward from every failure. Onboarding's built-in
+// install's steps, and a way forward from every failure. Onboarding's engine
 // path, the engine card in Settings → Providers and the upgrade card all show
 // this (plan 5, step 1), over the one install `engineStore` runs.
 
@@ -51,13 +51,13 @@ export function EngineSetup({
   if (!status) {
     return (
       <StatusPanel tone="neutral" icon={<Loader2 className="h-4 w-4 animate-spin" />}>
-        Checking the built-in engine…
+        Checking Loach Engine…
       </StatusPanel>
     );
   }
   if (status.state === "unsupported") {
     return (
-      <StatusPanel tone="warn" icon={<AlertCircle className="h-4 w-4" />} title="This computer can't run the built-in engine">
+      <StatusPanel tone="warn" icon={<AlertCircle className="h-4 w-4" />} title="This computer can't run Loach Engine">
         <p>{status.reason}</p>
         {connect && <div className="mt-2.5">{connect}</div>}
       </StatusPanel>
@@ -106,10 +106,9 @@ export function EngineSetup({
   }
   if (engineUsable(status)) {
     return (
-      <StatusPanel tone="ok" icon={<Check className="h-4 w-4" />} title="The built-in engine is installed">
+      <StatusPanel tone="ok" icon={<Check className="h-4 w-4" />} title="Loach Engine is installed">
         <p>
-          Lemonade {status.version} with llama.cpp for {backendLabel(status.backend ?? "")}. It starts when a chat needs
-          it.
+          llama.cpp for {backendLabel(status.backend ?? "")} + Lemonade {status.version}. It starts when a chat needs it.
         </p>
         {status.update_available && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -212,7 +211,7 @@ function InstallSummary({
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={onInstall} className="gap-1.5">
           <Download className="h-3.5 w-3.5" />
-          Install the built-in engine
+          Install Loach Engine
         </Button>
         {connect}
       </div>
@@ -237,7 +236,7 @@ function InstallProgress({
   const bytes = run && run.total ? { done: run.completed ?? 0, total: run.total } : null;
   return (
     <div className="space-y-3 rounded-xl border border-foreground/[0.08] bg-foreground/[0.015] p-3.5 text-[13px]">
-      <p className="font-medium">Installing the built-in engine</p>
+      <p className="font-medium">Installing Loach Engine</p>
       <ol className="space-y-1.5">
         {INSTALL_STEPS.map((step, i) => (
           <li key={step.id} className={cn("flex items-center gap-2", i > at && "text-foreground/45")}>
@@ -257,7 +256,7 @@ function InstallProgress({
           <div
             className="h-1.5 overflow-hidden rounded-full bg-foreground/10"
             role="progressbar"
-            aria-label="Downloading the built-in engine"
+            aria-label="Downloading Loach Engine"
             aria-valuenow={Math.min(100, Math.round((bytes.done / Math.max(bytes.total, 1)) * 100))}
             aria-valuemin={0}
             aria-valuemax={100}

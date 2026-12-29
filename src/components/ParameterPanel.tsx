@@ -68,10 +68,10 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
   // the lazy fetch lands. The selector returns the raw object reference, so
   // identity stability falls out of the cache structure (we always return
   // the same `{}` for "not Ollama", same patch for cached models).
-  // The built-in engine's models and Ollama's have details Loach reads; a
-  // built-in one has no Modelfile (its defaults are the app's).
+  // Loach Engine's models and Ollama's have details Loach reads; one
+  // of the engine's has no Modelfile (its defaults are the app's).
   const local = useProvidersStore((s) => isLocalProvider(session?.provider, s.connections));
-  const isBuiltin = useProvidersStore((s) => !!session && kindOf(session.provider, s.connections) === "builtin");
+  const isEngine = useProvidersStore((s) => !!session && kindOf(session.provider, s.connections) === "engine");
   const modelDefaults = useModelsStore((s) =>
     local && session?.model
       ? s.modelDefaults[session.model]
@@ -313,8 +313,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
             ? "Using app defaults — no model selected yet."
             : modelDefaults === undefined
               ? defaultsFailedFor === session?.model
-                ? isBuiltin
-                  ? "Couldn't read the model's details from the built-in engine. Until it answers, a change here saves only what you change."
+                ? isEngine
+                  ? "Couldn't read the model's details from Loach Engine. Until it answers, a change here saves only what you change."
                   : "Couldn't read the model's defaults — is Ollama running? Until it answers, a change here saves only what you change."
                 : "Loading model defaults…"
               : "Using app defaults — this model lists no overrides.";
@@ -525,8 +525,8 @@ export function ParameterPanel({ session }: { session: Session | undefined }) {
               </Section>
             )}
 
-            {/* The built-in engine offloads to the GPU on its own (6.3). */}
-            {isAdvanced && !isBuiltin && !isAnthropic && (
+            {/* Loach Engine offloads to the GPU on its own (6.3). */}
+            {isAdvanced && !isEngine && !isAnthropic && (
               <Section title="Performance">
                 <GpuLayersRow
                   value={params.num_gpu ?? null}

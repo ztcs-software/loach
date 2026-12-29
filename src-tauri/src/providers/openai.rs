@@ -57,7 +57,7 @@ const USAGE_GRACE: Duration = Duration::from_secs(2);
 pub enum Dialect {
     /// Any OpenAI-compatible server: the fields OpenAI documents, nothing else.
     Generic,
-    /// The built-in engine (Lemonade over llama.cpp): it takes llama.cpp's
+    /// Loach Engine (Lemonade over llama.cpp): it takes llama.cpp's
     /// sampling fields (`top_k`, `min_p`, `repeat_penalty`; Phase 0 saw
     /// them reach the slot), `enable_thinking`, reports `timings` on the
     /// last chunk, and answers with error codes of its own.
@@ -992,7 +992,7 @@ async fn run_one_turn(
             // to a channel nothing listens on, and its `delegate` card shows
             // the error instead. (`text` has the key taken out.)
             let message = match dialect {
-                Dialect::Lemonade => super::builtin::describe_error(&crate::engine::client::parse_api_error(400, &text)),
+                Dialect::Lemonade => super::lemonade::describe_error(&crate::engine::client::parse_api_error(400, &text)),
                 Dialect::Generic => format!("OpenAI HTTP 400 Bad Request: {text}"),
             };
             let _ = app.emit(channel, StreamEvent::Error { message: message.clone() });
@@ -1046,7 +1046,7 @@ async fn run_one_turn(
         );
         let message = match dialect {
             Dialect::Lemonade => {
-                super::builtin::describe_error(&crate::engine::client::parse_api_error(status.as_u16(), &text))
+                super::lemonade::describe_error(&crate::engine::client::parse_api_error(status.as_u16(), &text))
             }
             Dialect::Generic => format!("OpenAI HTTP {status}: {text}{suffix}"),
         };
@@ -1382,11 +1382,11 @@ async fn run_one_turn(
     }
 }
 
-/// What a request that got no answer says: the built-in engine's own words
-/// for it (`providers::builtin`), or the generic ones.
+/// What a request that got no answer says: Loach Engine's own words
+/// for it (`providers::lemonade`), or the generic ones.
 fn request_failed(dialect: Dialect, e: &reqwest::Error) -> String {
     match dialect {
-        Dialect::Lemonade => format!("The built-in engine stopped answering ({e}). It restarts on its own; try again in a moment."),
+        Dialect::Lemonade => format!("Loach Engine stopped answering ({e}). It restarts on its own; try again in a moment."),
         Dialect::Generic => format!("OpenAI request failed: {e}"),
     }
 }
@@ -1395,7 +1395,7 @@ fn request_failed(dialect: Dialect, e: &reqwest::Error) -> String {
 fn stopped_mid_reply(dialect: Dialect, message: &str) -> String {
     match dialect {
         Dialect::Lemonade => format!(
-            "The built-in engine stopped mid-reply: {}. Try again; if it happens again, try a shorter context length or a smaller model.",
+            "Loach Engine stopped mid-reply: {}. Try again; if it happens again, try a shorter context length or a smaller model.",
             message.trim().trim_end_matches('.')
         ),
         Dialect::Generic => format!("OpenAI stream stopped mid-reply: {message}"),
@@ -1869,7 +1869,7 @@ mod tests {
         }
     }
 
-    /// The built-in engine (Lemonade) takes llama.cpp's sampling fields and
+    /// Loach Engine (Lemonade) takes llama.cpp's sampling fields and
     /// `enable_thinking` (Phase 0: they reach the slot); a generic server
     /// gets only what OpenAI documents. Neither carries the context size
     /// (a load option) or GPU layers.

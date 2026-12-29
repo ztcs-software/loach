@@ -215,7 +215,7 @@ pub struct AppState {
     /// A folder picked for an agent or routine not saved yet, until it's
     /// created.
     pub pending_agent_folder: commands::PendingAgentFolder,
-    /// The built-in engine's supervisor (`engine`). Starts nothing by
+    /// Loach Engine's supervisor (`engine`). Starts nothing by
     /// itself: a command does.
     pub engine: Arc<engine::Engine>,
     /// The profiles there are and the open one, whose file `db` is on.
@@ -429,7 +429,7 @@ pub fn run() {
             let preload_http = http.clone();
             let indexer = rag::indexer::Indexer::spawn(handle.clone(), db.clone(), http.clone());
 
-            // The built-in engine and its models live in the local (not
+            // Loach Engine and its models live in the local (not
             // roaming) app data folder: multi-GB files don't belong in a
             // roaming profile (A5). Nothing is created there until an install.
             let engine_root = match app.path().app_local_data_dir() {
@@ -448,14 +448,14 @@ pub fn run() {
                 // their next send (D13), and a reinstall brings it back.
                 // Before the event goes out, so the frontend finds it.
                 let row = if status.version.is_some() {
-                    engine_db.ensure_builtin_connection().map(drop)
+                    engine_db.ensure_engine_connection().map(drop)
                 } else if !matches!(status.state, engine::EngineState::Installing { .. }) {
-                    engine_db.delete_provider_connection(providers::registry::BUILTIN_ID)
+                    engine_db.delete_provider_connection(providers::registry::ENGINE_ID)
                 } else {
                     Ok(())
                 };
                 if let Err(e) = row {
-                    tracing::warn!("couldn't update the built-in engine's connection: {e:#}");
+                    tracing::warn!("couldn't update Loach Engine's connection: {e:#}");
                 }
                 let _ = emitter.emit(engine::STATUS_EVENT, status);
                 // The Library's embeddings may run on it: anything they left
@@ -465,15 +465,15 @@ pub fn run() {
                 }
             }) {
                 Ok(e) => e,
-                Err(e) => fatal_setup_error(handle, "the built-in engine's download client couldn't be set up", e),
+                Err(e) => fatal_setup_error(handle, "Loach Engine's download client couldn't be set up", e),
             };
             engine::set_global(engine.clone());
             // Its connection, there whenever an engine is: one installed
             // before this build had none, and a factory reset or restore
             // may have taken it.
             if engine.is_installed() {
-                if let Err(e) = db.ensure_builtin_connection() {
-                    tracing::warn!("couldn't add the built-in engine's connection: {e:#}");
+                if let Err(e) = db.ensure_engine_connection() {
+                    tracing::warn!("couldn't add Loach Engine's connection: {e:#}");
                 }
             }
             // Models may load into VRAM once the app lock (if any) is
@@ -481,7 +481,7 @@ pub fn run() {
             // the setup thread; the Library's embeddings wait for it. A read
             // that fails (no Secret Service on Linux, say) opens the app
             // unlocked (`securityStore.hydrate` fails open), so it allows
-            // loads too: otherwise every built-in send would ask for an
+            // loads too: otherwise every Loach Engine send would ask for an
             // unlock there is no screen for.
             {
                 let indexer = indexer.clone();
@@ -496,7 +496,7 @@ pub fn run() {
                     }
                 });
             }
-            // The built-in engine's keep-alive ("Keep models loaded", the
+            // Loach Engine's keep-alive ("Keep models loaded", the
             // `ollama_keep_alive` setting): a model nobody has used for that
             // long is unloaded. Ollama keeps its own timer.
             {
@@ -771,12 +771,12 @@ pub fn run() {
             commands::model_pull_control,
             commands::model_settings_list,
             commands::model_settings_save,
-            commands::builtin_variants,
-            commands::builtin_catalog,
-            commands::builtin_import_gguf,
-            commands::builtin_downloads,
-            commands::builtin_download_remove,
-            commands::builtin_models_storage,
+            commands::engine_variants,
+            commands::engine_catalog,
+            commands::engine_import_gguf,
+            commands::engine_downloads,
+            commands::engine_download_remove,
+            commands::engine_models_storage,
             commands::admin_cancel,
             commands::list_spaces,
             commands::create_space,
@@ -904,7 +904,7 @@ pub fn run() {
         .expect("error while building Loach")
         .run(|_app, event| match event {
             tauri::RunEvent::Exit => {
-                // The built-in engine first, while it can still be asked to
+                // Loach Engine first, while it can still be asked to
                 // unload and exit (`/internal/shutdown`); what is left after
                 // a few seconds goes with Loach's job / process group. Also
                 // the path an update's `relaunch()` takes on macOS and Linux.

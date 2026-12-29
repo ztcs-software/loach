@@ -14,7 +14,7 @@ export interface EngineInstallRun {
 }
 
 /**
- * The built-in engine as the renderer sees it: its status (`engine://status`,
+ * Loach Engine as the renderer sees it: its status (`engine://status`,
  * kept current by `App.tsx`), what an install would download (`engine_plan`),
  * and the one install that may run. Kept here rather than in a component so
  * onboarding, the Settings card and the upgrade card show the same install,

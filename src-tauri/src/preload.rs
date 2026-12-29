@@ -124,20 +124,20 @@ pub fn try_warm_default_model(db: Arc<Database>, http: reqwest::Client, engine: 
             return;
         };
 
-        // The built-in engine: started, and the model loaded at Settings'
+        // Loach Engine: started, and the model loaded at Settings'
         // default context length (capped at the model's maximum), as a new
         // chat with it asks for. Never downloads llama.cpp (a send does).
-        if provider == registry::BUILTIN_ID && !model.is_empty() {
-            match db.get_provider_connection(registry::BUILTIN_ID) {
+        if provider == registry::ENGINE_ID && !model.is_empty() {
+            match db.get_provider_connection(registry::ENGINE_ID) {
                 Ok(Some(c)) if c.enabled => {}
                 _ => return,
             }
-            tracing::info!("preload: warming {model} on the built-in engine");
+            tracing::info!("preload: warming {model} on Loach Engine");
             let own = model_settings_params(&db, &provider, &model);
             let num_ctx =
                 own.num_ctx.unwrap_or_else(|| default_num_ctx(settings.get("default_num_ctx").map(String::as_str), None));
-            if let Err(e) = crate::providers::builtin::preload(&http, &db, &engine, &model, Some(num_ctx), false).await {
-                tracing::debug!("preload: the built-in engine didn't warm {model}: {e}");
+            if let Err(e) = crate::providers::lemonade::preload(&http, &db, &engine, &model, Some(num_ctx), false).await {
+                tracing::debug!("preload: Loach Engine didn't warm {model}: {e}");
             }
             return;
         }

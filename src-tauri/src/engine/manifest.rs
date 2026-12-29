@@ -1,4 +1,4 @@
-//! The pinned built-in engine: Lemonade's embeddable `lemond` for each of
+//! The pinned Loach Engine: Lemonade's embeddable `lemond` for each of
 //! Loach's three targets, and every llama.cpp backend archive that `lemond`
 //! may download there, each with its size and SHA-256. Compiled in from
 //! `engine-manifest.json`, which `scripts/engine-manifest.mjs` fills from a
@@ -61,7 +61,7 @@ pub fn manifest() -> &'static Manifest {
 }
 
 /// This build's target key in the manifest, or `None` where Loach has no
-/// built-in engine (Intel Macs, Windows on ARM, Linux on ARM: section 6.4).
+/// Loach Engine (Intel Macs, Windows on ARM, Linux on ARM: section 6.4).
 pub fn current_target() -> Option<&'static str> {
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Some("windows-x64")

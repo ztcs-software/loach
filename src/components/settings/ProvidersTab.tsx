@@ -32,7 +32,7 @@ import { SectionTitle, SwitchRow, baseUrlProblem } from "@/components/settings/s
 import { needsDefaultModel } from "@/lib/modelChoice";
 import { PROVIDER_PRESETS, presetOf, type ProviderPreset } from "@/lib/providerPresets";
 import {
-  builtinModelsStorage,
+  engineModelsStorage,
   engineOpenLogs,
   engineStart,
   engineStop,
@@ -120,10 +120,10 @@ export function ProvidersTab() {
         The servers Loach sends chats to. Each model picker lists the models of every connection switched on here.
       </p>
 
-      <EngineCard connection={connections.find((c) => c.kind === "builtin")} />
+      <EngineCard connection={connections.find((c) => c.kind === "engine")} />
 
       {connections.map((c) =>
-        c.kind === "builtin" ? null : c.kind === "anthropic" ? (
+        c.kind === "engine" ? null : c.kind === "anthropic" ? (
           <AnthropicCard key={c.id} connection={c} />
         ) : (
           <ConnectionCard key={c.id} connection={c} />
@@ -198,7 +198,7 @@ function KindTag({ kind }: { kind: ProviderKind }) {
     <span className="shrink-0 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] font-medium text-foreground/55">
       {kind === "ollama"
         ? "Ollama"
-        : kind === "builtin"
+        : kind === "engine"
           ? "On this computer"
           : kind === "anthropic"
             ? "Anthropic"
@@ -235,7 +235,7 @@ function engineState(status: ReturnType<typeof useEngineStore.getState>["status"
 }
 
 /**
- * The built-in engine: its setup while it isn't installed (the same screen
+ * Loach Engine: its setup while it isn't installed (the same screen
  * onboarding shows), else how it's doing — running or stopped, its version
  * and llama.cpp build, its models folder — with Start / Stop, its logs, an
  * update when this Loach pins a newer engine, and Uninstall. Its connection
@@ -246,7 +246,7 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
   const setStatus = useEngineStore((s) => s.setStatus);
   const save = useProvidersStore((s) => s.save);
   const { confirm } = useConfirm();
-  const [name, setName] = useState(c?.name ?? "Built-in");
+  const [name, setName] = useState(c?.name ?? "Loach Engine");
   const [busy, setBusy] = useState(false);
   const [storage, setStorage] = useState<{ path: string; bytes: number } | null>(null);
   const usable = engineUsable(status);
@@ -256,7 +256,7 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
     if (c) setName(c.name);
   }, [c]);
   useEffect(() => {
-    void builtinModelsStorage()
+    void engineModelsStorage()
       .then(setStorage)
       .catch(() => setStorage(null));
   }, [onDisk]);
@@ -288,7 +288,7 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
 
   const onUninstall = async (removeModels: boolean) => {
     const ok = await confirm({
-      title: removeModels ? "Uninstall the engine and delete its models?" : "Uninstall the built-in engine?",
+      title: removeModels ? "Uninstall the engine and delete its models?" : "Uninstall Loach Engine?",
       body: removeModels
         ? `The engine, its llama.cpp build and every downloaded model${storage ? ` (${formatBytes(storage.bytes)})` : ""} are deleted from this computer. Chats keep their messages.`
         : "The engine and its llama.cpp build are deleted; downloaded models stay, for a later reinstall (Settings → Data can delete them). Chats keep their messages.",
@@ -314,9 +314,9 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
             className="h-8 max-w-[240px] font-medium"
           />
         ) : (
-          <span className="text-[13px] font-medium">Built-in engine</span>
+          <span className="text-[13px] font-medium">Loach Engine</span>
         )}
-        <KindTag kind="builtin" />
+        <KindTag kind="engine" />
         {c && (
           <div className="ml-auto flex items-center gap-2">
             <Switch
@@ -329,7 +329,7 @@ function EngineCard({ connection: c }: { connection: ProviderConnection | undefi
         )}
       </div>
       <p className="text-xs text-foreground/50">
-        Loach's own engine (Lemonade running llama.cpp), on this computer. It starts when a chat needs it.
+        llama.cpp + Lemonade, on this computer. It starts when a chat needs it.
       </p>
 
       {(!usable || status?.update_available) && <EngineSetup />}

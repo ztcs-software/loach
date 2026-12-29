@@ -47,7 +47,7 @@ the system font.
   scripted backend, picks the greeting per scene and always uses the first set
   of suggestion pills. It throws when the code it rewrites has moved; update its
   patterns rather than the app.
-- `backend.js` is that backend: settings, the built-in engine running with one
+- `backend.js` is that backend: settings, Loach Engine running with one
   model, two saved agents, and the reply for each scene as stream events
   (text, tool calls, plan, sub-agent text, metrics). The scene is picked from
   the last user message (`sceneOf`).

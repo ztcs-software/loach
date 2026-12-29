@@ -91,7 +91,7 @@ export async function installPendingUpdate(info: UpdateInfo): Promise<void> {
     const bytes = await updateDownload(update, ({ downloaded, total }) =>
       onProgress({ downloaded, total: total ?? undefined }),
     );
-    // Stop the built-in engine cleanly before installing: on Windows the
+    // Stop Loach Engine cleanly before installing: on Windows the
     // installer starts and Loach exits inside `updateInstall`, before a
     // relaunch or the exit hook could. Not running, it's a no-op; a refusal
     // (mid-install, say) doesn't hold the update up.

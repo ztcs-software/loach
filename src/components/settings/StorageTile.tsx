@@ -3,12 +3,12 @@
 //! Sits above the export / import / erase rows so "how big is this?" is
 //! answered before the user reaches for a destructive control.
 
-import type { BuiltinStorage, StorageStats } from "@/types";
-import { BUILTIN_ID, OLLAMA_ID } from "@/types";
+import type { EngineStorage, StorageStats } from "@/types";
+import { ENGINE_ID, OLLAMA_ID } from "@/types";
 import { Cpu, Database, HardDrive, Loader2, Trash2 } from "lucide-react";
 import { formatBytes as formatModelBytes } from "@/lib/engineSetup";
 import { formatBytes } from "@/lib/utils";
-import { builtinModelsStorage, engineUninstall, storageStats } from "@/lib/tauri";
+import { engineModelsStorage, engineUninstall, storageStats } from "@/lib/tauri";
 import { useEffect, useState, type ReactNode } from "react";
 import { SettingsCard, SettingsRow } from "@/components/settings/shared";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -22,41 +22,41 @@ export function StorageTile() {
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [builtinDisk, setBuiltinDisk] = useState<BuiltinStorage | null>(null);
+  const [engineDisk, setEngineDisk] = useState<EngineStorage | null>(null);
 
   // Model sizes are already in the store — `App` hydrates them at boot, so
   // by the time Settings opens this is a plain read with no extra IPC.
   const models = useModelsStore((s) => s.models);
   const local = models.filter((m) => m.provider === OLLAMA_ID);
   const localBytes = local.reduce((sum, m) => sum + (m.size ?? 0), 0);
-  // The built-in engine's models are Loach's own: sized from their folder
+  // Loach Engine's models are Loach's own: sized from their folder
   // (partial downloads included). Deleting one is on the Models page.
-  const connection = useProvidersStore((s) => s.connections.find((c) => c.id === BUILTIN_ID));
-  const listed = useModelsStore((s) => s.reachable[BUILTIN_ID]);
+  const connection = useProvidersStore((s) => s.connections.find((c) => c.id === ENGINE_ID));
+  const listed = useModelsStore((s) => s.reachable[ENGINE_ID]);
   const engine = useEngineStore((s) => s.status);
-  const builtin = models.filter((m) => m.provider === BUILTIN_ID);
+  const engineModels = models.filter((m) => m.provider === ENGINE_ID);
   // Models an uninstall left behind: no engine lists them, so they're shown,
   // and deleted, as one.
-  const kept = engine?.version === null && !!builtinDisk && builtinDisk.bytes > 0;
+  const kept = engine?.version === null && !!engineDisk && engineDisk.bytes > 0;
 
-  // Measured again whenever the list of built-in models changes (a delete,
+  // Measured again whenever the list of its models changes (a delete,
   // a download finishing), or the engine is installed or uninstalled.
-  const builtinKey = builtin.map((m) => m.id).join("\n");
+  const engineKey = engineModels.map((m) => m.id).join("\n");
   useEffect(() => {
     let cancelled = false;
-    builtinModelsStorage()
-      .then((s) => !cancelled && setBuiltinDisk(s))
+    engineModelsStorage()
+      .then((s) => !cancelled && setEngineDisk(s))
       .catch(() => {
         /* Not measured: the tile shows the listed sizes alone. */
       });
     return () => {
       cancelled = true;
     };
-  }, [engine?.version, builtinKey]);
+  }, [engine?.version, engineKey]);
 
   const deleteKept = async () => {
     const ok = await confirm({
-      title: "Delete the built-in engine's models?",
+      title: "Delete Loach Engine's models?",
       body: "This removes every model file the engine left on disk and cannot be undone.",
       confirmLabel: "Delete models",
       destructive: true,
@@ -72,7 +72,7 @@ export function StorageTile() {
       });
     }
     // Also after a failure, which may have deleted some.
-    setBuiltinDisk(await builtinModelsStorage().catch(() => null));
+    setEngineDisk(await engineModelsStorage().catch(() => null));
   };
 
   // The Data tab unmounts this on any tab switch and on Escape, both of
@@ -160,25 +160,25 @@ export function StorageTile() {
       {(connection || kept) && (
         <SettingsRow
           icon={Cpu}
-          title="Built-in engine models"
+          title="Loach Engine models"
           description={
             kept
               ? "Left from the engine you uninstalled. Reinstall it to use them again."
               : connection?.enabled === false
                 ? `${connection.name} is switched off in Settings → Providers, so its models aren't listed.`
-                : builtin.length > 0
-                  ? `${count(builtin.length)} model${builtin.length === 1 ? "" : "s"}, unfinished downloads included in the size. Delete them on the Models page.`
+                : engineModels.length > 0
+                  ? `${count(engineModels.length)} model${engineModels.length === 1 ? "" : "s"}, unfinished downloads included in the size. Delete them on the Models page.`
                   : listed
                     ? "No models downloaded."
                     : listed === false
                       ? "Couldn't list them: the engine isn't running."
                       : "Checking…"
           }
-          control={builtinDisk && <Size>{formatModelBytes(builtinDisk.bytes)} on disk</Size>}
+          control={engineDisk && <Size>{formatModelBytes(engineDisk.bytes)} on disk</Size>}
         >
-          {builtinDisk && (
-            <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={builtinDisk.path}>
-              {builtinDisk.path}
+          {engineDisk && (
+            <p className="mt-1 truncate font-mono text-xs text-foreground/50" title={engineDisk.path}>
+              {engineDisk.path}
             </p>
           )}
           {kept && engine.state !== "installing" && (

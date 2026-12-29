@@ -113,7 +113,7 @@ import { agentStarters, findAgent } from "@/lib/agents";
 import { greetsByName, timeGreeting } from "@/lib/greeting";
 import { parsePillLayout, pickSuggestionSet, resolvePills, SUGGESTION_SETS } from "@/lib/homePills";
 import { expandAndPrimeSnippet, switchToSnippetModel } from "@/lib/runSnippet";
-import { BUILTIN_ID, OLLAMA_ID, type EngineStatus, type Snippet } from "@/types";
+import { ENGINE_ID, OLLAMA_ID, type EngineStatus, type Snippet } from "@/types";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useSnippetVarStore } from "@/stores/snippetVarStore";
 import { useSpaceStore } from "@/stores/spaceStore";
@@ -391,7 +391,7 @@ export default function App() {
 
     // Optional default-model preload. Resolves the same encoded choice
     // that "New chat" would use, then loads the model into VRAM (the
-    // built-in engine's or Ollama's) so the first real request skips the
+    // Loach Engine's or Ollama's) so the first real request skips the
     // cold load. Cloud providers have no local load step, so we only fire
     // for the two local kinds. Fully fire-and-forget — the server may be
     // unreachable or the model missing; we never want this to surface as an
@@ -464,7 +464,7 @@ export default function App() {
     hydrateMcp,
   ]);
 
-  // The built-in engine's connection comes with an install and goes with an
+  // Loach Engine's connection comes with an install and goes with an
   // uninstall (the backend adds and removes the row), so the connections and
   // model lists are read again when an engine appears or disappears — and the
   // models again once it's back up after a stop or a crash.
@@ -475,7 +475,7 @@ export default function App() {
       // The backend adds or removes the row before it sends the status.
       if (status.state === "installing") return;
       const installed = status.version !== null;
-      const hasRow = !!connectionOf(BUILTIN_ID);
+      const hasRow = !!connectionOf(ENGINE_ID);
       const ready = status.state === "ready";
       if (installed !== hasRow) {
         void useProvidersStore
@@ -1046,7 +1046,7 @@ function HeroComposer() {
             </button>
           ))}
         </div>
-        <BuiltinOfferCard />
+        <EngineOfferCard />
       </div>
       {/* In the chat pane's corner. An agent's starters are its own; there's
           nothing to customize. */}
@@ -1065,28 +1065,28 @@ function HeroComposer() {
 }
 
 /**
- * The one-time "Built-in engine available" card (A4): installs that set up
- * another provider aren't moved onto the built-in engine, they're told about
+ * The one-time "Loach Engine available" card (A4): installs that set up
+ * another provider aren't moved onto Loach Engine, they're told about
  * it, once. Shown while the engine can run here and isn't installed; Set it
  * up opens the engine's setup in Settings → Providers, and either button
- * puts the card away for good (`builtin_offer_dismissed`).
+ * puts the card away for good (`engine_offer_dismissed`).
  */
-function BuiltinOfferCard() {
+function EngineOfferCard() {
   const hydrated = useSettingsStore((s) => s.hydrated);
-  const dismissed = useSettingsStore((s) => s.builtin_offer_dismissed);
+  const dismissed = useSettingsStore((s) => s.engine_offer_dismissed);
   const notInstalled = useEngineStore((s) => s.status?.state === "not_installed");
   if (!hydrated || dismissed || !notInstalled) return null;
-  const dismiss = () => void useSettingsStore.getState().update("builtin_offer_dismissed", true);
+  const dismiss = () => void useSettingsStore.getState().update("engine_offer_dismissed", true);
   return (
     <div className="mx-auto mt-8 flex max-w-xl items-start gap-3 rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3.5 text-left">
       <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         <Cpu className="h-4 w-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium">Built-in engine available</p>
+        <p className="text-[13px] font-medium">Loach Engine available</p>
         <p className="mt-0.5 text-xs leading-relaxed text-foreground/60">
-          Loach can now run models on this computer by itself, without a separate app: it downloads its own engine
-          (Lemonade with llama.cpp) once you say so. Your current setup stays as it is.
+          Loach can now run models on this computer by itself, without a separate app: it downloads Loach Engine
+          (llama.cpp + Lemonade) once you say so. Your current setup stays as it is.
         </p>
         <div className="mt-2.5 flex gap-2">
           <Button

@@ -199,8 +199,8 @@ export function SettingsDialog() {
                 <SectionTitle>Data</SectionTitle>
                 <p className="text-[13px] text-foreground/55">
                   Back up, restore or clear what Loach has stored on this
-                  computer. Backups leave out your API keys and the built-in
-                  engine's models.
+                  computer. Backups leave out your API keys and Loach
+                  Engine's models.
                 </p>
                 <DataPanel />
               </TabsContent>

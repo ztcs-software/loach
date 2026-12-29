@@ -43,11 +43,11 @@ const LISTING_FRESH_MS = 30_000;
  *  indeterminate bar until `total` becomes positive. */
 export interface AdminProgress {
   kind: "pull";
-  /** The connection it runs on: the built-in engine or Ollama. */
+  /** The connection it runs on: Loach Engine or Ollama. */
   provider: ProviderId;
   /** Model being pulled, as the pickers will list it; shown in the chip. */
   target: string;
-  /** A Hugging Face model the built-in engine registers under `target`;
+  /** A Hugging Face model Loach Engine registers under `target`;
    *  kept so a resume registers it the same way. */
   hf?: HfSource;
   status: string;
@@ -143,7 +143,7 @@ interface ModelsState {
   deleteModel: (name: string, provider?: ProviderId) => Promise<void>;
   /** Start a pull into `provider` (Ollama by default); resolves once the
    *  stream *ends* (done, paused, cancelled or error). `hf`: a Hugging Face
-   *  model the built-in engine registers as `name` and downloads. */
+   *  model Loach Engine registers as `name` and downloads. */
   pullModel: (name: string, provider?: ProviderId, hf?: HfSource) => Promise<void>;
   /** Pause a running pull: what it fetched is kept for `resumeRun`. */
   pauseRun: (streamId: string) => Promise<void>;
@@ -347,7 +347,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
     const arrived = (id: ProviderId, models: ModelInfo[], error?: string) => {
       if (seq !== refreshSeq) return;
       set((s) => {
-        // A listing that says what its models can do (the built-in engine's)
+        // A listing that says what its models can do (Loach Engine's)
         // fills the details caches at once: no per-model round-trip.
         const modelDefaults = { ...s.modelDefaults };
         const modelCapabilities = { ...s.modelCapabilities };
@@ -421,7 +421,7 @@ export const useModelsStore = create<ModelsState>((set, get) => ({
       let caps: string[];
       let max: number | undefined;
       try {
-        // Ollama's `/api/show`, or the built-in engine's listing entry (no
+        // Ollama's `/api/show`, or Loach Engine's listing entry (no
         // Modelfile there: its defaults are the app's).
         const resp = await modelDetails(owner, modelId);
         patch = parseModelParameters(resp.parameters);
@@ -776,8 +776,8 @@ async function unpinDeletedModel(name: string, provider: ProviderId) {
 }
 
 /** Whether listed model `m` is `name` on `provider`: Ollama's tags compare
- *  with `:latest` filled in (`llama3` is `llama3:latest`), the built-in
- *  engine's names as they are. */
+ *  with `:latest` filled in (`llama3` is `llama3:latest`),
+ *  Loach Engine's names as they are. */
 function sameModel(provider: ProviderId, m: Pick<ModelInfo, "id" | "provider">, name: string): boolean {
   if (m.provider !== provider) return false;
   return provider === OLLAMA_ID ? fullOllamaTag(m.id) === fullOllamaTag(name) : m.id === name;
@@ -785,7 +785,7 @@ function sameModel(provider: ProviderId, m: Pick<ModelInfo, "id" | "provider">, 
 
 /** The app-default context window for a chat on `model`: Settings' default
  *  context length, capped at a local model's maximum once its details have
- *  loaded (Ollama's `/api/show`, the built-in engine's listing). An
+ *  loaded (Ollama's `/api/show`, Loach Engine's listing). An
  *  Anthropic model's is its own window (`anthropicNumCtx`). The bottom
  *  `num_ctx` layer of `chatStore.layerParams`. */
 export function useDefaultNumCtx(provider: ProviderId | undefined, model: string | undefined): number {
@@ -805,7 +805,7 @@ export function anthropicNumCtx(contextMax: number | undefined): number {
 
 /** The window under a chat's Space and own layers, as the send layers it:
  *  the model's Model settings, else an Ollama model's Modelfile `num_ctx`,
- *  else the app default (`useDefaultNumCtx`), which for a built-in model is
+ *  else the app default (`useDefaultNumCtx`), which for a Loach Engine model is
  *  capped at its real maximum; for an OpenAI-compatible model, its Model
  *  settings or the one assumed. */
 export function useModelNumCtx(provider: ProviderId | undefined, model: string | undefined): number {
