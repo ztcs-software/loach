@@ -710,9 +710,10 @@ pub fn set_local_http(client: reqwest::Client) {
 /// computer the one that never uses a proxy. reqwest exempts no address by
 /// itself, so with a proxy set (`HTTP_PROXY`, `ALL_PROXY` or the system's)
 /// requests to the built-in engine or a local Ollama went to the proxy,
-/// prompts included, and usually failed there.
+/// prompts included, and usually failed there. With Internet cutoff on, no
+/// server is reached through one: a proxy may be outside the local network.
 pub(crate) fn http_for<'a>(http: &'a reqwest::Client, base_url: &str) -> &'a reqwest::Client {
-    if crate::ollama_launch::is_loopback_host(base_url) {
+    if crate::cutoff::on() || crate::ollama_launch::is_loopback_host(base_url) {
         LOCAL_HTTP.get().unwrap_or(http)
     } else {
         http
@@ -737,6 +738,9 @@ pub(crate) fn http_for<'a>(http: &'a reqwest::Client, base_url: &str) -> &'a req
 /// during connect. If DNS resolution itself fails we let the request
 /// proceed — `reqwest::send` will surface a more accurate error than we
 /// could synthesize here.
+///
+/// With Internet cutoff on ([`crate::cutoff`]), also a host outside the local
+/// network, before its name is looked up.
 pub(crate) async fn refuse_link_local_host(base_url: &str) -> Result<(), String> {
     use std::net::IpAddr;
     let url = reqwest::Url::parse(base_url)
@@ -744,6 +748,7 @@ pub(crate) async fn refuse_link_local_host(base_url: &str) -> Result<(), String>
     let Some(host) = url.host_str() else {
         return Ok(());
     };
+    crate::cutoff::screen_url(&url)?;
     // Strip the IPv6 `[ ]` brackets that `Url::host_str` leaves on the
     // address before we feed it to `IpAddr::from_str`.
     let host_for_ip = host
@@ -757,7 +762,7 @@ pub(crate) async fn refuse_link_local_host(base_url: &str) -> Result<(), String>
                  cloud-metadata services that should not receive LLM traffic."
             ));
         }
-        Ok(())
+        crate::cutoff::screen_ip(host, ip)
     };
     if let Ok(ip) = host_for_ip.parse::<IpAddr>() {
         return check(ip);
@@ -849,6 +854,18 @@ mod tests {
         assert!(refuse_link_local_host("http://localhost:11434").await.is_ok());
         assert!(refuse_link_local_host("http://localhost").await.is_ok());
         assert!(refuse_link_local_host("https://LocalHost:1234").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn internet_cutoff_leaves_only_local_servers() {
+        crate::cutoff::set(true);
+        for url in ["https://api.openai.com/v1", "http://8.8.8.8/", "http://100.64.0.1:11434"] {
+            let e = refuse_link_local_host(url).await.expect_err(url);
+            assert!(crate::cutoff::is_refusal(&e), "{e}");
+        }
+        for url in ["http://localhost:11434", "http://127.0.0.1:11434", "http://192.168.1.10:11434"] {
+            assert_eq!(refuse_link_local_host(url).await, Ok(()), "{url}");
+        }
     }
 
     #[test]

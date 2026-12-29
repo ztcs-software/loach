@@ -160,6 +160,11 @@ fn setting_on(db: &Database, key: &str) -> bool {
     db.get_setting(key).ok().flatten().as_deref() == Some("true")
 }
 
+/// Whether skills may run their scripts: switched on, and no Internet cutoff.
+fn scripts_on(db: &Database) -> bool {
+    setting_on(db, SCRIPTS_SETTING_KEY) && !crate::cutoff::on()
+}
+
 /// Names switched off in Settings → Skills.
 pub fn disabled(db: &Database) -> HashSet<String> {
     db.get_setting(DISABLED_KEY)
@@ -635,7 +640,7 @@ pub fn prepare_turn(roots: &Roots, db: &Database, session_id: &str) -> Turn {
     if !setting_on(db, SETTING_KEY) {
         return Turn::default();
     }
-    let scripts = setting_on(db, SCRIPTS_SETTING_KEY);
+    let scripts = scripts_on(db);
     let mut catalog = discover(roots, &disabled(db));
     let preloaded = narrow_to_agent(&mut catalog, db, Some(session_id));
     let enabled: Vec<&Skill> = catalog.skills.iter().filter(|s| s.enabled).collect();
@@ -678,7 +683,7 @@ pub fn prepare_task(roots: &Roots, db: &Database, session_id: Option<&str>, poli
     if !setting_on(db, SETTING_KEY) {
         return Task::default();
     }
-    let scripts = setting_on(db, SCRIPTS_SETTING_KEY);
+    let scripts = scripts_on(db);
     let mut catalog = discover(roots, &disabled(db));
     narrow_to_agent(&mut catalog, db, session_id);
     if let Some(allowed) = policy.skills() {
@@ -1004,7 +1009,7 @@ fn activate(db: &Database, session_id: Option<&str>, skill: &Skill) -> McpCallRe
 fn with_content(db: &Database, skill: &Skill, lead: String) -> Result<McpCallResult, String> {
     let content = skill_content(skill)?;
     Ok(McpCallResult {
-        content_text: format!("{lead} {}\n\n{content}", paths_note(setting_on(db, SCRIPTS_SETTING_KEY))),
+        content_text: format!("{lead} {}\n\n{content}", paths_note(scripts_on(db))),
         ..Default::default()
     })
 }
@@ -1022,6 +1027,7 @@ fn plan_script(
     if !setting_on(db, SETTING_KEY) || !setting_on(db, SCRIPTS_SETTING_KEY) {
         return Err("Running skill scripts is switched off in Loach's settings.".into());
     }
+    crate::cutoff::refuse_program()?;
     let (catalog, _) = scoped_catalog(roots, db, session_id, scope);
     let skill = find_skill(&catalog, args, "skill")?;
     script::plan(&skill.dir, args, workspace_root)

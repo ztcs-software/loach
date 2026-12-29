@@ -2342,6 +2342,41 @@ Locking closes any open confirmation dialog and drops pending toasts (their
 would (§2.8). Unlocking doesn't re-run startup: the open chat and its
 draft are where you left them.
 
+### 13.5 Internet cutoff
+
+**Settings → Security → Internet cutoff**, off by default, keeps Loach off
+the internet. It needs no app lock, holds through a restart, and covers every
+profile; restoring a backup leaves it as it is, and a factory reset switches
+it off. While it's on:
+
+- **Refused** — cloud providers, Ollama's cloud models (which your own
+  Ollama runs on ollama.com), web search, links in messages and in the
+  Library, MCP servers outside your network, installing the built-in engine,
+  model downloads (Ollama's too), and checking for or installing updates.
+  A server's name isn't even looked up. The error says that Internet cutoff
+  is on.
+- **Not run** — scripts (§9.5, §9.6) and stdio MCP servers. They are programs
+  that can go online by themselves, and Loach has no way to keep them
+  offline. Models aren't offered these tools, or web search.
+- **Hidden** — voice dictation (§2.2), whose audio can leave the computer.
+  On macOS and Linux an HTML preview's scripts stay off too (§11).
+- **Still working** — the built-in engine, and Ollama, other model servers
+  and HTTP MCP servers on this computer or your local network. Those are
+  reached by a private address (`192.168.…`, `10.…`), or by a name without a
+  dot (`nas`) or ending in `.local`, `.lan`, `.home`, `.home.arpa` or
+  `.internal`, if it leads to such an address. Any other name is refused,
+  even if it's a machine of yours: use its address. So is a VPN's `100.64.…`
+  address, as Tailscale's are.
+
+Switching it on stops every reply under way, one from a local model included,
+as it may be in the middle of a script or a search. MCP servers are closed,
+an engine install is cancelled and model downloads are paused. An update that
+is already downloading finishes.
+
+It covers what Loach does, not other programs: Ollama itself, a local
+server that passes requests on to a cloud provider, the system's web view, or
+your browser, where links you click still open.
+
 ---
 
 ## 14. Data management
@@ -2660,7 +2695,8 @@ verification happens before the binary is replaced.
   temporary folder for the run (§9.6); layout preferences and references
   to memory turns waiting for
   extraction (§3.3), kept in the web view's local storage; and the
-  app lock's non-secret marker, failed-attempt count and auto-lock settings —
+  app lock's non-secret marker, failed-attempt count and auto-lock settings,
+  with Internet cutoff —
   `app_lock.json`, `app_lock_attempts.json` and `auto_lock.json` next to the
   database, §13). Foreign
   keys are enforced in normal use; restoring a backup checks message roles,
@@ -2690,7 +2726,8 @@ verification happens before the binary is replaced.
   endpoint. A script you allow
   to run (§9.5, §9.6) can do anything you can, network included, and voice
   dictation (§2.2) uses the system's speech recognition, which on some
-  systems is an online service.
+  systems is an online service. **Internet cutoff** (§13.5) blocks all of
+  these.
 - **The built-in engine** (§1.1) downloads only when you ask: the engine
   and its llama.cpp build from GitHub when you press **Install** (or
   **Update the engine**), and models from Hugging Face when you download

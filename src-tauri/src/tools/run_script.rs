@@ -140,6 +140,7 @@ pub fn plan(workspace_root: Option<&Path>, args: &Value) -> Result<script::Plan,
 /// What a call would run, for its approval card, or why it can't run — it
 /// then fails without one.
 pub fn preview(workspace_root: Option<&Path>, args: &Value) -> Result<script::Preview, String> {
+    crate::cutoff::refuse_program()?;
     plan(workspace_root, args).map(|p| p.preview())
 }
 

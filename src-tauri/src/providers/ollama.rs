@@ -70,6 +70,10 @@ pub struct OllamaShowResponse {
     /// frontend uses this to gate features like the "Thinking" toggle.
     #[serde(default)]
     pub capabilities: Option<Vec<String>>,
+    /// Where a cloud model runs (`https://ollama.com:443`), whatever it's
+    /// called here; absent for one on the server's own disk.
+    #[serde(default)]
+    remote_host: Option<String>,
 }
 
 impl OllamaShowResponse {
@@ -93,6 +97,34 @@ pub(crate) fn api_url(base_url: &str, path: &str) -> String {
     format!("{}{path}", crate::ollama_launch::dial_url(base_url).trim_end_matches('/'))
 }
 
+/// Whether `model` names a cloud model (`gpt-oss:120b-cloud`, `glm-4.6:cloud`),
+/// as `isCloudModel` tells in the renderer.
+fn is_cloud_model(model: &str) -> bool {
+    model.rsplit_once(':').is_some_and(|(_, tag)| {
+        let tag = tag.to_ascii_lowercase();
+        tag == "cloud" || tag.ends_with("-cloud")
+    })
+}
+
+/// With Internet cutoff on, refuse a model the Ollama server would run on
+/// ollama.com: by its name, or for one saved under another, by what the
+/// server says of it.
+pub(crate) async fn refuse_cloud_model(http: &Client, base_url: &str, model: &str) -> Result<(), String> {
+    if !crate::cutoff::on() {
+        return Ok(());
+    }
+    let remote = is_cloud_model(model)
+        || show_model(http, base_url, model).await.is_ok_and(|s| s.remote_host.is_some_and(|h| !h.is_empty()));
+    if remote {
+        return Err(cloud_refusal());
+    }
+    Ok(())
+}
+
+fn cloud_refusal() -> String {
+    crate::cutoff::refusal("using this model, which runs on ollama.com")
+}
+
 pub async fn show_model(
     http: &Client,
     base_url: &str,
@@ -101,6 +133,10 @@ pub async fn show_model(
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    // Ollama may ask ollama.com about one.
+    if crate::cutoff::on() && is_cloud_model(name) {
+        return Err(anyhow!(cloud_refusal()));
+    }
     let http = super::http_for(http, base_url);
     let url = api_url(base_url, "/api/show");
     let body = serde_json::json!({ "name": name });
@@ -501,6 +537,7 @@ pub async fn preload_model(
     super::refuse_link_local_host(base_url)
         .await
         .map_err(|e| anyhow!(e))?;
+    refuse_cloud_model(http, base_url, model).await.map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
     let url = api_url(base_url, "/api/chat");
     let mut body = serde_json::json!({
@@ -650,6 +687,11 @@ pub async fn chat_stream(
             registry.finish_own(&req.stream_id, &cancel);
             return Ok(());
         }
+    }
+    if let Err(e) = refuse_cloud_model(&http, &req.base_url, &req.model).await {
+        let _ = app.emit(&channel, StreamEvent::Error { message: e });
+        registry.finish_own(&req.stream_id, &cancel);
+        return Ok(());
     }
 
     let tools_json = tools_json(&req.tools);
@@ -1447,6 +1489,33 @@ mod tests {
         )
         .expect("parses");
         assert_eq!(named.message.unwrap().tool_calls[0].function.as_ref().unwrap().name, "");
+    }
+
+    #[tokio::test]
+    async fn internet_cutoff_refuses_a_cloud_model_under_any_name() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let mut request = [0; 4096];
+                let n = conn.read(&mut request).await.unwrap_or(0);
+                let mine = String::from_utf8_lossy(&request[..n]).contains("my-helper");
+                let body = if mine { r#"{"remote_host":"https://ollama.com:443"}"# } else { "{}" };
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = conn.write_all(format!("{head}{body}").as_bytes()).await;
+            }
+        });
+        let http = Client::new();
+        assert_eq!(refuse_cloud_model(&http, &base_url, "gpt-oss:120b-cloud").await, Ok(()), "off");
+        crate::cutoff::set(true);
+        for model in ["gpt-oss:120b-cloud", "Qwen3-Coder:480B-Cloud", "glm-4.6:cloud", "my-helper"] {
+            let e = refuse_cloud_model(&http, &base_url, model).await.expect_err(model);
+            assert!(crate::cutoff::is_refusal(&e), "{e}");
+        }
+        for model in ["qwen3:8b", "soundcloud:7b", "cloud-helper:latest"] {
+            assert_eq!(refuse_cloud_model(&http, &base_url, model).await, Ok(()), "{model}");
+        }
     }
 
     #[test]

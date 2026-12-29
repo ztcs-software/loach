@@ -791,6 +791,7 @@ impl Engine {
         cancel: &Notify,
         progress: &(dyn Fn(InstallProgress) + Send + Sync),
     ) -> Result<()> {
+        crate::cutoff::refuse().map_err(|e| anyhow!(e))?;
         let m = manifest();
         let asset = &target.engine;
         self.step(InstallStep::Download, progress, "Downloading the engine");
@@ -1090,8 +1091,9 @@ impl Engine {
 
     /// Hold `offline` off for a download (see [`Online`]). Turned off every
     /// time, so an engine that restarted meanwhile (back offline, from its
-    /// config) is turned off again too.
+    /// config) is turned off again too. Never with Internet cutoff on.
     pub async fn go_online(self: &Arc<Self>, client: &Client) -> Result<Online> {
+        crate::cutoff::refuse().map_err(|e| anyhow!(e))?;
         let mut count = self.online.lock().await;
         client.set(json!({ "offline": false })).await?;
         *count += 1;

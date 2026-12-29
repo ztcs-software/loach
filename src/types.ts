@@ -1102,6 +1102,11 @@ export interface Settings {
    *  focus but leaves the document visible, so a focus-based trigger would
    *  relock the app every time the user exported a chat or attached a file. */
   lock_on_hide: boolean;
+  /** Internet cutoff: Loach reaches nothing beyond this computer and the
+   *  local network. Shared by every profile too. The backend enforces it
+   *  (`cutoff.rs`), except for updates, dictation and the HTML
+   *  preview, which hold back here. */
+  internet_cutoff: boolean;
   /** Connection serving the embedding model the Library's retrieval index
    *  uses (a connection id; unset means Ollama). */
   embedding_provider: ProviderId;
@@ -1186,6 +1191,7 @@ export const DEFAULT_SETTINGS: Settings = {
   auto_check_updates: false,
   lock_idle_timeout: "off",
   lock_on_hide: false,
+  internet_cutoff: false,
   embedding_provider: "ollama",
   embedding_model: "",
   image_scaling: "",

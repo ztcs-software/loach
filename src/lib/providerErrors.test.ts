@@ -48,6 +48,12 @@ describe("formatProviderError", () => {
     expect(out).not.toContain("rate limited");
   });
 
+  it("says that Internet cutoff is on, whatever the host is called", () => {
+    const raw =
+      "Internet cutoff is on, so Loach isn't connecting to dns.timeout.example, which is outside your local network. You can turn it off in Settings → Security.";
+    expect(formatProviderError({ provider: "openai", label: "OpenAI", raw })).toBe(`OpenAI — ${raw}`);
+  });
+
   it("keeps the withheld-key hint instead of reading as a wrong key", () => {
     const out = formatProviderError({
       provider: "openai", label: "OpenAI",

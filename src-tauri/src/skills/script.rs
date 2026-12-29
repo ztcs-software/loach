@@ -533,6 +533,9 @@ impl Drop for SavedCode {
 }
 
 pub async fn run(plan: Plan) -> McpCallResult {
+    if let Err(e) = crate::cutoff::refuse_program() {
+        return failed(e);
+    }
     // Code goes in a folder of its own, removed when `saved` drops: when the
     // run ends, however it ends — Stop drops this future, the process first.
     let (script, mut saved) = match &plan.script {

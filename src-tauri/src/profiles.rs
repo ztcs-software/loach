@@ -5,8 +5,8 @@
 //! profiles, so an update lands on it with nothing to migrate; the others
 //! are `profiles/<id>/loach.db`. Each keeps its own API keys too (`secrets`
 //! puts the keyring accounts of the others under their id). Shared by all:
-//! the app lock and when it locks by itself (`SHARED_SETTINGS`), the built-in
-//! engine and its models, the skill folders.
+//! the app lock, when it locks by itself and Internet cutoff
+//! (`SHARED_SETTINGS`), the built-in engine and its models, the skill folders.
 //!
 //! Which profiles exist, their names and the open one are in
 //! `profiles.json` next to `loach.db`. Without a readable one, they are found
@@ -32,10 +32,12 @@ pub const MAX_NAME_CHARS: usize = 40;
 /// and the default last. One app lock guards all profiles, so when it locks
 /// by itself is one choice too: kept in each database, a new profile opened
 /// with auto-lock off, and a restore changed it. They are in
-/// `auto_lock.json` next to `profiles.json` instead.
-const SHARED_SETTINGS: [(&str, &[&str]); 2] = [
+/// `auto_lock.json` next to `profiles.json` instead, and so is Internet
+/// cutoff: it covers the whole app, and switching profile mustn't end it.
+const SHARED_SETTINGS: [(&str, &[&str]); 3] = [
     ("lock_idle_timeout", &["1m", "5m", "15m", "30m", "off"]),
     ("lock_on_hide", &["true", "false"]),
+    (crate::cutoff::SETTING_KEY, &["true", "false"]),
 ];
 
 pub fn is_shared_setting(key: &str) -> bool {
@@ -183,6 +185,11 @@ pub struct Deleted {
     pub ids_missing: bool,
 }
 
+/// Put Internet cutoff on or off, as the shared settings say.
+fn apply_cutoff(shared: &BTreeMap<String, String>) {
+    crate::cutoff::set(shared.get(crate::cutoff::SETTING_KEY).is_some_and(|v| v == "true"));
+}
+
 /// The profiles there are, as `AppState` holds them.
 pub struct Profiles {
     data_dir: PathBuf,
@@ -223,6 +230,7 @@ impl Profiles {
             .ok()
             .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok());
         if let Some(values) = read {
+            apply_cutoff(&values);
             *self.shared.lock() = values;
             return;
         }
@@ -244,8 +252,9 @@ impl Profiles {
             }
         }
         if let Err(e) = self.write(SHARED_FILE, &values) {
-            tracing::warn!("couldn't save the auto-lock settings: {e:#}");
+            tracing::warn!("couldn't save the shared settings: {e:#}");
         }
+        apply_cutoff(&values);
         *self.shared.lock() = values;
     }
 
@@ -263,6 +272,7 @@ impl Profiles {
         let mut next = shared.clone();
         next.insert(key.to_string(), value.to_string());
         self.write(SHARED_FILE, &next)?;
+        apply_cutoff(&next);
         *shared = next;
         Ok(())
     }
@@ -271,6 +281,7 @@ impl Profiles {
     pub fn reset_shared_settings(&self) -> Result<()> {
         let mut shared = self.shared.lock();
         shared.clear();
+        apply_cutoff(&shared);
         self.write(SHARED_FILE, &*shared)
     }
 
@@ -663,5 +674,25 @@ mod tests {
         let again = Profiles::load(dir.path());
         again.load_shared_settings();
         assert_eq!(values(&again), (None, None));
+    }
+
+    #[test]
+    fn internet_cutoff_holds_through_a_restart() {
+        let dir = TempDir::new().unwrap();
+        let profiles = Profiles::load(dir.path());
+        profiles.load_shared_settings();
+        assert!(!crate::cutoff::on());
+        profiles.set_shared_setting("internet_cutoff", "true").unwrap();
+        assert!(crate::cutoff::on());
+
+        crate::cutoff::set(false);
+        let again = Profiles::load(dir.path());
+        again.load_shared_settings();
+        assert!(crate::cutoff::on(), "read at startup");
+        again.set_shared_setting("internet_cutoff", "false").unwrap();
+        assert!(!crate::cutoff::on());
+        again.set_shared_setting("internet_cutoff", "true").unwrap();
+        again.reset_shared_settings().unwrap();
+        assert!(!crate::cutoff::on(), "off again after a factory reset");
     }
 }

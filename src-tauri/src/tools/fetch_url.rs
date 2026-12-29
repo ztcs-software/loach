@@ -261,6 +261,8 @@ pub async fn fetch_capped(raw_url: &str, max_text_chars: usize) -> Result<Fetche
 /// hostname's DNS record flipped from public to private between our check
 /// and reqwest's pre-connect resolution.
 pub(crate) async fn resolve_safe_addrs(url: &Url) -> Result<Vec<SocketAddr>, String> {
+    // Only public addresses pass below, so none do with Internet cutoff on.
+    crate::cutoff::refuse()?;
     let host = url
         .host_str()
         .ok_or_else(|| "URL has no host".to_string())?;
@@ -325,10 +327,13 @@ pub(crate) async fn resolve_safe_addrs(url: &Url) -> Result<Vec<SocketAddr>, Str
 /// self-hosted server on `192.168.x.x` or `127.0.0.1` is a legitimate
 /// destination, while 169.254.169.254 never is. Pinning the returned addresses
 /// still closes the DNS-rebinding window.
+///
+/// With Internet cutoff on, a host outside the local network is refused too.
 pub(crate) async fn resolve_lan_addrs(url: &Url) -> Result<Vec<SocketAddr>, HostScreenError> {
     let host = url
         .host_str()
         .ok_or_else(|| HostScreenError::Invalid("URL has no host".to_string()))?;
+    crate::cutoff::screen_url(url).map_err(HostScreenError::Unresolvable)?;
     let port = url.port_or_known_default().unwrap_or(80);
 
     // `host_str` keeps the brackets on an IPv6 literal (`[2606:4700::1111]`),
@@ -370,6 +375,7 @@ pub(crate) async fn resolve_lan_addrs(url: &Url) -> Result<Vec<SocketAddr>, Host
                 "Refusing to connect to `{host}` — resolves to link-local address {ip} (cloud-metadata range)"
             )));
         }
+        crate::cutoff::screen_ip(host, ip).map_err(HostScreenError::Unresolvable)?;
     }
     Ok(addrs)
 }
@@ -384,8 +390,9 @@ pub(crate) async fn resolve_lan_addrs(url: &Url) -> Result<Vec<SocketAddr>, Host
 pub(crate) enum HostScreenError {
     /// Positively identified as link-local — refuse it.
     Blocked(String),
-    /// DNS failed or returned nothing, so the host could not be screened
-    /// either way. Says nothing about whether the host is safe.
+    /// DNS failed or returned nothing, or Internet cutoff is on, so the host
+    /// could not be screened either way. Says nothing about whether the host
+    /// is safe.
     Unresolvable(String),
     /// Structurally unusable (no host at all).
     Invalid(String),
@@ -1399,6 +1406,20 @@ mod tests {
             .await
             .expect_err("IPv6 loopback must be refused");
         assert!(err.contains("private/loopback"), "{err}");
+    }
+
+    /// Nothing is looked up, let alone fetched, and a remote MCP server isn't
+    /// taken for a hostile one.
+    #[tokio::test]
+    async fn internet_cutoff_refuses_every_page_and_remote_server() {
+        crate::cutoff::set(true);
+        let e = fetch("https://example.com/").await.expect_err("no page is fetched");
+        assert!(crate::cutoff::is_refusal(&e), "{e}");
+        for url in ["https://mcp.example.com/mcp", "http://8.8.8.8/mcp"] {
+            let e = resolve_lan_addrs(&Url::parse(url).unwrap()).await.expect_err(url);
+            assert!(matches!(&e, HostScreenError::Unresolvable(m) if crate::cutoff::is_refusal(m)), "{e:?}");
+        }
+        assert!(resolve_lan_addrs(&Url::parse("http://192.168.1.10:3000/mcp").unwrap()).await.is_ok());
     }
 
     /// Only the last address was kept, so a site whose last one was IPv6

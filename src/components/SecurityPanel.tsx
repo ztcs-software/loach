@@ -8,12 +8,14 @@ import {
   ShieldCheck,
   Timer,
   Trash2,
+  WifiOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { SettingsCard, SettingsRow, SwitchRow } from "@/components/settings/shared";
+import { useModelsStore } from "@/stores/modelsStore";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { SHORTCUTS, formatShortcut } from "@/lib/shortcuts";
@@ -104,7 +106,30 @@ export function SecurityPanel() {
       ) : (
         <UnconfiguredCard onSetup={() => setMode("setup")} />
       )}
+      <InternetCutoffCard />
     </div>
+  );
+}
+
+function InternetCutoffCard() {
+  const checked = useSettingsStore((s) => s.internet_cutoff);
+  const update = useSettingsStore((s) => s.update);
+
+  return (
+    <SettingsCard>
+      <SwitchRow
+        id="setting-internet-cutoff"
+        icon={WifiOff}
+        title="Internet cutoff"
+        description="Blocks everything that goes online, in every profile: cloud models, web search, links, downloads, updates and dictation. Scripts and local MCP servers are blocked too, as they could go online themselves. Models on this computer or your own network keep working."
+        details="Switching it on stops replies under way and pauses model downloads. A server on your network is reached by its address, or by a name like nas or nas.local. Links you click still open in your browser."
+        checked={checked}
+        onCheckedChange={(next) =>
+          // Cloud models leave the model pickers, or come back.
+          void update("internet_cutoff", next).then(() => useModelsStore.getState().refresh())
+        }
+      />
+    </SettingsCard>
   );
 }
 

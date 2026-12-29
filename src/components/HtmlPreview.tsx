@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { noteActivity } from "@/lib/autoLock";
 import { sandboxPreviewUrl } from "@/lib/tauri";
 import { useSecurityStore } from "@/stores/securityStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 
 /** One of the host page's reports (`preview.html`): exactly `{ type }`. */
 function isFrameMessage(data: unknown, type: string): boolean {
@@ -30,22 +31,30 @@ function justUsed(frame: HTMLIFrameElement | null): boolean {
 const PREVIEW_SHARES_APP_THREAD =
   typeof navigator !== "undefined" && !/Windows/i.test(navigator.userAgent);
 
+/** Internet cutoff keeps a page's scripts off in WebKit, where one can still
+ *  reach a server with a `<link rel="preconnect">` (`sandbox.rs`). */
+function useScriptsCutOff(): boolean {
+  return useSettingsStore((s) => s.internet_cutoff) && PREVIEW_SHARES_APP_THREAD;
+}
+
 /** What an `HtmlPreview` runs in, and the button that lets its page's
  *  scripts run or stops them. */
-export function PreviewScripts({ running, onToggle, disabled }: { running: boolean; onToggle: () => void; disabled?: boolean }) {
+export function PreviewScripts({ running: wanted, onToggle, disabled }: { running: boolean; onToggle: () => void; disabled?: boolean }) {
+  const cutOff = useScriptsCutOff();
+  const running = wanted && !cutOff;
   return (
     <>
       <span
         className="truncate text-xs text-foreground/45"
         title="Previews run sandboxed and offline: scripts, stylesheets, images and fonts from the web don't load, and the page can't reach Loach or your files."
       >
-        {running ? "Offline sandbox" : "Offline sandbox · scripts off"}
+        {running ? "Offline sandbox" : cutOff ? "Scripts stay off with Internet cutoff on" : "Offline sandbox · scripts off"}
       </span>
       <Button
         variant="ghost"
         size="sm"
         onClick={onToggle}
-        disabled={disabled}
+        disabled={disabled || cutOff}
         className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs text-foreground/65 hover:bg-foreground/10 hover:text-foreground"
         title={
           running
@@ -83,7 +92,8 @@ const MAX_LOADS_PER_SECOND = 5;
  * own script, so the page renders as markup and styles alone. Such a page can
  * still send the frame to the scripts-on host page, which gets no HTML.
  */
-export function HtmlPreview({ html, scripts }: { html: string; scripts: boolean }) {
+export function HtmlPreview({ html, scripts: wanted }: { html: string; scripts: boolean }) {
+  const scripts = !useScriptsCutOff() && wanted;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const src = sandboxPreviewUrl(scripts);
   /** The page flooded the app with messages and was taken away: answering

@@ -820,6 +820,7 @@ pub async fn variants(engine: &Arc<Engine>, repo: &str) -> Result<Variants, Stri
     if !hf_checkpoint_ok(repo, false) {
         return Err("Enter a Hugging Face repo as owner/name, e.g. unsloth/Qwen3-8B-GGUF.".into());
     }
+    crate::cutoff::refuse()?;
     let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
     let online = engine.go_online(&client).await.map_err(|e| describe(&e))?;
     let found = client.pull_variants(repo).await;

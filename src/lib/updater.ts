@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { engineStop, isTauri, updaterSupported } from "@/lib/tauri";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { saveWriter } from "@/stores/writerStore";
 
 export interface UpdateInfo {
@@ -36,12 +37,20 @@ export async function isUpdaterSupported(): Promise<boolean> {
   }
 }
 
+/** The updater plugin has its own way online, past the backend's check. */
+function refuseCutOff(): void {
+  if (useSettingsStore.getState().internet_cutoff) {
+    throw new Error("Internet cutoff is on, so Loach isn't going online. You can turn it off in Settings → Security.");
+  }
+}
+
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   if (!isTauri) return null;
   // Mid-install a fresh check would replace the staged update being
   // downloaded; what's installing is the answer.
   const running = useUpdateInstall.getState().install;
   if (running) return running.info;
+  refuseCutOff();
   const [{ check }, { getVersion }] = await Promise.all([
     import("@tauri-apps/plugin-updater"),
     import("@tauri-apps/api/app"),
@@ -92,6 +101,7 @@ export async function installPendingUpdate(info: UpdateInfo): Promise<void> {
   if (isUpdateInstalling()) {
     throw new Error("An update is already being installed.");
   }
+  refuseCutOff();
   let downloaded = 0;
   let total: number | undefined;
   const onProgress = (progress: DownloadProgress) =>

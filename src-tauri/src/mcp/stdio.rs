@@ -607,6 +607,7 @@ impl StdioSession {
     /// that starts and then dies surfaces on the first request instead,
     /// with its stderr attached.
     pub async fn spawn(server: &McpServer) -> Result<Self> {
+        crate::cutoff::refuse_program().map_err(|e| anyhow!(e))?;
         let command = server
             .command
             .as_deref()

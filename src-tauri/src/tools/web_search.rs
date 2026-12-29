@@ -222,6 +222,9 @@ struct Hit {
 /// Run a `web_search` call from `chat` (the session id, or the stream's id
 /// outside a saved chat).
 pub async fn search(app: &AppHandle, db: &Database, chat: &str, args: &Value) -> McpCallResult {
+    if let Err(e) = crate::cutoff::refuse() {
+        return err(e);
+    }
     if !enabled(db) {
         return err("Web search is switched off in Loach's settings.");
     }
@@ -495,6 +498,9 @@ fn report(query: &str, hits: &[Hit]) -> String {
 /// Run a `fetch_page` call from `chat`. Approval, where it was needed, was
 /// asked for before this ([`fetch_needs_approval`]).
 pub async fn fetch(db: &Database, chat: &str, args: &Value) -> McpCallResult {
+    if let Err(e) = crate::cutoff::refuse() {
+        return err(e);
+    }
     if !enabled(db) {
         return err("Web search is switched off in Loach's settings.");
     }

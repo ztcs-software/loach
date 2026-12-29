@@ -36,6 +36,17 @@ impl StreamRegistry {
         ids.len()
     }
 
+    /// Stop everything under way, for Internet cutoff. A download that can be
+    /// paused is, which keeps what it fetched.
+    pub fn stop_all(&self) {
+        let ids: Vec<String> = self.inner.iter().map(|e| e.key().clone()).collect();
+        for id in &ids {
+            if !ids.contains(&pause_id(id)) {
+                self.cancel(id);
+            }
+        }
+    }
+
     /// Insert a Notify for `id` and return a handle. If `id` is already
     /// registered (which would mean a stream-id collision — astronomically
     /// unlikely with UUIDs but possible if the frontend ever recycles a
@@ -79,6 +90,11 @@ impl StreamRegistry {
             self.chats.remove(id);
         }
     }
+}
+
+/// The registry id a download's pause goes through, beside its own.
+pub fn pause_id(stream_id: &str) -> String {
+    format!("{stream_id}#pause")
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -584,6 +600,24 @@ mod tests {
         assert!(timeout(Duration::from_millis(50), chat.notified()).await.is_ok());
         assert!(timeout(Duration::from_millis(50), pull.notified()).await.is_err());
         assert_eq!(reg.cancel_chats(), 0, "a cancelled stream is forgotten");
+    }
+
+    /// Internet cutoff stops the rest too, but pauses a download that can be:
+    /// cancelled, it lost what it had fetched.
+    #[tokio::test]
+    async fn stop_all_pauses_a_download_and_cancels_the_rest() {
+        use std::time::Duration;
+        use tokio::time::timeout;
+        let reg = StreamRegistry::new();
+        let chat = reg.register_chat("chat-stream".into());
+        let install = reg.register("engine-install".into());
+        let pull = reg.register("model-pull".into());
+        let pause = reg.register(pause_id("model-pull"));
+        reg.stop_all();
+        for stopped in [chat, install, pause] {
+            assert!(timeout(Duration::from_millis(50), stopped.notified()).await.is_ok());
+        }
+        assert!(timeout(Duration::from_millis(50), pull.notified()).await.is_err());
     }
 
     /// A registered approval receives exactly the decision delivered to

@@ -18,6 +18,7 @@ use crate::providers::registry::{self, ProviderKind};
 use crate::providers::{self, ChatRequest, ModelInfo};
 use crate::secrets;
 use crate::security::{self, LockMethod, LockStatus};
+use crate::stream::pause_id;
 use crate::tools::fetch_url::{self as fetch_url_tool, FetchedPage};
 use crate::tools::fs::unreviewable_char;
 use crate::AppState;
@@ -640,8 +641,10 @@ fn local_tool_defs(
     // Not in the registry: a run is a process, asked about every time
     // (`tools::run_script`). Never in a private request, which promises
     // nothing leaves this machine: a process can reach the network, and only
-    // the renderer's `no_tools` kept it out.
-    if !private && crate::tools::run_script::enabled(db) {
+    // the renderer's `no_tools` kept it out. Nor with Internet cutoff on, for
+    // the same reason, and web search below likewise.
+    let online = !private && !crate::cutoff::on();
+    if online && crate::tools::run_script::enabled(db) {
         defs.push(crate::tools::run_script::tool_def(has_workspace));
     }
     // Both search on the chat's behalf, so only in a saved chat: its
@@ -656,7 +659,7 @@ fn local_tool_defs(
     }
     // A search sends the query to a search provider: never in a private
     // request, whose promise is that nothing leaves this machine.
-    if !private && crate::tools::web_search::enabled(db) {
+    if online && crate::tools::web_search::enabled(db) {
         defs.extend(crate::tools::web_search::tool_defs());
     }
     defs
@@ -1360,6 +1363,7 @@ const WRITABLE_SETTING_KEYS: &[&str] = &[
     "auto_check_updates",
     "lock_idle_timeout",
     "lock_on_hide",
+    "internet_cutoff",
     "recent_commands",
     "home_pills",
     "embedding_provider",
@@ -1405,7 +1409,11 @@ pub async fn set_setting(
         ));
     }
     if profiles::is_shared_setting(&key) {
-        return state.profiles.set_shared_setting(&key, &value).map_err(err);
+        state.profiles.set_shared_setting(&key, &value).map_err(err)?;
+        if key == crate::cutoff::SETTING_KEY {
+            cutoff_changed(&state).await;
+        }
+        return Ok(());
     }
     state.db.set_setting(&key, &value).map_err(err)?;
     // Switching the workspace tools off ends every "allow … for this chat"
@@ -1418,6 +1426,20 @@ pub async fn set_setting(
         state.indexer.wake();
     }
     Ok(())
+}
+
+/// Internet cutoff was switched on or off. On, what's under way stops with
+/// it, whether or not it's online: a reply from a local model may be in the
+/// middle of a script or a search.
+async fn cutoff_changed(state: &AppState) {
+    if crate::cutoff::on() {
+        state.streams.stop_all();
+        mcp::drop_all_sessions();
+    }
+    // Which MCP servers can be reached.
+    mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;
+    // An embedding model online is out of reach, or back.
+    state.indexer.wake();
 }
 
 // ---------- provider connections ----------
@@ -2282,11 +2304,6 @@ pub struct ModelPullArgs {
     pub stream_id: String,
 }
 
-/// The registry id a pull's pause goes through, beside its own.
-fn pause_id(stream_id: &str) -> String {
-    format!("{stream_id}#pause")
-}
-
 /// Download a model. Progress on `admin://{stream_id}`, ending in `done`,
 /// `paused`, `cancelled` or `error`. A paused download resumes when the same
 /// model is pulled again: the built-in engine and Ollama both keep what they
@@ -2294,6 +2311,8 @@ fn pause_id(stream_id: &str) -> String {
 #[tauri::command]
 pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelPullArgs) -> Result<StreamHandle, String> {
     let stream_id = require_stream_id(args.stream_id)?;
+    // Here for Ollama's sake: it's on this computer, its downloads aren't.
+    crate::cutoff::refuse()?;
     let endpoint = local_endpoint(&state, &args.provider)?;
     if args.hf.is_some() && endpoint.kind != ProviderKind::Builtin {
         return Err("Only the built-in engine downloads from Hugging Face.".into());
@@ -4007,6 +4026,9 @@ pub async fn chat_stream(
                 r = agg_fut => r,
             }
         };
+        // Not those Internet cutoff keeps out: the user chose that, and every
+        // reply said so. `/tools` still does.
+        let errors: Vec<_> = errors.into_iter().filter(|e| !crate::cutoff::is_refusal(&e.error)).collect();
         if !errors.is_empty() {
             // Full text goes to the operator-facing log (with whatever
             // identifying / debug detail the underlying error carried).
@@ -6091,7 +6113,7 @@ pub async fn factory_reset(
             }
         }
         if let Err(e) = profiles.reset_shared_settings() {
-            left.push(format!("The auto-lock settings: {e:#}"));
+            left.push(format!("The auto-lock settings and Internet cutoff: {e:#}"));
         }
         for what in &left {
             tracing::warn!("factory_reset left behind: {what}");

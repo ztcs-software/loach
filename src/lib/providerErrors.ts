@@ -62,6 +62,12 @@ const CONTEXT_FULL: Mapping = {
 };
 
 const MAPPINGS: Mapping[] = [
+  // The backend's refusal while Internet cutoff is on (`cutoff.rs`). First:
+  // it names the host, which may hold any of the words below.
+  {
+    match: ["internet cutoff is on"],
+    build: (raw) => raw,
+  },
   // The built-in engine's errors are worded by the backend already, with a
   // hint per Lemonade error code (`providers/builtin.rs::describe_error`):
   // passed through, or `model_not_found` would read as a URL to check.

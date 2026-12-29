@@ -1002,7 +1002,9 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
         : undefined,
     [],
   );
-  const speechSupported = !!SR;
+  // The audio can leave this computer, so not with Internet cutoff on.
+  const cutoff = useSettingsStore((s) => s.internet_cutoff);
+  const speechSupported = !!SR && !cutoff;
 
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const [listening, setListening] = useState(false);
@@ -1032,8 +1034,8 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
   // audio can leave this computer.
   const privateChatOpen = usePrivateChatStore((s) => s.open);
   useEffect(() => {
-    if (privateChatOpen) recognitionRef.current?.abort();
-  }, [privateChatOpen]);
+    if (privateChatOpen || cutoff) recognitionRef.current?.abort();
+  }, [privateChatOpen, cutoff]);
 
   const startDictation = () => {
     if (!SR || listening) return;
@@ -1702,7 +1704,8 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
             <div className="flex-1" />
 
             {/* Voice dictation — hidden entirely when the platform doesn't
-                expose the Web Speech API (most Linux WebKit builds). Sits
+                expose the Web Speech API (most Linux WebKit builds), or with
+                Internet cutoff on. Sits
                 immediately to the left of the primary send button so the
                 two related actions (speak / send) are co-located on the
                 right edge of the composer, mirroring the placement used by

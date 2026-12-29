@@ -75,6 +75,17 @@ async fn pin_client_for(server: &McpServer) -> Result<(reqwest::Client, Url)> {
     Ok((http, url))
 }
 
+/// Refuse `server` while Internet cutoff keeps Loach from it. Opening a
+/// session checks too, address by address; this is for one already open.
+fn refuse_cut_off(server: &McpServer) -> Result<()> {
+    let ok = if server.is_stdio() {
+        crate::cutoff::refuse_program()
+    } else {
+        Url::parse(server.url.trim()).map_or(Ok(()), |url| crate::cutoff::screen_url(&url))
+    };
+    ok.map_err(|e| anyhow!(e))
+}
+
 /// Collect every tool exposed by every *enabled* MCP server. One server
 /// failing (network down, auth expired, schema decode error, …) is logged
 /// but does not abort the aggregation — the model still gets the working
@@ -351,6 +362,7 @@ const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
 const MAX_TOOL_SCHEMA_BYTES: usize = 16 * 1024;
 
 async fn collect_one(server: &McpServer, slug: &str) -> Result<Vec<McpToolDef>> {
+    refuse_cut_off(server)?;
     // Reuse the pooled session, whichever the transport. Spawning a stdio
     // process just to list tools and another for the first call would pay
     // the cold start twice — an `npx`-backed server takes seconds each time —
@@ -524,6 +536,7 @@ pub async fn dispatch_tool_call(
     if !server.enabled {
         bail!("MCP server `{}` is disabled", server.name);
     }
+    refuse_cut_off(&server)?;
     // Reuse an already-initialized session for this server when we have one.
     // Building a fresh one per call meant every `tools/call` paid a DNS
     // resolve, a new TLS handshake, and the two-POST `initialize` dance

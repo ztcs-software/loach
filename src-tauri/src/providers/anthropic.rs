@@ -148,6 +148,7 @@ fn hold_long_waits(headers: &mut ahttp::HeaderMap) {
 
 /// A client for the connection: the stored key, or this computer's sign-in.
 pub(crate) async fn client(http: &reqwest::Client, options: Options, key: Option<&str>) -> Result<Client, String> {
+    crate::cutoff::refuse()?;
     if options.machine_auth {
         let http = http.clone();
         // `from_env` reads `ant`'s profiles from disk, with blocking I/O.

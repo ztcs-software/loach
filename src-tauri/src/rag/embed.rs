@@ -195,6 +195,9 @@ async fn embed(
             .into());
     }
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
+    if cfg.kind == ProviderKind::Ollama {
+        crate::providers::ollama::refuse_cloud_model(http, &cfg.base_url, &cfg.model).await?;
+    }
     let http = crate::providers::http_for(http, &cfg.base_url);
     let vectors = if cfg.kind == ProviderKind::OpenAi {
         let mut req = http
