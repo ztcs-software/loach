@@ -1159,10 +1159,11 @@ whether it can think, see images or hear audio.
 
 **Add model** opens a dialog with the same switch, on the tab the page is on:
 
-- **Built-in** — the recommended models for the built-in engine (§1.1), each
-  with its download size and a link to its Hugging Face page. One the engine
-  can't run yet says so and has no **Download**. While the built-in engine
-  isn't installed, this tab points to its setup. Two more ways to add one:
+- **Built-in** — the recommended models for the built-in engine (§1.1),
+  grouped by family, each with its download size and a link to its Hugging
+  Face page. One the engine can't run yet says so and has no **Download**.
+  While the built-in engine isn't installed, this tab points to its setup. Two
+  more ways to add one:
   - **Import from Hugging Face** — paste a GGUF repository or its link, pick
     one of its quantizations by size, and the built-in engine downloads it as
     `<repo>-<quantization>`, with the owner in front when you have another

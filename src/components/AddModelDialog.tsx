@@ -179,7 +179,7 @@ function DownloadAction({
   );
 }
 
-/** The models a tab recommends, a row each with a link to its page. */
+/** The models a tab recommends, by family, a row each with a link to its page. */
 function Recommended({
   families,
   installed,
@@ -195,47 +195,51 @@ function Recommended({
   onDownload: (model: CatalogModel) => void;
 }) {
   return (
-    <ul className={LIST}>
-      {families.flatMap(({ family, models }) =>
-        models.map((m) => {
-          const name = `${family} ${m.label}`;
-          const size = formatBytes(m.sizeGb * 1e9);
-          return (
-            <li key={m.tag} className="flex min-h-12 items-center gap-3 px-4 py-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium text-foreground/90" title={m.tag}>
-                    {family} <span className="text-foreground/60">{m.label}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void openExternal(m.url)}
-                    aria-label={`${name} on ${site}`}
-                    title={`Open its page on ${site}`}
-                    className="-m-1 shrink-0 rounded-md p-1 text-foreground/40 transition-colors hover:bg-foreground/10 hover:text-foreground"
-                  >
-                    <ExternalLinkIcon className="h-3.5 w-3.5" />
-                  </button>
-                  {m.note && <MetaChip>{m.note}</MetaChip>}
-                </div>
-                {m.unavailable && <p className="mt-0.5 text-xs text-foreground/50">{m.unavailable}</p>}
-              </div>
-              <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">{size}</span>
-              <div className="flex w-32 shrink-0 justify-end">
-                {!m.unavailable && (
-                  <DownloadAction
-                    installed={installed.has(m.tag)}
-                    run={busy.get(m.tag)}
-                    title={`Download ${m.tag} (${size})`}
-                    onDownload={() => onDownload(m)}
-                  />
-                )}
-              </div>
-            </li>
-          );
-        }),
-      )}
-    </ul>
+    <div className="space-y-5">
+      {families.map(({ family, models }) => (
+        <section key={family} aria-label={family}>
+          <h4 className="mb-2 text-sm font-medium text-foreground/90">{family}</h4>
+          <ul className={LIST}>
+            {models.map((m) => {
+              const size = formatBytes(m.sizeGb * 1e9);
+              return (
+                <li key={m.tag} className="flex min-h-12 items-center gap-3 px-4 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm text-foreground/80" title={m.tag}>
+                        {m.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void openExternal(m.url)}
+                        aria-label={`${family} ${m.label} on ${site}`}
+                        title={`Open its page on ${site}`}
+                        className="-m-1 shrink-0 rounded-md p-1 text-foreground/40 transition-colors hover:bg-foreground/10 hover:text-foreground"
+                      >
+                        <ExternalLinkIcon className="h-3.5 w-3.5" />
+                      </button>
+                      {m.note && <MetaChip>{m.note}</MetaChip>}
+                    </div>
+                    {m.unavailable && <p className="mt-0.5 text-xs text-foreground/50">{m.unavailable}</p>}
+                  </div>
+                  <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">{size}</span>
+                  <div className="flex w-32 shrink-0 justify-end">
+                    {!m.unavailable && (
+                      <DownloadAction
+                        installed={installed.has(m.tag)}
+                        run={busy.get(m.tag)}
+                        title={`Download ${m.tag} (${size})`}
+                        onDownload={() => onDownload(m)}
+                      />
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 
