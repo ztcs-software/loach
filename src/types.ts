@@ -676,6 +676,9 @@ export interface ModelInfo {
   /** What the model can do (`thinking`, `tools`, `vision`, `embedding`),
    *  when the listing says — the built-in engine's does. */
   capabilities?: string[];
+  /** How its weights are stored (`Q4_K_M`), as Ollama lists it. The built-in
+   *  engine's is part of its `checkpoint`. */
+  quantization?: string;
   /** The longest context it takes, in tokens, when the listing says. */
   context_max?: number;
   /** Where the built-in engine got it: `owner/repo:VARIANT`. */
@@ -1283,6 +1286,17 @@ export interface HfVariants {
   suggested_labels: string[];
   mmproj_files: string[];
   variants: HfVariant[];
+}
+
+/** A model of Lemonade's catalog the built-in engine can download by its
+ *  name. Mirrors `src-tauri/src/providers/builtin.rs::CatalogModel`. */
+export interface LemonadeModel {
+  id: string;
+  /** `owner/repo:variant`. */
+  checkpoint: string;
+  size: number | null;
+  /** `huggingface` or `modelscope`. */
+  source: string | null;
 }
 
 /** A Hugging Face model for `modelPull` to register and download. Mirrors

@@ -159,11 +159,11 @@ export function sourceOf(kind: ProviderKind): ModelSource {
   return kind === "builtin" || kind === "ollama" ? kind : "api";
 }
 
-/** Where a model of connection `id` comes from: "Built-in", "Ollama", or an
- *  API by its connection's name, "API (OpenAI)". */
+/** Where a model of connection `id` comes from: "Built-in", "Ollama", or
+ *  any other by its connection's name, "Cloud & API (OpenAI)". */
 export function sourceLabel(id: ProviderId, connections?: ProviderConnection[]): string {
   const source = sourceOf(kindOf(id, connections));
-  return source === "builtin" ? "Built-in" : source === "ollama" ? "Ollama" : `API (${labelOf(id, connections)})`;
+  return source === "builtin" ? "Built-in" : source === "ollama" ? "Ollama" : `Cloud & API (${labelOf(id, connections)})`;
 }
 
 /** The model a chat on connection `id` starts on when nothing else names

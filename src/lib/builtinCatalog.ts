@@ -1,4 +1,4 @@
-// The built-in engine's recommended models, 4-bit builds under 100 GB, by
+// The built-in engine's recommended models, 4-bit builds up to 74B, by
 // family. Most are Lemonade's own catalog names: a download is
 // `modelPull(tag, "builtin")`, and Lemonade supplies the checkpoint, the
 // vision projector, the labels (Thinking, vision, tools) and the context
@@ -9,12 +9,12 @@
 // engine's `server_models.json` (tests/fixtures), named after the version
 // `src-tauri/engine-manifest.json` pins, so re-pinning Lemonade fails the
 // test until the snapshot is refreshed and any renamed or dropped entry here
-// is fixed. Anything not listed comes in through "Import from Hugging Face"
-// or "Import GGUF".
+// is fixed. Anything not listed comes in through "Import from…" (the rest of
+// Lemonade's catalog, a Hugging Face repo or a GGUF file).
 //
 // Ollama's list is `ollamaCatalog.ts`.
 
-import type { HfSource, HfVariants } from "@/types";
+import type { HfSource, HfVariants, LemonadeModel } from "@/types";
 
 /** A recommended model, of the built-in engine's or of Ollama's. */
 export interface CatalogModel {
@@ -27,12 +27,10 @@ export interface CatalogModel {
   sizeGb: number;
   /** Its page on Hugging Face, or in Ollama's library. */
   url: string;
+  /** Its quantization, e.g. "Q4_K_M". */
+  quant: string;
   /** What to register it from, when Lemonade's catalog doesn't have it. */
   hf?: HfSource;
-  /** Something to know before picking it. */
-  note?: string;
-  /** Why it can't be downloaded here. */
-  unavailable?: string;
 }
 
 export interface CatalogFamily {
@@ -43,20 +41,20 @@ export interface CatalogFamily {
 const page = (repo: string) => `https://huggingface.co/${repo}`;
 
 /** One in Lemonade's catalog, with the size it states. */
-function own(tag: string, label: string, sizeGb: number, repo: string): CatalogModel {
-  return { tag, label, sizeGb, url: page(repo) };
+function own(tag: string, label: string, sizeGb: number, repo: string, quant = "UD-Q4_K_XL"): CatalogModel {
+  return { tag, label, sizeGb, url: page(repo), quant };
 }
 
 /** One it doesn't have: `repo`'s 4-bit build, with its vision projector. */
-function fromHf(repo: string, label: string, sizeGb: number, mmproj: string | null, note?: string): CatalogModel {
-  const variant = "UD-Q4_K_XL";
+function fromHf(repo: string, label: string, sizeGb: number, mmproj: string): CatalogModel {
+  const quant = "UD-Q4_K_XL";
   return {
-    tag: hfModelName(repo.split("/")[1], variant),
+    tag: hfModelName(repo.split("/")[1], quant),
     label,
     sizeGb,
     url: page(repo),
-    hf: { checkpoint: `${repo}:${variant}`, mmproj },
-    note,
+    quant,
+    hf: { checkpoint: `${repo}:${quant}`, mmproj },
   };
 }
 
@@ -89,42 +87,23 @@ export const BUILTIN_CATALOG: CatalogFamily[] = [
       own("Qwen3.5-9B-GGUF", "9B", 6.88, "unsloth/Qwen3.5-9B-GGUF"),
       own("Qwen3.5-27B-GGUF", "27B", 18.5, "unsloth/Qwen3.5-27B-GGUF"),
       own("Qwen3.5-35B-A3B-GGUF", "35B", 23.1, "unsloth/Qwen3.5-35B-A3B-GGUF"),
-      own("Qwen3.5-122B-A10B-GGUF", "122B", 77.9, "unsloth/Qwen3.5-122B-A10B-GGUF"),
     ],
   },
   {
     family: "Gemma 4",
     models: [
-      own("Gemma-4-E2B-it-GGUF", "E2B", 4.09, "unsloth/gemma-4-E2B-it-GGUF"),
-      own("Gemma-4-E4B-it-GGUF", "E4B", 5.97, "unsloth/gemma-4-E4B-it-GGUF"),
-      own("Gemma-4-12B-it-GGUF", "12B", 7.29, "unsloth/gemma-4-12b-it-GGUF"),
-      own("Gemma-4-26B-A4B-it-GGUF", "26B", 18.1, "unsloth/gemma-4-26B-A4B-it-GGUF"),
-      own("Gemma-4-31B-it-GGUF", "31B", 19.5, "unsloth/gemma-4-31B-it-GGUF"),
+      own("Gemma-4-E2B-it-GGUF", "E2B", 4.09, "unsloth/gemma-4-E2B-it-GGUF", "Q4_K_M"),
+      own("Gemma-4-E4B-it-GGUF", "E4B", 5.97, "unsloth/gemma-4-E4B-it-GGUF", "Q4_K_M"),
+      own("Gemma-4-12B-it-GGUF", "12B", 7.29, "unsloth/gemma-4-12b-it-GGUF", "Q4_K_M"),
+      own("Gemma-4-26B-A4B-it-GGUF", "26B", 18.1, "unsloth/gemma-4-26B-A4B-it-GGUF", "UD-Q4_K_M"),
+      own("Gemma-4-31B-it-GGUF", "31B", 19.5, "unsloth/gemma-4-31B-it-GGUF", "Q4_K_M"),
     ],
-  },
-  {
-    family: "Mistral 5 Nano",
-    // Its architecture (`nemochonk`) came to llama.cpp after b12973, the
-    // build the pinned engine runs. Take `unavailable` out once it has it.
-    models: [
-      {
-        ...fromHf("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", "95B", 53.4, null),
-        unavailable: "The built-in engine's llama.cpp can't run this model yet. Ollama can.",
-      },
-    ],
-  },
-  {
-    family: "Muse Glimmer 1.5",
-    // Its projector's type is newer than b12973 too: without the projector it
-    // runs, for text.
-    models: [fromHf("unsloth/Muse-Glimmer-1.5-30B-GGUF", "30B", 15.7, null, "Text only")],
   },
   {
     family: "Ornith 1.5",
     models: [
-      own("Ornith-1.5-9B-GGUF", "9B", 6.7, "ornith-ai/Ornith-1.5-9B-GGUF"),
-      own("Ornith-1.5-35B-A3B-GGUF", "35B", 22.6, "ornith-ai/Ornith-1.5-35B-A3B-GGUF"),
-      fromHf("unsloth/Ornith-1.5-122B-GGUF", "122B", 80.6, "mmproj-BF16.gguf"),
+      own("Ornith-1.5-9B-GGUF", "9B", 6.7, "ornith-ai/Ornith-1.5-9B-GGUF", "Q4_K_M"),
+      own("Ornith-1.5-35B-A3B-GGUF", "35B", 22.6, "ornith-ai/Ornith-1.5-35B-A3B-GGUF", "Q4_K_M"),
     ],
   },
   {
@@ -133,10 +112,16 @@ export const BUILTIN_CATALOG: CatalogFamily[] = [
       fromHf("unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF", "Bolt E4B", 6.05, "mmproj-BF16.gguf"),
       own("NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF", "Lightning 30B", 25.5, "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"),
       fromHf("unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF", "Bolt 74B", 52, "mmproj-BF16.gguf"),
-      fromHf("unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF", "Super 120B", 88.6, "mmproj-BF16.gguf"),
     ],
   },
 ];
+
+/** The quantization a checkpoint names: `owner/repo:variant`, the variant a
+ *  quantization or a file, or the path of an imported file. */
+export function quantOf(checkpoint: string | undefined): string | null {
+  const names = checkpoint?.matchAll(/(?<![a-z0-9])(?:ud-)?(?:i?q\d+(?:_[a-z0-9]+)*|b?f16|f32|(?:mx|nv)fp\d+)(?![a-z0-9])/gi);
+  return [...(names ?? [])].at(-1)?.[0].toUpperCase() ?? null;
+}
 
 /** The name Loach registers a Hugging Face variant under (`user.<name>` in
  *  the engine, listed as `<name>`): the repo's name and the variant, in the
@@ -173,6 +158,22 @@ export function parseHfRepo(input: string): string | null {
   if (url) s = url[1];
   const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)(?:[/?#].*)?$/.exec(s);
   return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/** The models of Lemonade's catalog that what the user typed or pasted finds:
+ *  words of a name, a `lemonade pull` command, or a link to the repo a model
+ *  comes from (its site links there: models have no pages of their own). */
+export function searchLemonade(models: LemonadeModel[], input: string): LemonadeModel[] {
+  const words = input
+    .trim()
+    .replace(/^lemonade\s+(pull|run)\s+/i, "")
+    .replace(/^https?:\/\/[^/]+\/(?:models\/)?([^/?#]+\/[^/?#]+).*$/i, "$1")
+    .toLowerCase()
+    .split(/\s+/);
+  return models.filter((m) => {
+    const text = `${m.id} ${m.checkpoint}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
 }
 
 /** Whether a model was imported from a file on this computer ("Import

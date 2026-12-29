@@ -148,6 +148,12 @@ const EXTRA = [
     ],
   },
   {
+    name: "Lobe Icons (the model makers' logos)",
+    license: "MIT",
+    url: "https://github.com/lobehub/lobe-icons",
+    texts: [MIT("Copyright (c) 2023 LobeHub")],
+  },
+  {
     name: "path-browserify and Node.js's path module (inside vfile)",
     license: "MIT",
     url: "https://github.com/browserify/path-browserify",

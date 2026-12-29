@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { BUILTIN_CATALOG, hfDownloadName, hfModelName, isImportedFile, parseHfRepo } from "./builtinCatalog";
+import type { LemonadeModel } from "@/types";
+import { BUILTIN_CATALOG, hfDownloadName, hfModelName, isImportedFile, parseHfRepo, quantOf, searchLemonade } from "./builtinCatalog";
 import { deleteModelPrompt } from "./deleteModelPrompt";
 import { OLLAMA_CATALOG } from "./ollamaCatalog";
 
@@ -33,6 +34,7 @@ describe("the built-in catalog against the pinned engine's", () => {
     // Sizes as the catalog states them.
     expect(model.sizeGb).toBe(entry.size);
     expect(model.url).toBe(`https://huggingface.co/${repoOf(entry)}`);
+    expect(model.quant).toBe(quantOf(entry.checkpoint ?? entry.checkpoints?.main));
   });
 
   // One the catalog has got since is downloaded by its name there.
@@ -55,6 +57,18 @@ it.each([
   }
 });
 
+it.each([
+  ["unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf", "UD-Q4_K_XL"],
+  ["unsloth/gemma-4-E4B-it-GGUF:Q4_K_M", "Q4_K_M"],
+  ["prism-ml/Bonsai-8B-gguf:Q1_0", "Q1_0"],
+  ["C:\\Models\\Q8_0\\mine-iq2_xxs-00001-of-00002.gguf", "IQ2_XXS"],
+  ["/models/mine-BF16.gguf", "BF16"],
+  ["C:\\Models\\mine.gguf", null],
+  [undefined, null],
+])("reads the quantization of %s", (checkpoint, quant) => {
+  expect(quantOf(checkpoint)).toBe(quant);
+});
+
 it("only takes an imported file off the list", () => {
   expect(isImportedFile("unsloth/Qwen3-8B-GGUF:Q4_K_M")).toBe(false);
   expect(isImportedFile(undefined)).toBe(false);
@@ -62,6 +76,31 @@ it("only takes an imported file off the list", () => {
     expect(deleteModelPrompt("a", file).body, file).toContain(`stays where it is: ${file}`);
   }
   expect(deleteModelPrompt("a", undefined).body).toContain("removes the model files");
+});
+
+describe("searchLemonade", () => {
+  const model = (id: string, checkpoint: string): LemonadeModel => ({ id, checkpoint, size: null, source: null });
+  const all = [
+    model("Qwen3.5-4B-GGUF", "unsloth/Qwen3.5-4B-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf"),
+    model("Gemma-4-12B-it-GGUF", "unsloth/gemma-4-12b-it-GGUF:Q4_K_M"),
+    model("MiniCPM5-1B-GGUF", "OpenBMB/MiniCPM5-1B-GGUF:MiniCPM5-1B-Q4_K_M.gguf"),
+  ];
+  const found = (input: string) => searchLemonade(all, input).map((m) => m.id);
+
+  it("finds by words of the name, all of them with nothing typed", () => {
+    expect(found("  ")).toHaveLength(3);
+    expect(found("gemma 12b")).toEqual(["Gemma-4-12B-it-GGUF"]);
+    expect(found("gemma 4b")).toEqual([]);
+  });
+
+  it("finds by a pull command", () => {
+    expect(found("lemonade pull MiniCPM5-1B-GGUF")).toEqual(["MiniCPM5-1B-GGUF"]);
+  });
+
+  it("finds by a link to the repo it comes from", () => {
+    expect(found("https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/tree/main")).toEqual(["Gemma-4-12B-it-GGUF"]);
+    expect(found("https://modelscope.cn/models/OpenBMB/MiniCPM5-1B-GGUF?tab=files")).toEqual(["MiniCPM5-1B-GGUF"]);
+  });
 });
 
 describe("Hugging Face", () => {

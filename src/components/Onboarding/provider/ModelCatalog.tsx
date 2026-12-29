@@ -5,6 +5,8 @@
 
 import { useRef, useState } from "react";
 import { Check, ChevronDown, CircleDot, Download, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { MadeBy, ModelIcon } from "@/components/ModelIcon";
+import { QuantBadge } from "@/components/QuantBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -121,7 +123,10 @@ export function ModelCatalog({
                     open ? "rotate-0" : "-rotate-90",
                   )}
                 />
-                <span className="text-[13px] font-medium">{fam.family}</span>
+                <ModelIcon name={fam.family} className="h-4 w-4 text-foreground/70" />
+                <span className="text-[13px] font-medium">
+                  {fam.family} <MadeBy name={fam.family} />
+                </span>
                 <span className="text-xs text-foreground/45">
                   {fam.models.length} {fam.models.length === 1 ? "variant" : "variants"}
                 </span>
@@ -216,8 +221,8 @@ function VariantRow({
           <span className="font-medium">{model.label}</span>
           <span className="text-xs text-foreground/45">
             ~{formatBytes(model.sizeGb * 1e9)}
-            {model.note && ` · ${model.note}`}
           </span>
+          <QuantBadge quant={model.quant} />
         </div>
         <button
           type="button"
@@ -228,14 +233,13 @@ function VariantRow({
           <span className="truncate font-mono text-xs">{model.tag}</span>
           <ExternalLink className="h-3 w-3 shrink-0" />
         </button>
-        {model.unavailable && <p className="text-xs text-foreground/50">{model.unavailable}</p>}
         {run && (
           <div className="mt-1.5">
             <ProgressBar run={run} />
           </div>
         )}
       </div>
-      {model.unavailable ? null : done ? (
+      {done ? (
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-2xs text-emerald-800 dark:text-emerald-300">
           <Check className="h-3 w-3" />
           Ready

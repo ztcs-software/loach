@@ -2236,6 +2236,13 @@ pub async fn builtin_variants(state: State<'_, AppState>, repo: String) -> Resul
     providers::builtin::variants(&state.engine, &repo).await
 }
 
+/// The models of Lemonade's catalog the built-in engine can download, for
+/// "Import from Lemonade catalog".
+#[tauri::command]
+pub async fn builtin_catalog(state: State<'_, AppState>) -> Result<Vec<providers::builtin::CatalogModel>, String> {
+    providers::builtin::catalog(&state.engine).await
+}
+
 /// Pick a GGUF file on this computer for the built-in engine to run from
 /// where it is. Returns the name it's listed by; `None` when they cancel.
 #[tauri::command]

@@ -260,6 +260,7 @@ pub async fn list_models(
             family: json.get("line").and_then(Value::as_str).map(str::to_owned),
             size: None,
             capabilities: Some(capabilities),
+            quantization: None,
             context_max: facts.context_max,
             checkpoint: None,
         });

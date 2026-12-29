@@ -107,13 +107,17 @@ pub struct ModelEntry {
     pub max_context_window: Option<u64>,
     #[serde(default)]
     pub downloaded: bool,
-    /// Download size in GB, when known.
+    /// Its size when known: in GiB for one on disk (1.87 for 2,007,979,968
+    /// bytes), in decimal GB as the catalog states it for one that isn't.
     #[serde(default)]
     pub size: Option<f64>,
     #[serde(default)]
     pub recipe: Option<String>,
     #[serde(default)]
     pub checkpoint: Option<String>,
+    /// Where it's downloaded from: `huggingface` or `modelscope`.
+    #[serde(default)]
+    pub source: Option<String>,
     /// Registered by a pull from Hugging Face or an imported file
     /// (`user.<name>`), not one of the catalog's.
     #[serde(default)]
@@ -121,6 +125,12 @@ pub struct ModelEntry {
 }
 
 impl ModelEntry {
+    /// Its size in bytes.
+    pub fn bytes(&self) -> Option<u64> {
+        let unit = if self.downloaded { 1_073_741_824.0 } else { 1e9 };
+        self.size.filter(|s| *s > 0.0).map(|s| (s * unit) as u64)
+    }
+
     /// Loach's capability names for the model's labels, as Ollama's
     /// `/api/show` names them: `thinking`, `tools`, `vision`, `embedding`.
     pub fn capabilities(&self) -> Vec<String> {

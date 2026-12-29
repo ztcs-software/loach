@@ -424,7 +424,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// needs it (`offline`, switched off around one with `/internal/set`), no
 /// system llama.cpp, models in Loach's own folder, and `llama-server`'s
 /// unauthenticated port closed to web pages (`--cors-origins localhost`,
-/// Phase 0). `inhibit_suspend` keeps its default: it holds off suspend only
+/// Phase 0). `disable_model_filtering`, or it neither lists nor downloads a
+/// model over 80% of the computer's memory: Loach doesn't judge which will do.
+/// `inhibit_suspend` keeps its default: it holds off suspend only
 /// while a reply is generating, and only on Linux.
 pub fn config(models_dir: &Path, backend: Option<&str>) -> Value {
     json!({
@@ -436,6 +438,7 @@ pub fn config(models_dir: &Path, backend: Option<&str>) -> Value {
         "offline": true,
         "models_dir": models_dir.to_string_lossy(),
         "max_loaded_models": 1,
+        "disable_model_filtering": true,
         "llamacpp": {
             "prefer_system": false,
             "args": "--cors-origins localhost",
@@ -748,6 +751,7 @@ mod tests {
         assert_eq!(c["telemetry"]["enabled"], false);
         assert_eq!(c["auto_check_model_updates"], false);
         assert_eq!(c["offline"], true);
+        assert_eq!(c["disable_model_filtering"], true);
         assert_eq!(c["llamacpp"]["prefer_system"], false);
         assert_eq!(c["llamacpp"]["args"], "--cors-origins localhost");
         assert_eq!(c["llamacpp"]["backend"], "auto");

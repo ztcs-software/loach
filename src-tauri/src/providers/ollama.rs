@@ -413,6 +413,25 @@ struct TagModel {
 struct TagDetails {
     #[serde(default)]
     family: Option<String>,
+    #[serde(default)]
+    quantization_level: Option<String>,
+}
+
+impl From<TagModel> for ModelInfo {
+    fn from(m: TagModel) -> Self {
+        let (family, quantization) = m.details.map(|d| (d.family, d.quantization_level)).unwrap_or_default();
+        ModelInfo {
+            id: m.name.clone(),
+            label: m.name,
+            provider: "ollama".into(),
+            family,
+            size: m.size,
+            capabilities: None,
+            quantization: quantization.filter(|q| !q.is_empty() && q != "unknown"),
+            context_max: None,
+            checkpoint: None,
+        }
+    }
 }
 
 pub async fn probe(http: &Client, base_url: &str) -> bool {
@@ -438,20 +457,7 @@ pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>
     let url = api_url(base_url, "/api/tags");
     let resp = super::send(base_url, http.get(url).timeout(ADMIN_TIMEOUT)).await?.error_for_status()?;
     let body: TagsResponse = resp.json().await?;
-    Ok(body
-        .models
-        .into_iter()
-        .map(|m| ModelInfo {
-            id: m.name.clone(),
-            label: m.name,
-            provider: "ollama".into(),
-            family: m.details.and_then(|d| d.family),
-            size: m.size,
-            capabilities: None,
-            context_max: None,
-            checkpoint: None,
-        })
-        .collect())
+    Ok(body.models.into_iter().map(ModelInfo::from).collect())
 }
 
 /// Unload a model from VRAM by sending an empty chat with keep_alive=0.
@@ -1495,6 +1501,17 @@ mod tests {
         for model in ["qwen3:8b", "soundcloud:7b", "cloud-helper:latest"] {
             assert_eq!(refuse_cloud_model(&http, &base_url, model).await, Ok(()), "{model}");
         }
+    }
+
+    #[test]
+    fn a_listing_says_a_models_quantization() {
+        let quant = |level: &str| {
+            let tag = json!({ "name": "gemma4:e4b", "details": { "family": "gemma4", "quantization_level": level } });
+            ModelInfo::from(serde_json::from_value::<TagModel>(tag).unwrap()).quantization
+        };
+        assert_eq!(quant("Q4_K_M").as_deref(), Some("Q4_K_M"));
+        // What Ollama says when it can't tell.
+        assert_eq!((quant("unknown"), quant("")), (None, None));
     }
 
     #[test]

@@ -698,6 +698,7 @@ Dependencies: 10d81bf9af10aa58
 - [inter-ui 4.1.1](https://www.npmjs.com/package/inter-ui/v/4.1.1) - OFL-1.1
 - [KaTeX fonts](https://github.com/KaTeX/katex-fonts) - OFL-1.1
 - [Liberation Sans fonts](https://github.com/liberationfonts) - OFL-1.1
+- [Lobe Icons (the model makers' logos)](https://github.com/lobehub/lobe-icons) - MIT
 - [Microsoft WebView2 loader](https://www.nuget.org/packages/Microsoft.Web.WebView2) - BSD-3-Clause
 - [path-browserify and Node.js's path module (inside vfile)](https://github.com/browserify/path-browserify) - MIT
 - [Rolldown](https://github.com/rolldown/rolldown) - MIT
@@ -11168,6 +11169,33 @@ conflicts with the conditions of the GPLv2, you may retroactively and
 prospectively choose to deem waived or otherwise exclude such Section(s) of
 the License, but only in their entirety and only with respect to the Combined
 Software.
+````
+
+For:
+Lobe Icons (the model makers' logos)
+
+````text
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ````
 
 For:

@@ -53,8 +53,9 @@ install, and no separate app to keep running.
   system that can't run it — with **Try again** and **Connect a provider
   instead**.
 - **Models** — onboarding and the Models page (§6) list recommended models,
-  any GGUF model on Hugging Face can be added by its repository, and a GGUF
-  file already on this computer can be imported. Downloads can be paused,
+  any GGUF model on Hugging Face can be added by its repository, any other
+  model of Lemonade's catalog by its name, and a GGUF file already on this
+  computer can be imported. Downloads can be paused,
   resumed and cancelled. A model's big files come over several
   connections at once, up to 32 on a fast line and fewer on a slow one, as
   Hugging Face can hold a single connection to a small part of what your line
@@ -1138,13 +1139,18 @@ The **Models** sidebar tab shows every model you can chat with, as tiles.
 
 ### 6.1 The Models page and Add model
 
-The switch at the top shows **All Providers**, or only **Built-in**,
-**Ollama** or **API** models, and the page remembers which. Below it is one
-group per connection switched on, in the order **Settings → Providers** lists
-them, and the same tile for every model: its name, where it comes from
-(**Built-in**, **Ollama**, or **API** with the connection's name, such as
-**API (OpenAI)**), its size and context length where the provider says, and
-whether it can think, see images or hear audio.
+The switch at the top shows **All Providers**, or only **Built-in**, **Ollama**
+or **Cloud & API** models, and the page remembers which. An Ollama cloud model
+counts as Ollama's. Below the switch is one group per connection switched on,
+in the order **Settings → Providers** lists them, and the same tile for every
+model: its name and who made it ("by Google"), where it comes from
+(**Built-in**, **Ollama**, or **Cloud & API** with the connection's name, such
+as **Cloud & API (OpenAI)**), its size and context length where the provider
+says, and its quantization, such as `Q4_K_M`: how compactly it is stored. Only
+models on this computer have one. The maker is told from how the model's name
+starts, so a model someone else made from Llama isn't "by Meta", and a name
+Loach doesn't know gets no maker. The icon is the maker's logo; one Loach has
+no logo for gets a plain chip.
 
 - **New chat** starts a chat on it. An embedding model can't chat, so it says
   **For Library search** instead.
@@ -1161,16 +1167,26 @@ whether it can think, see images or hear audio.
 **Add model** opens a dialog with the same switch, on the tab the page is on:
 
 - **Built-in** — the recommended models for the built-in engine (§1.1),
-  grouped by family, each with its download size and a link to its Hugging
-  Face page. One the engine can't run yet says so and has no **Download**.
-  While the built-in engine isn't installed, this tab points to its setup. Two
-  more ways to add one:
-  - **Import from Hugging Face** — paste a GGUF repository or its link, pick
+  one row per family. A row says how many of its models are installed or being
+  downloaded, and opens to list them, each with its quantization, its download
+  size and a link to its Hugging Face page. While the built-in engine
+  isn't installed, this tab points to its setup.
+  **Import from…** has three more ways to add one, each in a pop-up of its
+  own. The bar under the list links to the same three, for a model or
+  quantization the list doesn't have:
+  - **Hugging Face** — paste a GGUF repository or its link, pick
     one of its quantizations by size, and the built-in engine downloads it as
     `<repo>-<quantization>`, with the owner in front when you have another
     owner's repository of that name. The engine reaches huggingface.co only
-    while a download you started runs.
-  - **Import GGUF** — pick a model file already on this computer. It runs from
+    while you look up a repository or a download you started runs.
+  - **Lemonade catalog** — the catalog that comes with the engine: about
+    100 models that chat, or embed text for the Library, each with its maker,
+    quantization, size and a link to its page. Find one by part of its name, by its
+    `lemonade pull` command, or by the link to its repository, as
+    lemonade-server.ai gives them. Listing them reaches no server. The
+    MiniCPM models are downloaded from modelscope.cn, where their links go
+    too, the rest from Hugging Face.
+  - **GGUF file** — pick a model file already on this computer. It runs from
     where it is: nothing is copied, so moving or deleting the file breaks the
     model until you import it again. For a split model, pick any of its parts.
     A vision projector (`mmproj`) in the same folder is added with it, as long
@@ -1180,16 +1196,20 @@ whether it can think, see images or hear audio.
     do that, nor can a split model with such letters in its file names: Loach
     says so instead of adding it.
 - **Ollama** — the same recommended models from Ollama's library, by the tag
-  each has there, and **Import from Ollama Library** for any other tag. Ollama
-  keeps what it fetched, so downloading a tag again resumes.
-- **API** — the way to **Settings → Providers**, where a provider is
+  each has there, and **Import from Ollama Library** for any other tag, which
+  the bar under the list links to as well. Ollama keeps what it fetched, so
+  downloading a tag again resumes. These are Ollama's own builds, not the
+  built-in engine's files, so a model's quantization and size can differ
+  between the two tabs.
+- **Cloud & API** — the way to **Settings → Providers**, where a provider is
   connected.
 
 The recommended families are Qwen 4, Qwen 3.8, Qwen 3.6, Qwen 3.5, Gemma 4,
-Mistral 5 Nano, Muse Glimmer 1.5, Ornith 1.5 and Nemotron 3.5, in builds of
-4 bits (or the library's only one) under 100 GB. The lists are
+Ornith 1.5 and Nemotron 3.5, up to 74B: 4-bit builds for the built-in engine,
+and the build Ollama gives for each tag. The lists are
 `src/lib/builtinCatalog.ts` and `src/lib/ollamaCatalog.ts`; Loach doesn't
-judge which of them suit your computer.
+judge which of them suit your computer, and has the engine's own limit (no
+model over 80% of its memory) switched off.
 
 Starting a download closes the dialog. **Downloads**, at the top of the page,
 has a tile for each one with **Pause**, **Resume** and cancel (**✕**); once
@@ -2547,8 +2567,8 @@ it just isn't collected up front.
 
 Once the built-in engine is installed, or when Ollama is running but has no
 models, the step lists the recommended models of **Add model** (§6.1) by
-family, each with its download size and a link to its page. Ollama's list also
-has a box for any other tag.
+family, each with its quantization, its download size and a link to its page.
+Ollama's list also has a box for any other tag.
 
 No provider path pins a default model silently. A download started here
 becomes the default; a built-in engine or Ollama that already has models

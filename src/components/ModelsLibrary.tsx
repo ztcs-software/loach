@@ -11,7 +11,6 @@ import {
 import {
   EmptyState,
   LoadingGrid,
-  MetaChip,
   PAGE_GRID,
   Page,
   PageHeader,
@@ -20,6 +19,8 @@ import {
 } from "@/components/ui/page";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AddModelDialog } from "@/components/AddModelDialog";
+import { MadeBy, ModelIcon } from "@/components/ModelIcon";
+import { QuantBadge } from "@/components/QuantBadge";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ConnTestResult } from "@/components/settings/ConnTest";
 import { useChatStore } from "@/stores/chatStore";
@@ -27,6 +28,7 @@ import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
 import type { AdminProgress } from "@/stores/modelsStore";
 import {
+  isCloudModel,
   isLocalKind,
   kindOf,
   rankedModels,
@@ -39,13 +41,14 @@ import { useSpaceStore } from "@/stores/spaceStore";
 import { notifyOnFail } from "@/stores/toastStore";
 import { useUIStore } from "@/stores/uiStore";
 import { formatTokens } from "@/lib/contextUsage";
+import { quantOf } from "@/lib/builtinCatalog";
 import { deleteModelPrompt } from "@/lib/deleteModelPrompt";
 import { isEmbeddingModel } from "@/lib/modelChoice";
 import { pullPercent } from "@/lib/usePullRuns";
 import { builtinDownloadRemove, builtinDownloads } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
 import { cn } from "@/lib/utils";
-import type { BuiltinDownload, ModelInfo, ProviderConnection, ProviderId } from "@/types";
+import { OLLAMA_ID, type BuiltinDownload, type ModelInfo, type ProviderConnection, type ProviderId } from "@/types";
 import { PullProgress } from "./PullProgress";
 
 /** How many of a cloud connection's models are shown before "Show all":
@@ -79,7 +82,7 @@ const EMPTY: Record<ModelsTab, { title: string; description: string }> = {
   },
   ollama: { title: "No Ollama models yet", description: "Models you download with Ollama appear here." },
   api: {
-    title: "No API models yet",
+    title: "No cloud or API models yet",
     description: "Connect OpenAI, Anthropic, Gemini or another provider with your API key.",
   },
 };
@@ -166,7 +169,7 @@ export function ModelsLibrary() {
             <TabsTrigger value="all">All Providers</TabsTrigger>
             <TabsTrigger value="builtin">Built-in</TabsTrigger>
             <TabsTrigger value="ollama">Ollama</TabsTrigger>
-            <TabsTrigger value="api">API</TabsTrigger>
+            <TabsTrigger value="api">Cloud & API</TabsTrigger>
           </TabsList>
         </PageToolbar>
         <TabsContent value={tab} className="mt-0 space-y-10">
@@ -266,6 +269,14 @@ function contextLabel(tokens: number): string {
   return tokens < 1_000_000 ? formatTokens(tokens) : `${Number((tokens / 1_000_000).toFixed(1))}M`;
 }
 
+function TileIcon({ name }: { name: string }) {
+  return (
+    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-foreground/[0.06] text-foreground/70">
+      <ModelIcon name={name} className="h-[18px] w-[18px]" />
+    </span>
+  );
+}
+
 function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean }) {
   const { confirm } = useConfirm();
   const setViewingModel = useModelsStore((s) => s.setViewingModel);
@@ -275,8 +286,9 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
   const capabilities = useModelsStore((s) => s.modelCapabilities[model.id]) ?? model.capabilities;
   const context = useModelsStore((s) => s.modelContextMax[model.id]) ?? model.context_max;
   const embedding = isEmbeddingModel(model.id, capabilities, model.provider);
-  const chips = (capabilities ?? []).filter((c) => c === "thinking" || c === "vision" || c === "audio");
-  const facts = [model.size && formatBytes(model.size), context && `${contextLabel(context)} context`].filter(Boolean);
+  // A cloud model's size is only that of the stub Ollama keeps for it.
+  const cloud = model.provider === OLLAMA_ID && isCloudModel(model.id);
+  const facts = [!cloud && model.size && formatBytes(model.size), context && `${contextLabel(context)} context`].filter(Boolean);
 
   const open = () => setViewingModel({ provider: model.provider, model: model.id });
   // From the chats canvas, outside any Space.
@@ -302,10 +314,14 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
         title={model.id}
         className="absolute inset-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
-      <header className="flex items-start justify-between gap-3">
+      <header className="flex items-start gap-3">
+        <TileIcon name={model.id} />
         {/* Two lines: a name often ends in what tells it from the next one
             (its size, its quantization). */}
-        <h3 className="line-clamp-2 min-w-0 flex-1 break-words text-md font-semibold text-foreground/90">{model.label}</h3>
+        <div className="min-w-0 flex-1 self-center">
+          <h3 className="line-clamp-2 break-words text-md font-semibold leading-snug text-foreground/90">{model.label}</h3>
+          <MadeBy name={model.id} className="block text-xs" />
+        </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -345,10 +361,8 @@ function ModelTile({ model, deletable }: { model: ModelInfo; deletable: boolean 
       <div className="flex-1" />
 
       <footer className="mt-4 flex min-h-11 items-center justify-between gap-2 border-t border-foreground/[0.06] pt-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {chips.map((c) => (
-            <MetaChip key={c}>{c}</MetaChip>
-          ))}
+        <div>
+          <QuantBadge quant={model.quantization ?? quantOf(model.checkpoint)} />
         </div>
         {embedding ? (
           <span
@@ -523,10 +537,14 @@ function DownloadTile({
   const source = useProvidersStore((s) => sourceLabel(provider, s.connections));
   return (
     <article className={cn(TILE, "border-dashed", failed ? "border-destructive/40 bg-destructive/[0.04]" : "border-foreground/15")}>
-      <header className="flex items-start justify-between gap-3">
-        <h3 title={name} className="line-clamp-2 min-w-0 flex-1 break-words text-md font-semibold text-foreground/90">
-          {name}
-        </h3>
+      <header className="flex items-start gap-3">
+        <TileIcon name={name} />
+        <div className="min-w-0 flex-1 self-center">
+          <h3 title={name} className="line-clamp-2 break-words text-md font-semibold leading-snug text-foreground/90">
+            {name}
+          </h3>
+          <MadeBy name={name} className="block text-xs" />
+        </div>
         {close}
       </header>
       {/* Cut to three lines: the whole of a long error on hover. */}

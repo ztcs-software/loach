@@ -201,14 +201,14 @@ describe("which connections the model listing asks", () => {
 });
 
 describe("sourceLabel", () => {
-  it("names the local providers, and an API by its connection", () => {
+  it("names the local providers, and any other by its connection", () => {
     const conns = [
       conn("ollama", { name: "Ollama" }),
       conn("openai", { name: "OpenAI" }),
       conn("anthropic", { kind: "anthropic", name: "Anthropic" }),
       conn("builtin", { kind: "builtin", name: "Built-in engine" }),
     ];
-    expect(conns.map((c) => sourceLabel(c.id, conns))).toEqual(["Ollama", "API (OpenAI)", "API (Anthropic)", "Built-in"]);
+    expect(conns.map((c) => sourceLabel(c.id, conns))).toEqual(["Ollama", "Cloud & API (OpenAI)", "Cloud & API (Anthropic)", "Built-in"]);
   });
 });
 

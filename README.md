@@ -166,7 +166,7 @@ Pick **Built-in engine** in onboarding, or press **Install** on its card in **Se
 
 - the engine, [Lemonade](https://github.com/lemonade-sdk/lemonade) (about 11 MB), from GitHub;
 - the [llama.cpp](https://github.com/ggml-org/llama.cpp) build for your computer, from GitHub: CUDA for an NVIDIA GPU (about 500-640 MB), Vulkan for other GPUs (about 40 MB), Metal on a Mac, or the CPU build (about 26 MB);
-- a model you choose, from Hugging Face.
+- a model you choose, from Hugging Face (a few in Lemonade's catalog, marked so, from ModelScope).
 
 Every download is checked against a checksum, and everything goes into Loach's local app-data folder. The engine runs only on your computer and stays offline except while a download you started runs.
 
@@ -247,7 +247,7 @@ In **Settings → Providers**, **Add a connection** and pick a preset, or **Cust
 
 Loach launches and works completely offline as long as you stick to local providers. The **Models** library, **Spaces**, the **Library**, **Snippets**, search, parameter sidebar, app lock, and chat history are all available without network access. Only chat generations against remote endpoints (Anthropic, OpenAI, Gemini, OpenRouter, …), installing the built-in engine and downloading models, links in your messages and in the Library, embeddings from a remote endpoint, remote MCP servers (and the first launch of an `npx`/`uvx` one, which downloads its package), update checks and, depending on your system, voice dictation require an internet connection. **Settings → Security → Internet cutoff** blocks all of them, along with scripts and local MCP servers, which could go online by themselves; models on your computer or your own network keep working.
 
-The built-in engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent off your computer, and it accepts connections only from your computer. On Windows it also holds two UDP sockets, one of them open on all network addresses, which its WebSocket library uses only to send itself one-byte wake-up messages over loopback; Windows Firewall doesn't ask about them.
+The built-in engine downloads only when you ask - the engine and its llama.cpp build from GitHub, models from Hugging Face or, for a few marked so, ModelScope - and checks each download against a checksum. Otherwise it runs offline: no update checks, no telemetry, nothing sent off your computer, and it accepts connections only from your computer. On Windows it also holds two UDP sockets, one of them open on all network addresses, which its WebSocket library uses only to send itself one-byte wake-up messages over loopback; Windows Firewall doesn't ask about them.
 
 ---
 

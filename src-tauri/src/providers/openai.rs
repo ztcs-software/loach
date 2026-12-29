@@ -124,6 +124,7 @@ pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provi
             family: None,
             size: None,
             capabilities: None,
+            quantization: None,
             context_max: None,
             checkpoint: None,
         })

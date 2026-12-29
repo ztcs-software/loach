@@ -39,6 +39,7 @@ import type {
   ModelSettings,
   HfSource,
   HfVariants,
+  LemonadeModel,
   BuiltinDownload,
   BuiltinStorage,
   ProviderConnection,
@@ -1214,6 +1215,12 @@ export function modelSettingsSave(args: {
 export function builtinVariants(repo: string): Promise<HfVariants> {
   if (!isTauri) return Promise.reject(new Error("Hugging Face downloads need the desktop app."));
   return invoke("builtin_variants", { repo });
+}
+
+/** The models of Lemonade's catalog the built-in engine can download. */
+export function builtinCatalog(): Promise<LemonadeModel[]> {
+  if (!isTauri) return Promise.reject(new Error("Lemonade's catalog needs the desktop app."));
+  return invoke("builtin_catalog");
 }
 
 /** Pick a GGUF file for the built-in engine to run from where it is.

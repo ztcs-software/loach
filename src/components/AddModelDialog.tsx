@@ -1,10 +1,31 @@
-import { useMemo, useState } from "react";
-import { ArrowLeft, Cloud, Cpu, Download, ExternalLink as ExternalLinkIcon, FileDown, Loader2, Search } from "lucide-react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Citrus,
+  Cloud,
+  Cpu,
+  Download,
+  ExternalLink as ExternalLinkIcon,
+  FileDown,
+  Import,
+  Info,
+  Loader2,
+  Search,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { EmptyState, MetaChip, SectionHeading } from "@/components/ui/page";
+import { EmptyState, SectionHeading } from "@/components/ui/page";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MadeBy, MakerLogo, ModelIcon } from "@/components/ModelIcon";
+import { QuantBadge } from "@/components/QuantBadge";
 import { ConnTestResult } from "@/components/settings/ConnTest";
 import { useEngineStore } from "@/stores/engineStore";
 import { useModelsStore } from "@/stores/modelsStore";
@@ -16,23 +37,28 @@ import {
   BUILTIN_CATALOG,
   hfDownloadName,
   parseHfRepo,
+  quantOf,
+  searchLemonade,
   type CatalogFamily,
   type CatalogModel,
 } from "@/lib/builtinCatalog";
 import { fullOllamaTag } from "@/lib/modelChoice";
 import { OLLAMA_CATALOG } from "@/lib/ollamaCatalog";
 import { pullPercent } from "@/lib/usePullRuns";
-import { builtinImportGguf, builtinVariants, openExternal } from "@/lib/tauri";
+import { builtinCatalog, builtinImportGguf, builtinVariants, openExternal } from "@/lib/tauri";
 import { formatBytes } from "@/lib/engineSetup";
-import { OLLAMA_ID, type HfSource, type HfVariants, type ProviderConnection } from "@/types";
+import { cn } from "@/lib/utils";
+import { OLLAMA_ID, type HfSource, type HfVariants, type LemonadeModel, type ProviderConnection } from "@/types";
+
+const RECOMMENDED_HINT = "An up-to-date selection of smaller LLMs for personal hardware";
 
 /** A list to download from: one bordered card, a row each. */
 const LIST = "divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.02]";
 
 /**
  * "Add model" on the Models page, a tab for each kind of provider: the
- * built-in engine's recommended models (`lib/builtinCatalog.ts`), any
- * Hugging Face repo or a GGUF file; Ollama's (`lib/ollamaCatalog.ts`) or any
+ * built-in engine's recommended models (`lib/builtinCatalog.ts`), and "Import from…"
+ * for any other; Ollama's (`lib/ollamaCatalog.ts`) or any
  * tag of its library; and the way to an API provider's setup.
  *
  * Starting a download closes it: the page behind shows how far it is.
@@ -76,13 +102,12 @@ function Sources({ source, onClose }: { source?: ModelSource; onClose: () => voi
       <TabsList>
         <TabsTrigger value="builtin">Built-in</TabsTrigger>
         <TabsTrigger value="ollama">Ollama</TabsTrigger>
-        <TabsTrigger value="api">API</TabsTrigger>
+        <TabsTrigger value="api">Cloud & API</TabsTrigger>
       </TabsList>
       {/* One height for every tab, or the centred dialog would jump. The
           padding keeps focus rings from being cut off. */}
       <div className="-mx-1 mt-3 h-[440px] max-h-[60vh] overflow-y-auto p-1">
-        {/* Kept while another tab is open: a looked-up repo stays listed. */}
-        <TabsContent value="builtin" forceMount className="mt-0 data-[state=inactive]:hidden">
+        <TabsContent value="builtin" className="mt-0">
           {builtin ? (
             <Builtin connection={builtin} onClose={onClose} />
           ) : engine?.state === "unsupported" ? (
@@ -117,7 +142,7 @@ function Sources({ source, onClose }: { source?: ModelSource; onClose: () => voi
         <TabsContent value="api" className="mt-0">
           <EmptyState
             icon={<Cloud className="h-7 w-7 text-foreground/45" />}
-            title="Connect an API provider"
+            title="Connect a cloud or API provider"
             description="OpenAI, Anthropic, Gemini or another: add it with your API key, and its models appear on the Models page. Nothing is downloaded."
             action={<Button onClick={openProviders}>Open Settings</Button>}
           />
@@ -179,7 +204,22 @@ function DownloadAction({
   );
 }
 
-/** The models a tab recommends, by family, a row each with a link to its page. */
+function PageLink({ url, name, site }: { url: string; name: string; site: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => void openExternal(url)}
+      aria-label={`${name} on ${site}`}
+      title={`Open its page on ${site}`}
+      className="-m-1 shrink-0 rounded-md p-1 text-foreground/40 transition-colors hover:bg-foreground/10 hover:text-foreground"
+    >
+      <ExternalLinkIcon className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+/** The models a tab recommends: a row per family, which opens to its sizes, each
+ *  with a link to its page. */
 function Recommended({
   families,
   installed,
@@ -194,52 +234,69 @@ function Recommended({
   site: string;
   onDownload: (model: CatalogModel) => void;
 }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
-    <div className="space-y-5">
-      {families.map(({ family, models }) => (
-        <section key={family} aria-label={family}>
-          <h4 className="mb-2 text-sm font-medium text-foreground/90">{family}</h4>
-          <ul className={LIST}>
-            {models.map((m) => {
-              const size = formatBytes(m.sizeGb * 1e9);
-              return (
-                <li key={m.tag} className="flex min-h-12 items-center gap-3 px-4 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm text-foreground/80" title={m.tag}>
-                        {m.label}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void openExternal(m.url)}
-                        aria-label={`${family} ${m.label} on ${site}`}
-                        title={`Open its page on ${site}`}
-                        className="-m-1 shrink-0 rounded-md p-1 text-foreground/40 transition-colors hover:bg-foreground/10 hover:text-foreground"
-                      >
-                        <ExternalLinkIcon className="h-3.5 w-3.5" />
-                      </button>
-                      {m.note && <MetaChip>{m.note}</MetaChip>}
-                    </div>
-                    {m.unavailable && <p className="mt-0.5 text-xs text-foreground/50">{m.unavailable}</p>}
-                  </div>
-                  <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">{size}</span>
-                  <div className="flex w-32 shrink-0 justify-end">
-                    {!m.unavailable && (
-                      <DownloadAction
-                        installed={installed.has(m.tag)}
-                        run={busy.get(m.tag)}
-                        title={`Download ${m.tag} (${size})`}
-                        onDownload={() => onDownload(m)}
-                      />
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-    </div>
+    <ul className={LIST}>
+      {families.map(({ family, models }) => {
+        // What the closed row would hide.
+        const here = models.filter((m) => installed.has(m.tag)).length;
+        const coming = models.filter((m) => busy.has(m.tag)).length;
+        const facts = [
+          here > 0 && `${here} installed`,
+          coming > 0 && `${coming} in progress`,
+          `${models.length} ${models.length === 1 ? "variant" : "variants"}`,
+        ].filter(Boolean);
+        return (
+          <li key={family}>
+            <h4>
+              <button
+                type="button"
+                aria-expanded={!!open[family]}
+                onClick={() => setOpen((o) => ({ ...o, [family]: !o[family] }))}
+                className="flex min-h-12 w-full items-center gap-2 px-4 py-2 text-left text-sm font-medium text-foreground/90 transition-colors hover:bg-foreground/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <ChevronDown
+                  className={cn("h-3.5 w-3.5 shrink-0 text-foreground/45 transition-transform", !open[family] && "-rotate-90")}
+                />
+                <ModelIcon name={family} className="h-4 w-4 text-foreground/70" />
+                <span className="min-w-0 flex-1">
+                  {family} <MadeBy name={family} />
+                </span>
+                <span className="shrink-0 text-xs font-normal text-foreground/50">{facts.join(" · ")}</span>
+              </button>
+            </h4>
+            {open[family] && (
+              // Their labels start under the family's name.
+              <ul className="divide-y divide-foreground/[0.06] border-t border-foreground/[0.06]">
+                {models.map((m) => {
+                  const size = formatBytes(m.sizeGb * 1e9);
+                  return (
+                    <li key={m.tag} className="flex min-h-12 items-center gap-3 py-2 pl-[3.875rem] pr-4">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="truncate text-sm text-foreground/80" title={m.tag}>
+                          {m.label}
+                        </span>
+                        <PageLink url={m.url} name={`${family} ${m.label}`} site={site} />
+                        <QuantBadge quant={m.quant} />
+                      </div>
+                      <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">{size}</span>
+                      <div className="flex w-32 shrink-0 justify-end">
+                        <DownloadAction
+                          installed={installed.has(m.tag)}
+                          run={busy.get(m.tag)}
+                          title={`Download ${m.tag} (${size})`}
+                          onDownload={() => onDownload(m)}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -255,24 +312,227 @@ function ImportHeading({ title, onBack }: { title: string; onBack: () => void })
   );
 }
 
+/** The bar under a recommended list: where to get what it doesn't have. */
+function MissingModel({ children }: { children: ReactNode }) {
+  return (
+    <div className="mt-3 flex items-center gap-3 rounded-2xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3 text-xs text-foreground/70">
+      <Info className="h-4 w-4 shrink-0 text-foreground/45" />
+      <p>Model or quantization missing? {children}</p>
+    </div>
+  );
+}
+
+function MissingLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="text-foreground/90 underline underline-offset-2 hover:text-foreground"
+    >
+      {children}
+    </button>
+  );
+}
+
+type ImportKind = "hf" | "lemonade" | "gguf";
+
+/** What "Import from…" offers, each in a pop-up of its own. */
+const IMPORTS: Record<ImportKind, { label: string; description: string; icon: ComponentType<{ className?: string }> }> = {
+  hf: {
+    label: "Hugging Face",
+    description: "Paste a repo's link and pick which of its versions to download.",
+    icon: (props) => <MakerLogo logo="huggingface" {...props} />,
+  },
+  lemonade: {
+    label: "Lemonade catalog",
+    description: "Download any model from the catalog of the engine Loach runs on.",
+    icon: Citrus,
+  },
+  gguf: {
+    label: "GGUF file",
+    description: "Run a model file that's already on this computer.",
+    icon: FileDown,
+  },
+};
+
 function Builtin({ connection, onClose }: { connection: ProviderConnection; onClose: () => void }) {
   const pullModel = useModelsStore((s) => s.pullModel);
   const { installed, busy, checkpoints } = useLocalModels(connection.id);
-  const [fromHf, setFromHf] = useState(false);
+  // Which pop-up; it keeps its contents while it fades out.
+  const [kind, setKind] = useState<ImportKind>("hf");
+  const [importing, setImporting] = useState(false);
+
+  const openImport = (k: ImportKind) => {
+    setKind(k);
+    setImporting(true);
+  };
+  const close = () => {
+    setImporting(false);
+    onClose();
+  };
+  const download = (name: string, hf?: HfSource) => {
+    void pullModel(name, connection.id, hf);
+    close();
+  };
+
+  return (
+    <>
+      <SectionHeading
+        level={3}
+        title="Recommended"
+        hint={RECOMMENDED_HINT}
+        action={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm">
+                <Import />
+                Import from…
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {(Object.keys(IMPORTS) as ImportKind[]).map((k) => {
+                const { label, icon: Icon } = IMPORTS[k];
+                return (
+                  <DropdownMenuItem key={k} onSelect={() => openImport(k)}>
+                    <Icon className="h-4 w-4" /> {label}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
+      <Recommended
+        families={BUILTIN_CATALOG}
+        installed={installed}
+        busy={busy}
+        site="Hugging Face"
+        onDownload={(m) => download(m.tag, m.hf)}
+      />
+      <MissingModel>
+        Download it from <MissingLink onClick={() => openImport("hf")}>Hugging Face</MissingLink> or{" "}
+        <MissingLink onClick={() => openImport("lemonade")}>Lemonade's catalog</MissingLink>, or{" "}
+        <MissingLink onClick={() => openImport("gguf")}>import a GGUF file</MissingLink>.
+      </MissingModel>
+      <Dialog open={importing} onOpenChange={setImporting}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Import from {IMPORTS[kind].label}</DialogTitle>
+            <DialogDescription>{IMPORTS[kind].description}</DialogDescription>
+          </DialogHeader>
+          {/* Or a long name would widen the dialog's grid past its edge. */}
+          <div className="min-w-0">
+            {kind === "hf" ? (
+              <HuggingFace installed={installed} checkpoints={checkpoints} busy={busy} onDownload={download} />
+            ) : kind === "lemonade" ? (
+              <Lemonade installed={installed} busy={busy} onDownload={download} />
+            ) : (
+              <GgufFile onImported={close} />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** Lemonade's catalog: the models it can download by name, found by one or
+ *  by a link. */
+function Lemonade({
+  installed,
+  busy,
+  onDownload,
+}: {
+  installed: Set<string>;
+  busy: Map<string, AdminProgress>;
+  onDownload: (name: string) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [models, setModels] = useState<LemonadeModel[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    builtinCatalog().then(setModels, (e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const found = useMemo(() => searchLemonade(models ?? [], input), [models, input]);
+
+  return (
+    <>
+      <Input
+        autoFocus
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="Link, lemonade pull command or name"
+        aria-label="Lemonade model"
+        className="h-9 rounded-lg text-sm"
+      />
+      <p className="mt-2 text-xs leading-relaxed text-foreground/50">
+        Copy a model's link or its command from{" "}
+        <ExternalLink url="https://lemonade-server.ai/models.html">lemonade-server.ai</ExternalLink>, or type part of its name.
+      </p>
+      {/* One height, or the centred dialog would jump as the user types. */}
+      <div className="mt-4 h-[340px] max-h-[45vh]">
+        {error ? (
+          <p role="alert" className="text-xs leading-relaxed text-destructive">
+            {error}
+          </p>
+        ) : !models ? (
+          <Loader2 aria-label="Loading the catalog" className="mx-auto mt-10 h-5 w-5 animate-spin text-foreground/45" />
+        ) : found.length === 0 ? (
+          <p className="text-xs leading-relaxed text-foreground/55">
+            Nothing in this engine's catalog matches. The site may list newer models: try Import from Hugging Face.
+          </p>
+        ) : (
+          <ul className={cn(LIST, "max-h-full overflow-y-auto")}>
+            {found.map((m) => (
+              <li key={m.id} className="flex min-h-12 items-center gap-3 px-4 py-2">
+                <ModelIcon name={m.id} className="h-5 w-5 text-foreground/70" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm text-foreground/80" title={`${m.id}\n${m.checkpoint}`}>
+                      {m.id}
+                    </span>
+                    <MadeBy name={m.id} className="text-sm" />
+                    {m.source === "modelscope" ? (
+                      <PageLink url={`https://modelscope.cn/models/${m.checkpoint.split(":")[0]}`} name={m.id} site="ModelScope" />
+                    ) : (
+                      <PageLink url={`https://huggingface.co/${m.checkpoint.split(":")[0]}`} name={m.id} site="Hugging Face" />
+                    )}
+                    <QuantBadge quant={quantOf(m.checkpoint)} />
+                  </div>
+                </div>
+                <span className="w-16 shrink-0 text-right text-xs tabular-nums text-foreground/50">
+                  {m.size ? formatBytes(m.size) : "—"}
+                </span>
+                <div className="flex w-32 shrink-0 justify-end">
+                  <DownloadAction
+                    installed={installed.has(m.id)}
+                    run={busy.get(m.id)}
+                    title={`Download ${m.id}`}
+                    onDownload={() => onDownload(m.id)}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A GGUF file on this computer, run from where it is. */
+function GgufFile({ onImported }: { onImported: () => void }) {
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const download = (name: string, hf?: HfSource) => {
-    void pullModel(name, connection.id, hf);
-    onClose();
-  };
-  const importGguf = async () => {
+  const pick = async () => {
     setImporting(true);
     setError(null);
     try {
       const name = await builtinImportGguf();
       if (!name) return;
-      onClose();
+      onImported();
       await useModelsStore.getState().refresh();
       useToastStore.getState().push({ kind: "info", title: `Added “${name}”`, body: "It runs from the file you picked: keep it where it is." });
     } catch (e) {
@@ -282,44 +542,21 @@ function Builtin({ connection, onClose }: { connection: ProviderConnection; onCl
     }
   };
 
-  if (fromHf) {
-    return (
-      <>
-        <ImportHeading title="Import from Hugging Face" onBack={() => setFromHf(false)} />
-        <HuggingFace installed={installed} checkpoints={checkpoints} busy={busy} onDownload={download} />
-      </>
-    );
-  }
   return (
     <>
-      <SectionHeading
-        level={3}
-        title="Recommended"
-        action={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setFromHf(true)}>
-              <Search />
-              Import from Hugging Face
-            </Button>
-            <Button variant="outline" size="sm" disabled={importing} onClick={() => void importGguf()}>
-              {importing ? <Loader2 className="animate-spin" /> : <FileDown />}
-              Import GGUF
-            </Button>
-          </>
-        }
-      />
+      <Button autoFocus disabled={importing} onClick={() => void pick()}>
+        {importing ? <Loader2 className="animate-spin" /> : <FileDown />}
+        Choose file
+      </Button>
+      <p className="mt-3 text-xs leading-relaxed text-foreground/50">
+        It runs from where it is, so keep the file there: nothing is copied. For a split model, pick any of its parts. A
+        vision projector (mmproj) in the same folder is added with it.
+      </p>
       {error && (
-        <p role="alert" className="mb-3 text-xs leading-relaxed text-destructive">
+        <p role="alert" className="mt-3 text-xs leading-relaxed text-destructive">
           {error}
         </p>
       )}
-      <Recommended
-        families={BUILTIN_CATALOG}
-        installed={installed}
-        busy={busy}
-        site="Hugging Face"
-        onDownload={(m) => download(m.tag, m.hf)}
-      />
     </>
   );
 }
@@ -376,7 +613,7 @@ function HuggingFace({
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             if (e.key === "Enter") void lookUp();
           }}
-          placeholder="owner/name of a GGUF repo, e.g. unsloth/Qwen3-8B-GGUF"
+          placeholder="huggingface.co link or owner/name, e.g. unsloth/Qwen3-8B-GGUF"
           aria-label="Hugging Face repo"
           className="h-9 rounded-lg text-sm"
         />
@@ -386,7 +623,7 @@ function HuggingFace({
         </Button>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-foreground/50">
-        Lists the repo's versions, to download the one you pick. The built-in engine runs GGUF models; find a repo on{" "}
+        The built-in engine runs GGUF models; find a repo on{" "}
         <ExternalLink url="https://huggingface.co/models?library=gguf">huggingface.co</ExternalLink>.
       </p>
       {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
@@ -394,14 +631,13 @@ function HuggingFace({
         <div className="mt-4">
           <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-foreground/60">
             <span className="font-medium text-foreground/80">{found.checkpoint}</span>
-            {mmproj && <MetaChip>vision</MetaChip>}
-            {embedding && <MetaChip>embedding</MetaChip>}
+            <MadeBy name={found.checkpoint} />
             <span>· {found.variants.length} variant{found.variants.length === 1 ? "" : "s"}</span>
           </div>
           {found.variants.length === 0 ? (
             <p className="text-xs text-foreground/55">This repo has no variant the built-in engine can run.</p>
           ) : (
-            <ul className={LIST}>
+            <ul className={cn(LIST, "max-h-[45vh] overflow-y-auto")}>
               {found.variants.map((v) => {
                 const name = hfDownloadName(found, v.name, checkpoints);
                 return (
@@ -501,9 +737,10 @@ function Ollama({ connection, onClose }: { connection: ProviderConnection; onClo
           <SectionHeading
             level={3}
             title="Recommended"
+            hint={RECOMMENDED_HINT}
             action={
-              <Button variant="outline" size="sm" onClick={() => setByTag(true)}>
-                <Search />
+              <Button size="sm" onClick={() => setByTag(true)}>
+                <MakerLogo logo="ollama" />
                 Import from Ollama Library
               </Button>
             }
@@ -515,6 +752,9 @@ function Ollama({ connection, onClose }: { connection: ProviderConnection; onClo
             site="ollama.com"
             onDownload={(m) => start(m.tag)}
           />
+          <MissingModel>
+            Download any tag from the <MissingLink onClick={() => setByTag(true)}>Ollama Library</MissingLink>.
+          </MissingModel>
         </>
       )}
     </>

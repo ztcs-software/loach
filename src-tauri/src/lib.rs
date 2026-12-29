@@ -772,6 +772,7 @@ pub fn run() {
             commands::model_settings_list,
             commands::model_settings_save,
             commands::builtin_variants,
+            commands::builtin_catalog,
             commands::builtin_import_gguf,
             commands::builtin_downloads,
             commands::builtin_download_remove,

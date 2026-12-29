@@ -308,10 +308,9 @@ pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String>
                 label: m.id.clone(),
                 provider: super::registry::BUILTIN_ID.into(),
                 family: None,
-                // GiB, as `lemond` reports it (1.87 for a 2,007,979,968-byte
-                // download).
-                size: m.size.filter(|s| *s > 0.0).map(|s| (s * 1_073_741_824.0) as u64),
+                size: m.bytes(),
                 capabilities: Some(capabilities(&dir, &m)),
+                quantization: None,
                 context_max: m.max_context_window.and_then(|n| u32::try_from(n).ok()),
                 checkpoint: m.checkpoint.map(shown_checkpoint),
                 id: m.id,
@@ -320,6 +319,39 @@ pub async fn list_models(engine: &Arc<Engine>) -> Result<Vec<ModelInfo>, String>
     })
     .await
     .map_err(|e| format!("model list task panicked: {e}"))
+}
+
+/// A model of Lemonade's catalog, for "Import from Lemonade catalog".
+#[derive(Debug, serde::Serialize, PartialEq)]
+pub struct CatalogModel {
+    pub id: String,
+    /// `owner/repo:variant`.
+    pub checkpoint: String,
+    pub size: Option<u64>,
+    /// `huggingface` or `modelscope`.
+    pub source: Option<String>,
+}
+
+/// What Loach can use of Lemonade's catalog: its llama.cpp models that chat,
+/// or embed for the Library. The catalog comes with the engine, so this
+/// reaches no server.
+pub async fn catalog(engine: &Arc<Engine>) -> Result<Vec<CatalogModel>, String> {
+    let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
+    let models = client.models(true).await.map_err(|e| describe(&e))?;
+    Ok(models.into_iter().filter_map(catalog_model).collect())
+}
+
+fn catalog_model(m: ModelEntry) -> Option<CatalogModel> {
+    let usable = m.recipe.as_deref() == Some("llamacpp") && m.labels.iter().any(|l| l == "chat" || l == "embeddings");
+    if !usable || m.user_registered {
+        return None;
+    }
+    Some(CatalogModel {
+        size: m.bytes(),
+        checkpoint: m.checkpoint?,
+        source: m.source,
+        id: m.id,
+    })
 }
 
 /// An imported file's checkpoint is its path, which the engine may have by a
@@ -808,7 +840,7 @@ async fn check_hf_pull(client: &Client, model: &str, src: &HfSource) -> Result<(
     }
     let catalog = client.models(true).await.map_err(|e| describe(&e))?;
     if catalog.iter().any(|m| m.id == model && !m.user_registered) {
-        return Err(format!("The built-in engine's catalog already has a model named {model}. Download that one from the list."));
+        return Err(format!("The built-in engine's catalog already has a model named {model}. Add that one with Import from Lemonade catalog."));
     }
     Ok(())
 }
@@ -1162,6 +1194,31 @@ pub fn ollama_context_max(info: Option<&Value>) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_catalog_leaves_out_what_loach_cant_use() {
+        let model = |recipe: &str, label: &str, user: bool| {
+            let entry = serde_json::json!({
+                "id": "M-GGUF", "recipe": recipe, "labels": [label, "vision"], "user_registered": user,
+                "checkpoint": "o/M-GGUF:Q4_K_M", "size": 2.5, "source": "modelscope",
+            });
+            catalog_model(serde_json::from_value(entry).unwrap())
+        };
+        assert_eq!(
+            model("llamacpp", "chat", false),
+            Some(CatalogModel {
+                id: "M-GGUF".into(),
+                checkpoint: "o/M-GGUF:Q4_K_M".into(),
+                size: Some(2_500_000_000),
+                source: Some("modelscope".into()),
+            })
+        );
+        assert!(model("llamacpp", "embeddings", false).is_some());
+        assert_eq!(model("llamacpp", "reranking", false), None);
+        assert_eq!(model("llamacpp", "classification", false), None);
+        assert_eq!(model("whispercpp", "chat", false), None, "another engine's");
+        assert_eq!(model("llamacpp", "chat", true), None, "the user's own");
+    }
 
     /// Stop did nothing while the other side's models were unloaded.
     #[tokio::test]

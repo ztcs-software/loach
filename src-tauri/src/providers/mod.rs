@@ -991,6 +991,10 @@ pub struct ModelInfo {
     /// Ollama's comes from `model_details`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Vec<String>>,
+    /// How its weights are stored (`Q4_K_M`), as Ollama lists it. The
+    /// built-in engine's is part of its `checkpoint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantization: Option<String>,
     /// The longest context the model takes, in tokens, when the listing
     /// says (the built-in engine's `max_context_window`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
