@@ -110,11 +110,10 @@ fn transport(http: reqwest::Client) -> impl HttpClient {
         async move {
             let (parts, body) = req.into_parts();
             let bytes = body.bytes().await.map_err(TransportError::io)?;
-            let resp = http
-                .request(parts.method, parts.uri.to_string())
-                .headers(parts.headers)
-                .body(bytes)
-                .send()
+            let url = parts.uri.to_string();
+            // Each time: the SDK retries, turns pages and renews a sign-in on
+            // its own, past the check in `client`.
+            let resp = super::send(&url, super::http_for(&http, &url).request(parts.method, &url).headers(parts.headers).body(bytes))
                 .await
                 .map_err(TransportError::io)?;
             let (status, mut headers) = (resp.status(), resp.headers().clone());

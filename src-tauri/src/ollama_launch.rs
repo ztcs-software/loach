@@ -270,6 +270,12 @@ fn spawn_serve(bin: &Path, base_url: &str) -> std::io::Result<tokio::process::Ch
         cmd.env("OLLAMA_HOST", host);
     }
 
+    // It asks ollama.com for models to suggest when it starts, and every few
+    // hours after, but for this.
+    if crate::cutoff::on() {
+        cmd.env("OLLAMA_NO_CLOUD", "1");
+    }
+
     #[cfg(windows)]
     {
         // CREATE_NO_WINDOW. Without it, spawning a console binary from a

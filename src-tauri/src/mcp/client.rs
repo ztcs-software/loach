@@ -265,12 +265,12 @@ impl McpSession {
                 "_meta": { "progressToken": id },
             },
         });
-        let mut cancel = CancelOnDrop(Some(self.cancel_request(id)));
+        let mut cancel = CancelOnDrop(self.url.clone(), Some(self.cancel_request(id)));
         let result = post_rpc(self, &body).await;
         // A reply was read, or the request provably never reached the
         // server: nothing is left running there to stop.
         if result.as_ref().map_or_else(is_pre_execution, |_| true) {
-            cancel.0 = None;
+            cancel.1 = None;
         }
         let (resp, sid) = result?;
         if let Some(s) = accept_session_id(sid) {
@@ -358,11 +358,8 @@ impl Drop for McpSession {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let req = self.request(reqwest::Method::DELETE).timeout(REQUEST_TIMEOUT);
-        rt.spawn(async move {
-            // A server that doesn't support it answers 405, which is fine.
-            let _ = req.send().await;
-        });
+        // A server that doesn't support it answers 405, which is fine.
+        rt.spawn(send_unanswered(self.url.clone(), self.request(reqwest::Method::DELETE).timeout(REQUEST_TIMEOUT)));
     }
 }
 
@@ -373,20 +370,25 @@ impl Drop for McpSession {
 /// dropping the POST doesn't do it, since a disconnect SHOULD NOT be read as
 /// cancellation. Built before the call, so it goes under the call's session.
 /// Best effort; a server ignores one for a request it has finished.
-struct CancelOnDrop(Option<reqwest::RequestBuilder>);
+struct CancelOnDrop(String, Option<reqwest::RequestBuilder>);
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        let Some(req) = self.0.take() else {
+        let Some(req) = self.1.take() else {
             return;
         };
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        rt.spawn(async move {
-            let _ = req.send().await;
-        });
+        rt.spawn(send_unanswered(std::mem::take(&mut self.0), req));
     }
+}
+
+/// Send `req` to the server at `url`, whatever comes of it. Not with Internet
+/// cutoff on, for a server it keeps Loach from: switching it on drops every
+/// session, and each said goodbye to its server.
+async fn send_unanswered(url: String, req: reqwest::RequestBuilder) {
+    let _ = crate::cutoff::reach(&url, req.send()).await;
 }
 
 /// Fold a tool's content array into the result we hand the provider layer:
@@ -819,9 +821,7 @@ fn answer(session: &McpSession, reply: &Value) {
         .header("Accept", "application/json, text/event-stream")
         .json(reply)
         .timeout(REQUEST_TIMEOUT);
-    tokio::spawn(async move {
-        let _ = req.send().await;
-    });
+    tokio::spawn(send_unanswered(session.url.clone(), req));
 }
 
 /// What one `data:` payload on a request's SSE stream is to that request.

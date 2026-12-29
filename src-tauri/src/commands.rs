@@ -1428,13 +1428,15 @@ pub async fn set_setting(
     Ok(())
 }
 
-/// Internet cutoff was switched on or off. On, what's under way stops with
-/// it, whether or not it's online: a reply from a local model may be in the
-/// middle of a script or a search.
+/// Internet cutoff was switched on or off. On, every reply and download stops
+/// with it, whether or not it's online: a reply from a local model may be in
+/// the middle of a script or a search. Any other request ends by itself
+/// (`cutoff::reach`, `cutoff::online`).
 async fn cutoff_changed(state: &AppState) {
     if crate::cutoff::on() {
         state.streams.stop_all();
         mcp::drop_all_sessions();
+        providers::close_online_connections();
     }
     // Which MCP servers can be reached.
     mcp::invalidate_tools_cache(&state.mcp_tools_cache).await;
@@ -2311,8 +2313,6 @@ pub struct ModelPullArgs {
 #[tauri::command]
 pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelPullArgs) -> Result<StreamHandle, String> {
     let stream_id = require_stream_id(args.stream_id)?;
-    // Here for Ollama's sake: it's on this computer, its downloads aren't.
-    crate::cutoff::refuse()?;
     let endpoint = local_endpoint(&state, &args.provider)?;
     if args.hf.is_some() && endpoint.kind != ProviderKind::Builtin {
         return Err("Only the built-in engine downloads from Hugging Face.".into());
@@ -2324,6 +2324,13 @@ pub async fn model_pull(app: AppHandle, state: State<'_, AppState>, args: ModelP
     let cancel = registry.register(stream_id.clone());
     let pause_id = pause_id(&stream_id);
     let pause = registry.register(pause_id.clone());
+    // Here for Ollama's sake: it's on this computer, its downloads aren't.
+    // Once it's registered, so a switch from now on stops it.
+    if let Err(e) = crate::cutoff::refuse() {
+        registry.finish_own(&stream_id, &cancel);
+        registry.finish_own(&pause_id, &pause);
+        return Err(e);
+    }
     let (http, engine, sid, name, hf) = (state.http.clone(), state.engine.clone(), stream_id.clone(), args.name, args.hf);
     tauri::async_runtime::spawn(async move {
         match endpoint.kind {
@@ -3874,7 +3881,7 @@ pub async fn mcp_test(
     let draft = input.to_draft();
     if draft.is_stdio() {
         require_stdio_consent(&app, &state, &draft, true).await?;
-        return Ok(crate::mcp::stdio::test_server(&draft).await);
+        return mcp::until_cut_off(&draft, async { Ok(crate::mcp::stdio::test_server(&draft).await) }).await.map_err(err);
     }
     // Build a one-shot DNS-pinned client for the test. Using the shared
     // `state.http` would let the connect-time system resolver answer
@@ -3884,7 +3891,7 @@ pub async fn mcp_test(
         .map_err(|e| format!("Invalid MCP server URL: {e}"))?;
     let pinned = crate::tools::fetch_url::build_pinned_client(&parsed, &addrs)
         .map_err(|e| format!("could not build pinned client for MCP test: {e}"))?;
-    Ok(mcp::test_server(&draft, &pinned).await)
+    mcp::until_cut_off(&draft, async { Ok(mcp::test_server(&draft, &pinned).await) }).await.map_err(err)
 }
 
 /// The tool catalogue a chat turn would get right now, for `/tools`.
@@ -6437,6 +6444,75 @@ pub fn updater_supported() -> bool {
     {
         false
     }
+}
+
+// The updater plugin's own commands aren't granted to the renderer: they go
+// online whatever Internet cutoff says, and a download can't be stopped.
+
+/// An update there is, as the renderer shows it; `rid` is its handle.
+#[derive(Debug, Serialize)]
+pub struct FoundUpdate {
+    rid: tauri::ResourceId,
+    version: String,
+    date: Option<String>,
+    body: Option<String>,
+}
+
+/// A downloaded update, kept for `update_install`.
+struct UpdateBytes(Vec<u8>);
+impl tauri::Resource for UpdateBytes {}
+
+/// Bytes of a running update download so far, and in all if the server said.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateProgress {
+    downloaded: u64,
+    total: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn update_check(webview: tauri::Webview) -> Result<Option<FoundUpdate>, String> {
+    use tauri::Manager as _;
+    use tauri_plugin_updater::UpdaterExt as _;
+    let updater = webview.updater_builder().build().map_err(err)?;
+    let found = crate::cutoff::online(updater.check()).await?.map_err(err)?;
+    Ok(found.map(|update| FoundUpdate {
+        version: update.version.clone(),
+        date: update.raw_json.get("pub_date").and_then(|d| d.as_str()).map(str::to_string),
+        body: update.body.clone(),
+        rid: webview.resources_table().add(update),
+    }))
+}
+
+/// Download the update `rid`, and check its signature. Returns the handle
+/// `update_install` takes.
+#[tauri::command]
+pub async fn update_download(
+    webview: tauri::Webview,
+    rid: tauri::ResourceId,
+    on_progress: tauri::ipc::Channel<UpdateProgress>,
+) -> Result<tauri::ResourceId, String> {
+    use tauri::Manager as _;
+    let update = webview.resources_table().get::<tauri_plugin_updater::Update>(rid).map_err(err)?;
+    let mut downloaded = 0;
+    let bytes = crate::cutoff::online(update.download(
+        |chunk, total| {
+            downloaded += chunk as u64;
+            let _ = on_progress.send(UpdateProgress { downloaded, total });
+        },
+        || {},
+    ))
+    .await?
+    .map_err(err)?;
+    Ok(webview.resources_table().add(UpdateBytes(bytes)))
+}
+
+/// Install what `update_download` fetched. On Windows Loach exits in here.
+#[tauri::command]
+pub async fn update_install(webview: tauri::Webview, rid: tauri::ResourceId, bytes: tauri::ResourceId) -> Result<(), String> {
+    use tauri::Manager as _;
+    let update = webview.resources_table().get::<tauri_plugin_updater::Update>(rid).map_err(err)?;
+    let bytes = webview.resources_table().take::<UpdateBytes>(bytes).map_err(err)?;
+    update.install(&bytes.0).map_err(err)
 }
 
 #[cfg(test)]

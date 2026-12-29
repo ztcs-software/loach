@@ -1,23 +1,29 @@
 //! Internet cutoff (Settings → Security): while it's on, Loach reaches
 //! nothing beyond this computer and the local network. One switch for every
 //! profile (`profiles::SHARED_SETTINGS`), kept here as a flag that every way
-//! out asks:
+//! out asks before it starts, and hears from when it's switched on meanwhile:
 //!
-//! * a server the user set (a provider, an MCP server): [`screen_url`] before
-//!   its name is looked up, since asking DNS for it is going online too, then
-//!   [`screen_ip`] on each address it has;
+//! * a server the user set (a provider, an MCP server): [`reach`], and
+//!   [`screen_url`] before its name is looked up, since asking DNS for it is
+//!   going online too, then [`screen_ip`] on each address it has;
 //! * what is only on the internet (Anthropic, web search, link fetches,
-//!   downloads): [`refuse`];
+//!   updates): [`online`];
 //! * programs Loach can't keep offline (scripts, local MCP servers):
-//!   [`refuse_program`].
+//!   [`program`];
+//! * chats and downloads: the `refuse` functions, once they're in the
+//!   `StreamRegistry`, which stops them (`commands::cutoff_changed`).
 //!
-//! The renderer keeps updates and dictation back itself (`internet_cutoff` in
-//! its settings): the updater plugin and the web view's speech recognition
-//! don't go through here.
+//! Behind those, the shared HTTP clients look names up through [`Resolver`].
+//!
+//! The web view has its own way out. The renderer holds dictation back
+//! (`internet_cutoff` in its settings), and on Windows a window opened with
+//! the cutoff on finds no host but this computer ([`browser_args`]).
 
-use std::net::IpAddr;
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 
 use reqwest::Url;
+use tokio::sync::watch;
 
 pub const SETTING_KEY: &str = "internet_cutoff";
 
@@ -27,37 +33,25 @@ const LEAD: &str = "Internet cutoff is on";
 const TURN_OFF: &str = "You can turn it off in Settings → Security.";
 
 #[cfg(not(test))]
-mod flag {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    static ON: AtomicBool = AtomicBool::new(false);
-
-    pub fn on() -> bool {
-        ON.load(Ordering::SeqCst)
-    }
-
-    pub fn set(on: bool) {
-        ON.store(on, Ordering::SeqCst);
-    }
+fn flag<T>(read: impl FnOnce(&watch::Sender<bool>) -> T) -> T {
+    static ON: once_cell::sync::Lazy<watch::Sender<bool>> = once_cell::sync::Lazy::new(|| watch::Sender::new(false));
+    read(&ON)
 }
 
 /// One per test: they run side by side, on a thread each.
 #[cfg(test)]
-mod flag {
-    use std::cell::Cell;
-
-    thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
-
-    pub fn on() -> bool {
-        ON.get()
-    }
-
-    pub fn set(on: bool) {
-        ON.set(on);
-    }
+fn flag<T>(read: impl FnOnce(&watch::Sender<bool>) -> T) -> T {
+    thread_local!(static ON: watch::Sender<bool> = watch::Sender::new(false));
+    ON.with(read)
 }
 
-pub use flag::{on, set};
+pub fn on() -> bool {
+    flag(|on| *on.borrow())
+}
+
+pub fn set(on: bool) {
+    flag(|flag| flag.send_replace(on));
+}
 
 /// A refusal: `what` Loach isn't doing.
 pub fn refusal(what: &str) -> String {
@@ -75,9 +69,79 @@ pub fn refuse() -> Result<(), String> {
 /// For a program that could go online by itself.
 pub fn refuse_program() -> Result<(), String> {
     if on() {
-        return Err(refusal("running scripts or local MCP servers, which could go online by themselves"));
+        return Err(refusal(PROGRAMS));
     }
     Ok(())
+}
+
+const PROGRAMS: &str = "running scripts or local MCP servers, which could go online by themselves";
+
+/// `work`, which goes online: refused with the cutoff on, and dropped, its
+/// connection with it, the moment it's switched on.
+pub async fn online<T>(work: impl Future<Output = T>) -> Result<T, String> {
+    until_on(work, "going online").await
+}
+
+/// [`online`], for a program that could go online by itself.
+pub async fn program<T>(work: impl Future<Output = T>) -> Result<T, String> {
+    until_on(work, PROGRAMS).await
+}
+
+/// [`online`], for work with the server at `url`, which may be on the local
+/// network. One that certainly is, by its address, isn't interrupted.
+pub async fn reach<T>(url: &str, work: impl Future<Output = T>) -> Result<T, String> {
+    let url = Url::parse(url).map_err(|e| format!("could not parse the server's URL: {e}"))?;
+    let local = match host_ip(&url) {
+        Some(ip) => is_local_ip(ip),
+        None => url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("localhost")),
+    };
+    if local || on() {
+        screen_url(&url)?;
+        return Ok(work.await);
+    }
+    until_on(work, "going online").await
+}
+
+async fn until_on<T>(work: impl Future<Output = T>, what: &str) -> Result<T, String> {
+    // From before the first look at it, so a switch in between isn't missed.
+    let mut switch = flag(watch::Sender::subscribe);
+    tokio::select! {
+        biased;
+        _ = async { switch.wait_for(|on| *on).await.is_ok() } => Err(refusal(what)),
+        out = work => Ok(out),
+    }
+}
+
+/// How the shared HTTP clients look a name up: as they would by themselves,
+/// but with the cutoff on only a local one, to local addresses. So the
+/// address connected to is always one that was screened, even if the name
+/// got another since, or its caller never asked.
+pub struct Resolver;
+
+impl reqwest::dns::Resolve for Resolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let host = name.as_str();
+            if on() && !is_local_name(host) {
+                return Err(refusal_for(host).into());
+            }
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, 0)).await?.collect();
+            for addr in &addrs {
+                screen_ip(host, addr.ip())?;
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// The main window's WebView2 arguments (`tauri.conf.json`) with the cutoff
+/// on: no host is known but `localhost` (the dev server). Without it the
+/// Microsoft domains are too, for dictation. What WebView2 is known to send
+/// there by itself is off either way (`sandbox.rs`).
+pub fn browser_args(args: &str) -> String {
+    ["microsoft.com", "bing.com", "msedgeservices.com"]
+        .iter()
+        .fold(args.to_string(), |args, domain| args.replace(&format!(", EXCLUDE *.{domain}"), ""))
 }
 
 fn refusal_for(host: &str) -> String {
@@ -95,10 +159,7 @@ pub fn screen_url(url: &Url) -> Result<(), String> {
     let Some(host) = url.host_str().filter(|_| on()) else {
         return Ok(());
     };
-    let ok = match host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        Ok(ip) => is_local_ip(ip),
-        Err(_) => is_local_name(host),
-    };
+    let ok = host_ip(url).map_or_else(|| is_local_name(host), is_local_ip);
     if ok {
         Ok(())
     } else {
@@ -114,13 +175,21 @@ pub fn screen_ip(host: &str, ip: IpAddr) -> Result<(), String> {
     Ok(())
 }
 
+/// `url`'s host, if it's an address.
+fn host_ip(url: &Url) -> Option<IpAddr> {
+    url.host_str()?.trim_matches(['[', ']']).parse().ok()
+}
+
 /// This computer or the local network. Shared address space (100.64/10) isn't:
 /// it's a provider's own network, or a VPN such as Tailscale, which runs over
-/// the internet.
+/// the internet. Nor is Tailscale's own IPv6 range (fd7a:115c:a1e0::/48).
 fn is_local_ip(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_unspecified(),
+        IpAddr::V6(ip) => {
+            let tailscale = ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0];
+            ip.is_loopback() || (ip.is_unique_local() && !tailscale) || ip.is_unicast_link_local() || ip.is_unspecified()
+        }
     }
 }
 
@@ -176,6 +245,7 @@ mod tests {
             "http://134744072", // 8.8.8.8 as one number
             "http://172.32.0.1",
             "http://100.64.0.1:11434",
+            "http://[fd7a:115c:a1e0::1]:11434",
             "http://[2606:4700:4700::1111]",
             "http://[::ffff:8.8.8.8]",
             "http://localhost.example.com",
@@ -189,5 +259,77 @@ mod tests {
         assert!(screen_ip("nas", "192.168.1.10".parse().unwrap()).is_ok());
         assert!(is_refusal(&refuse().unwrap_err()));
         assert!(is_refusal(&refuse_program().unwrap_err()));
+    }
+
+    /// What was already running when it's switched on: a request that went
+    /// out before ran to its end.
+    #[tokio::test]
+    async fn switching_it_on_ends_what_is_under_way() {
+        /// Says when it's dropped.
+        struct Dropped<'a>(&'a std::cell::Cell<bool>);
+        impl Drop for Dropped<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        for url in [None, Some("https://api.openai.com/v1"), Some("http://nas.local:11434")] {
+            set(false);
+            let dropped = std::cell::Cell::new(false);
+            let held = Dropped(&dropped);
+            let work = async move {
+                let _held = held;
+                std::future::pending::<()>().await
+            };
+            let run = async {
+                match url {
+                    None => online(work).await,
+                    Some(url) => reach(url, work).await,
+                }
+            };
+            let (out, ()) = tokio::join!(run, async {
+                tokio::task::yield_now().await;
+                assert!(!dropped.get(), "{url:?}");
+                set(true);
+            });
+            assert!(is_refusal(&out.unwrap_err()), "{url:?}");
+            assert!(dropped.get(), "{url:?}");
+        }
+        // On already: not even begun, but for a server on the local network.
+        let begun = std::cell::Cell::new(0);
+        let work = || async { begun.set(begun.get() + 1) };
+        assert!(online(work()).await.is_err());
+        assert!(program(work()).await.is_err());
+        assert!(reach("https://api.openai.com/v1", work()).await.is_err());
+        assert_eq!(begun.get(), 0);
+        assert!(reach("http://nas.local:11434", work()).await.is_ok());
+        assert_eq!(begun.get(), 1);
+        // One on this computer isn't cut short.
+        set(false);
+        let local = reach("http://127.0.0.1:11434", async {
+            set(true);
+            tokio::task::yield_now().await;
+        });
+        assert!(local.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_shared_clients_find_no_other_host_while_its_on() {
+        use reqwest::dns::Resolve as _;
+        let look_up = |host: &str| Resolver.resolve(host.parse().unwrap());
+        assert!(look_up("localhost").await.is_ok());
+        set(true);
+        assert!(look_up("localhost").await.is_ok());
+        let e = look_up("api.openai.com").await.err().expect("refused");
+        assert!(is_refusal(&e.to_string()), "{e}");
+    }
+
+    /// Against the real arguments, so a domain added there is taken out too.
+    #[test]
+    fn a_window_opened_with_it_on_knows_no_host_but_localhost() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let args = conf["app"]["windows"][0]["additionalBrowserArgs"].as_str().unwrap();
+        assert!(args.contains("EXCLUDE *."));
+        let cut = browser_args(args);
+        assert!(cut.ends_with(r#"--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE localhost""#), "{cut}");
     }
 }

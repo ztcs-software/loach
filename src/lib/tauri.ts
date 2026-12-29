@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { activeProfileId } from "@/lib/profiles";
 import { IS_LINUX } from "@/lib/shortcuts";
@@ -2204,6 +2204,39 @@ export function updaterSupported(): Promise<boolean> {
   if (!isTauri) return notInTauri(false);
   return invoke<boolean>("updater_supported");
 }
+
+/** An update there is. `rid` is its handle, for {@link updateDownload}. */
+export interface FoundUpdate {
+  rid: number;
+  version: string;
+  date: string | null;
+  body: string | null;
+}
+
+export function updateCheck(): Promise<FoundUpdate | null> {
+  if (!isTauri) return notInTauri(null);
+  return invoke<FoundUpdate | null>("update_check");
+}
+
+/** Resolves to the handle {@link updateInstall} takes. */
+export function updateDownload(
+  rid: number,
+  onProgress: (p: { downloaded: number; total: number | null }) => void,
+): Promise<number> {
+  return invoke<number>("update_download", { rid, onProgress: new Channel(onProgress) });
+}
+
+/** On Windows Loach exits in here. */
+export function updateInstall(rid: number, bytes: number): Promise<void> {
+  return invoke("update_install", { rid, bytes });
+}
+
+/** Whether this window was opened with Internet cutoff on, on Windows: its web
+ *  view then finds no server at all, until Loach is restarted
+ *  (`open_main_window` in `lib.rs`). */
+export const windowCutOff =
+  typeof window !== "undefined" &&
+  (window as { __LOACH_WINDOW_CUT_OFF__?: boolean }).__LOACH_WINDOW_CUT_OFF__ === true;
 
 /** Whether closing the window can hide it in the tray: a Linux desktop may
  *  have none, and closing then quits whatever `close_to_tray` says. */

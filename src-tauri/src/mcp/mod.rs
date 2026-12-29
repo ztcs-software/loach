@@ -75,6 +75,17 @@ async fn pin_client_for(server: &McpServer) -> Result<(reqwest::Client, Url)> {
     Ok((http, url))
 }
 
+/// Runs `work` with `server` unless Internet cutoff keeps Loach from it, and
+/// only until it's switched on.
+pub async fn until_cut_off<T>(server: &McpServer, work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    if server.is_stdio() {
+        crate::cutoff::program(work).await
+    } else {
+        crate::cutoff::reach(server.url.trim(), work).await
+    }
+    .map_err(|e| anyhow!(e))?
+}
+
 /// Refuse `server` while Internet cutoff keeps Loach from it. Opening a
 /// session checks too, address by address; this is for one already open.
 fn refuse_cut_off(server: &McpServer) -> Result<()> {
@@ -125,7 +136,7 @@ pub async fn aggregate_tools(
         .iter()
         .zip(slugs.iter())
         .map(|(server, slug)| async move {
-            let result = collect_one(server, slug).await;
+            let result = until_cut_off(server, collect_one(server, slug)).await;
             (server.id.clone(), server.name.clone(), result)
         });
 
@@ -362,7 +373,6 @@ const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
 const MAX_TOOL_SCHEMA_BYTES: usize = 16 * 1024;
 
 async fn collect_one(server: &McpServer, slug: &str) -> Result<Vec<McpToolDef>> {
-    refuse_cut_off(server)?;
     // Reuse the pooled session, whichever the transport. Spawning a stdio
     // process just to list tools and another for the first call would pay
     // the cold start twice — an `npx`-backed server takes seconds each time —

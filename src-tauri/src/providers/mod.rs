@@ -699,24 +699,59 @@ fn clip_error_body(raw: &[u8]) -> String {
     }
 }
 
-/// The shared client without its proxy, set once at startup (`lib.rs`).
-static LOCAL_HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-
-pub fn set_local_http(client: reqwest::Client) {
-    let _ = LOCAL_HTTP.set(client);
+/// The two shared clients, set once at startup (`lib.rs`).
+struct SharedHttp {
+    /// For servers elsewhere, through the user's proxy if there is one.
+    online: parking_lot::RwLock<reqwest::Client>,
+    build_online: fn() -> reqwest::Result<reqwest::Client>,
+    /// For servers on this computer: never through a proxy.
+    local: reqwest::Client,
 }
 
-/// The client to reach `base_url` with: `http`, or for a server on this
-/// computer the one that never uses a proxy. reqwest exempts no address by
+static SHARED_HTTP: std::sync::OnceLock<SharedHttp> = std::sync::OnceLock::new();
+
+/// Set the shared clients up. The one returned is the local one, for
+/// `AppState`: the other is only handed out by [`http_for`].
+pub fn init_http(
+    local: reqwest::Client,
+    build_online: fn() -> reqwest::Result<reqwest::Client>,
+) -> reqwest::Result<reqwest::Client> {
+    let online = parking_lot::RwLock::new(build_online()?);
+    let _ = SHARED_HTTP.set(SharedHttp { online, build_online, local: local.clone() });
+    Ok(local)
+}
+
+/// Close the connections kept open to servers elsewhere, by letting go of the
+/// client that keeps them: idle ones stay for a minute and a half otherwise.
+pub fn close_online_connections() {
+    let Some(http) = SHARED_HTTP.get() else { return };
+    let fresh = (http.build_online)().unwrap_or_else(|e| {
+        tracing::warn!("couldn't set up a new HTTP client: {e}");
+        http.local.clone()
+    });
+    *http.online.write() = fresh;
+}
+
+/// Send `req` to the server at `base_url`, unless Internet cutoff keeps Loach
+/// from it or is switched on before it answers.
+pub(crate) async fn send(base_url: &str, req: reqwest::RequestBuilder) -> anyhow::Result<reqwest::Response> {
+    let sent = crate::cutoff::reach(base_url, req.send()).await.map_err(anyhow::Error::msg)?;
+    Ok(sent?)
+}
+
+/// The client to reach `base_url` with: the one for servers elsewhere, or for
+/// a server on this computer the one that never uses a proxy (`http`, where
+/// neither is set up). reqwest exempts no address by
 /// itself, so with a proxy set (`HTTP_PROXY`, `ALL_PROXY` or the system's)
 /// requests to the built-in engine or a local Ollama went to the proxy,
 /// prompts included, and usually failed there. With Internet cutoff on, no
 /// server is reached through one: a proxy may be outside the local network.
-pub(crate) fn http_for<'a>(http: &'a reqwest::Client, base_url: &str) -> &'a reqwest::Client {
+pub(crate) fn http_for(http: &reqwest::Client, base_url: &str) -> reqwest::Client {
+    let Some(shared) = SHARED_HTTP.get() else { return http.clone() };
     if crate::cutoff::on() || crate::ollama_launch::is_loopback_host(base_url) {
-        LOCAL_HTTP.get().unwrap_or(http)
+        shared.local.clone()
     } else {
-        http
+        shared.online.read().clone()
     }
 }
 

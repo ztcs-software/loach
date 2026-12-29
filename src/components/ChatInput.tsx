@@ -41,7 +41,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 import { formatShortcut, modalDialogOpen } from "@/lib/shortcuts";
-import { openSessionWorkspace, readClipboardText } from "@/lib/tauri";
+import { openSessionWorkspace, readClipboardText, windowCutOff } from "@/lib/tauri";
 import { agentSourcesId, chatRetrievalMode, SOURCES_TOOL } from "@/lib/sources";
 import { NOTICE_TOOL } from "@/lib/notices";
 import { ChipDivider, SkillChip, ToneChip } from "./ComposerChip";
@@ -1002,8 +1002,9 @@ export function ChatInput({ centered = false, fill = false }: ChatInputProps) {
         : undefined,
     [],
   );
-  // The audio can leave this computer, so not with Internet cutoff on.
-  const cutoff = useSettingsStore((s) => s.internet_cutoff);
+  // The audio can leave this computer, so not with Internet cutoff on, nor in
+  // a window that was opened with it on, which can't reach the service.
+  const cutoff = useSettingsStore((s) => s.internet_cutoff) || windowCutOff;
   const speechSupported = !!SR && !cutoff;
 
   const recognitionRef = useRef<SpeechRecognition | null>(null);

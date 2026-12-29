@@ -189,15 +189,24 @@ async fn embed(
     if cfg.kind == ProviderKind::Builtin {
         return embed_builtin(http, cfg, inputs, timeout).await;
     }
+    // Dropped if Internet cutoff is switched on meanwhile: the inputs are the
+    // user's documents.
+    crate::cutoff::reach(&cfg.base_url, embed_at_url(http, cfg, inputs, timeout)).await?
+}
+
+async fn embed_at_url(
+    http: &reqwest::Client,
+    cfg: &EmbedConfig,
+    inputs: &[String],
+    timeout: Duration,
+) -> Result<Vec<Vec<f32>>, EmbedError> {
     if cfg.kind == ProviderKind::Anthropic {
         return Err("Anthropic has no embedding models: pick one from another provider for the Library."
             .to_string()
             .into());
     }
     crate::providers::refuse_link_local_host(&cfg.base_url).await?;
-    if cfg.kind == ProviderKind::Ollama {
-        crate::providers::ollama::refuse_cloud_model(http, &cfg.base_url, &cfg.model).await?;
-    }
+    crate::providers::ollama::refuse_cloud_model(http, &cfg.base_url, &cfg.model).await?;
     let http = crate::providers::http_for(http, &cfg.base_url);
     let vectors = if cfg.kind == ProviderKind::OpenAi {
         let mut req = http

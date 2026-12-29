@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { noteActivity } from "@/lib/autoLock";
-import { sandboxPreviewUrl } from "@/lib/tauri";
+import { sandboxPreviewUrl, windowCutOff } from "@/lib/tauri";
 import { useSecurityStore } from "@/stores/securityStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -31,10 +31,11 @@ function justUsed(frame: HTMLIFrameElement | null): boolean {
 const PREVIEW_SHARES_APP_THREAD =
   typeof navigator !== "undefined" && !/Windows/i.test(navigator.userAgent);
 
-/** Internet cutoff keeps a page's scripts off in WebKit, where one can still
- *  reach a server with a `<link rel="preconnect">` (`sandbox.rs`). */
+/** Internet cutoff keeps a page's scripts off where one can still reach a
+ *  server with a `<link rel="preconnect">` (`sandbox.rs`): in WebKit any, and
+ *  in a WebView2 window opened before the cutoff, Microsoft's. */
 function useScriptsCutOff(): boolean {
-  return useSettingsStore((s) => s.internet_cutoff) && PREVIEW_SHARES_APP_THREAD;
+  return useSettingsStore((s) => s.internet_cutoff) && !windowCutOff;
 }
 
 /** What an `HtmlPreview` runs in, and the button that lets its page's

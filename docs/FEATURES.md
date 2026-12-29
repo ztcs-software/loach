@@ -403,7 +403,8 @@ The input box at the bottom of every chat.
 - **Voice dictation** — the microphone button next to Send turns speech
   into text in the message box, using the system's speech recognition.
   It's shown only where the web view offers one (most Linux builds
-  don't). Opening Private Chat (§2.8) stops it.
+  don't). On Windows it connects directly, never through a proxy. Opening
+  Private Chat (§2.8) stops it.
 - **Right-click menu** — right-click the message box for **Cut**,
   **Copy**, **Paste** and **Select All**.
 
@@ -2359,23 +2360,38 @@ it off. While it's on:
   that can go online by themselves, and Loach has no way to keep them
   offline. Models aren't offered these tools, or web search.
 - **Hidden** — voice dictation (§2.2), whose audio can leave the computer.
-  On macOS and Linux an HTML preview's scripts stay off too (§11).
+  An HTML preview's scripts stay off too (§11): on Windows until Loach is
+  restarted, on macOS and Linux for as long as the cutoff is on.
 - **Still working** — the built-in engine, and Ollama, other model servers
   and HTTP MCP servers on this computer or your local network. Those are
   reached by a private address (`192.168.…`, `10.…`), or by a name without a
   dot (`nas`) or ending in `.local`, `.lan`, `.home`, `.home.arpa` or
   `.internal`, if it leads to such an address. Any other name is refused,
-  even if it's a machine of yours: use its address. So is a VPN's `100.64.…`
-  address, as Tailscale's are.
+  even if it's a machine of yours: use its address. So are a VPN's
+  `100.64.…` and `fd7a:115c:a1e0:…` addresses, as Tailscale's are.
 
 Switching it on stops every reply under way, one from a local model included,
-as it may be in the middle of a script or a search. MCP servers are closed,
-an engine install is cancelled and model downloads are paused. An update that
-is already downloading finishes.
+as it may be in the middle of a script or a search. MCP servers are closed (a
+local one gets two seconds to finish), an engine install is cancelled, model
+downloads are paused, and an update's download is stopped. Any other request
+to a server outside your computer ends too, and so do the connections kept
+open to one.
 
-It covers what Loach does, not other programs: Ollama itself, a local
-server that passes requests on to a cloud provider, the system's web view, or
-your browser, where links you click still open.
+**On Windows, restart Loach after switching it on.** WebView2, the part of
+Windows that draws Loach's window, can never reach any server but Microsoft's,
+which dictation uses, and Loach switches off what it sends there by itself.
+Those servers are closed off too in a window opened with the cutoff on, so
+the Security page offers a restart. It does so again after you switch the
+cutoff off, as dictation needs a window that can go online.
+
+If `auto_lock.json`, where the setting is kept, turns out damaged, the cutoff
+is on until you switch it off.
+
+It covers what Loach does, not other programs: a local server that passes
+requests on to a cloud provider, or your browser, where links you click still
+open. **Ollama** asks ollama.com for models to suggest when it starts and
+every few hours after. Started by Loach with the cutoff on, it's told not to;
+one that was already running isn't (its own setting is `OLLAMA_NO_CLOUD=1`).
 
 ---
 

@@ -223,17 +223,25 @@ impl Profiles {
 
     /// Read the settings every profile shares, at startup. Without a file (an
     /// install from before them, or a damaged one), each is the strictest any
-    /// profile's database has.
+    /// profile's database has. Internet cutoff is only ever in the file, so
+    /// with a damaged one it's on: whoever had it on isn't put online without
+    /// a word, and anyone else is told how to turn it off.
     pub fn load_shared_settings(&self) {
         let path = self.data_dir.join(SHARED_FILE);
         let read = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok());
-        if let Some(values) = read {
-            apply_cutoff(&values);
-            *self.shared.lock() = values;
-            return;
-        }
+            .and_then(|raw| Ok(serde_json::from_str::<BTreeMap<String, String>>(&raw)?));
+        let damaged = match read {
+            Ok(values) => {
+                apply_cutoff(&values);
+                *self.shared.lock() = values;
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                tracing::warn!("couldn't read {}: {e}", path.display());
+                true
+            }
+        };
         let paths: Vec<PathBuf> =
             self.registry.lock().profiles.iter().map(|p| db_path(&self.data_dir, &p.id)).collect();
         let mut values = BTreeMap::new();
@@ -250,6 +258,9 @@ impl Profiles {
             if let Some(value) = strictest_first.iter().find(|v| saved.iter().any(|s| s == *v)) {
                 values.insert(key.to_string(), value.to_string());
             }
+        }
+        if damaged {
+            values.insert(crate::cutoff::SETTING_KEY.to_string(), "true".to_string());
         }
         if let Err(e) = self.write(SHARED_FILE, &values) {
             tracing::warn!("couldn't save the shared settings: {e:#}");
@@ -694,5 +705,10 @@ mod tests {
         again.set_shared_setting("internet_cutoff", "true").unwrap();
         again.reset_shared_settings().unwrap();
         assert!(!crate::cutoff::on(), "off again after a factory reset");
+
+        // A file that can't be read isn't taken for one that says "off".
+        std::fs::write(dir.path().join(SHARED_FILE), "{ \"internet_cu").unwrap();
+        Profiles::load(dir.path()).load_shared_settings();
+        assert!(crate::cutoff::on(), "on with a damaged file");
     }
 }

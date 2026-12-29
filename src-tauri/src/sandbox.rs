@@ -49,10 +49,22 @@
 //!   up. On Windows the same `additionalBrowserArgs` stop them for the whole
 //!   window, which has no other use for the network: `--host-resolver-rules`
 //!   leaves every host unknown but `localhost` (the dev server) and the
-//!   Microsoft domains WebView2's speech service is on, for voice dictation.
+//!   Microsoft domains WebView2's speech service is on, for voice dictation,
+//!   and in a window opened with Internet cutoff on not even those
+//!   (`cutoff::browser_args`); in one opened before, scripts stay off.
+//!   `--no-proxy-server` goes with it: a proxy on `localhost` looked the
+//!   names up itself, so through one a page reached any server. Dictation
+//!   doesn't use a proxy either, then.
 //!   WebKit has no such switch, so the scripts-off page also drops every
 //!   `<link>` before it can act; with scripts on, a page on macOS or Linux
 //!   can still add one.
+//! * **WebView2's own traffic.** The same `additionalBrowserArgs` stop what it
+//!   sends by itself: `--disable-component-update` its component updates (a
+//!   minute after the start, then every few hours), and the four `OneAuth`
+//!   features its connection to Microsoft 365 a few seconds after the start,
+//!   which doesn't go through Chromium's network code, so the host rules don't
+//!   reach it. It takes all four, and Microsoft documents none of them: check
+//!   with a connection list after a WebView2 update, not with its net log.
 //!
 //! Previews start with the page's scripts off: the same host page is also
 //! served as `preview-static.html` under [`STATIC_CSP`], which lets only the

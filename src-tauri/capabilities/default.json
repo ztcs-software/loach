@@ -15,12 +15,15 @@
     "",
     "Not listed because the core:*:default sets below cover them: is-maximized",
     "and internal-toggle-maximize (core:window:default), app version",
-    "(core:app:default), and the event + path sets. core:resources:default",
-    "closes the updater's Update handle. process:default is exit + restart.",
+    "(core:app:default), and the event + path sets. process:default is",
+    "exit + restart.",
     "",
     "Deliberately NOT granted: core:default's image, menu and tray sets. The",
     "renderer uses none of them, and core:image:default let it read any PNG",
     "on disk through Image.fromPath, which has no path scope.",
+    "",
+    "Deliberately NOT granted: updater:*. Its commands go online whatever",
+    "Internet cutoff says; the renderer uses commands::update_* instead.",
     "",
     "Deliberately NOT granted: notification:*. Routine notifications are sent",
     "from Rust (routines::notify), which the ACL doesn't gate.",
@@ -34,7 +37,6 @@
     "core:app:default",
     "core:event:default",
     "core:path:default",
-    "core:resources:default",
     "core:webview:default",
     "core:window:default",
     "core:window:allow-minimize",
@@ -42,7 +44,6 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "shell:allow-open",
-    "updater:default",
     "process:default"
   ]
 }

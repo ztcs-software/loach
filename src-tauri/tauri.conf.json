@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Loach",
         "width": 1280,
         "height": 820,
@@ -29,7 +30,7 @@
         "dragDropEnabled": false,
         "backgroundThrottling": "disabled",
         "backgroundColor": "#06070f",
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-webrtc-ip-handling-policy=disable_non_proxied_udp --host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.microsoft.com, EXCLUDE *.bing.com, EXCLUDE *.msedgeservices.com\""
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msOneAuthWAM,msLazyLoadOneAuthInWebView,msLoadOneAuthInBackground,msForceOneAuthWAM --disable-component-update --no-proxy-server --force-webrtc-ip-handling-policy=disable_non_proxied_udp --host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.microsoft.com, EXCLUDE *.bing.com, EXCLUDE *.msedgeservices.com\""
       }
     ],
     "security": {

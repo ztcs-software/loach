@@ -108,17 +108,24 @@ fn is_cloud_model(model: &str) -> bool {
 
 /// With Internet cutoff on, refuse a model the Ollama server would run on
 /// ollama.com: by its name, or for one saved under another, by what the
-/// server says of it.
+/// server says of it. Also asked of an OpenAI-compatible server, as Ollama is
+/// one too, at `/v1`; one that isn't Ollama turns the question down.
 pub(crate) async fn refuse_cloud_model(http: &Client, base_url: &str, model: &str) -> Result<(), String> {
     if !crate::cutoff::on() {
         return Ok(());
     }
-    let remote = is_cloud_model(model)
-        || show_model(http, base_url, model).await.is_ok_and(|s| s.remote_host.is_some_and(|h| !h.is_empty()));
-    if remote {
+    if is_cloud_model(model) {
         return Err(cloud_refusal());
     }
-    Ok(())
+    match show_model(http, base_url.trim_end_matches('/').trim_end_matches("/v1"), model).await {
+        Ok(show) if show.remote_host.as_deref().is_some_and(|h| !h.is_empty()) => Err(cloud_refusal()),
+        Ok(_) => Ok(()),
+        Err(e) => match e.downcast_ref::<reqwest::Error>() {
+            // No such model, or no such question.
+            Some(e) if e.is_decode() || e.status().is_some_and(|s| s.is_client_error()) => Ok(()),
+            _ => Err(format!("Couldn't tell whether this model runs on this computer, which Internet cutoff needs: {e:#}")),
+        },
+    }
 }
 
 fn cloud_refusal() -> String {
@@ -140,11 +147,7 @@ pub async fn show_model(
     let http = super::http_for(http, base_url);
     let url = api_url(base_url, "/api/show");
     let body = serde_json::json!({ "name": name });
-    let resp = http
-        .post(url)
-        .json(&body)
-        .timeout(ADMIN_TIMEOUT)
-        .send()
+    let resp = super::send(base_url, http.post(url).json(&body).timeout(ADMIN_TIMEOUT))
         .await?
         .error_for_status()?;
     let parsed: OllamaShowResponse = resp.json().await?;
@@ -158,12 +161,7 @@ pub async fn delete_model(http: &Client, base_url: &str, name: &str) -> Result<(
     let http = super::http_for(http, base_url);
     let url = api_url(base_url, "/api/delete");
     let body = serde_json::json!({ "name": name });
-    let resp = http
-        .delete(url)
-        .json(&body)
-        .timeout(ADMIN_TIMEOUT)
-        .send()
-        .await?;
+    let resp = super::send(base_url, http.delete(url).json(&body).timeout(ADMIN_TIMEOUT)).await?;
     if !resp.status().is_success() {
         let status = resp.status();
         let text = super::error_body(resp).await;
@@ -372,7 +370,7 @@ pub async fn pull_model(
     }
     let url = api_url(base_url, "/api/pull");
     let body = serde_json::json!({ "name": name, "stream": true });
-    let http = super::http_for(&http, base_url).clone();
+    let http = super::http_for(&http, base_url);
     drive_progress_stream(app, registry, stream_id, url, body, http, cancel, Some(pause)).await
 }
 
@@ -425,10 +423,8 @@ pub async fn probe(http: &Client, base_url: &str) -> bool {
     if super::refuse_link_local_host(base_url).await.is_err() {
         return false;
     }
-    super::http_for(http, base_url)
-        .get(api_url(base_url, "/api/tags"))
-        .timeout(PROBE_TIMEOUT)
-        .send()
+    let req = super::http_for(http, base_url).get(api_url(base_url, "/api/tags")).timeout(PROBE_TIMEOUT);
+    super::send(base_url, req)
         .await
         .map(|r| r.status().is_success())
         .unwrap_or(false)
@@ -440,12 +436,7 @@ pub async fn list_models(http: &Client, base_url: &str) -> Result<Vec<ModelInfo>
         .map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
     let url = api_url(base_url, "/api/tags");
-    let resp = http
-        .get(url)
-        .timeout(ADMIN_TIMEOUT)
-        .send()
-        .await?
-        .error_for_status()?;
+    let resp = super::send(base_url, http.get(url).timeout(ADMIN_TIMEOUT)).await?.error_for_status()?;
     let body: TagsResponse = resp.json().await?;
     Ok(body
         .models
@@ -480,11 +471,7 @@ pub async fn unload_model(http: &Client, base_url: &str, model: &str) -> Result<
     // Models panel — swallowing the outcome reported success no matter what
     // happened (connection refused, unknown model, HTTP 500), so the UI
     // cheerfully said "unloaded" while the model stayed resident.
-    let resp = http
-        .post(url)
-        .json(&body)
-        .timeout(ADMIN_TIMEOUT)
-        .send()
+    let resp = super::send(base_url, http.post(url).json(&body).timeout(ADMIN_TIMEOUT))
         .await
         .map_err(|e| anyhow!("couldn't reach Ollama to unload `{model}`: {e}"))?;
     if !resp.status().is_success() {
@@ -509,10 +496,7 @@ pub async fn running_models(http: &Client, base_url: &str) -> Result<Vec<String>
     }
     super::refuse_link_local_host(base_url).await.map_err(|e| anyhow!(e))?;
     let http = super::http_for(http, base_url);
-    let ps: Ps = http
-        .get(api_url(base_url, "/api/ps"))
-        .timeout(PROBE_TIMEOUT)
-        .send()
+    let ps: Ps = super::send(base_url, http.get(api_url(base_url, "/api/ps")).timeout(PROBE_TIMEOUT))
         .await?
         .error_for_status()?
         .json()
@@ -558,12 +542,7 @@ pub async fn preload_model(
     // models (a 70 B model cold-loading from disk easily exceeds 30 s),
     // so give it a more generous ceiling. Still bounded so a wedged
     // Ollama can't hang the loader forever.
-    let _ = http
-        .post(url)
-        .json(&body)
-        .timeout(Duration::from_secs(120))
-        .send()
-        .await;
+    let _ = super::send(base_url, http.post(url).json(&body).timeout(Duration::from_secs(120))).await;
     Ok(())
 }
 
@@ -655,7 +634,7 @@ pub async fn chat_stream(
     // than re-registering, so cancels arriving during the pre-stream
     // MCP aggregation phase aren't lost.
     let channel = event_channel(&req.stream_id);
-    let http = super::http_for(&http, &req.base_url).clone();
+    let http = super::http_for(&http, &req.base_url);
     let tool_ctx = super::ToolCallCtx {
         app: &app,
         channel: &channel,

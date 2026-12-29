@@ -82,6 +82,25 @@ describe("WebView2 arguments", () => {
       "EXCLUDE *.msedgeservices.com",
     ]);
   });
+
+  // One on localhost is reached, and looks up any host itself.
+  it("use no proxy, which the host rules don't bind", () => {
+    expect(conf.app.windows[0].additionalBrowserArgs).toContain(" --no-proxy-server ");
+  });
+
+  // Both went out with nobody using the app, Internet cutoff on or off.
+  it("keep WebView2 from updating its components and signing in to Microsoft", () => {
+    const args = conf.app.windows[0].additionalBrowserArgs;
+    expect(args).toContain(" --disable-component-update ");
+    expect(args.match(/--disable-features=(\S+)/)?.[1].split(",")).toEqual(
+      expect.arrayContaining([
+        "msOneAuthWAM",
+        "msLazyLoadOneAuthInWebView",
+        "msLoadOneAuthInBackground",
+        "msForceOneAuthWAM",
+      ]),
+    );
+  });
 });
 
 // An inline <style> in index.html makes Tauri add a style nonce to the CSP at
@@ -112,5 +131,10 @@ describe("main window capabilities", () => {
       (id) => id === "core:default" || /^core:(image|menu|tray):/.test(id),
     );
     expect(banned).toEqual([]);
+  });
+
+  // They go online past Internet cutoff; `commands::update_*` don't.
+  it("doesn't grant the updater's own commands", () => {
+    expect(ids.filter((id) => id.startsWith("updater:"))).toEqual([]);
   });
 });

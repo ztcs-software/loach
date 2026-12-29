@@ -823,9 +823,9 @@ pub async fn variants(engine: &Arc<Engine>, repo: &str) -> Result<Variants, Stri
     crate::cutoff::refuse()?;
     let client = engine.ensure_ready(Need::Process, &Notify::new(), &|_| {}).await?;
     let online = engine.go_online(&client).await.map_err(|e| describe(&e))?;
-    let found = client.pull_variants(repo).await;
+    let found = crate::cutoff::online(client.pull_variants(repo)).await;
     online.release().await;
-    let found = found.map_err(|e| match e.downcast_ref::<ApiError>() {
+    let found = found?.map_err(|e| match e.downcast_ref::<ApiError>() {
         Some(api) if api.status == 404 => format!("Hugging Face has no repo named {repo}."),
         Some(api) if api.status == 400 => format!("The built-in engine can't run {repo}: {}", api.message.chars().take(200).collect::<String>()),
         _ => describe(&e),

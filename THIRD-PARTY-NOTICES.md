@@ -11,7 +11,7 @@ Under the Mozilla Public License 2.0, unmodified, with the source code at:
 
 <!--
 Written by scripts/third-party-licenses.mjs: don't edit it by hand.
-Dependencies: 7b43ce4f4d45a428
+Dependencies: 10d81bf9af10aa58
 -->
 
 ## Loach's window
@@ -103,7 +103,6 @@ Dependencies: 7b43ce4f4d45a428
 - [@tauri-apps/api 2.12.5](https://www.npmjs.com/package/@tauri-apps/api/v/2.12.5) - Apache-2.0 OR MIT
 - [@tauri-apps/plugin-process 2.4.0](https://www.npmjs.com/package/@tauri-apps/plugin-process/v/2.4.0) - MIT OR Apache-2.0
 - [@tauri-apps/plugin-shell 2.6.0](https://www.npmjs.com/package/@tauri-apps/plugin-shell/v/2.6.0) - MIT OR Apache-2.0
-- [@tauri-apps/plugin-updater 2.14.1](https://www.npmjs.com/package/@tauri-apps/plugin-updater/v/2.14.1) - MIT OR Apache-2.0
 - [@ungap/structured-clone 1.3.3](https://www.npmjs.com/package/@ungap/structured-clone/v/1.3.3) - ISC
 - [@xmldom/xmldom 0.8.6](https://www.npmjs.com/package/@xmldom/xmldom/v/0.8.6) - MIT
 - [aria-hidden 1.2.6](https://www.npmjs.com/package/aria-hidden/v/1.2.6) - MIT
@@ -1316,11 +1315,11 @@ unicode-ident 1.0.27, unwinding 0.2.8
 
 For:
 @tauri-apps/api 2.12.5, @tauri-apps/plugin-process 2.4.0,
-@tauri-apps/plugin-shell 2.6.0, @tauri-apps/plugin-updater 2.14.1,
-tauri 2.12.7, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1,
-tauri-plugin-notification 2.8.1, tauri-plugin-process 2.4.0,
-tauri-plugin-shell 2.6.0, tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4,
-tauri-runtime-wry 2.12.5, tauri-utils 2.10.4, tauri-winrt-notification 0.8.1
+@tauri-apps/plugin-shell 2.6.0, tauri 2.12.7, tauri-plugin-dialog 2.8.4,
+tauri-plugin-fs 2.7.1, tauri-plugin-notification 2.8.1,
+tauri-plugin-process 2.4.0, tauri-plugin-shell 2.6.0,
+tauri-plugin-updater 2.14.1, tauri-runtime 2.12.4, tauri-runtime-wry 2.12.5,
+tauri-utils 2.10.4, tauri-winrt-notification 0.8.1
 
 ````text
 MIT License

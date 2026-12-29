@@ -63,6 +63,8 @@ pub fn download_client() -> Result<reqwest::Client> {
                 attempt.stop()
             }
         }))
+        // One file a time: nothing to keep a connection open for.
+        .pool_max_idle_per_host(0)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(60))
         .build()

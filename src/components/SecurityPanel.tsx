@@ -20,7 +20,8 @@ import { useSecurityStore } from "@/stores/securityStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { SHORTCUTS, formatShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import type { LockMethod } from "@/lib/tauri";
+import { isTauri, windowCutOff, type LockMethod } from "@/lib/tauri";
+import { saveWriter } from "@/stores/writerStore";
 import type { LockIdleTimeout } from "@/types";
 
 type PinLength = 4 | 6 | 8;
@@ -111,9 +112,18 @@ export function SecurityPanel() {
   );
 }
 
+/** Only WebView2's hosts are settled when the window opens. */
+const WINDOW_NEEDS_RESTART = isTauri && /Windows/i.test(navigator.userAgent);
+
 function InternetCutoffCard() {
   const checked = useSettingsStore((s) => s.internet_cutoff);
   const update = useSettingsStore((s) => s.update);
+
+  const restart = async () => {
+    await saveWriter();
+    const { relaunch } = await import("@tauri-apps/plugin-process");
+    await relaunch();
+  };
 
   return (
     <SettingsCard>
@@ -122,13 +132,28 @@ function InternetCutoffCard() {
         icon={WifiOff}
         title="Internet cutoff"
         description="Blocks everything that goes online, in every profile: cloud models, web search, links, downloads, updates and dictation. Scripts and local MCP servers are blocked too, as they could go online themselves. Models on this computer or your own network keep working."
-        details="Switching it on stops replies under way and pauses model downloads. A server on your network is reached by its address, or by a name like nas or nas.local. Links you click still open in your browser."
+        details="Switching it on stops replies and other requests under way, and pauses model downloads. A server on your network is reached by its address, or by a name like nas or nas.local. Links you click still open in your browser, and an Ollama that's already running isn't covered."
         checked={checked}
         onCheckedChange={(next) =>
           // Cloud models leave the model pickers, or come back.
           void update("internet_cutoff", next).then(() => useModelsStore.getState().refresh())
         }
       />
+      {WINDOW_NEEDS_RESTART && checked !== windowCutOff && (
+        <SettingsRow
+          title={checked ? "Restart Loach to finish" : "Restart Loach to use dictation"}
+          description={
+            checked
+              ? "Until then, the part of Windows that draws this window isn't closed off from Microsoft's servers, which dictation uses, and HTML previews keep their scripts off."
+              : "This window was opened with Internet cutoff on, and can't go online until then."
+          }
+          control={
+            <Button size="sm" variant="outline" className="shrink-0" onClick={() => void restart()}>
+              Restart
+            </Button>
+          }
+        />
+      )}
     </SettingsCard>
   );
 }

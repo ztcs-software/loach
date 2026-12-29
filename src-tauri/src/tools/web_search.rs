@@ -249,10 +249,11 @@ pub async fn search(app: &AppHandle, db: &Database, chat: &str, args: &Value) ->
         }
         Err(_) => None,
     };
+    let http = crate::providers::http_for(&state.http, YOU_URL);
     let found = match key.as_deref() {
-        None => you_free(&state.http, &query, count).await,
+        None => you_free(&http, &query, count).await,
         Some(key) => {
-            let req = state.http.post(YOU_URL).header("X-API-Key", key).json(&json!({ "query": query, "count": count }));
+            let req = http.post(YOU_URL).header("X-API-Key", key).json(&json!({ "query": query, "count": count }));
             send(req, key).await.map(|v| parse_you(&v))
         }
     };
@@ -351,6 +352,10 @@ async fn send(req: reqwest::RequestBuilder, key: &str) -> Result<Value, String> 
 /// refusal becomes an error that says what to do about it; `key` is blanked
 /// out of anything quoted from the answer.
 async fn send_text(req: reqwest::RequestBuilder, key: &str) -> Result<String, String> {
+    crate::cutoff::online(read_text(req, key)).await?
+}
+
+async fn read_text(req: reqwest::RequestBuilder, key: &str) -> Result<String, String> {
     let name = "You.com";
     let resp = req.timeout(SEARCH_TIMEOUT).send().await.map_err(|e| {
         if e.is_timeout() {

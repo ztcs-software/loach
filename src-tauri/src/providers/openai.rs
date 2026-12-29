@@ -106,8 +106,7 @@ pub async fn list_models(http: &Client, base_url: &str, key: Option<&str>, provi
             }
         }
     }
-    let resp = req
-        .send()
+    let resp = super::send(base_url, req)
         .await?
         .error_for_status()
         .map_err(|e| match (withheld_key_note(e.status(), withheld), missing_key_note(e.status(), key)) {
@@ -408,7 +407,7 @@ pub async fn chat_stream(
     // Cancel Notify is registered upstream in `commands::chat_stream`.
     // See the matching note in providers/ollama.rs::chat_stream.
     let channel = event_channel(&req.stream_id);
-    let http = super::http_for(&http, &req.base_url).clone();
+    let http = super::http_for(&http, &req.base_url);
     let tool_ctx = super::ToolCallCtx {
         app: &app,
         channel: &channel,
@@ -441,6 +440,13 @@ pub async fn chat_stream(
         }
         None => {
             let _ = app.emit(&channel, StreamEvent::Cancelled);
+            registry.finish_own(&req.stream_id, &cancel);
+            return Ok(());
+        }
+    }
+    if dialect != Dialect::Lemonade {
+        if let Err(e) = super::ollama::refuse_cloud_model(&http, &req.base_url, &req.model).await {
+            let _ = app.emit(&channel, StreamEvent::Error { message: e });
             registry.finish_own(&req.stream_id, &cancel);
             return Ok(());
         }

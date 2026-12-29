@@ -113,6 +113,10 @@ pub async fn fetch(raw_url: &str) -> Result<FetchedPage, String> {
 /// [`fetch`] with a caller-chosen text cap. The Library keeps whole pages
 /// (it chunks them for retrieval), where a prompt prefetch wants a short one.
 pub async fn fetch_capped(raw_url: &str, max_text_chars: usize) -> Result<FetchedPage, String> {
+    crate::cutoff::online(fetch_page(raw_url, max_text_chars)).await?
+}
+
+async fn fetch_page(raw_url: &str, max_text_chars: usize) -> Result<FetchedPage, String> {
     // Rate-limit before URL parsing so even an invalid-URL flood is bounded.
     // The slot is consumed regardless of fetch success — a renderer that
     // keeps firing fetches against malformed URLs still gets throttled.

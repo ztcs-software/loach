@@ -225,6 +225,24 @@ pub struct AppState {
     pub routine_clock: parking_lot::Mutex<routines::PollClock>,
 }
 
+/// The main window, as `tauri.conf.json` describes it. On Windows, where its
+/// web view can be told which hosts there are, one opened with Internet
+/// cutoff on knows none, for as long as it's open; the page is told
+/// (`windowCutOff` in `lib/tauri.ts`).
+fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let mut config = app.config().app.windows[0].clone();
+    let cut_off = cfg!(windows) && cutoff::on();
+    if cut_off {
+        config.additional_browser_args = config.additional_browser_args.as_deref().map(cutoff::browser_args);
+    }
+    let mut window = tauri::WebviewWindowBuilder::from_config(app, &config)?;
+    if cut_off {
+        window = window.initialization_script("window.__LOACH_WINDOW_CUT_OFF__ = true;");
+    }
+    window.build()?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Tracing defaults differ by build mode. Release builds default to `warn`
@@ -327,6 +345,12 @@ pub fn run() {
             // The profile open when Loach last quit; Default — `loach.db`,
             // where an install from before profiles has its data — if none.
             let profiles = profiles::Profiles::load(&data_dir);
+            profiles.load_shared_settings();
+            // Not made by Tauri before this (`"create": false`): with Internet
+            // cutoff on, it opens with no way online of its own.
+            if let Err(e) = open_main_window(app) {
+                fatal_setup_error(handle, "the window couldn't be opened", e);
+            }
             let db_path = match profiles.active_db_path() {
                 Ok(p) => p,
                 Err(e) => fatal_setup_error(handle, "the profile's folder couldn't be created", e),
@@ -346,7 +370,6 @@ pub fn run() {
                     e,
                 );
             }
-            profiles.load_shared_settings();
 
             // Notes on the builder config:
             //   - We DON'T call `.http2_prior_knowledge()`. HTTP/2 negotiates
@@ -373,24 +396,22 @@ pub fn run() {
             //     endpoints, so refusing outright is safe; the MCP and
             //     web-fetch paths already disable redirects on their own
             //     pinned clients (`build_pinned_client`).
-            let build = |builder: reqwest::ClientBuilder| {
+            fn build(builder: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
                 builder
                     .user_agent(concat!("Loach/", env!("CARGO_PKG_VERSION")))
                     .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(std::time::Duration::from_secs(10))
                     .tcp_keepalive(Some(std::time::Duration::from_secs(30)))
                     .pool_max_idle_per_host(8)
+                    .dns_resolver(Arc::new(cutoff::Resolver))
                     .build()
-            };
-            // The second one is for servers on this computer, which a proxy
-            // has no part in (`providers::http_for`).
-            let http = match build(reqwest::Client::builder())
-                .and_then(|http| Ok((http, build(reqwest::Client::builder().no_proxy())?)))
+            }
+            // This one is for servers on this computer, which a proxy has no
+            // part in; `providers::http_for` hands out the other.
+            let http = match build(reqwest::Client::builder().no_proxy())
+                .and_then(|local| providers::init_http(local, || build(reqwest::Client::builder())))
             {
-                Ok((http, local)) => {
-                    providers::set_local_http(local);
-                    http
-                }
+                Ok(http) => http,
                 Err(e) => fatal_setup_error(
                     handle,
                     "the HTTP client couldn't be initialised (TLS or root certs may be missing)",
@@ -861,6 +882,9 @@ pub fn run() {
             commands::wipe_user_data,
             commands::factory_reset,
             commands::updater_supported,
+            commands::update_check,
+            commands::update_download,
+            commands::update_install,
             commands::tray_available,
             commands::clipboard_read_text,
             commands::open_link,
