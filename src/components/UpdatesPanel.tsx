@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/Markdown";
 import { UpdateProgressBar } from "@/components/UpdateProgress";
-import { SettingsCard, SwitchRow } from "@/components/settings/shared";
+import { SettingsCard, SettingsRow, SwitchRow } from "@/components/settings/shared";
 import {
   checkForUpdate,
   installPendingUpdate,
@@ -45,16 +45,24 @@ export function UpdatesPanel() {
   // letting them click into a guaranteed failure.
   if (supported === false) {
     return (
-      <div className="space-y-4">
-        <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-4 text-sm leading-relaxed text-foreground/75">
-          In-app updates aren't available for this install. To upgrade, download
-          the latest release manually.
-        </div>
-        <Button variant="outline" onClick={() => void openExternal(GITHUB_RELEASES_URL)} className="gap-2">
-          <ExternalLink className="h-4 w-4" />
-          Open releases
-        </Button>
-      </div>
+      <SettingsCard>
+        <SettingsRow
+          icon={Download}
+          title="Updates"
+          description="In-app updates aren't available for this install. Download the latest release manually."
+          control={
+            <Button
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              onClick={() => void openExternal(GITHUB_RELEASES_URL)}
+            >
+              <ExternalLink />
+              Open releases
+            </Button>
+          }
+        />
+      </SettingsCard>
     );
   }
 
@@ -79,103 +87,83 @@ export function UpdatesPanel() {
     }
   };
 
+  let title = "Updates";
+  let description: ReactNode = "Looks on GitHub for a newer version.";
+  let checkLabel = "Check for updates";
+  if (shown.kind === "checking") {
+    checkLabel = "Checking…";
+  } else if (shown.kind === "uptodate") {
+    description = (
+      <span className="flex items-center gap-1.5">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+        You're on the latest version.
+      </span>
+    );
+    checkLabel = "Check again";
+  } else if (shown.kind === "available") {
+    title = `Loach ${shown.info.version} is available`;
+    description = `You're on version ${shown.info.currentVersion}.`;
+  } else if (shown.kind === "installing") {
+    title = `Downloading Loach ${shown.info.version}…`;
+    description = "The app will restart automatically once the update is installed.";
+  } else if (shown.kind === "error") {
+    description = (
+      <span className="flex items-start gap-1.5">
+        <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-rose-500" />
+        {/* A failed check (offline, say) isn't a broken install. */}
+        <span className="min-w-0 break-words">
+          {shown.phase === "check" ? "Couldn't check for updates" : "Update failed"}: {shown.message}
+        </span>
+      </span>
+    );
+    checkLabel = "Try again";
+  }
+
   return (
-    <div className="space-y-5">
-      {shown.kind === "idle" && (
-        <div>
-          <Button onClick={onCheck} className="gap-2" disabled={supported === null}>
-            <RefreshCw className="h-4 w-4" />
-            Check for updates
-          </Button>
-        </div>
-      )}
-
-      {shown.kind === "checking" && (
-        <div className="flex items-center gap-2 text-sm text-foreground/75">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Checking for updates…
-        </div>
-      )}
-
-      {shown.kind === "uptodate" && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-sm text-foreground/85">
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-            You're on the latest version.
-          </div>
-          <Button variant="outline" onClick={onCheck} className="gap-2">
-            <RefreshCw className="h-4 w-4" />
-            Check again
-          </Button>
-        </div>
-      )}
-
-      {shown.kind === "available" && (
-        <div className="space-y-4">
-          <div className="text-sm text-foreground/85">
-            <span className="font-medium">Loach v{shown.info.version}</span> is
-            available. You're on v{shown.info.currentVersion}.
-          </div>
-          {shown.info.notes && (
-            <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] p-4">
-              <div className="mb-2 eyebrow text-foreground/55">
-                Release notes
-              </div>
-              <Markdown content={shown.info.notes} className="text-sm" />
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Button onClick={onInstall} className="gap-2">
-              <Download className="h-4 w-4" />
+    <SettingsCard>
+      <SettingsRow
+        icon={Download}
+        title={title}
+        description={description}
+        control={
+          shown.kind === "available" ? (
+            <Button size="sm" className="shrink-0" onClick={onInstall}>
+              <Download />
               Install update
             </Button>
-            <Button variant="outline" onClick={onCheck} className="gap-2">
-              <RefreshCw className="h-4 w-4" />
-              Re-check
+          ) : shown.kind === "installing" ? null : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              onClick={onCheck}
+              disabled={supported === null || shown.kind === "checking"}
+            >
+              {shown.kind === "checking" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+              {checkLabel}
             </Button>
+          )
+        }
+      >
+        {shown.kind === "available" && shown.info.notes && (
+          <div className="mt-3 max-h-44 overflow-y-auto rounded-xl border border-foreground/10 bg-foreground/[0.03] px-4 py-3">
+            <Markdown content={shown.info.notes} className="text-sm" />
           </div>
-        </div>
-      )}
-
-      {shown.kind === "installing" && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-sm text-foreground/85">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Downloading Loach v{shown.info.version}…
+        )}
+        {shown.kind === "installing" && (
+          <div className="mt-3">
+            <UpdateProgressBar progress={shown.progress} />
           </div>
-          <UpdateProgressBar progress={shown.progress} />
-          <p className="text-xs text-foreground/55">
-            The app will restart automatically once the update is installed.
-          </p>
-        </div>
-      )}
-
-      {shown.kind === "error" && (
-        <div className="space-y-3">
-          <div className="flex items-start gap-2 text-sm text-foreground/85">
-            <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
-            {/* A failed check (offline, say) isn't a broken install. */}
-            <span>
-              {shown.phase === "check" ? "Couldn't check for updates" : "Update failed"}: {shown.message}
-            </span>
-          </div>
-          <Button variant="outline" onClick={onCheck} className="gap-2">
-            <RefreshCw className="h-4 w-4" />
-            Try again
-          </Button>
-        </div>
-      )}
-
-      <SettingsCard>
-        <SwitchRow
-          id="setting-auto-check-updates"
-          icon={RefreshCw}
-          title="Auto-check for updates"
-          description="Checks once each time Loach starts. Nothing is downloaded until you confirm."
-          checked={autoCheck}
-          onCheckedChange={(next) => void updateSetting("auto_check_updates", next)}
-        />
-      </SettingsCard>
-    </div>
+        )}
+      </SettingsRow>
+      <SwitchRow
+        id="setting-auto-check-updates"
+        icon={RefreshCw}
+        title="Auto-check for updates"
+        description="Checks once each time Loach starts. Nothing is downloaded until you confirm."
+        checked={autoCheck}
+        onCheckedChange={(next) => void updateSetting("auto_check_updates", next)}
+      />
+    </SettingsCard>
   );
 }
